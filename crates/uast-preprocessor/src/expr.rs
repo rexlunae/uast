@@ -1,10 +1,14 @@
 //! `#if` expressions (C11 6.10.1): integer constant expressions in the
 //! widest integer types, after macro expansion and `defined`.
+mod binary_op;
 mod parser;
+mod unary_op;
 mod value;
 
 use crate::lexer::Token;
+use binary_op::BinaryOp;
 use parser::Parser;
+use unary_op::UnaryOp;
 use value::Value;
 
 /// Evaluates an expanded `#if` line. Identifiers left are 0 (`true` is 1
@@ -22,33 +26,29 @@ pub(crate) fn evaluate(tokens: &[Token], cplusplus: bool) -> Result<bool, String
     }
 }
 
-fn apply(op: &str, a: Value, b: Value, eval: bool) -> Result<Value, String> {
+fn apply(op: BinaryOp, a: Value, b: Value, eval: bool) -> Result<Value, String> {
     let unsigned = a.unsigned || b.unsigned;
     let (x, y) = (a.bits, b.bits);
     let (sx, sy) = (x as i64, y as i64);
     let arith = |bits: u64| Value { bits, unsigned };
+    let ordering = || if unsigned { x.cmp(&y) } else { sx.cmp(&sy) };
     Ok(match op {
-        "||" => Value::truth(a.nonzero() || b.nonzero()),
-        "&&" => Value::truth(a.nonzero() && b.nonzero()),
-        "|" => arith(x | y),
-        "^" => arith(x ^ y),
-        "&" => arith(x & y),
-        "==" => Value::truth(x == y),
-        "!=" => Value::truth(x != y),
-        "<" | ">" | "<=" | ">=" => {
-            let ordering = if unsigned { x.cmp(&y) } else { sx.cmp(&sy) };
-            Value::truth(match op {
-                "<" => ordering.is_lt(),
-                ">" => ordering.is_gt(),
-                "<=" => ordering.is_le(),
-                _ => ordering.is_ge(),
-            })
-        }
-        "<<" => Value {
+        BinaryOp::LogicalOr => Value::truth(a.nonzero() || b.nonzero()),
+        BinaryOp::LogicalAnd => Value::truth(a.nonzero() && b.nonzero()),
+        BinaryOp::BitOr => arith(x | y),
+        BinaryOp::BitXor => arith(x ^ y),
+        BinaryOp::BitAnd => arith(x & y),
+        BinaryOp::Eq => Value::truth(x == y),
+        BinaryOp::Ne => Value::truth(x != y),
+        BinaryOp::Lt => Value::truth(ordering().is_lt()),
+        BinaryOp::Gt => Value::truth(ordering().is_gt()),
+        BinaryOp::Le => Value::truth(ordering().is_le()),
+        BinaryOp::Ge => Value::truth(ordering().is_ge()),
+        BinaryOp::Shl => Value {
             bits: x.wrapping_shl(y as u32),
             unsigned: a.unsigned,
         },
-        ">>" => Value {
+        BinaryOp::Shr => Value {
             bits: if a.unsigned {
                 x.wrapping_shr(y as u32)
             } else {
@@ -56,25 +56,24 @@ fn apply(op: &str, a: Value, b: Value, eval: bool) -> Result<Value, String> {
             },
             unsigned: a.unsigned,
         },
-        "+" => arith(x.wrapping_add(y)),
-        "-" => arith(x.wrapping_sub(y)),
-        "*" => arith(x.wrapping_mul(y)),
-        "/" | "%" => {
+        BinaryOp::Add => arith(x.wrapping_add(y)),
+        BinaryOp::Sub => arith(x.wrapping_sub(y)),
+        BinaryOp::Mul => arith(x.wrapping_mul(y)),
+        BinaryOp::Div | BinaryOp::Rem => {
             if y == 0 {
                 if eval {
                     return Err("division by zero in a #if expression".into());
                 }
                 return Ok(arith(0));
             }
-            let bits = match (op, unsigned) {
-                ("/", true) => x / y,
-                ("/", false) => sx.wrapping_div(sy) as u64,
-                (_, true) => x % y,
-                _ => sx.wrapping_rem(sy) as u64,
+            let bits = match (op == BinaryOp::Div, unsigned) {
+                (true, true) => x / y,
+                (true, false) => sx.wrapping_div(sy) as u64,
+                (false, true) => x % y,
+                (false, false) => sx.wrapping_rem(sy) as u64,
             };
             arith(bits)
         }
-        _ => unreachable!("operator {op}"),
     })
 }
 

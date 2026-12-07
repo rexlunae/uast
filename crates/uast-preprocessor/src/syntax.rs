@@ -30,6 +30,7 @@ mod open_conditional;
 
 pub(crate) use node_kind::NodeKind;
 
+use crate::Directive;
 use crate::lexer::{self, Kind, Origin, Token};
 use embedded::Embedded;
 use open_conditional::OpenConditional;
@@ -178,8 +179,8 @@ fn items(
             continue;
         };
         at += 1;
-        match name {
-            "if" | "ifdef" | "ifndef" => {
+        match Directive::from_name(name) {
+            Directive::If | Directive::Ifdef | Directive::Ifndef => {
                 let head = directive(b, source, tokens)?;
                 open.push(OpenConditional {
                     branches: vec![],
@@ -187,14 +188,16 @@ fn items(
                     items: vec![],
                 });
             }
-            "elif" | "elifdef" | "elifndef" | "else" if !open.is_empty() => {
+            Directive::Elif | Directive::Elifdef | Directive::Elifndef | Directive::Else
+                if !open.is_empty() =>
+            {
                 let head = directive(b, source, tokens)?;
                 let o = open.last_mut().expect("open");
                 let branch = close_branch(b, o)?;
                 o.branches.push(branch);
                 o.head = head;
             }
-            "endif" if !open.is_empty() => {
+            Directive::Endif if !open.is_empty() => {
                 let endif = directive(b, source, tokens)?;
                 let mut o = open.pop().expect("open");
                 let branch = close_branch(b, &mut o)?;

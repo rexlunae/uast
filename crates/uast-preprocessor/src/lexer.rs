@@ -103,7 +103,7 @@ pub(crate) fn lex(source: &[u8], file: u32) -> Vec<Token> {
             let texts: Vec<&str> = on_line.iter().map(|&t| &*tokens[t].text).collect();
             texts.len() == 2
                 && texts[0] == "#"
-                && matches!(texts[1], "include" | "include_next" | "import")
+                && crate::Directive::from_name(texts[1]).is_include()
         };
         let kind = if header
             && let Some(end) = b[i..].iter().position(|&x| x == b'>' || x == b'\n')
