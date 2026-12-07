@@ -1,5 +1,4 @@
-use super::{Parameter, Qualifiers, TypeName};
-use std::rc::Rc;
+use super::{Parameter, Qualifiers, RefQualifier, TypeName};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FunctionType {
@@ -8,6 +7,6 @@ pub struct FunctionType {
     pub variadic: bool,
     pub qualifiers: Qualifiers,
     /// `&` or `&&` after the parameters.
-    pub reference: Option<Rc<str>>,
+    pub reference: Option<RefQualifier>,
     pub noexcept: bool,
 }
