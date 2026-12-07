@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
-use uast_core::{AttributeValue, Node, NodeId, NodeType, Span, Tree};
+use uast_core::{
+    AttributeValue, BinaryOperator, GroupRole, LiteralKind, LoopKind, Node, NodeId, NodeType,
+    ParameterKind, Span, Tree, UnaryOperator,
+};
 use uast_semantic::{
     BinaryOp, Expression, ExpressionKind, Function, Literal, Parameter, Program, Statement,
     UnaryOp, ValueType,
@@ -94,14 +97,14 @@ impl<'a> Lowering<'a> {
             }
             if child_type == NodeType::PARAMETER {
                 let parameter = self.identifier(child, "name")?;
-                match self.text(child, "kind") {
-                    None | Some("positional") => {}
-                    Some(kind) => {
-                        return Err(self.unsupported(
-                            child,
-                            format!("{kind} parameter {parameter:?} is not supported"),
-                        ));
-                    }
+                // A parameter with no kind is positional.
+                if let Some(kind) = self.text(child, "kind")
+                    && ParameterKind::parse(kind) != Some(ParameterKind::Positional)
+                {
+                    return Err(self.unsupported(
+                        child,
+                        format!("{kind} parameter {parameter:?} is not supported"),
+                    ));
                 }
                 if self.node(child).attribute("default").is_some() {
                     return Err(self.unsupported(
@@ -244,15 +247,15 @@ impl<'a> Lowering<'a> {
                 else_body,
             }])
         } else if node_type == NodeType::LOOP {
-            match self.text(id, "kind") {
-                Some("while") => {}
-                Some(kind) => {
+            match (self.node(id).loop_kind(), self.text(id, "kind")) {
+                (Some(LoopKind::While), _) => {}
+                (Some(LoopKind::For), Some(kind)) | (None, Some(kind)) => {
                     return Err(self.unsupported(
                         id,
                         format!("{kind} loops are not supported; only while loops"),
                     ));
                 }
-                None => return Err(self.unsupported(id, "a Loop needs a kind attribute")),
+                (_, None) => return Err(self.unsupported(id, "a Loop needs a kind attribute")),
             }
             let parts = self.structural(id);
             let [condition, body] = parts.as_slice() else {
@@ -374,76 +377,102 @@ impl<'a> Lowering<'a> {
     /// An operator `Group` (spec 0001 §5.2: `role` = `binop:+` and so on), or
     /// a parenthesized expression.
     fn group(&self, id: NodeId) -> Result<Expression, Error> {
-        let span = self.node(id).span;
+        // The role as written, for messages.
         let role = self.text(id, "role").unwrap_or("");
         let parts = self.structural(id);
-        if matches!(role, "paren" | "parenthesized" | "parenthesized_expression") {
-            return match parts.as_slice() {
+        match GroupRole::parse(role) {
+            GroupRole::Paren => match parts.as_slice() {
                 [inner] => self.expression(*inner),
                 _ => {
                     Err(self.unsupported(id, "a parenthesized Group holds exactly one expression"))
                 }
-            };
+            },
+            GroupRole::Binary(op) => self.binary(id, role, op, &parts),
+            GroupRole::Unary(op) => self.unary(id, role, op, &parts),
+            GroupRole::Other(_) => {
+                Err(self.unsupported(id, format!("Group role {role:?} has no Rust translation")))
+            }
         }
-        if let Some(op) = role.strip_prefix("binop:") {
-            let op = binary_op(op).ok_or_else(|| {
-                self.unsupported(id, format!("binary operator {op:?} is not supported"))
-            })?;
-            let [left, right] = parts.as_slice() else {
+    }
+
+    fn binary(
+        &self,
+        id: NodeId,
+        role: &str,
+        op: BinaryOperator,
+        parts: &[NodeId],
+    ) -> Result<Expression, Error> {
+        let span = self.node(id).span;
+        let op = binary_op(op).ok_or_else(|| {
+            self.unsupported(
+                id,
+                format!("binary operator {:?} is not supported", op.as_str()),
+            )
+        })?;
+        let [left, right] = parts else {
+            return Err(self.unsupported(
+                id,
+                format!("binary operator {role:?} needs exactly two operands"),
+            ));
+        };
+        Ok(Expression::new(
+            ExpressionKind::Binary {
+                op,
+                left: Box::new(self.expression(*left)?),
+                right: Box::new(self.expression(*right)?),
+            },
+            span,
+        ))
+    }
+
+    fn unary(
+        &self,
+        id: NodeId,
+        role: &str,
+        op: UnaryOperator,
+        parts: &[NodeId],
+    ) -> Result<Expression, Error> {
+        let span = self.node(id).span;
+        let op = match op {
+            UnaryOperator::Negate => UnaryOp::Negate,
+            UnaryOperator::Not => UnaryOp::Not,
+            UnaryOperator::Plus | UnaryOperator::Invert => {
                 return Err(self.unsupported(
                     id,
-                    format!("binary operator {role:?} needs exactly two operands"),
+                    format!("unary operator {:?} is not supported", op.as_str()),
                 ));
-            };
-            return Ok(Expression::new(
-                ExpressionKind::Binary {
-                    op,
-                    left: Box::new(self.expression(*left)?),
-                    right: Box::new(self.expression(*right)?),
-                },
-                span,
+            }
+        };
+        let [operand] = parts else {
+            return Err(self.unsupported(
+                id,
+                format!("unary operator {role:?} needs exactly one operand"),
             ));
-        }
-        if let Some(op) = role.strip_prefix("unop:") {
-            let op = match op {
-                "-" => UnaryOp::Negate,
-                "not" | "!" => UnaryOp::Not,
-                _ => {
-                    return Err(
-                        self.unsupported(id, format!("unary operator {op:?} is not supported"))
-                    );
-                }
-            };
-            let [operand] = parts.as_slice() else {
-                return Err(self.unsupported(
-                    id,
-                    format!("unary operator {role:?} needs exactly one operand"),
-                ));
-            };
-            return Ok(Expression::new(
-                ExpressionKind::Unary {
-                    op,
-                    operand: Box::new(self.expression(*operand)?),
-                },
-                span,
-            ));
-        }
-        Err(self.unsupported(id, format!("Group role {role:?} has no Rust translation")))
+        };
+        Ok(Expression::new(
+            ExpressionKind::Unary {
+                op,
+                operand: Box::new(self.expression(*operand)?),
+            },
+            span,
+        ))
     }
 
     fn literal(&self, id: NodeId) -> Result<Literal, Error> {
-        let kind = self
+        let spelling = self
             .text(id, "kind")
             .ok_or_else(|| self.unsupported(id, "a Literal needs a kind attribute"))?;
-        if kind == "none" {
+        let kind = self.node(id).literal_kind();
+        if kind == Some(LiteralKind::None) {
             return Ok(Literal::Unit);
         }
         let text = self.literal_text(id)?;
         let decoded = match kind {
-            "number" => literal_text::number(&text),
-            "boolean" => literal_text::boolean(&text),
-            "string" => literal_text::string(&text).map(Literal::String),
-            other => Err(format!("unknown literal kind {other:?}")),
+            Some(LiteralKind::Number) => literal_text::number(&text),
+            Some(LiteralKind::Boolean) => literal_text::boolean(&text),
+            Some(LiteralKind::String) => literal_text::string(&text).map(Literal::String),
+            Some(LiteralKind::None) => Ok(Literal::Unit),
+            None => Err(format!("unknown literal kind {spelling:?}")),
         };
         decoded.map_err(|message| self.unsupported(id, message))
     }
@@ -588,22 +617,34 @@ impl<'a> Lowering<'a> {
     }
 }
 
-fn binary_op(op: &str) -> Option<BinaryOp> {
+/// The semantic operator of a spine operator, for those this lowering
+/// supports.
+fn binary_op(op: BinaryOperator) -> Option<BinaryOp> {
     Some(match op {
-        "+" => BinaryOp::Add,
-        "-" => BinaryOp::Subtract,
-        "*" => BinaryOp::Multiply,
-        "/" => BinaryOp::Divide,
-        "//" => BinaryOp::FloorDivide,
-        "%" => BinaryOp::Modulo,
-        "==" => BinaryOp::Equal,
-        "!=" => BinaryOp::NotEqual,
-        "<" => BinaryOp::Less,
-        "<=" => BinaryOp::LessEqual,
-        ">" => BinaryOp::Greater,
-        ">=" => BinaryOp::GreaterEqual,
-        "and" | "&&" => BinaryOp::And,
-        "or" | "||" => BinaryOp::Or,
-        _ => return None,
+        BinaryOperator::Add => BinaryOp::Add,
+        BinaryOperator::Subtract => BinaryOp::Subtract,
+        BinaryOperator::Multiply => BinaryOp::Multiply,
+        BinaryOperator::Divide => BinaryOp::Divide,
+        BinaryOperator::FloorDivide => BinaryOp::FloorDivide,
+        BinaryOperator::Modulo => BinaryOp::Modulo,
+        BinaryOperator::Equal => BinaryOp::Equal,
+        BinaryOperator::NotEqual => BinaryOp::NotEqual,
+        BinaryOperator::Less => BinaryOp::Less,
+        BinaryOperator::LessEqual => BinaryOp::LessEqual,
+        BinaryOperator::Greater => BinaryOp::Greater,
+        BinaryOperator::GreaterEqual => BinaryOp::GreaterEqual,
+        BinaryOperator::And => BinaryOp::And,
+        BinaryOperator::Or => BinaryOp::Or,
+        BinaryOperator::Power
+        | BinaryOperator::MatrixMultiply
+        | BinaryOperator::ShiftLeft
+        | BinaryOperator::ShiftRight
+        | BinaryOperator::BitAnd
+        | BinaryOperator::BitOr
+        | BinaryOperator::BitXor
+        | BinaryOperator::In
+        | BinaryOperator::NotIn
+        | BinaryOperator::Is
+        | BinaryOperator::IsNot => return None,
     })
 }

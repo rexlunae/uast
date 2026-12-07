@@ -1,8 +1,8 @@
 //! The walk from an XML tree to a layout tree.
 
 use uast_core::{
-    AttributeValue, LimitPosition, MathDisplay, MathNode, MathVariant, NodeId, NodeType,
-    OperatorClass, OperatorForm, ScriptPosition, TableKind, TokenKind, Tree, TreeError, XmlNode,
+    AttributeValue, LimitPosition, MathDisplay, MathNode, MathVariant, NodeId, OperatorClass,
+    OperatorForm, ScriptPosition, TableKind, TokenKind, Tree, TreeError, XmlNode,
 };
 use uast_xml::XmlDocument;
 
@@ -121,19 +121,10 @@ impl<'d, 'a> Converter<'d, 'a> {
             Some(XmlNode::Text) if self.document.slice(id).trim().is_empty() => {
                 TokenKind::Whitespace
             }
-            _ if self.tree().node(id).node_type == NodeType::TOKEN => {
-                match self
-                    .tree()
-                    .node(id)
-                    .attribute("kind")
-                    .and_then(AttributeValue::as_text)
-                {
-                    Some("whitespace") => TokenKind::Whitespace,
-                    Some("comment") => TokenKind::Comment,
-                    _ => TokenKind::Other,
-                }
-            }
-            _ => TokenKind::Other,
+            _ => match self.tree().node(id).token_kind() {
+                Some(kind @ (TokenKind::Whitespace | TokenKind::Comment)) => kind,
+                _ => TokenKind::Other,
+            },
         };
         self.out.token(kind, start, end)
     }

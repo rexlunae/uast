@@ -3,6 +3,7 @@
 use regex_syntax::ast::{Ast, parse::Parser};
 use uast_core::{Tree, TreeBuilder};
 
+use crate::regex_role::RegexRole;
 use crate::tiling;
 
 /// Whether `callee` builds a regular expression from its first argument.
@@ -47,7 +48,7 @@ pub(crate) fn read(text: &str) -> Option<Tree> {
             text,
             0,
             text.len(),
-            "pattern",
+            RegexRole::Pattern,
             &[(start, end, body)],
         )?
     };
@@ -63,19 +64,21 @@ fn node(
 ) -> Option<(usize, usize, uast_core::NodeId)> {
     let span = ast.span();
     let (start, end) = (span.start.offset, span.end.offset);
-    let (role, subs): (&str, Vec<&Ast>) = match ast {
-        Ast::Empty(_) => ("empty", Vec::new()),
-        Ast::Flags(_) => ("flags", Vec::new()),
-        Ast::Literal(_) => ("literal", Vec::new()),
-        Ast::Dot(_) => ("dot", Vec::new()),
-        Ast::Assertion(_) => ("assertion", Vec::new()),
-        Ast::ClassUnicode(_) => ("unicode_class", Vec::new()),
-        Ast::ClassPerl(_) => ("perl_class", Vec::new()),
-        Ast::ClassBracketed(_) => ("bracketed_class", Vec::new()),
-        Ast::Repetition(repetition) => ("repetition", vec![&*repetition.ast]),
-        Ast::Group(group) => ("group", vec![&*group.ast]),
-        Ast::Alternation(alternation) => ("alternation", alternation.asts.iter().collect()),
-        Ast::Concat(concat) => ("concatenation", concat.asts.iter().collect()),
+    let (role, subs): (RegexRole, Vec<&Ast>) = match ast {
+        Ast::Empty(_) => (RegexRole::Empty, Vec::new()),
+        Ast::Flags(_) => (RegexRole::Flags, Vec::new()),
+        Ast::Literal(_) => (RegexRole::Literal, Vec::new()),
+        Ast::Dot(_) => (RegexRole::Dot, Vec::new()),
+        Ast::Assertion(_) => (RegexRole::Assertion, Vec::new()),
+        Ast::ClassUnicode(_) => (RegexRole::UnicodeClass, Vec::new()),
+        Ast::ClassPerl(_) => (RegexRole::PerlClass, Vec::new()),
+        Ast::ClassBracketed(_) => (RegexRole::BracketedClass, Vec::new()),
+        Ast::Repetition(repetition) => (RegexRole::Repetition, vec![&*repetition.ast]),
+        Ast::Group(group) => (RegexRole::Group, vec![&*group.ast]),
+        Ast::Alternation(alternation) => {
+            (RegexRole::Alternation, alternation.asts.iter().collect())
+        }
+        Ast::Concat(concat) => (RegexRole::Concatenation, concat.asts.iter().collect()),
     };
     if start >= end {
         return None;
@@ -84,7 +87,7 @@ fn node(
         return Some((
             start,
             end,
-            tiling::token(builder, text, start, end, Some(role))?,
+            tiling::role_token(builder, text, start, end, role)?,
         ));
     }
     let parts: Vec<_> = subs
@@ -135,5 +138,34 @@ mod tests {
             .map(|node| &text[node.span.start as usize..node.span.end as usize])
             .collect();
         assert_eq!(leaves, text);
+    }
+
+    #[test]
+    fn nodes_carry_their_regex_role() {
+        let text = r"^(\d+)-([a-z]+|x)*?$";
+        let tree = read(text).expect("a regex");
+        let roles: Vec<&str> = tree
+            .pre_order_ids()
+            .into_iter()
+            .filter_map(|id| tree.node(id).attribute("role")?.as_text())
+            .collect();
+        assert_eq!(
+            roles,
+            [
+                "concatenation",
+                "assertion",
+                "group",
+                "repetition",
+                "perl_class",
+                "literal",
+                "repetition",
+                "group",
+                "alternation",
+                "repetition",
+                "bracketed_class",
+                "literal",
+                "assertion",
+            ]
+        );
     }
 }
