@@ -7,7 +7,7 @@ use std::rc::Rc;
 use super::{
     Arg, Builtin, Category, EntityId, EntityKind, Env, EvalError, FunctionKind, Sema, Type, TypeId,
 };
-use crate::syntax::{Access, Definition, Operator, RecordKind, TypeName};
+use crate::syntax::{Access, Definition, Operator, RecordKind, RefQualifier, TypeName};
 
 /// A class's special member functions, as it declares them.
 #[derive(Debug, Default, Clone)]
@@ -1147,14 +1147,14 @@ impl Sema {
             if constant && !own_const {
                 continue;
             }
-            match ft.reference.as_deref() {
+            match ft.reference {
                 // A `const &` one binds an rvalue too, unless volatile.
-                Some("&")
+                Some(RefQualifier::Lvalue)
                     if category != Category::LValue && (!own_const || ft.qualifiers.volatile) =>
                 {
                     continue;
                 }
-                Some("&&") if category == Category::LValue => continue,
+                Some(RefQualifier::Rvalue) if category == Category::LValue => continue,
                 _ => {}
             }
             let ctx = self.context_of(m);

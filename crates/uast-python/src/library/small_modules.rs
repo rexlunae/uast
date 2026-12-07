@@ -3,6 +3,7 @@
 
 use crate::library::builtins::import_dotted;
 use crate::library::helpers::{arg, fail, float, native, only, opt, text};
+use crate::library::hidden_member::HiddenMember;
 use crate::library::kind::Kind;
 use crate::library::modules::{module_of, with_environment};
 use std::collections::HashMap;
@@ -601,7 +602,7 @@ pub(crate) fn types(kinds: &HashMap<Kind, Value>, module_type: Value) -> Map {
                 };
                 made.members
                     .borrow_mut()
-                    .insert_str(crate::library::type_name::TYPE_NAME, Value::str(name));
+                    .insert_str(HiddenMember::TypeName.key(), Value::str(name));
                 Ok(class)
             }),
         ),

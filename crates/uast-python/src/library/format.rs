@@ -5,6 +5,7 @@ use crate::library::exception_class::ExceptionClass;
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::formatted::Formatted;
 use crate::library::helpers::{Outcome, fail, float, integer, text};
+use crate::library::hidden_member::HiddenMember;
 use crate::library::numbering::Numbering;
 use crate::library::py_set::PySet;
 use crate::library::side::Side;
@@ -609,7 +610,7 @@ fn percent_text(
         _ => match values {
             Value::Object(o) => o.class.member("__getitem__").is_some(),
             Value::Class(c) => matches!(
-                c.member(crate::library::members::METACLASS),
+                c.member(HiddenMember::Metaclass.key()),
                 Some(Value::Class(meta)) if meta.member("__getitem__").is_some()
             ),
             _ => false,
@@ -837,7 +838,7 @@ fn star(i: &mut Interpreter, positional: &mut Vec<Value>) -> Result<i128, Except
     let given = match &given {
         Value::Object(o)
             if matches!(
-                o.class.member("$builtin"),
+                o.class.member(HiddenMember::Builtin.key()),
                 Some(Value::Native(b)) if crate::library::builtin_type::BuiltinType::Int.is(&b)
             ) =>
         {

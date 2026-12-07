@@ -8,6 +8,7 @@ use crate::library::collections::new_map;
 use crate::library::helpers::*;
 use crate::library::values::*;
 use crate::library::{RustHost, iterators, natives, numbers, os};
+use crate::primitive::Primitive;
 use std::cell::RefCell;
 use std::rc::Rc;
 use uast_eval::{Arguments, Exception, Interpreter, Native, Value};
@@ -45,23 +46,6 @@ const TYPES: &[&str] = &[
     "Stdio",
     "File",
     "OpenOptions",
-    "str",
-    "char",
-    "bool",
-    "u8",
-    "u16",
-    "u32",
-    "u64",
-    "u128",
-    "usize",
-    "i8",
-    "i16",
-    "i32",
-    "i64",
-    "i128",
-    "isize",
-    "f32",
-    "f64",
     "Default",
     "ToString",
     "Iterator",
@@ -138,7 +122,7 @@ pub(crate) fn global(h: &mut RustHost, name: &str) -> Option<Value> {
             }
             "std" => Some(module("std")),
             "drop" => Some(Native::value("drop", |_, _| Ok(Value::None))),
-            _ if TYPES.contains(&name) => Some(type_name(name)),
+            _ if is_type(name) => Some(type_name(name)),
             _ => None,
         }
     }?;
@@ -154,6 +138,16 @@ pub(crate) fn type_name(name: &str) -> Value {
     Value::Opaque(Rc::new(TypeName(name.to_string())))
 }
 
+/// `name` is a type the runtime knows by name.
+fn is_type(name: &str) -> bool {
+    TYPES.contains(&name) || Primitive::from_name(name).is_some()
+}
+
+/// `name` is a module of the standard library the runtime knows.
+fn is_module(name: &str) -> bool {
+    MODULES.contains(&name) || Primitive::from_name(name).is_some_and(|p| p != Primitive::Bool)
+}
+
 const MODULES: &[&str] = &[
     "env",
     "process",
@@ -165,8 +159,6 @@ const MODULES: &[&str] = &[
     "pin",
     "cmp",
     "iter",
-    "str",
-    "char",
     "collections",
     "fmt",
     "ffi",
@@ -201,20 +193,6 @@ const MODULES: &[&str] = &[
     "primitive",
     "os",
     "unix",
-    "u8",
-    "u16",
-    "u32",
-    "u64",
-    "u128",
-    "usize",
-    "i8",
-    "i16",
-    "i32",
-    "i64",
-    "i128",
-    "isize",
-    "f32",
-    "f64",
     "v1",
     "rust_2015",
     "rust_2018",
@@ -278,7 +256,7 @@ pub(crate) fn module_member(h: &mut RustHost, path: &str, name: &str) -> Option<
     {
         return Some(found);
     }
-    if MODULES.contains(&name) {
+    if is_module(name) {
         return Some(module(&format!("{path}::{name}")));
     }
     if last == "thread" && name == "sleep" {
@@ -307,7 +285,7 @@ pub(crate) fn module_member(h: &mut RustHost, path: &str, name: &str) -> Option<
     if matches!(name, "Option" | "Result" | "Some" | "None" | "Ok" | "Err") {
         return h.prelude_value(name);
     }
-    if TYPES.contains(&name) || name.chars().next().is_some_and(char::is_uppercase) {
+    if is_type(name) || name.chars().next().is_some_and(char::is_uppercase) {
         // `io::Error` is not `std::error::Error`.
         let n = if name == "Error" && last == "io" {
             "io::Error"
@@ -375,23 +353,23 @@ fn transmute(i: &mut Interpreter, a: Arguments) -> Outcome {
     let v = deref(&arg(&a, 0));
     let ty = wanted(&a).unwrap_or_default();
     let ty = ty.trim();
-    match (&v, ty) {
-        (Value::Int(n), _) if numbers::int_type(ty).is_some() => {
-            let (bits, signed) = numbers::int_type(ty).expect("checked");
-            return Ok(Value::Int(numbers::wrap(*n, bits, signed)));
+    if let Some((bits, signed)) = numbers::int_type(ty) {
+        match &v {
+            Value::Int(n) => return Ok(Value::Int(numbers::wrap(*n, bits, signed))),
+            Value::Float(f) if bits == 64 => {
+                return Ok(Value::Int(numbers::wrap(f.to_bits() as i128, bits, signed)));
+            }
+            Value::Float(f) if bits == 32 => {
+                let bits32 = (*f as f32).to_bits();
+                return Ok(Value::Int(numbers::wrap(i128::from(bits32), bits, signed)));
+            }
+            _ => {}
         }
+    }
+    match (&v, ty) {
         (Value::Int(n), "f64") => return Ok(Value::Float(f64::from_bits(*n as u64))),
         (Value::Int(n), "f32") => {
             return Ok(Value::Float(f64::from(f32::from_bits(*n as u32))));
-        }
-        (Value::Float(f), _) if numbers::int_type(ty).is_some_and(|(bits, _)| bits == 64) => {
-            let (bits, signed) = numbers::int_type(ty).expect("checked");
-            return Ok(Value::Int(numbers::wrap(f.to_bits() as i128, bits, signed)));
-        }
-        (Value::Float(f), _) if numbers::int_type(ty).is_some_and(|(bits, _)| bits == 32) => {
-            let (bits, signed) = numbers::int_type(ty).expect("checked");
-            let bits32 = (*f as f32).to_bits();
-            return Ok(Value::Int(numbers::wrap(i128::from(bits32), bits, signed)));
         }
         _ => {}
     }
@@ -715,6 +693,19 @@ fn deref_reference(v: &Value) -> Value {
 pub(crate) fn convert(i: &mut Interpreter, v: &Value, target: &str) -> Outcome {
     let head = crate::library::types::registered_name(target);
     let v = deref(v);
+    if let Some((bits, signed)) = numbers::int_type(&head) {
+        return match int_of(&v) {
+            Some(n) => {
+                let (low, high) = numbers::bounds(bits, signed);
+                if (low..=high).contains(&n) {
+                    Ok(Value::Int(n))
+                } else {
+                    Err(wrong(i, format!("{n} does not fit in {head}")))
+                }
+            }
+            None => numbers::cast(i, Arguments::new(vec![v.clone(), Value::str(&head)])),
+        };
+    }
     Ok(match head.as_str() {
         "String" | "OsString" | "Box<str>" => string(crate::library::format::display(i, &v)?),
         "PathBuf" => path_value(text(&v).unwrap_or_default()),
@@ -727,19 +718,6 @@ pub(crate) fn convert(i: &mut Interpreter, v: &Value, target: &str) -> Outcome {
         },
         "Rc" | "Arc" => Value::Opaque(Rc::new(Shared(v))),
         "f32" | "f64" => Value::Float(float_of(&v).unwrap_or(0.0)),
-        _ if numbers::int_type(&head).is_some() => match int_of(&v) {
-            Some(_) => {
-                let (bits, signed) = numbers::int_type(&head).expect("checked");
-                let n = int_of(&v).expect("checked");
-                let (low, high) = numbers::bounds(bits, signed);
-                if (low..=high).contains(&n) {
-                    Value::Int(n)
-                } else {
-                    return Err(wrong(i, format!("{n} does not fit in {head}")));
-                }
-            }
-            None => numbers::cast(i, Arguments::new(vec![v.clone(), Value::str(&head)]))?,
-        },
         _ => {
             // The program's own type, with its own `from`.
             let found = i.current_scope().and_then(|s| s.lookup(&head));

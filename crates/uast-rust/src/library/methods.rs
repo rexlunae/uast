@@ -11,18 +11,16 @@ use crate::library::os::{self, CommandValue, FileValue, StdStream};
 use crate::library::types::TraitValue;
 use crate::library::values::*;
 use crate::library::{RustHost, numbers, strings};
+use crate::primitive::Primitive;
 use std::rc::Rc;
 use uast_eval::{Arguments, BoundMethod, Exception, Interpreter, Native, Value};
 
 /// The type names the program's impls on standard types are kept under
 /// that apply to `v`.
 fn impl_keys(v: &Value) -> Vec<&'static str> {
-    const INTS: &[&str] = &[
-        "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
-    ];
     match v {
         Value::Str(_) => vec!["str", "String", "char"],
-        Value::Int(_) => INTS.to_vec(),
+        Value::Int(_) => Primitive::INTEGERS.iter().map(|p| p.as_str()).collect(),
         Value::Float(_) => vec!["f64", "f32"],
         Value::Bool(_) => vec!["bool"],
         Value::List(_) | Value::Bytes(_) => vec!["Vec", "slice"],
@@ -148,7 +146,9 @@ fn first(i: &mut Interpreter, v: &Value, name: &str, a: &Arguments) -> Option<Ou
         "fmt" => {
             let f = arg(a, 0);
             let shown = match f.opaque::<Formatter>() {
-                Some(fm) if fm.spec.kind == "?" => format::debug(i, v, fm.spec.alternate, 0),
+                Some(fm) if fm.spec.kind == format::FormatKind::Debug => {
+                    format::debug(i, v, fm.spec.alternate, 0)
+                }
                 _ => format::display(i, v),
             };
             shown.map(|s| {

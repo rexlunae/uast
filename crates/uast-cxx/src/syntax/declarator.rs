@@ -1,5 +1,4 @@
-use super::{Attribute, Definition, Name, Tokens, TypeName};
-use std::rc::Rc;
+use super::{Attribute, Definition, Name, Tokens, TypeName, VirtSpecifier};
 
 /// One name a simple declaration declares, with its type and what follows.
 #[derive(Debug, Clone, PartialEq)]
@@ -12,6 +11,6 @@ pub struct Declarator {
     pub initializer: Option<Tokens>,
     pub definition: Definition,
     /// `override` or `final` after a member function's parameters.
-    pub virt_specifiers: Vec<Rc<str>>,
+    pub virt_specifiers: Vec<VirtSpecifier>,
     pub at: usize,
 }

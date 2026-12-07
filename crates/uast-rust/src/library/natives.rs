@@ -4,6 +4,7 @@
 
 use crate::class_kind::ClassKind;
 use crate::intrinsic::Intrinsic;
+use crate::library::bit_op::BitOp;
 use crate::library::collections;
 use crate::library::compare::{compare, equal};
 use crate::library::helpers::*;
@@ -125,9 +126,9 @@ pub(crate) fn native(which: Intrinsic) -> Value {
         Intrinsic::Add => numbers::add,
         Intrinsic::AddAssign => numbers::add_assign,
         Intrinsic::Div => numbers::divide,
-        Intrinsic::BitAnd => |i, a| numbers::bits(i, "&", a),
-        Intrinsic::BitOr => |i, a| numbers::bits(i, "|", a),
-        Intrinsic::BitXor => |i, a| numbers::bits(i, "^", a),
+        Intrinsic::BitAnd => |i, a| numbers::bits(i, BitOp::And, a),
+        Intrinsic::BitOr => |i, a| numbers::bits(i, BitOp::Or, a),
+        Intrinsic::BitXor => |i, a| numbers::bits(i, BitOp::Xor, a),
         Intrinsic::Not => numbers::not,
         Intrinsic::IntoIter => |i, a| iterators::into_iter(i, &arg(&a, 0)),
         Intrinsic::IsNone => |_, a| Ok(Value::Bool(matches!(option_of(&arg(&a, 0)), Some(None)))),

@@ -2,6 +2,7 @@
 //! what subscripting it gives, and the methods of its tuples.
 
 use crate::library::helpers::{Outcome, fail, method};
+use crate::library::hidden_member::HiddenMember;
 use crate::library::named_tuple_arguments::Signature;
 use crate::library::named_tuple_shape::Shape;
 use crate::library::named_tuples::{make, shape_of};
@@ -155,5 +156,5 @@ fn is_tuple(i: &mut Interpreter, native: &Rc<Native>) -> bool {
 
 /// Whether `class` is a class of tuples: one deriving from `tuple`.
 fn of_tuples(i: &mut Interpreter, class: &Class) -> bool {
-    matches!(class.member("$builtin"), Some(Value::Native(of)) if is_tuple(i, &of))
+    matches!(class.member(HiddenMember::Builtin.key()), Some(Value::Native(of)) if is_tuple(i, &of))
 }

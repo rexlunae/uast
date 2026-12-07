@@ -1,6 +1,7 @@
 //! Argument handling for the library's native functions.
 
 use crate::library::exception_class::ExceptionClass;
+use crate::library::hidden_member::HiddenMember;
 use std::rc::Rc;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Native, Value};
 
@@ -24,10 +25,6 @@ pub(crate) fn intrinsic(
     m.insert_str(symbol, Native::value(symbol, body));
 }
 
-/// The field of a builtin type's method that holds the type it is bound
-/// to, a `BuiltinOwner`.
-pub(crate) const OWNER: &str = "$owner";
-
 /// `method`, a native function, as a method of the builtin type `owner`
 /// that Python binds to the type (`object.__new__`): its `__self__` is
 /// that type, which the pickler makes it again from, as
@@ -41,7 +38,7 @@ pub(crate) fn owned_by(method: Value, owner: &Value) -> Value {
         native
             .fields
             .borrow_mut()
-            .insert_str(OWNER, Value::Opaque(Rc::new(owner)));
+            .insert_str(HiddenMember::Owner.key(), Value::Opaque(Rc::new(owner)));
     }
     method
 }
@@ -212,7 +209,7 @@ pub(crate) fn int_value(i: &mut Interpreter, v: &Value) -> Option<i128> {
         Value::Bool(b) => Some(i128::from(*b)),
         Value::Object(o) => {
             let int_class = matches!(
-                o.class.member("$builtin"),
+                o.class.member(HiddenMember::Builtin.key()),
                 Some(Value::Native(n)) if crate::library::builtin_type::BuiltinType::Int.is(&n)
             );
             match i.host().unwrap(v) {

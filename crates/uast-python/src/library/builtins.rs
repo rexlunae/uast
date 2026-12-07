@@ -2,6 +2,7 @@
 
 use crate::intrinsic::Intrinsic;
 use crate::library::builtin_type::BuiltinType;
+use crate::library::descriptor_kind::DescriptorKind;
 use crate::library::exception_class::ExceptionClass;
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::exceptions::Exceptions;
@@ -9,9 +10,9 @@ use crate::library::file_mode::FileMode;
 use crate::library::file_opening::FileOpening;
 use crate::library::format::{format_value, interpolate, is_exception, py_ascii, py_repr, py_str};
 use crate::library::helpers::{Outcome, arg, fail, float, integer, intrinsic, native, opt, text};
+use crate::library::hidden_member::HiddenMember;
 use crate::library::kind::Kind;
 use crate::library::line_endings::LineEndings;
-use crate::library::members::METACLASS;
 use crate::library::modules::os_error;
 use crate::library::own_classes::OwnClasses;
 use crate::library::plain_class::PlainClass;
@@ -925,7 +926,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             // A class whose metaclass has a `__dir__` lists what that
             // gives for the class, sorted.
             if let Value::Class(class) = &o
-                && let Some(Value::Class(meta)) = class.member(METACLASS)
+                && let Some(Value::Class(meta)) = class.member(HiddenMember::Metaclass.key())
                 && let Some(method) = i.special_member_of(&o, &meta, "__dir__")?
             {
                 let listed = i.call(&method, Arguments::default())?;
@@ -1068,7 +1069,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
                 Native::holding("staticmethod", f, |i, f, a| i.call(f, a)),
-                "staticmethod",
+                DescriptorKind::Static,
             ))
         })),
     );
@@ -1078,7 +1079,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             let f = arg(i, &a, 0, "function")?;
             Ok(descriptor(
                 Native::class_method_holding("classmethod", f, |i, f, a| i.call(f, a)),
-                "classmethod",
+                DescriptorKind::Class,
             ))
         })),
     );
@@ -1502,22 +1503,16 @@ fn class_own(i: &mut Interpreter, a: Arguments) -> Outcome {
     Ok(class)
 }
 
-/// The field an object of a class deriving from one of Python's own types
-/// keeps the value of that type in.
-pub(crate) const WRAPPED: &str = "$value";
-
 /// Whether a native is one of Python's own types, which is itself a
 /// `type`, rather than a function.
 pub(crate) fn is_builtin_type(native: &Native) -> bool {
     BuiltinType::of(native).is_some_and(BuiltinType::known_by_name)
-        || native.fields.try_borrow().is_ok_and(|f| f.has_str(KIND))
+        || native
+            .fields
+            .try_borrow()
+            .is_ok_and(|f| f.has_str(HiddenMember::Kind.key()))
         || crate::library::named_tuples::is_type(native)
 }
-
-/// Where a type that is not known by its name says that it is one: what
-/// the `types` module names (a function's type, a generator's, a
-/// module's). A function that merely has such a name is a function.
-pub(crate) const KIND: &str = "$kind";
 
 /// `function` as one of Python's types: an instance of `type`, shown as
 /// a class.
@@ -1526,7 +1521,7 @@ pub(crate) fn as_type(function: Value) -> Value {
         native
             .fields
             .borrow_mut()
-            .insert_str(KIND, Value::Bool(true));
+            .insert_str(HiddenMember::Kind.key(), Value::Bool(true));
     }
     function
 }
@@ -1790,7 +1785,7 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
         return class.clone();
     }
     let mut members = Map::new();
-    members.insert_str("$builtin", Value::Native(builtin.clone()));
+    members.insert_str(HiddenMember::Builtin.key(), Value::Native(builtin.clone()));
     let make = Value::Native(builtin.clone());
     let changes = kind.is_some_and(BuiltinType::mutable);
     let new_make = make.clone();
@@ -1809,7 +1804,9 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
         let value = i.call(&new_make, given)?;
         let object = i.allocate(&class);
         if let Value::Object(o) = &object {
-            o.fields.borrow_mut().insert_str(WRAPPED, value);
+            o.fields
+                .borrow_mut()
+                .insert_str(HiddenMember::Value.key(), value);
         }
         Ok(object)
     });
@@ -1824,7 +1821,9 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
             if changes && (!a.positional.is_empty() || !a.keywords.is_empty()) {
                 let value = i.call(&make, a)?;
                 if let Value::Object(o) = &this {
-                    o.fields.borrow_mut().insert_str(WRAPPED, value);
+                    o.fields
+                        .borrow_mut()
+                        .insert_str(HiddenMember::Value.key(), value);
                 }
             }
             Ok(Value::None)
@@ -1966,7 +1965,7 @@ pub(crate) fn class_check(
         return Ok(true);
     }
     if let Value::Class(c) = class
-        && let Some(Value::Class(meta)) = c.member(METACLASS)
+        && let Some(Value::Class(meta)) = c.member(HiddenMember::Metaclass.key())
         && let Some(hook @ Value::Function(_)) = meta.member(check)
     {
         let found = i.call(&hook, Arguments::new(vec![class.clone(), value.clone()]))?;
@@ -2221,7 +2220,10 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
     let metaclass = match a.positional.get(1) {
         Some(Value::Native(n)) if BuiltinType::Type.is(n) => None,
         Some(given) => Some(given.clone()),
-        None => made.bases.iter().find_map(|base| base.member(METACLASS)),
+        None => made
+            .bases
+            .iter()
+            .find_map(|base| base.member(HiddenMember::Metaclass.key())),
     };
     let Some(Value::Class(meta)) = metaclass else {
         class_members(&mut made.members.borrow_mut());
@@ -2244,7 +2246,7 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
         // metaclass make (or `type` itself) is left as it was made, as
         // CPython leaves it.
         let of_meta = match &result {
-            Value::Class(c) => match c.member(METACLASS) {
+            Value::Class(c) => match c.member(HiddenMember::Metaclass.key()) {
                 Some(Value::Class(own)) => Rc::ptr_eq(&own, &meta) || own.derives(&meta),
                 _ => false,
             },
@@ -2263,14 +2265,17 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
     };
     if let Value::Class(c) = &result {
         // A class of a metaclass deriving from this one keeps its own.
-        if !matches!(c.members.borrow().get_str(METACLASS), Some(Value::Class(_))) {
+        if !matches!(
+            c.members.borrow().get_str(HiddenMember::Metaclass.key()),
+            Some(Value::Class(_))
+        ) {
             c.members
                 .borrow_mut()
-                .insert_str(METACLASS, Value::Class(meta.clone()));
+                .insert_str(HiddenMember::Metaclass.key(), Value::Class(meta.clone()));
         }
         // Its own metaclass's `__init__`, which is this one's or one
         // deriving from it.
-        let own = match c.members.borrow().get_str(METACLASS) {
+        let own = match c.members.borrow().get_str(HiddenMember::Metaclass.key()) {
             Some(Value::Class(own)) => own,
             _ => meta.clone(),
         };
@@ -2322,7 +2327,7 @@ pub(crate) fn type_new(i: &mut Interpreter, a: Arguments) -> Outcome {
     };
     let mut members = namespace.borrow().clone();
     if skip == 1 {
-        members.insert_str(METACLASS, a.positional[0].clone());
+        members.insert_str(HiddenMember::Metaclass.key(), a.positional[0].clone());
     }
     class_members(&mut members);
     let class = class_of(&name, &classes, members);
@@ -2568,7 +2573,7 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen) => BuiltinType::Frozenset,
         Value::Opaque(_) if v.opaque::<PySet>().is_some() => BuiltinType::Set,
         Value::None => return value_type(i, Kind::NoneType),
-        Value::Class(c) => match c.member(METACLASS) {
+        Value::Class(c) => match c.member(HiddenMember::Metaclass.key()) {
             Some(meta) => return meta,
             None => BuiltinType::Type,
         },
@@ -2645,7 +2650,7 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
         Value::Class(c) if own.is_object(c) => true,
         Value::Class(c) => match v {
             Value::Object(o) => o.class.derives(c),
-            Value::Class(k) => match k.member(METACLASS) {
+            Value::Class(k) => match k.member(HiddenMember::Metaclass.key()) {
                 Some(Value::Class(meta)) => meta.derives(c),
                 _ => own.is_type(c),
             },
@@ -2668,14 +2673,14 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
                 // from it is an instance of.
                 return matches!(
                     v,
-                    Value::Object(o) if matches!(o.class.member("$builtin"), Some(Value::Native(b)) if b.name == n.name)
+                    Value::Object(o) if matches!(o.class.member(HiddenMember::Builtin.key()), Some(Value::Native(b)) if b.name == n.name)
                 );
             };
             use BuiltinType as T;
             match (kind, v) {
                 (T::Kind(Kind::Function | Kind::Method), Value::Object(_)) => false,
                 (_, Value::Object(o)) => {
-                    matches!(o.class.member("$builtin"), Some(Value::Native(b)) if b.name == n.name)
+                    matches!(o.class.member(HiddenMember::Builtin.key()), Some(Value::Native(b)) if b.name == n.name)
                 }
                 (T::Str, Value::Str(_)) => true,
                 (T::Bytes, Value::Bytes(_)) => true,
@@ -2713,7 +2718,7 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
                 }
                 // What `staticmethod(f)` and `classmethod(f)` made.
                 (T::StaticMethod | T::ClassMethod, Value::Native(made)) => {
-                    matches!(made.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
+                    matches!(made.fields.borrow().get_str(HiddenMember::Descriptor.key()), Some(Value::Opaque(k)) if k.downcast_ref::<DescriptorKind>().is_some_and(|k| k.builtin_type() == kind))
                 }
                 _ => false,
             }
@@ -2747,7 +2752,7 @@ fn subclass(c: &Value, base: &Value, own: &OwnClasses) -> bool {
         (Value::Class(c), Value::Native(b)) if own.is_type_itself(b) => own.is_metaclass(c),
         // A class deriving from one of Python's own types, which it
         // keeps as its `$builtin`.
-        (Value::Class(c), Value::Native(b)) => match c.member("$builtin") {
+        (Value::Class(c), Value::Native(b)) => match c.member(HiddenMember::Builtin.key()) {
             Some(Value::Native(of)) => {
                 of.name == b.name || (BuiltinType::Bool.is(&of) && BuiltinType::Int.is(b))
             }
@@ -2757,21 +2762,20 @@ fn subclass(c: &Value, base: &Value, own: &OwnClasses) -> bool {
     }
 }
 
-/// Where what `staticmethod(f)` or `classmethod(f)` made keeps which it is,
-/// so that a native function that merely has that name is neither.
-pub(crate) const DESCRIPTOR: &str = "$descriptor";
-
 /// Whether `n` is what `staticmethod(f)` or `classmethod(f)` made,
-/// which [`descriptor`] marks with the name of its kind.
+/// which [`descriptor`] marks with its kind.
 pub(crate) fn decorator_made(n: &uast_eval::Native) -> bool {
-    matches!(n.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
+    matches!(
+        n.fields.borrow().get_str(HiddenMember::Descriptor.key()),
+        Some(Value::Opaque(k)) if k.is::<DescriptorKind>()
+    )
 }
 
-fn descriptor(made: Value, kind: &str) -> Value {
+fn descriptor(made: Value, kind: DescriptorKind) -> Value {
     if let Value::Native(n) = &made {
         n.fields
             .borrow_mut()
-            .insert_str(DESCRIPTOR, Value::str(kind));
+            .insert_str(HiddenMember::Descriptor.key(), Value::Opaque(Rc::new(kind)));
     }
     made
 }
