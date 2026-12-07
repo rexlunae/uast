@@ -1,6 +1,6 @@
 use crate::bridge_step::BridgeStep;
 use crate::{
-    CFamilyLanguage, Config, Error, Files, expr,
+    CFamilyLanguage, ConditionKind, Config, Directive, Error, Files, expr,
     file_state::FileState,
     lexer::{self, Kept, Kind, Origin, Token},
     macro_definition::{Arguments, Macro},
@@ -203,15 +203,13 @@ impl Preprocessor<'_, '_> {
             if seen_else {
                 return Err(self.error(head[0].origin, &format!("#{} after #else", head[1].text)));
             }
-            seen_else = &*head[1].text == "else";
+            seen_else = Directive::from_name(&head[1].text) == Directive::Else;
         }
         for (branch, head) in branches {
             let (name, rest) = (&head[1], &head[2..]);
-            let taken = match &*name.text {
-                "else" => true,
-                "if" | "elif" => self.condition("if", rest, name)?,
-                "ifdef" | "elifdef" => self.condition("ifdef", rest, name)?,
-                _ => self.condition("ifndef", rest, name)?,
+            let taken = match Directive::from_name(&name.text).condition() {
+                None => true,
+                Some(kind) => self.condition(kind, rest, name)?,
             };
             if taken {
                 // Walked after the branch's opening directive.
@@ -939,36 +937,46 @@ impl Preprocessor<'_, '_> {
             }
             return Ok(());
         }
-        if &*name.text != "pragma" {
+        let directive = Directive::from_name(&name.text);
+        if directive != Directive::Pragma {
             self.check_poison(rest)?;
         }
-        match &*name.text {
-            "elif" | "elifdef" | "elifndef" | "else" | "endif" => {
+        match directive {
+            Directive::Elif
+            | Directive::Elifdef
+            | Directive::Elifndef
+            | Directive::Else
+            | Directive::Endif => {
                 return Err(self.error(hash.origin, &format!("#{} without #if", name.text)));
             }
-            "define" => self.define(rest, name)?,
-            "undef" => {
+            Directive::Define => self.define(rest, name)?,
+            Directive::Undef => {
                 let Some(n) = rest.first().filter(|t| t.kind == Kind::Ident) else {
                     return Err(self.error(name.origin, "#undef without a name"));
                 };
                 self.macros.remove(&n.text);
             }
-            "include" | "include_next" | "import" => self.include(&name.text, rest, hash)?,
-            "pragma" => self.pragma(name, rest)?,
-            "error" => {
+            Directive::Include | Directive::IncludeNext | Directive::Import => {
+                self.include(directive, rest, hash)?
+            }
+            Directive::Pragma => self.pragma(name, rest)?,
+            Directive::Error => {
                 let text: Vec<&str> = rest.iter().map(|t| &*t.text).collect();
                 return Err(self.error(hash.origin, &format!("#error {}", text.join(" "))));
             }
             // A warning or a comment for the object file: neither changes
             // the program.
-            "warning" | "ident" | "sccs" => {}
-            "line" => self.line_mark(hash, rest, true)?,
+            Directive::Warning | Directive::Ident | Directive::Sccs => {}
+            Directive::Line => self.line_mark(hash, rest, true)?,
             // `# 12 "file" 1`, a line marker.
             _ if name.kind == Kind::Number => self.line_mark(hash, &line[1..], false)?,
-            other => {
+            _ => {
                 return Err(self.error(
                     name.origin,
-                    &format!("cannot carry out the directive #{other}: not supported yet"),
+                    &format!(
+                        "cannot carry out the directive #{}: not supported yet",
+                        name.text
+                    ),
                 ));
             }
         }
@@ -994,9 +1002,14 @@ impl Preprocessor<'_, '_> {
         Ok(())
     }
 
-    fn condition(&mut self, kind: &str, rest: &[Token], name: &Token) -> Result<bool, Error> {
+    fn condition(
+        &mut self,
+        kind: ConditionKind,
+        rest: &[Token],
+        name: &Token,
+    ) -> Result<bool, Error> {
         self.check_poison(rest)?;
-        if kind != "if" {
+        if kind != ConditionKind::If {
             let Some(n) = rest.first().filter(|t| t.kind == Kind::Ident) else {
                 return Err(self.error(name.origin, &format!("#{} without a name", name.text)));
             };
@@ -1004,7 +1017,11 @@ impl Preprocessor<'_, '_> {
             if !defined {
                 self.undefined_after_missing(n);
             }
-            return Ok(if kind == "ifdef" { defined } else { !defined });
+            return Ok(if kind == ConditionKind::Ifdef {
+                defined
+            } else {
+                !defined
+            });
         }
         let resolved = self.queries(rest, false)?;
         self.evaluating += 1;
@@ -1359,7 +1376,7 @@ impl Preprocessor<'_, '_> {
         Ok(())
     }
 
-    fn include(&mut self, kind: &str, rest: &[Token], directive: &Token) -> Result<(), Error> {
+    fn include(&mut self, kind: Directive, rest: &[Token], directive: &Token) -> Result<(), Error> {
         let tokens = if rest
             .first()
             .is_some_and(|t| matches!(t.kind, Kind::HeaderName | Kind::Str))
@@ -1379,10 +1396,13 @@ impl Preprocessor<'_, '_> {
                 (t.text[1..t.text.len() - 1].to_string(), false)
             }
             _ => header_name(&tokens).ok_or_else(|| {
-                self.error(directive.origin, &format!("#{kind} without a file name"))
+                self.error(
+                    directive.origin,
+                    &format!("#{} without a file name", kind.name()),
+                )
             })?,
         };
-        let next = kind == "include_next";
+        let next = kind == Directive::IncludeNext;
         let Some((path, found_in)) = self.find(&header, angled, next)? else {
             if self.bridge(&header, angled, next, true, directive.origin)? {
                 return Ok(());
@@ -1403,7 +1423,7 @@ impl Preprocessor<'_, '_> {
         };
         self.enter(path.clone(), found_in)?;
         // An imported file is read the first time only.
-        if kind == "import" {
+        if kind == Directive::Import {
             self.once.insert(path);
         }
         Ok(())
@@ -2015,24 +2035,5 @@ fn pack_is_well_formed(args: &[Token]) -> bool {
 /// this preprocessor carries out here (the conditionals are read with the
 /// file's structure), or is a line marker's number.
 fn is_directive(name: &Token) -> bool {
-    name.kind == Kind::Number
-        || matches!(
-            &*name.text,
-            "elif"
-                | "elifdef"
-                | "elifndef"
-                | "else"
-                | "endif"
-                | "define"
-                | "undef"
-                | "include"
-                | "include_next"
-                | "import"
-                | "pragma"
-                | "error"
-                | "warning"
-                | "ident"
-                | "sccs"
-                | "line"
-        )
+    name.kind == Kind::Number || Directive::from_name(&name.text).is_carried_out()
 }

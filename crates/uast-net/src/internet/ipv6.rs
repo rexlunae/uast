@@ -1,5 +1,6 @@
 use super::bits;
 use crate::address::{hex, ipv6};
+use crate::ip_field::IpField;
 use crate::{
     Demux, Dissector, Endpoints, Handoff, IpProtocolNumber, NetError, PayloadReason, UnitWriter,
 };
@@ -49,9 +50,13 @@ impl Dissector for Ipv6 {
         let mut next = unit.u8(6)?;
         unit.field("next_header", 6..7, next)?;
         unit.field("hop_limit", 7..8, unit.u8(7)?)?;
-        unit.field("source", 8..24, ipv6(unit.slice(8..24)?).expect("16 bytes"))?;
         unit.field(
-            "destination",
+            IpField::Source.name(),
+            8..24,
+            ipv6(unit.slice(8..24)?).expect("16 bytes"),
+        )?;
+        unit.field(
+            IpField::Destination.name(),
             24..40,
             ipv6(unit.slice(24..40)?).expect("16 bytes"),
         )?;

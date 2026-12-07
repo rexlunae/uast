@@ -1,4 +1,4 @@
-use super::ProcessorKind;
+use super::{ProcessorFeature, ProcessorKind};
 
 /// One row of the processor registry: a processor's name, the instruction set it
 /// executes, and what it adds to the processor it builds on.
@@ -16,7 +16,7 @@ pub struct ProcessorRecord {
     /// The processor this one has every feature of, if the registry records one.
     pub base: Option<&'static str>,
     /// The features it adds to its base, as LLVM names them (`avx2`, `lse`, `sve2`).
-    pub features: &'static [&'static str],
+    pub features: &'static [ProcessorFeature],
 }
 
 impl ProcessorRecord {
@@ -42,7 +42,7 @@ impl ProcessorRecord {
         self
     }
 
-    pub(crate) const fn features(mut self, features: &'static [&'static str]) -> Self {
+    pub(crate) const fn features(mut self, features: &'static [ProcessorFeature]) -> Self {
         self.features = features;
         self
     }

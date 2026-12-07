@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use uast_core::{AttributeValue, CadNode, Decimal, NodeId, TokenKind, Unit};
+use uast_core::{AttributeValue, CadNode, Decimal, LengthUnit, NodeId, TokenKind};
 
 use crate::iges_line::IgesLine;
 use crate::iges_parameters::global_parameters;
@@ -10,37 +10,37 @@ use crate::iges_pending_entry::PendingEntry;
 use crate::plan::{Plan, integer, text};
 use crate::{CadError, CadIssue, IgesDocument, IgesEntry, IgesGlobal, IgesSection, IgesVersion};
 
-/// The unit a units flag names, as UCUM; flag 3 says to read the units name.
-fn flag_unit(flag: i64) -> Option<&'static str> {
+/// The unit a units flag names; flag 3 says to read the units name.
+fn flag_unit(flag: i64) -> Option<LengthUnit> {
     Some(match flag {
-        1 => "[in_i]",
-        2 => "mm",
-        4 => "[ft_i]",
-        5 => "[mi_i]",
-        6 => "m",
-        7 => "km",
+        1 => LengthUnit::Inch,
+        2 => LengthUnit::Millimetre,
+        4 => LengthUnit::Foot,
+        5 => LengthUnit::Mile,
+        6 => LengthUnit::Metre,
+        7 => LengthUnit::Kilometre,
         // A mil is a thousandth of an inch.
-        8 => "[mil_i]",
-        9 => "um",
-        10 => "cm",
-        11 => "10*-6.[in_i]",
+        8 => LengthUnit::Mil,
+        9 => LengthUnit::Micron,
+        10 => LengthUnit::Centimetre,
+        11 => LengthUnit::MicroInch,
         _ => return None,
     })
 }
 
-/// The unit a units name names, as UCUM.
-fn name_unit(name: &str) -> Option<&'static str> {
+/// The unit a units name names.
+fn name_unit(name: &str) -> Option<LengthUnit> {
     Some(match name.trim().to_ascii_uppercase().as_str() {
-        "IN" | "INCH" => "[in_i]",
-        "MM" => "mm",
-        "FT" => "[ft_i]",
-        "MI" => "[mi_i]",
-        "M" => "m",
-        "KM" => "km",
-        "MIL" => "[mil_i]",
-        "UM" => "um",
-        "CM" => "cm",
-        "UIN" => "10*-6.[in_i]",
+        "IN" | "INCH" => LengthUnit::Inch,
+        "MM" => LengthUnit::Millimetre,
+        "FT" => LengthUnit::Foot,
+        "MI" => LengthUnit::Mile,
+        "M" => LengthUnit::Metre,
+        "KM" => LengthUnit::Kilometre,
+        "MIL" => LengthUnit::Mil,
+        "UM" => LengthUnit::Micron,
+        "CM" => LengthUnit::Centimetre,
+        "UIN" => LengthUnit::MicroInch,
         _ => return None,
     })
 }
@@ -410,11 +410,11 @@ impl<'a> IgesReader<'a> {
         global.organization = value(22);
         global.modified = value(25);
         global.application_protocol = value(26);
-        let ucum = match flag {
+        let length = match flag {
             Some(3) | None => global.unit_name.as_deref().and_then(name_unit),
             Some(flag) => flag_unit(flag),
         };
-        global.unit = ucum.and_then(|ucum| Unit::from_ucum(ucum).ok());
+        global.unit = length.map(LengthUnit::unit);
         global.version = version.and_then(IgesVersion::from_flag);
         if invalid || flag.is_some_and(|flag| flag != 3 && flag_unit(flag).is_none()) {
             self.issue(CadIssue::InvalidValue { offset });
@@ -514,21 +514,23 @@ impl<'a> IgesReader<'a> {
 #[cfg(test)]
 mod tests {
     use super::{flag_unit, name_unit};
-    use uast_core::Unit;
+    use uast_core::{LengthUnit, Unit};
 
     #[test]
     fn every_units_flag_names_a_unit() {
         for flag in (1..=11).filter(|&flag| flag != 3) {
-            let ucum = flag_unit(flag).unwrap();
-            assert!(Unit::from_ucum(ucum).is_ok(), "{ucum}");
+            let length = flag_unit(flag).unwrap();
+            assert!(!length.unit().is_one(), "{length}");
         }
         assert_eq!(flag_unit(3), None);
         let inch = Unit::from_ucum("[in_i]").unwrap();
-        for (ucum, factor) in [("[mil_i]", "0.001"), ("10*-6.[in_i]", "0.000001")] {
-            let unit = Unit::from_ucum(ucum).unwrap();
-            assert_eq!(unit.factor_to(&inch).unwrap().to_string(), factor);
+        for (length, factor) in [
+            (LengthUnit::Mil, "0.001"),
+            (LengthUnit::MicroInch, "0.000001"),
+        ] {
+            assert_eq!(length.unit().factor_to(&inch).unwrap().to_string(), factor);
         }
-        assert_eq!(name_unit(" inch "), Some("[in_i]"));
+        assert_eq!(name_unit(" inch "), Some(LengthUnit::Inch));
         assert_eq!(name_unit("furlong"), None);
     }
 }

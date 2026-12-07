@@ -3,6 +3,7 @@ use uast_core::{AttributeValue, MachineNode, NodeId, NodeType, Span, Tree, TreeB
 
 use crate::MachineCodeError;
 use crate::bitcode_walk::BitcodeWalk;
+use crate::metal_region::MetalRegion;
 
 /// A reader for Metal libraries (`.metallib`): the functions they list and the AIR,
 /// LLVM bitcode, each is compiled to, read into the `machine` dialect (plan step M9b).
@@ -34,12 +35,6 @@ pub struct MetallibReader;
 
 /// The header's size, and where it places each region (offset, then size).
 const HEADER: usize = 0x58;
-const REGIONS: [(&str, usize); 4] = [
-    ("functions", 0x18),
-    ("public_metadata", 0x28),
-    ("private_metadata", 0x38),
-    ("bitcode", 0x48),
-];
 
 fn decoder(error: impl std::fmt::Display) -> MachineCodeError {
     MachineCodeError::Decoder(error.to_string())
@@ -111,18 +106,34 @@ impl MetallibReader {
             return Err(decoder("the Metal library's header runs past its bytes"));
         }
         let mut regions = Vec::new();
-        for (name, at) in REGIONS {
+        for region in MetalRegion::ALL {
+            let (name, at) = (region.name(), region.header_offset());
             // The function list's size counts its entries, not the count before them.
-            let counted = if name == "functions" { 4 } else { 0 };
+            let counted = if region == MetalRegion::Functions {
+                4
+            } else {
+                0
+            };
             let place = number(bytes, at, 8)
                 .zip(number(bytes, at + 8, 8))
                 .and_then(|(start, size)| within(start, size.checked_add(counted)?, bytes.len()))
                 .filter(|&(start, _)| start >= HEADER)
                 .ok_or_else(|| decoder(format!("the Metal library's {name} run past it")))?;
-            regions.push((name, place));
+            regions.push((region, place));
         }
-        let (_, functions) = regions[0];
-        let (_, bitcode) = regions[3];
+        let placed = |wanted: MetalRegion| {
+            regions
+                .iter()
+                .find(|&&(region, _)| region == wanted)
+                .map(|&(_, place)| place)
+                .ok_or_else(|| {
+                    decoder(format!("the Metal library has no {} region", wanted.name()))
+                })
+        };
+        let (functions, bitcode) = (
+            placed(MetalRegion::Functions)?,
+            placed(MetalRegion::Bitcode)?,
+        );
         let modules = Self::modules(bytes, functions, bitcode)?;
 
         let mut members = vec![builder.push_leaf(
@@ -131,8 +142,8 @@ impl MetallibReader {
             Vec::new(),
         )?];
         regions.sort_by_key(|&(_, (start, _))| start);
-        for (name, (start, end)) in regions {
-            let children = if name == "bitcode" {
+        for (region, (start, end)) in regions {
+            let children = if region == MetalRegion::Bitcode {
                 let mut children = Vec::new();
                 // Bytes no module holds (padding between and after them) are `Data`.
                 let mut covered = start;
@@ -174,7 +185,7 @@ impl MetallibReader {
                     Vec::new(),
                 )?]
             };
-            let attributes = vec![("name".to_string(), text(name))];
+            let attributes = vec![("name".to_string(), text(region.name()))];
             members.push(builder.push(
                 MachineNode::Section.node_type(),
                 span(start, end, offset),

@@ -1,4 +1,9 @@
 use super::{needed, x86_evex};
+use uast_core::ProcessorFeature;
+
+fn names(features: Vec<ProcessorFeature>) -> Vec<&'static str> {
+    features.into_iter().map(ProcessorFeature::name).collect()
+}
 
 fn x86(groups: &[&str], text: &str) -> Vec<&'static str> {
     instruction("x86-64", groups, text, &[0xc5])
@@ -16,7 +21,13 @@ fn arm(groups: &[&str], text: &str) -> Vec<&'static str> {
 fn instruction(isa: &str, groups: &[&str], text: &str, bytes: &[u8]) -> Vec<&'static str> {
     let groups: Vec<String> = groups.iter().map(|group| group.to_string()).collect();
     let (mnemonic, operands) = text.split_once(' ').unwrap_or((text, ""));
-    needed(isa.parse().unwrap(), &groups, mnemonic, operands, bytes)
+    names(needed(
+        isa.parse().unwrap(),
+        &groups,
+        mnemonic,
+        operands,
+        bytes,
+    ))
 }
 
 #[test]
@@ -114,21 +125,21 @@ fn x86_mnemonics_name_what_capstone_leaves_out() {
         ["avx512f", "vpclmulqdq"]
     );
     // A printed prefix stays on Capstone's mnemonic.
-    let lock = needed(
+    let lock = names(needed(
         "x86-64".parse().unwrap(),
         &[],
         "lock cmpxchg16b",
         "xmmword ptr [rax]",
         &[0xf0],
-    );
+    ));
     assert_eq!(lock, ["cx16"]);
-    let elided = needed(
+    let elided = names(needed(
         "x86-64".parse().unwrap(),
         &[],
         "xacquire lock cmpxchg16b",
         "xmmword ptr [rax]",
         &[0xf2, 0xf0],
-    );
+    ));
     assert_eq!(elided, ["cx16"]);
 }
 

@@ -1,4 +1,4 @@
-use super::{Value, apply, character, number};
+use super::{BinaryOp, UnaryOp, Value, apply, character, number};
 use crate::lexer::{Kind, Token};
 
 pub(super) struct Parser<'t> {
@@ -38,58 +38,50 @@ impl Parser<'_> {
     }
 
     fn binary(&mut self, level: usize, eval: bool) -> Result<Value, String> {
-        const LEVELS: &[&[&str]] = &[
-            &["||"],
-            &["&&"],
-            &["|"],
-            &["^"],
-            &["&"],
-            &["==", "!="],
-            &["<", ">", "<=", ">="],
-            &["<<", ">>"],
-            &["+", "-"],
-            &["*", "/", "%"],
-        ];
-        if level == LEVELS.len() {
+        if level == BinaryOp::LEVELS {
             return self.unary(eval);
         }
         let mut left = self.binary(level + 1, eval)?;
         loop {
             let Some(op) = self
                 .peek()
-                .filter(|t| t.kind == Kind::Punct && LEVELS[level].contains(&&*t.text))
-                .map(|t| t.text.clone())
+                .filter(|t| t.kind == Kind::Punct)
+                .and_then(|t| BinaryOp::from_punct(&t.text))
+                .filter(|op| op.level() == level)
             else {
                 return Ok(left);
             };
             self.at += 1;
-            let right_eval = match &*op {
-                "||" => eval && !left.nonzero(),
-                "&&" => eval && left.nonzero(),
+            let right_eval = match op {
+                BinaryOp::LogicalOr => eval && !left.nonzero(),
+                BinaryOp::LogicalAnd => eval && left.nonzero(),
                 _ => eval,
             };
             let right = self.binary(level + 1, right_eval)?;
-            left = apply(&op, left, right, eval)?;
+            left = apply(op, left, right, eval)?;
         }
     }
 
     fn unary(&mut self, eval: bool) -> Result<Value, String> {
-        for op in ["+", "-", "~", "!"] {
-            if self.eat(op) {
-                let v = self.unary(eval)?;
-                return Ok(match op {
-                    "+" => v,
-                    "-" => Value {
-                        bits: v.bits.wrapping_neg(),
-                        unsigned: v.unsigned,
-                    },
-                    "~" => Value {
-                        bits: !v.bits,
-                        unsigned: v.unsigned,
-                    },
-                    _ => Value::truth(!v.nonzero()),
-                });
-            }
+        let op = self
+            .peek()
+            .filter(|t| t.kind == Kind::Punct)
+            .and_then(|t| UnaryOp::from_punct(&t.text));
+        if let Some(op) = op {
+            self.at += 1;
+            let v = self.unary(eval)?;
+            return Ok(match op {
+                UnaryOp::Plus => v,
+                UnaryOp::Minus => Value {
+                    bits: v.bits.wrapping_neg(),
+                    unsigned: v.unsigned,
+                },
+                UnaryOp::BitNot => Value {
+                    bits: !v.bits,
+                    unsigned: v.unsigned,
+                },
+                UnaryOp::LogicalNot => Value::truth(!v.nonzero()),
+            });
         }
         self.primary(eval)
     }

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use uast_asm::AssemblyReader;
 use uast_core::{
     AssemblySyntax, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, NodeType,
-    Processor, Span, Tree, TreeBuilder, Uast,
+    Processor, ProcessorFeature, Span, Tree, TreeBuilder, Uast,
 };
 
 use crate::{CapstoneTarget, CrateTarget, MachineCodeError, processor_features};
@@ -239,7 +239,8 @@ impl MachineReader {
             instruction.bytes(),
         )
         .into_iter()
-        .filter(|feature| processor.lacks(feature))
+        .filter(|&feature| processor.lacks(feature))
+        .map(ProcessorFeature::name)
         .collect();
         Ok((!missing.is_empty()).then(|| missing.join(",")))
     }

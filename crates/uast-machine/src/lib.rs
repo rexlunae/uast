@@ -30,6 +30,7 @@ mod decoded_slot;
 mod dxbc_reader;
 mod machine_code_error;
 mod machine_reader;
+mod metal_region;
 mod metallib_reader;
 mod module_survey;
 mod processor_features;

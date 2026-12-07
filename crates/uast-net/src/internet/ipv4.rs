@@ -1,5 +1,6 @@
 use super::bits;
 use crate::address::{hex, ipv4};
+use crate::ip_field::IpField;
 use crate::{
     Demux, Dissector, Endpoints, Handoff, IpProtocolNumber, NetError, PayloadReason, UnitWriter,
     internet_checksum,
@@ -73,12 +74,12 @@ impl Dissector for Ipv4 {
         unit.field("protocol", 9..10, protocol)?;
         unit.field("checksum", 10..12, unit.u16(10)?)?;
         unit.field(
-            "source",
+            IpField::Source.name(),
             12..16,
             ipv4(unit.slice(12..16)?).expect("4 bytes"),
         )?;
         unit.field(
-            "destination",
+            IpField::Destination.name(),
             16..20,
             ipv4(unit.slice(16..20)?).expect("4 bytes"),
         )?;

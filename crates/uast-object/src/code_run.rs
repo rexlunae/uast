@@ -18,11 +18,11 @@ pub(crate) struct CodeRun {
 fn mapping(isa: InstructionSet, name: &str) -> Option<Option<InstructionSet>> {
     let kind = name.strip_prefix('$')?;
     let kind = kind.split_once('.').map_or(kind, |(kind, _)| kind);
-    match (isa.as_str(), kind) {
-        ("arm" | "thumb", "a") => Some(Some(InstructionSet::ARM)),
-        ("arm" | "thumb", "t") => Some(Some(InstructionSet::THUMB)),
-        ("aarch64", "x") => Some(Some(InstructionSet::AARCH64)),
-        ("arm" | "thumb" | "aarch64", "d") => Some(None),
+    match (isa, kind) {
+        (InstructionSet::ARM | InstructionSet::THUMB, "a") => Some(Some(InstructionSet::ARM)),
+        (InstructionSet::ARM | InstructionSet::THUMB, "t") => Some(Some(InstructionSet::THUMB)),
+        (InstructionSet::AARCH64, "x") => Some(Some(InstructionSet::AARCH64)),
+        (InstructionSet::ARM | InstructionSet::THUMB | InstructionSet::AARCH64, "d") => Some(None),
         _ => None,
     }
 }
