@@ -337,7 +337,7 @@ impl Sema {
     pub fn part_text(&mut self, part: &NamePart, ctx: &Context) -> String {
         let mut out = match &part.name {
             UnqualifiedName::Identifier(i) => i.to_string(),
-            UnqualifiedName::Operator(o) => format!("operator{o}"),
+            UnqualifiedName::Operator(o) => o.function_name().to_string(),
             UnqualifiedName::Literal(l) => format!("operator\"\"{l}"),
             UnqualifiedName::Destructor(d) => format!("~{d}"),
             UnqualifiedName::Conversion(_) => "operator".to_string(),

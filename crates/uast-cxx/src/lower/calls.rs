@@ -10,7 +10,7 @@ use super::body::Result;
 use super::conversions::{address_of_binding, name};
 use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::sema::{Category, Context, EntityId, EntityKind, Env, FunctionKind, Type, TypeId};
-use crate::syntax::TypeName;
+use crate::syntax::{Operator, TypeName};
 
 impl Body<'_, '_> {
     /// The type and category overload resolution sees for an operand.
@@ -107,7 +107,7 @@ impl Body<'_, '_> {
             if let Some(&c) = candidates.first()
                 && self.is_allocation_function(c)
             {
-                let new = self.p.sema.entity(c).name.starts_with("operatornew");
+                let new = is_new(&self.p.sema.entity(c).name);
                 return self.allocation_call(new, args, at, out);
             }
             let spelled = candidates
@@ -229,7 +229,7 @@ impl Body<'_, '_> {
             Some(def) => (def, false),
             None if linked.is_some() => (f, false),
             None if self.is_allocation_function(f) => {
-                let new = self.p.sema.entity(f).name.starts_with("operatornew");
+                let new = is_new(&self.p.sema.entity(f).name);
                 return self.allocation_call(new, args, at, out);
             }
             // libc++'s `__libcpp_verbose_abort`, defined in its library:
@@ -458,8 +458,8 @@ impl Body<'_, '_> {
         entity.parent.is_none_or(|p| {
             p == EntityId::UNIT || matches!(self.p.sema.entity(p).kind, EntityKind::Linkage(_))
         }) && matches!(
-            entity.name.as_ref(),
-            "operatornew" | "operatornew[]" | "operatordelete" | "operatordelete[]"
+            Operator::from_function_name(&entity.name),
+            Some(Operator::New | Operator::NewArray | Operator::Delete | Operator::DeleteArray)
         )
     }
 
@@ -692,7 +692,7 @@ impl Body<'_, '_> {
     /// `b == a`.
     pub(crate) fn overloaded(
         &mut self,
-        function: &str,
+        function: Operator,
         operands: Vec<Operand>,
         at: usize,
         out: &mut Vec<Statement>,
@@ -706,7 +706,7 @@ impl Body<'_, '_> {
     /// given the object.
     pub(crate) fn overloaded_with(
         &mut self,
-        function: &str,
+        function: Operator,
         operands: Vec<Operand>,
         read: &[Option<Operand>],
         at: usize,
@@ -715,19 +715,22 @@ impl Body<'_, '_> {
         if let Some(r) = self.try_overloaded(function, operands.clone(), read, at, out)? {
             return Ok(r);
         }
-        if matches!(function, "operator==" | "operator!=") && operands.len() == 2 {
+        if matches!(function, Operator::EqualEqual | Operator::ExclaimEqual) && operands.len() == 2
+        {
             let reversed = vec![operands[1].clone(), operands[0].clone()];
             let read_reversed: Vec<Option<Operand>> = match read {
                 [a, b] => vec![b.clone(), a.clone()],
                 [a] => vec![None, a.clone()],
                 _ => vec![],
             };
-            let mut equal = self.try_overloaded("operator==", reversed, &read_reversed, at, out)?;
-            if function == "operator!=" && equal.is_none() {
-                equal = self.try_overloaded("operator==", operands.clone(), read, at, out)?;
+            let mut equal =
+                self.try_overloaded(Operator::EqualEqual, reversed, &read_reversed, at, out)?;
+            if function == Operator::ExclaimEqual && equal.is_none() {
+                equal =
+                    self.try_overloaded(Operator::EqualEqual, operands.clone(), read, at, out)?;
             }
             if let Some(equal) = equal {
-                if function == "operator==" {
+                if function == Operator::EqualEqual {
                     return Ok(equal);
                 }
                 let e = self.truth(equal, at, out)?;
@@ -745,15 +748,16 @@ impl Body<'_, '_> {
             }
         }
         // C++20 rewrites `a < b` as `(a <=> b) < 0`, or `0 < (b <=> a)`.
-        if let Some(op) = function.strip_prefix("operator")
-            && matches!(op, "<" | "<=" | ">" | ">=")
+        if let Some(op) = function.binary().filter(|b| b.is_relational())
             && operands.len() == 2
         {
             let int = self.builtin(crate::sema::Builtin::Int);
             let int_vt = self.scalar_of(int, at)?;
             let zero = super::conversions::constant(0, int_vt, at)?;
             let zero = || Operand::Value(zero.clone(), int);
-            if let Some(r) = self.try_overloaded("operator<=>", operands.clone(), read, at, out)? {
+            if let Some(r) =
+                self.try_overloaded(Operator::Spaceship, operands.clone(), read, at, out)?
+            {
                 return self.apply(op, r, zero(), at, out);
             }
             let reversed = vec![operands[1].clone(), operands[0].clone()];
@@ -763,33 +767,15 @@ impl Body<'_, '_> {
                 _ => vec![],
             };
             if let Some(r) =
-                self.try_overloaded("operator<=>", reversed, &read_reversed, at, out)?
+                self.try_overloaded(Operator::Spaceship, reversed, &read_reversed, at, out)?
             {
                 return self.apply(op, zero(), r, at, out);
             }
         }
         // A built-in operator, on a class object converted to the one
         // type its conversion functions give.
-        if let Some(op) = function.strip_prefix("operator")
+        if let Some(op) = function.binary().filter(|b| b.is_arithmetic())
             && operands.len() == 2
-            && matches!(
-                op,
-                "+" | "-"
-                    | "*"
-                    | "/"
-                    | "%"
-                    | "&"
-                    | "|"
-                    | "^"
-                    | "<<"
-                    | ">>"
-                    | "=="
-                    | "!="
-                    | "<"
-                    | "<="
-                    | ">"
-                    | ">="
-            )
         {
             let mut converted = vec![];
             for (i, o) in operands.iter().enumerate() {
@@ -821,7 +807,7 @@ impl Body<'_, '_> {
         }
         Err(LowerError::at(
             at,
-            format!("no `{function}` takes these operands"),
+            format!("no `{}` takes these operands", function.function_name()),
         ))
     }
 
@@ -832,10 +818,11 @@ impl Body<'_, '_> {
     /// namespaces the operands bring.
     pub(crate) fn operator_declared(
         &mut self,
-        function: &str,
+        function: Operator,
         operands: &[Operand],
         at: usize,
     ) -> Result<bool> {
+        let function = function.function_name();
         let Some(left) = operands.first() else {
             return Ok(false);
         };
@@ -868,12 +855,13 @@ impl Body<'_, '_> {
 
     pub(crate) fn try_overloaded(
         &mut self,
-        function: &str,
+        operator: Operator,
         operands: Vec<Operand>,
         read: &[Option<Operand>],
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Option<Operand>> {
+        let function = operator.function_name();
         let mut typed = vec![];
         for a in &operands {
             typed.push(self.typed(a, at)?);
@@ -961,7 +949,7 @@ impl Body<'_, '_> {
                 .map(Some);
         }
         // The copy assignment a class without one of its own has.
-        if function == "operator=" && operands.len() == 2 {
+        if operator == Operator::Assign && operands.len() == 2 {
             let mut operands = operands;
             let right = operands.pop().expect("two operands");
             let left = operands.pop().expect("two operands");
@@ -978,4 +966,12 @@ impl Body<'_, '_> {
         }
         Ok(None)
     }
+}
+
+/// Whether a function's name is `operator new` or `operator new[]`.
+fn is_new(name: &str) -> bool {
+    matches!(
+        Operator::from_function_name(name),
+        Some(Operator::New | Operator::NewArray)
+    )
 }

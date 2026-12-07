@@ -19,30 +19,9 @@ use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::Parser;
 use crate::TokenKind;
 use crate::sema::{Arg, Builtin, Category, EntityKind, Found, Type, TypeId};
+use crate::syntax::{AssignOperator, BinaryOperator, Operator};
 
 pub(crate) use crate::string_literal::string_bytes;
-
-/// A binary operator's precedence, higher binding tighter.
-fn precedence(op: &str) -> Option<u8> {
-    Some(match op {
-        "||" => 1,
-        "&&" => 2,
-        "|" => 3,
-        "^" => 4,
-        "&" => 5,
-        "==" | "!=" => 6,
-        "<" | ">" | "<=" | ">=" => 7,
-        "<=>" => 8,
-        "<<" | ">>" => 9,
-        "+" | "-" => 10,
-        "*" | "/" | "%" => 11,
-        _ => return None,
-    })
-}
-
-const ASSIGNMENTS: &[&str] = &[
-    "=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "|=", "^=",
-];
 
 impl Body<'_, '_> {
     /// An expression, commas included.
@@ -64,10 +43,9 @@ impl Body<'_, '_> {
         if self.at("?") {
             return self.conditional(left, at, out);
         }
-        let op = self.peek().to_string();
-        if !ASSIGNMENTS.contains(&op.as_str()) {
+        let Some(op) = AssignOperator::from_token(self.peek()) else {
             return Ok(left);
-        }
+        };
         let op_at = self.pos;
         self.pos += 1;
         if self.is_class_operand(&left) {
@@ -76,13 +54,13 @@ impl Body<'_, '_> {
                 // operator's parameter says how it initializes it
                 // (`operator=(int)`, an initializer list, or the class's
                 // own copy or move from an object the list makes).
-                if op != "=" {
+                if op != AssignOperator::Assign {
                     return Err(self.unsupported(op_at, "a compound assignment of a braced list"));
                 }
                 let close = self.matching(self.pos)?;
                 let list = self.braced_operand(self.pos..close + 1)?;
                 let operands = vec![left.clone(), list];
-                if let Some(r) = self.try_overloaded("operator=", operands, &[], op_at, out)? {
+                if let Some(r) = self.try_overloaded(Operator::Assign, operands, &[], op_at, out)? {
                     self.pos = close + 1;
                     return Ok(r);
                 }
@@ -97,7 +75,7 @@ impl Body<'_, '_> {
             } else {
                 self.assignment(out)?
             };
-            return self.overloaded(&format!("operator{op}"), vec![left, right], op_at, out);
+            return self.overloaded(op.operator(), vec![left, right], op_at, out);
         }
         let Operand::Object(place, ty, Category::LValue) = left else {
             return Err(LowerError::at(
@@ -110,19 +88,15 @@ impl Body<'_, '_> {
         } else {
             self.assignment(out)?
         };
-        let value = if op == "=" {
-            self.value_as(right, ty, op_at, out)?
-        } else {
-            let current = self.load(&place, ty, op_at)?;
-            let bare = self.p.sema.unqualified(ty);
-            let combined = self.arithmetic(
-                &op[..op.len() - 1],
-                Operand::Value(current, bare),
-                right,
-                op_at,
-                out,
-            )?;
-            self.value_as(combined, ty, op_at, out)?
+        let value = match op.binary() {
+            None => self.value_as(right, ty, op_at, out)?,
+            Some(binary) => {
+                let current = self.load(&place, ty, op_at)?;
+                let bare = self.p.sema.unqualified(ty);
+                let combined =
+                    self.arithmetic(binary, Operand::Value(current, bare), right, op_at, out)?;
+                self.value_as(combined, ty, op_at, out)?
+            }
         };
         self.store(&place, ty, value, op_at, out)?;
         Ok(Operand::Object(place, ty, Category::LValue))
@@ -455,9 +429,8 @@ impl Body<'_, '_> {
     /// Binary operators of precedence `min` and up.
     fn binary(&mut self, min: u8, out: &mut Vec<Statement>) -> Result<Operand> {
         let mut left = self.unary(out)?;
-        loop {
-            let op = self.peek().to_string();
-            let Some(p) = precedence(&op) else { break };
+        while let Some(op) = BinaryOperator::from_token(self.peek()) {
+            let p = op.precedence();
             if p < min {
                 break;
             }
@@ -468,17 +441,17 @@ impl Body<'_, '_> {
             // B>() && ...` converts each to `bool`, the right evaluated
             // only when it decides. The right operand's statements are
             // kept apart until that is known.
-            if op == "&&" || op == "||" {
+            if op.is_logical() {
                 let mut right_out = vec![];
                 let mark = self.temporaries.len();
                 let right = self.binary(p + 1, &mut right_out)?;
-                let function = format!("operator{op}");
+                let function = op.operator();
                 let class = self.is_class_operand(&left) || self.is_class_operand(&right);
-                if class && self.operator_declared(&function, &[left.clone(), right.clone()], at)? {
+                if class && self.operator_declared(function, &[left.clone(), right.clone()], at)? {
                     let left_now = self.freeze(left.clone(), out, out.len())?;
                     let mut call = vec![];
                     let operands = vec![left_now.clone(), right.clone()];
-                    if let Some(r) = self.try_overloaded(&function, operands, &[], at, &mut call)? {
+                    if let Some(r) = self.try_overloaded(function, operands, &[], at, &mut call)? {
                         out.append(&mut right_out);
                         out.append(&mut call);
                         left = r;
@@ -487,7 +460,7 @@ impl Body<'_, '_> {
                     // None takes them: the built-in one.
                     left = left_now;
                 }
-                left = self.logical(&op, left, right, right_out, mark, at, out)?;
+                left = self.logical(op, left, right, right_out, mark, at, out)?;
                 continue;
             }
             let mark = out.len();
@@ -520,16 +493,11 @@ impl Body<'_, '_> {
                 }
             }
             if let Some(read) = read {
-                left = self.overloaded_with(
-                    &format!("operator{op}"),
-                    vec![left, right],
-                    &[Some(read)],
-                    at,
-                    out,
-                )?;
+                left =
+                    self.overloaded_with(op.operator(), vec![left, right], &[Some(read)], at, out)?;
                 continue;
             }
-            left = self.apply(&op, left, right, at, out)?;
+            left = self.apply(op, left, right, at, out)?;
         }
         Ok(left)
     }
@@ -541,7 +509,7 @@ impl Body<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     fn logical(
         &mut self,
-        op: &str,
+        op: BinaryOperator,
         left: Operand,
         right: Operand,
         mut right_out: Vec<Statement>,
@@ -558,7 +526,7 @@ impl Body<'_, '_> {
         }
         let l = self.truth(left, at, out)?;
         let r = self.truth(right, at, &mut right_out)?;
-        let bop = if op == "&&" {
+        let bop = if op == BinaryOperator::LogicalAnd {
             BinaryOp::And
         } else {
             BinaryOp::Or
@@ -578,7 +546,7 @@ impl Body<'_, '_> {
             value: r,
             span: Span::EMPTY,
         });
-        let condition = if op == "&&" {
+        let condition = if op == BinaryOperator::LogicalAnd {
             name(&t)
         } else {
             Expression::new(
@@ -608,16 +576,16 @@ impl Body<'_, '_> {
     /// A binary operator applied.
     pub(crate) fn apply(
         &mut self,
-        op: &str,
+        op: BinaryOperator,
         left: Operand,
         right: Operand,
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
         if self.is_class_operand(&left) || self.is_class_operand(&right) {
-            return self.overloaded(&format!("operator{op}"), vec![left, right], at, out);
+            return self.overloaded(op.operator(), vec![left, right], at, out);
         }
-        if op == "<=>" {
+        if op == BinaryOperator::ThreeWay {
             return self.three_way(left, right, at, out);
         }
         self.arithmetic(op, left, right, at, out)
@@ -681,9 +649,12 @@ impl Body<'_, '_> {
             value: start,
             span: Span::EMPTY,
         });
-        let mut tests = vec![("<", "less"), (">", "greater")];
+        let mut tests = vec![
+            (BinaryOperator::Lt, "less"),
+            (BinaryOperator::Gt, "greater"),
+        ];
         if float {
-            tests.push(("==", "equivalent"));
+            tests.push((BinaryOperator::Eq, "equivalent"));
         }
         for (op, name) in tests {
             let test = self.arithmetic(op, l.clone(), r.clone(), at, out)?;
@@ -706,7 +677,7 @@ impl Body<'_, '_> {
     /// A built-in arithmetic, bitwise, comparison or pointer operator.
     pub(crate) fn arithmetic(
         &mut self,
-        op: &str,
+        op: BinaryOperator,
         left: Operand,
         right: Operand,
         at: usize,
@@ -728,20 +699,21 @@ impl Body<'_, '_> {
         let null = self.builtin(Builtin::NullPtr);
         let pointerish = |t: TypeId, p: &Option<TypeId>| p.is_some() || t == null;
         if pointerish(lb, &lp) || pointerish(rb, &rp) {
-            return match (op, lp, rp) {
-                ("+", Some(e), None) => Ok(Operand::Value(
+            use BinaryOperator as B;
+            return match (op, lp, rp, comparison(op)) {
+                (B::Add, Some(e), None, _) => Ok(Operand::Value(
                     self.offset(l, e, r, rt, BinaryOp::Add, at)?,
                     lb,
                 )),
-                ("+", None, Some(e)) => Ok(Operand::Value(
+                (B::Add, None, Some(e), _) => Ok(Operand::Value(
                     self.offset(r, e, l, lt, BinaryOp::Add, at)?,
                     rb,
                 )),
-                ("-", Some(e), None) if rb != null => Ok(Operand::Value(
+                (B::Sub, Some(e), None, _) if rb != null => Ok(Operand::Value(
                     self.offset(l, e, r, rt, BinaryOp::Subtract, at)?,
                     lb,
                 )),
-                ("-", Some(e), Some(_)) => {
+                (B::Sub, Some(e), Some(_), _) => {
                     let size = self.p.size_of(e, at)?;
                     let a = Expression::new(
                         K::Convert {
@@ -768,24 +740,24 @@ impl Body<'_, '_> {
                     let ptrdiff = self.builtin(Builtin::Long);
                     Ok(Operand::Value(d, ptrdiff))
                 }
-                ("==" | "!=" | "<" | ">" | "<=" | ">=", _, _) => {
+                (_, _, _, Some(compare)) => {
                     // Both sides as the pointer type; a null pointer
                     // constant converts.
                     let target = if lp.is_some() { lb } else { rb };
                     let l = self.convert(l, lt, target, at)?;
                     let r = self.convert(r, rt, target, at)?;
-                    Ok(Operand::Value(binary(comparison(op), l, r), bool_))
+                    Ok(Operand::Value(binary(compare, l, r), bool_))
                 }
                 _ => Err(self.unsupported(at, &format!("`{op}` on a pointer"))),
             };
         }
         match op {
-            "<<" | ">>" => {
+            BinaryOperator::Shl | BinaryOperator::Shr => {
                 let pl = self.p.sema.promote(lt);
                 let pr = self.p.sema.promote(rt);
                 let l = self.convert(l, lt, pl, at)?;
                 let r = self.convert(r, rt, pr, at)?;
-                let bop = if op == "<<" {
+                let bop = if op == BinaryOperator::Shl {
                     BinaryOp::ShiftLeft
                 } else {
                     BinaryOp::ShiftRight
@@ -800,16 +772,17 @@ impl Body<'_, '_> {
                     self.p.scalar(common),
                     Some(ValueType::Float | ValueType::Float32)
                 );
-                let (bop, ty) = match op {
-                    "+" => (BinaryOp::Add, common),
-                    "-" => (BinaryOp::Subtract, common),
-                    "*" => (BinaryOp::Multiply, common),
-                    "/" => (BinaryOp::Divide, common),
-                    "%" if !float => (BinaryOp::Remainder, common),
-                    "&" if !float => (BinaryOp::BitAnd, common),
-                    "|" if !float => (BinaryOp::BitOr, common),
-                    "^" if !float => (BinaryOp::BitXor, common),
-                    "==" | "!=" | "<" | ">" | "<=" | ">=" => (comparison(op), bool_),
+                use BinaryOperator as B;
+                let (bop, ty) = match (op, comparison(op)) {
+                    (_, Some(compare)) => (compare, bool_),
+                    (B::Add, _) => (BinaryOp::Add, common),
+                    (B::Sub, _) => (BinaryOp::Subtract, common),
+                    (B::Mul, _) => (BinaryOp::Multiply, common),
+                    (B::Div, _) => (BinaryOp::Divide, common),
+                    (B::Rem, _) if !float => (BinaryOp::Remainder, common),
+                    (B::BitAnd, _) if !float => (BinaryOp::BitAnd, common),
+                    (B::BitOr, _) if !float => (BinaryOp::BitOr, common),
+                    (B::BitXor, _) if !float => (BinaryOp::BitXor, common),
                     _ => return Err(self.unsupported(at, &format!("`{op}` on these operands"))),
                 };
                 Ok(Operand::Value(binary(bop, l, r), ty))
@@ -865,10 +838,15 @@ impl Body<'_, '_> {
                 self.unary(out)
             }
             "+" | "-" | "~" => {
+                let unary = match op.as_str() {
+                    "+" => Operator::Plus,
+                    "-" => Operator::Minus,
+                    _ => Operator::Tilde,
+                };
                 self.pos += 1;
                 let operand = self.unary(out)?;
                 if self.is_class_operand(&operand) {
-                    return self.overloaded(&format!("operator{op}"), vec![operand], at, out);
+                    return self.overloaded(unary, vec![operand], at, out);
                 }
                 let (e, t) = self.promoted_value(operand, at)?;
                 let float = matches!(
@@ -882,9 +860,9 @@ impl Body<'_, '_> {
                 };
                 let e = self.convert(e, t, p, at)?;
                 Ok(Operand::Value(
-                    match op.as_str() {
-                        "+" => e,
-                        "-" => Expression::new(
+                    match unary {
+                        Operator::Plus => e,
+                        Operator::Minus => Expression::new(
                             K::Unary {
                                 op: UnaryOp::Negate,
                                 operand: Box::new(e),
@@ -907,7 +885,7 @@ impl Body<'_, '_> {
                 self.pos += 1;
                 let operand = self.unary(out)?;
                 if self.is_class_operand(&operand) {
-                    return self.overloaded("operator!", vec![operand], at, out);
+                    return self.overloaded(Operator::Exclaim, vec![operand], at, out);
                 }
                 let e = self.truth(operand, at, out)?;
                 let bool_ = self.builtin(Builtin::Bool);
@@ -926,7 +904,7 @@ impl Body<'_, '_> {
                 self.pos += 1;
                 let operand = self.unary(out)?;
                 if self.is_class_operand(&operand) {
-                    return self.overloaded("operator*", vec![operand], at, out);
+                    return self.overloaded(Operator::Star, vec![operand], at, out);
                 }
                 self.dereference(operand, at)
             }
@@ -979,10 +957,15 @@ impl Body<'_, '_> {
                 }
             }
             "++" | "--" => {
+                let (step, function) = if op == "++" {
+                    (BinaryOperator::Add, Operator::PlusPlus)
+                } else {
+                    (BinaryOperator::Sub, Operator::MinusMinus)
+                };
                 self.pos += 1;
                 let operand = self.unary(out)?;
                 if self.is_class_operand(&operand) {
-                    return self.overloaded(&format!("operator{op}"), vec![operand], at, out);
+                    return self.overloaded(function, vec![operand], at, out);
                 }
                 let Operand::Object(place, ty, Category::LValue) = operand else {
                     return Err(LowerError::at(
@@ -990,7 +973,7 @@ impl Body<'_, '_> {
                         "incrementing a value that is not an lvalue",
                     ));
                 };
-                let next = self.stepped(&place, ty, &op, at, out)?;
+                let next = self.stepped(&place, ty, step, at, out)?;
                 self.store(&place, ty, next, at, out)?;
                 Ok(Operand::Object(place, ty, Category::LValue))
             }
@@ -1040,7 +1023,7 @@ impl Body<'_, '_> {
         &mut self,
         place: &Lvalue,
         ty: TypeId,
-        op: &str,
+        step: BinaryOperator,
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Expression> {
@@ -1057,7 +1040,6 @@ impl Body<'_, '_> {
             )?,
             self.builtin(Builtin::Int),
         );
-        let step = if op == "++" { "+" } else { "-" };
         let next = self.arithmetic(step, Operand::Value(current, bare), one, at, out)?;
         self.value_as(next, ty, at, out)
     }
@@ -1646,7 +1628,7 @@ impl Body<'_, '_> {
                         other if self.is_class_operand(&other) => {
                             let mut args = vec![other];
                             args.extend(self.arguments(&items, out)?);
-                            self.overloaded("operator()", args, at, out)?
+                            self.overloaded(Operator::Call, args, at, out)?
                         }
                         // A pointer to a function, or the function it
                         // points to.
@@ -1704,7 +1686,8 @@ impl Body<'_, '_> {
                     }
                     self.pos = close + 1;
                     if self.is_class_operand(&operand) {
-                        operand = self.overloaded("operator[]", vec![operand, index], at, out)?;
+                        operand =
+                            self.overloaded(Operator::Subscript, vec![operand, index], at, out)?;
                         continue;
                     }
                     if out.len() > mark {
@@ -1726,7 +1709,7 @@ impl Body<'_, '_> {
                     let arrow = self.at("->");
                     self.pos += 1;
                     if arrow && self.is_class_operand(&operand) {
-                        operand = self.overloaded("operator->", vec![operand], at, out)?;
+                        operand = self.overloaded(Operator::Arrow, vec![operand], at, out)?;
                     }
                     let (place, class, category) = if arrow {
                         match self.dereference(operand, at)? {
@@ -1751,7 +1734,11 @@ impl Body<'_, '_> {
                     operand = self.member(place, class, category, at)?;
                 }
                 "++" | "--" => {
-                    let op = self.peek().to_string();
+                    let (step, function) = if self.at("++") {
+                        (BinaryOperator::Add, Operator::PlusPlus)
+                    } else {
+                        (BinaryOperator::Sub, Operator::MinusMinus)
+                    };
                     self.pos += 1;
                     if self.is_class_operand(&operand) {
                         let int = self.builtin(Builtin::Int);
@@ -1766,12 +1753,7 @@ impl Body<'_, '_> {
                             )?,
                             int,
                         );
-                        operand = self.overloaded(
-                            &format!("operator{op}"),
-                            vec![operand, zero],
-                            at,
-                            out,
-                        )?;
+                        operand = self.overloaded(function, vec![operand, zero], at, out)?;
                         continue;
                     }
                     let Operand::Object(place, ty, Category::LValue) = operand else {
@@ -1790,7 +1772,7 @@ impl Body<'_, '_> {
                         span: self.span(at),
                     });
                     let bare = self.p.sema.unqualified(ty);
-                    let next = self.stepped(&place, ty, &op, at, out)?;
+                    let next = self.stepped(&place, ty, step, at, out)?;
                     self.store(&place, ty, next, at, out)?;
                     operand = Operand::Value(name(&t), bare);
                 }
@@ -1942,14 +1924,20 @@ impl Body<'_, '_> {
         if self.at("operator") {
             let name_at = self.pos;
             let op = match (self.peek_at(1), self.peek_at(2)) {
-                ("(", ")") | ("[", "]") => {
+                ("(", ")") => {
                     self.pos += 3;
-                    format!("{}{}", self.text(name_at + 1), self.text(name_at + 2))
+                    Operator::Call
+                }
+                ("[", "]") => {
+                    self.pos += 3;
+                    Operator::Subscript
                 }
                 (t, _) if self.p.sema.tokens[name_at + 1].kind == TokenKind::Punctuator => {
-                    let t = t.to_string();
+                    let op = Operator::from_token(t).ok_or_else(|| {
+                        LowerError::at(name_at, format!("`operator{t}` names no operator"))
+                    })?;
                     self.pos += 2;
-                    t
+                    op
                 }
                 _ => return Err(self.unsupported(name_at, "a conversion function named")),
             };
@@ -1957,7 +1945,7 @@ impl Body<'_, '_> {
                 place,
                 class,
                 category,
-                Rc::from(format!("operator{op}")),
+                Rc::from(op.function_name()),
                 name_at,
                 false,
                 at,
@@ -2586,13 +2574,15 @@ impl Body<'_, '_> {
     }
 }
 
-fn comparison(op: &str) -> BinaryOp {
-    match op {
-        "==" => BinaryOp::Equal,
-        "!=" => BinaryOp::NotEqual,
-        "<" => BinaryOp::Less,
-        ">" => BinaryOp::Greater,
-        "<=" => BinaryOp::LessEqual,
-        _ => BinaryOp::GreaterEqual,
-    }
+/// The semantic layer's comparison a C++ comparison operator is.
+fn comparison(op: BinaryOperator) -> Option<BinaryOp> {
+    Some(match op {
+        BinaryOperator::Eq => BinaryOp::Equal,
+        BinaryOperator::Ne => BinaryOp::NotEqual,
+        BinaryOperator::Lt => BinaryOp::Less,
+        BinaryOperator::Gt => BinaryOp::Greater,
+        BinaryOperator::Le => BinaryOp::LessEqual,
+        BinaryOperator::Ge => BinaryOp::GreaterEqual,
+        _ => return None,
+    })
 }
