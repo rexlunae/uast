@@ -14,6 +14,7 @@ mod gguf_value;
 mod gguf_value_type;
 #[cfg(test)]
 mod gguf_watched;
+mod gguf_well_known_key;
 
 pub use gguf_block::GgufBlock;
 pub use gguf_error::GgufError;
@@ -28,6 +29,7 @@ pub use gguf_tensor_type::GgufTensorType;
 pub use gguf_token_type::GgufTokenType;
 pub use gguf_value::GgufValue;
 pub use gguf_value_type::GgufValueType;
+pub use gguf_well_known_key::GgufWellKnownKey;
 
 // The README's examples are compiled and run as doctests.
 #[cfg(doctest)]

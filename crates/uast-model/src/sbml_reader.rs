@@ -7,6 +7,7 @@ use uast_math::ContentMathmlReader;
 use uast_xml::XmlParser;
 
 use crate::mathml::free_names;
+use crate::participant_role::ParticipantRole;
 use crate::sbml_target::Target;
 use crate::si_unit;
 use crate::sid::Sid;
@@ -522,8 +523,8 @@ impl Reader<'_> {
         self.model.mark(reaction, ModelNode::Reaction, attributes);
 
         for (list, role) in [
-            ("listOfReactants", "reactant"),
-            ("listOfProducts", "product"),
+            ("listOfReactants", ParticipantRole::Reactant),
+            ("listOfProducts", ParticipantRole::Product),
         ] {
             for reference in self.model.listed(reaction, list, "speciesReference") {
                 let stoichiometry = match self.value(reference, "stoichiometry") {
@@ -555,7 +556,7 @@ impl Reader<'_> {
             .model
             .listed(reaction, "listOfModifiers", "modifierSpeciesReference")
         {
-            self.participant(modifier, "modifier", None);
+            self.participant(modifier, ParticipantRole::Modifier, None);
         }
 
         if let Some(law) = self.model.element(reaction, "kineticLaw") {
@@ -602,11 +603,11 @@ impl Reader<'_> {
     fn participant(
         &mut self,
         reference: NodeId,
-        role: &str,
+        role: ParticipantRole,
         stoichiometry: Option<String>,
     ) -> Option<Target> {
         let species = self.reference(reference, "species", |kind| kind == SidKind::Species);
-        let mut attributes = vec![text("role", role)];
+        let mut attributes = vec![text("role", role.name())];
         if let Some(species) = &species {
             attributes.push(text("species", species.name.clone()));
         }

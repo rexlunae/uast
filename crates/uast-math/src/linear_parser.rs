@@ -11,7 +11,7 @@ use expression::Expression;
 use parser::Parser;
 
 /// Parses the lexemes of a linear notation into a `math` layout tree whose
-/// root names `language`.
+/// root names the notation's language.
 ///
 /// The grammar is the one UnicodeMath and AsciiMath share: a row is a sequence
 /// of items; an item is a script expression, or two of them around `/` (a
@@ -24,7 +24,6 @@ use parser::Parser;
 pub(crate) fn parse(
     source: &str,
     lexemes: &[Lexeme],
-    language: &str,
     notation: LinearNotation,
 ) -> Result<Tree, TreeError> {
     let mut parser = Parser {
@@ -43,7 +42,9 @@ pub(crate) fn parse(
         vec![("display".into(), text(MathDisplay::Inline.name()))],
         &children,
     )?;
-    parser.out.finish(formula, source.len(), language)
+    parser
+        .out
+        .finish(formula, source.len(), notation.language())
 }
 
 /// For each bracket, the index of the bracket that matches it. A closing

@@ -4,7 +4,7 @@ use uast_core::NodeId;
 use uast_xml::{XmlDocument, XmlParser};
 
 use crate::xml_meaning::{annotated, elements, is_rational, number, rational, symbol, variable};
-use crate::{MathExpression, MathExpressionKind, Variable};
+use crate::{ContentDictionary, MathExpression, MathExpressionKind, Variable};
 
 /// How deep elements may nest before reading stops, so the recursion is
 /// bounded whatever the document.
@@ -196,7 +196,8 @@ fn attributed_variable(document: &XmlDocument<'_>, id: NodeId) -> Option<Variabl
         };
         let attribute = |name| document.attribute_value(*key, name).unwrap_or_default();
         (document.local_name(*key) == Some("OMS")
-            && attribute("cd").trim() == "uast1"
+            && ContentDictionary::from_name(attribute("cd").trim())
+                == Some(ContentDictionary::Uast1)
             && attribute("name").trim() == "mathvariant"
             && document.local_name(*value) == Some("OMSTR"))
         .then(|| annotated(&name, &document.text(*value)))

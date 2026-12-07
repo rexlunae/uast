@@ -79,7 +79,7 @@ impl ContentMathmlWriter {
                 let _ = write!(
                     out,
                     "<csymbol cd=\"{}\">{}</csymbol>",
-                    symbol.dictionary(),
+                    symbol.dictionary().name(),
                     symbol.name()
                 );
             }
@@ -99,7 +99,7 @@ impl ContentMathmlWriter {
                 let _ = write!(
                     out,
                     "<bind><csymbol cd=\"{}\">{}</csymbol>",
-                    binder.dictionary(),
+                    binder.dictionary().name(),
                     binder.name()
                 );
                 for variable in variables {

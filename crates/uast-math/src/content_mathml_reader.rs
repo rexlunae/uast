@@ -5,7 +5,7 @@ use uast_xml::{XmlDocument, XmlParser};
 
 use crate::pragmatic_content;
 use crate::xml_meaning::{annotated, elements, is_rational, number, rational, symbol, variable};
-use crate::{MathExpression, MathExpressionKind, Variable};
+use crate::{ContentDictionary, MathExpression, MathExpressionKind, Variable};
 
 /// How deep elements may nest before reading stops, so the recursion is
 /// bounded whatever the document.
@@ -249,7 +249,7 @@ fn annotated_variable(document: &XmlDocument<'_>, id: NodeId) -> Option<Variable
                 .unwrap_or_default()
         };
         (document.local_name(annotation) == Some("annotation")
-            && key("cd").trim() == "uast1"
+            && ContentDictionary::from_name(key("cd").trim()) == Some(ContentDictionary::Uast1)
             && key("name").trim() == "mathvariant")
             .then(|| annotated(&document.text(ci), &document.text(annotation)))
             .flatten()

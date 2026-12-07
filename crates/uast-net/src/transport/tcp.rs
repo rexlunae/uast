@@ -1,5 +1,6 @@
 use crate::address::hex;
 use crate::internet::bits;
+use crate::tcp_field::TcpField;
 use crate::{
     Demux, Dissector, Handoff, NetError, PortNumber, Transport, UnitWriter, internet_checksum,
 };
@@ -26,15 +27,15 @@ impl Dissector for Tcp {
     fn dissect(&self, unit: &mut UnitWriter<'_>) -> Result<Handoff, NetError> {
         let source = PortNumber(unit.u16(0)?);
         let destination = PortNumber(unit.u16(2)?);
-        unit.field("source_port", 0..2, source.0)?;
-        unit.field("destination_port", 2..4, destination.0)?;
-        unit.field("sequence", 4..8, unit.u32(4)?)?;
+        unit.field(TcpField::SourcePort.name(), 0..2, source.0)?;
+        unit.field(TcpField::DestinationPort.name(), 2..4, destination.0)?;
+        unit.field(TcpField::Sequence.name(), 4..8, unit.u32(4)?)?;
         unit.field("acknowledgment", 8..12, unit.u32(8)?)?;
         let (_, word) = unit.packed(
             "offset_flags",
             12..14,
             &[
-                ("data_offset", bits(0, 4)),
+                (TcpField::DataOffset.name(), bits(0, 4)),
                 ("reserved", bits(4, 3)),
                 ("ae", bits(7, 1)),
                 ("cwr", bits(8, 1)),
@@ -42,9 +43,9 @@ impl Dissector for Tcp {
                 ("urg", bits(10, 1)),
                 ("ack", bits(11, 1)),
                 ("psh", bits(12, 1)),
-                ("rst", bits(13, 1)),
-                ("syn", bits(14, 1)),
-                ("fin", bits(15, 1)),
+                (TcpField::Rst.name(), bits(13, 1)),
+                (TcpField::Syn.name(), bits(14, 1)),
+                (TcpField::Fin.name(), bits(15, 1)),
             ],
         )?;
         let offset = (word >> 12) as usize * 4;

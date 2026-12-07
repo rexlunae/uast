@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::gguf_source::Source;
 use crate::{
     GgufError, GgufFile, GgufLimits, GgufTensor, GgufTensorType, GgufValue, GgufValueType,
+    GgufWellKnownKey,
 };
 
 /// A reader for the GGUF container the checkpoints are written in.
@@ -80,7 +81,7 @@ impl GgufParser {
 
         let alignment = match metadata
             .iter()
-            .find(|(key, _)| key == "general.alignment")
+            .find(|(key, _)| key == GgufWellKnownKey::Alignment.key())
             .map(|(_, value)| value)
         {
             Some(GgufValue::Uint32(value)) => u64::from(*value),
