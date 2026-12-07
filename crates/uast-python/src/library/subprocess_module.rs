@@ -25,7 +25,9 @@ const STDOUT: i128 = -2;
 const DEVNULL: i128 = -3;
 
 pub(crate) fn module(exceptions: &Exceptions) -> Map {
-    let base = exceptions.classes["Exception"].clone();
+    let base = exceptions
+        .class(crate::library::exception_class::ExceptionClass::Exception)
+        .clone();
     let error = class("SubprocessError", &base);
     let called = class("CalledProcessError", &error);
     let timeout = class("TimeoutExpired", &error);

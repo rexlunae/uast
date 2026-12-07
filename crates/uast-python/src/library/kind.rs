@@ -72,6 +72,11 @@ impl Kind {
         }
     }
 
+    /// The type whose own name is `name`.
+    pub(crate) fn from_name(name: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+
     /// The names the `types` module has for it: two for some, which are
     /// then one type.
     pub(crate) fn exports(self) -> &'static [&'static str] {

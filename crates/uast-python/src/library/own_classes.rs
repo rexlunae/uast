@@ -33,7 +33,7 @@ impl OwnClasses {
         Self {
             object: class("object"),
             type_itself: native("type"),
-            class_of_classes: class("$type"),
+            class_of_classes: class(crate::intrinsic::Intrinsic::Type.symbol()),
             tuple_itself: native("tuple"),
         }
     }

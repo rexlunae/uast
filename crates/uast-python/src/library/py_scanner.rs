@@ -1,6 +1,7 @@
 //! Where `finditer` is in what it searches.
 
 use crate::library::bytes_methods::{buffer_stamp, bytes_like, is_buffer};
+use crate::library::exception_class::ExceptionClass;
 use crate::library::exports::{export, unexport};
 use crate::library::helpers::Outcome;
 use crate::library::py_pattern::PyPattern;
@@ -161,7 +162,11 @@ impl PyScanner {
     pub(crate) fn next(&self, i: &mut Interpreter) -> Outcome {
         match self.step(i)? {
             Some(found) => Ok(found),
-            None => Err(crate::library::builtins::raise(i, "StopIteration", vec![])),
+            None => Err(crate::library::builtins::raise(
+                i,
+                ExceptionClass::StopIteration,
+                vec![],
+            )),
         }
     }
 }

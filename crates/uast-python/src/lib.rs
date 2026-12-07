@@ -6,6 +6,7 @@
 mod error;
 mod expressions;
 mod function_frame;
+mod intrinsic;
 mod ir;
 mod library;
 mod locals;

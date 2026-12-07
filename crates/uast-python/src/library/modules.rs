@@ -1,6 +1,7 @@
 //! The standard library modules written natively, and what they share.
 
 use crate::library::builtins::raise;
+use crate::library::exception_class::ExceptionClass;
 use crate::library::helpers::fail;
 use crate::library::python_host::PythonHost;
 use crate::library::{
@@ -42,7 +43,10 @@ pub(crate) fn native_module(host: &mut PythonHost, name: &str) -> Option<Value> 
             module
         }
         "_types" => {
-            let module_type = crate::library::builtins::plain_class_of(host, "module");
+            let module_type = crate::library::builtins::plain_class_of(
+                host,
+                crate::library::plain_class::PlainClass::Module,
+            );
             small_modules::types(&host.kinds, module_type)
         }
         "math" => crate::library::math_module::math(),
@@ -82,18 +86,20 @@ const DIRECTORY_NOT_EMPTY: i32 = 66;
 /// The `OSError` (or the subclass for its kind) for `error` on `path`.
 pub(crate) fn os_error(i: &mut Interpreter, error: &io::Error, path: &str) -> Exception {
     let (class, number) = match error.kind() {
-        io::ErrorKind::NotFound => ("FileNotFoundError", 2),
-        io::ErrorKind::PermissionDenied => ("PermissionError", 13),
-        io::ErrorKind::AlreadyExists => ("FileExistsError", 17),
-        io::ErrorKind::IsADirectory => ("IsADirectoryError", 21),
-        io::ErrorKind::NotADirectory => ("NotADirectoryError", 20),
-        _ if error.raw_os_error().is_some() => ("OSError", error.raw_os_error().unwrap_or(5)),
+        io::ErrorKind::NotFound => (ExceptionClass::FileNotFoundError, 2),
+        io::ErrorKind::PermissionDenied => (ExceptionClass::PermissionError, 13),
+        io::ErrorKind::AlreadyExists => (ExceptionClass::FileExistsError, 17),
+        io::ErrorKind::IsADirectory => (ExceptionClass::IsADirectoryError, 21),
+        io::ErrorKind::NotADirectory => (ExceptionClass::NotADirectoryError, 20),
+        _ if error.raw_os_error().is_some() => {
+            (ExceptionClass::OSError, error.raw_os_error().unwrap_or(5))
+        }
         // An error the environment made rather than the system has the
         // system's number for its kind.
-        io::ErrorKind::ReadOnlyFilesystem => ("OSError", 30),
-        io::ErrorKind::InvalidInput => ("OSError", 22),
-        io::ErrorKind::DirectoryNotEmpty => ("OSError", DIRECTORY_NOT_EMPTY),
-        _ => ("OSError", 5),
+        io::ErrorKind::ReadOnlyFilesystem => (ExceptionClass::OSError, 30),
+        io::ErrorKind::InvalidInput => (ExceptionClass::OSError, 22),
+        io::ErrorKind::DirectoryNotEmpty => (ExceptionClass::OSError, DIRECTORY_NOT_EMPTY),
+        _ => (ExceptionClass::OSError, 5),
     };
     raise(
         i,

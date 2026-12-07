@@ -1,6 +1,7 @@
 //! `unicodedata`, as far as build scripts use it: a character's general
 //! category. What it does not have is not there, so a script that needs
 //! more fails with `AttributeError` rather than an answer made up.
+use crate::library::exception_class::ExceptionClass;
 use crate::library::helpers::{arg, fail, native, text};
 use crate::library::modules::module_of;
 use uast_eval::{ErrorKind, Map, Value};
@@ -61,7 +62,7 @@ pub(crate) fn module() -> Map {
                         Some(c) => Ok(Value::str(c.to_string())),
                         None => Err(crate::library::builtins::raise(
                             i,
-                            "KeyError",
+                            ExceptionClass::KeyError,
                             vec![Value::str(format!("undefined character name '{name}'"))],
                         )),
                     }

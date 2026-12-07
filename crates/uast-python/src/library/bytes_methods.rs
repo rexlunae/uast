@@ -12,6 +12,7 @@ use crate::library::builtins::raise;
 use crate::library::bytes_case;
 use crate::library::encoding::Encoding;
 use crate::library::error_mode::ErrorMode;
+use crate::library::exception_class::ExceptionClass;
 use crate::library::helpers::{Outcome, arg, fail, indexes, integer, method, opt, text};
 use crate::library::str_methods;
 use crate::library::sys_module::{class_name, index};
@@ -198,7 +199,7 @@ pub(crate) fn buffer_stamp(value: &Value) -> Option<u64> {
 
 /// Whether `value` is a bytearray, or of a class deriving from it.
 pub(crate) fn is_bytearray(value: &Value) -> bool {
-    matches!(value, Value::Object(o) if buffer_class(&o.class).is_some_and(|c| &*c.name == "bytearray"))
+    matches!(value, Value::Object(o) if buffer_class(&o.class).is_some_and(|c| *c.name == *crate::library::builtin_type::BuiltinType::Bytearray.name()))
 }
 
 /// The bytes the buffer `value` holds, read as one run of them; `None`
@@ -649,7 +650,7 @@ pub(crate) fn encoding_named(i: &mut Interpreter, name: &str) -> Result<Encoding
     Encoding::from_name(name).ok_or_else(|| {
         raise(
             i,
-            "LookupError",
+            ExceptionClass::LookupError,
             vec![Value::str(format!("unknown encoding: {name}"))],
         )
     })
@@ -675,7 +676,7 @@ fn on_error(i: &mut Interpreter, handler: &Handler) -> Result<ErrorMode, Excepti
     handler.clone().map_err(|name| {
         raise(
             i,
-            "LookupError",
+            ExceptionClass::LookupError,
             vec![Value::str(format!("unknown error handler name '{name}'"))],
         )
     })
@@ -685,7 +686,7 @@ fn on_error(i: &mut Interpreter, handler: &Handler) -> Result<ErrorMode, Excepti
 /// text or bytes, where what it could not take starts and ends, and why.
 pub(crate) fn unicode_error(
     i: &mut Interpreter,
-    class: &str,
+    class: ExceptionClass,
     codec: &str,
     object: Value,
     (start, end): (usize, usize),
@@ -764,7 +765,7 @@ pub(crate) fn encode_with(
                     };
                     return Err(unicode_error(
                         i,
-                        "UnicodeEncodeError",
+                        ExceptionClass::UnicodeEncodeError,
                         codec,
                         Value::str(s),
                         (at, end),
@@ -858,7 +859,7 @@ pub(crate) fn decode_with(
                         ErrorMode::Strict | ErrorMode::XmlCharRefReplace => {
                             return Err(unicode_error(
                                 i,
-                                "UnicodeDecodeError",
+                                ExceptionClass::UnicodeDecodeError,
                                 codec,
                                 Value::bytes(b),
                                 (e.start, e.end),
@@ -882,7 +883,7 @@ pub(crate) fn decode_with(
                         ErrorMode::Strict | ErrorMode::XmlCharRefReplace => {
                             return Err(unicode_error(
                                 i,
-                                "UnicodeDecodeError",
+                                ExceptionClass::UnicodeDecodeError,
                                 "charmap",
                                 Value::bytes(b),
                                 (at, at + 1),
@@ -899,7 +900,7 @@ pub(crate) fn decode_with(
             Err(message) => {
                 return Err(raise(
                     i,
-                    "UnicodeDecodeError",
+                    ExceptionClass::UnicodeDecodeError,
                     vec![Value::str(format!(
                         "'unicodeescape' codec can't decode bytes: {message}"
                     ))],
@@ -913,7 +914,7 @@ pub(crate) fn decode_with(
                 let (end, reason) = crate::library::file_methods::undecodable_run(b, at, length);
                 return Err(unicode_error(
                     i,
-                    "UnicodeDecodeError",
+                    ExceptionClass::UnicodeDecodeError,
                     "utf-8",
                     Value::bytes(b),
                     (at, end),
@@ -934,7 +935,7 @@ pub(crate) fn decode_with(
                         ErrorMode::Strict | ErrorMode::XmlCharRefReplace => {
                             return Err(unicode_error(
                                 i,
-                                "UnicodeDecodeError",
+                                ExceptionClass::UnicodeDecodeError,
                                 "ascii",
                                 Value::bytes(b),
                                 (at, at + 1),
