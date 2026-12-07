@@ -62,6 +62,12 @@ tests check reconstruction.
   punctuation and keywords are syntax tokens. Any interior node may interleave
   tokens with its structural children, and tokens never count against a
   production rule.
+- The other closed `kind` vocabularies of spec 0001 §5.2 are types too:
+  `LiteralKind` (`string`, `number`, `boolean`, `none`), `LoopKind` (`for`,
+  `while`) and `ParameterKind` (`positional`, `keyword`, `vararg`, `kwarg`),
+  each with `as_str` and `parse`. The attribute stays text in the tree; read
+  it through `Node::token_kind`, `Node::literal_kind` and `Node::loop_kind`
+  (or the type's `parse`) rather than comparing strings.
 
 ### Rules
 

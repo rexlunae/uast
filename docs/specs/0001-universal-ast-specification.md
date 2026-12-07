@@ -523,6 +523,7 @@ behavior.
 | `Uast` (enum) | Envelope. Gains a variant carrying a spine `Root` tree; existing variants unchanged. |
 | `Document` / `Line` | The text seed family: a parsed `Discourse` tree at line granularity. Lines become `Paragraph`-level grouping; the flat `Document` remains valid as an envelope-level representation. |
 | `Fragment` (`Word`/`Number`/`Whitespace`/`Symbol`) | `Token.kind` values `word`/`number`/`whitespace`/`symbol`. `comment` and `other` extend the vocabulary. |
+| `TokenKind`, `LiteralKind`, `LoopKind`, `ParameterKind` | The closed `kind` vocabularies of `Token`, `Literal`, `Loop` and `Parameter` (§5.2). The attribute is text in the tree and on the wire; code reads it through these types (`Node::token_kind`, `Node::literal_kind`, `Node::loop_kind`, or the type's `parse`) and writes it with their `as_str`. |
 | `Archive` | Envelope-level collection of trees (one per entry) with entry metadata; not part of the spine. |
 | `NaturalLanguageAnalysis` | Annotation layer: span-addressed lexical/character/component data attached to a `Discourse` tree; not spine nodes in v1. |
 | `DependencyAnalysis` | Annotation layer: the Universal Dependencies analysis of one `Sentence` (syntactic words with UPOS, features, head and relation; multiword tokens), aligned to the text by byte spans. A syntactic word need not be a contiguous substring (*zum* is *zu dem*), so it cannot be a spine node under INV-2. |

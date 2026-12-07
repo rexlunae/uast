@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
-use uast_core::{AttributeValue, Node, NodeId, NodeType, Span, Tree};
+use uast_core::{
+    AttributeValue, LiteralKind, LoopKind, Node, NodeId, NodeType, ParameterKind, Span, Tree,
+};
 use uast_semantic::{
     BinaryOp, Expression, ExpressionKind, Function, Literal, Parameter, Program, Statement,
     UnaryOp, ValueType,
@@ -94,14 +96,14 @@ impl<'a> Lowering<'a> {
             }
             if child_type == NodeType::PARAMETER {
                 let parameter = self.identifier(child, "name")?;
-                match self.text(child, "kind") {
-                    None | Some("positional") => {}
-                    Some(kind) => {
-                        return Err(self.unsupported(
-                            child,
-                            format!("{kind} parameter {parameter:?} is not supported"),
-                        ));
-                    }
+                // A parameter with no kind is positional.
+                if let Some(kind) = self.text(child, "kind")
+                    && ParameterKind::parse(kind) != Some(ParameterKind::Positional)
+                {
+                    return Err(self.unsupported(
+                        child,
+                        format!("{kind} parameter {parameter:?} is not supported"),
+                    ));
                 }
                 if self.node(child).attribute("default").is_some() {
                     return Err(self.unsupported(
@@ -244,15 +246,15 @@ impl<'a> Lowering<'a> {
                 else_body,
             }])
         } else if node_type == NodeType::LOOP {
-            match self.text(id, "kind") {
-                Some("while") => {}
-                Some(kind) => {
+            match (self.node(id).loop_kind(), self.text(id, "kind")) {
+                (Some(LoopKind::While), _) => {}
+                (Some(LoopKind::For), Some(kind)) | (None, Some(kind)) => {
                     return Err(self.unsupported(
                         id,
                         format!("{kind} loops are not supported; only while loops"),
                     ));
                 }
-                None => return Err(self.unsupported(id, "a Loop needs a kind attribute")),
+                (_, None) => return Err(self.unsupported(id, "a Loop needs a kind attribute")),
             }
             let parts = self.structural(id);
             let [condition, body] = parts.as_slice() else {
@@ -432,18 +434,20 @@ impl<'a> Lowering<'a> {
     }
 
     fn literal(&self, id: NodeId) -> Result<Literal, Error> {
-        let kind = self
+        let spelling = self
             .text(id, "kind")
             .ok_or_else(|| self.unsupported(id, "a Literal needs a kind attribute"))?;
-        if kind == "none" {
+        let kind = self.node(id).literal_kind();
+        if kind == Some(LiteralKind::None) {
             return Ok(Literal::Unit);
         }
         let text = self.literal_text(id)?;
         let decoded = match kind {
-            "number" => literal_text::number(&text),
-            "boolean" => literal_text::boolean(&text),
-            "string" => literal_text::string(&text).map(Literal::String),
-            other => Err(format!("unknown literal kind {other:?}")),
+            Some(LiteralKind::Number) => literal_text::number(&text),
+            Some(LiteralKind::Boolean) => literal_text::boolean(&text),
+            Some(LiteralKind::String) => literal_text::string(&text).map(Literal::String),
+            Some(LiteralKind::None) => Ok(Literal::Unit),
+            None => Err(format!("unknown literal kind {spelling:?}")),
         };
         decoded.map_err(|message| self.unsupported(id, message))
     }

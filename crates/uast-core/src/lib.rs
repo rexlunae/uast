@@ -76,11 +76,11 @@ pub use stream::Stream;
 pub use tree::{
     Arity, AttributeValue, CadNode, CfbNode, CompactError, CompactFieldId, CompactKind,
     CompactKindId, CompactNode, CompactOptions, CompactTree, DialectId, Emitted, Ext4Node, FatNode,
-    GeoNode, GgufNode, GptNode, Iso9660Node, LanguageBearing, LiteralKind, MachineNode,
-    MappingError, MarkupNode, MbrNode, MeshNode, Node, NodeId, NodeType, ObjectNode, PickleNode,
-    Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind, TokenizerNode, Tree,
-    TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, WireNode, XmlNode, group,
-    is_leaf_only, leaf, literal, name, structural, token,
+    GeoNode, GgufNode, GptNode, Iso9660Node, LanguageBearing, LiteralKind, LoopKind, MachineNode,
+    MappingError, MarkupNode, MbrNode, MeshNode, Node, NodeId, NodeType, ObjectNode, ParameterKind,
+    PickleNode, Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind,
+    TokenizerNode, Tree, TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, WireNode,
+    XmlNode, group, is_leaf_only, leaf, literal, name, structural, token,
 };
 pub use uast::Uast;
 pub use vocabulary_census::VocabularyCensus;
