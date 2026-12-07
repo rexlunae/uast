@@ -1,7 +1,7 @@
 //! Running statements and evaluating expressions of a GN syntax tree.
 use crate::{
-    Error, NodeKind, frame::Frame, loader::Loader, parsed_file::ParsedFile, scope::Scope,
-    syntax::kind_of, value::Value,
+    AssignOp, BinaryOp, Error, NodeKind, frame::Frame, loader::Loader, parsed_file::ParsedFile,
+    scope::Scope, syntax::kind_of, value::Value,
 };
 use std::rc::Rc;
 use uast_core::NodeId;
@@ -156,7 +156,10 @@ impl Loader<'_> {
 
     fn assign(&mut self, frame: &Frame, scope: &Scope, id: NodeId) -> Result<(), Error> {
         let parts = parts(&frame.file, id);
-        let (target, op, value) = (parts[0], text(&frame.file, parts[1]).to_string(), parts[2]);
+        let (target, value) = (parts[0], parts[2]);
+        let Some(op) = AssignOp::from_text(text(&frame.file, parts[1])) else {
+            return Err(self.error_at(frame, parts[1], "this is not an assignment operator"));
+        };
         let value = self.eval(frame, scope, value)?;
         // The variable and the steps into it.
         let mut steps = vec![];
@@ -189,7 +192,7 @@ impl Loader<'_> {
         }
         steps.reverse();
         let name = text(&frame.file, node).to_string();
-        if steps.is_empty() && op == "=" {
+        if steps.is_empty() && op == AssignOp::Set {
             scope.set(&name, value);
             return Ok(());
         }
@@ -210,7 +213,7 @@ impl Loader<'_> {
                 (Step::Member(m), Value::Scope(members, _)) => {
                     let members = Rc::make_mut(members);
                     if !members.contains_key(m.as_str()) {
-                        if op != "=" {
+                        if op != AssignOp::Set {
                             return Err(self.error_at(
                                 frame,
                                 target,
@@ -236,10 +239,10 @@ impl Loader<'_> {
                 }
             };
         }
-        *slot = match op.as_str() {
-            "=" => value,
-            "+=" => self.add(frame, id, std::mem::take(slot), value)?,
-            _ => self.subtract(frame, id, std::mem::take(slot), value)?,
+        *slot = match op {
+            AssignOp::Set => value,
+            AssignOp::Add => self.add(frame, id, std::mem::take(slot), value)?,
+            AssignOp::Sub => self.subtract(frame, id, std::mem::take(slot), value)?,
         };
         scope.set(&name, current);
         Ok(())
@@ -561,7 +564,9 @@ impl Loader<'_> {
     fn binary(&mut self, frame: &Frame, scope: &Scope, id: NodeId) -> Result<Value, Error> {
         let file = frame.file.clone();
         let p = parts(&file, id);
-        let op = text(&file, p[1]);
+        let Some(op) = BinaryOp::from_text(text(&file, p[1])) else {
+            return Err(self.error_at(frame, p[1], "this is not a binary operator"));
+        };
         let boolean = |this: &Self, v: Value, at: NodeId| match v {
             Value::Bool(b) => Ok(b),
             other => Err(this.error_at(
@@ -571,11 +576,11 @@ impl Loader<'_> {
             )),
         };
         match op {
-            "&&" | "||" => {
+            BinaryOp::And | BinaryOp::Or => {
                 // `&&` stops at a false, `||` at a true; an unknown side
                 // that does not settle it makes the result unknown, with
                 // the machine's answer where both sides have one.
-                let stop = op == "||";
+                let stop = op == BinaryOp::Or;
                 let left = self.eval(frame, scope, p[0])?;
                 let left = match left {
                     Value::Unknown(u) => Err(u),
@@ -629,7 +634,7 @@ impl Loader<'_> {
         let right = self.eval(frame, scope, p[2])?;
         // `+` and `-` keep the known items of a list, as `+=` and `-=` do;
         // they handle an unknown operand themselves.
-        if matches!(op, "+" | "-") {
+        if matches!(op, BinaryOp::Add | BinaryOp::Sub) {
             return self.operate(frame, id, op, left, right);
         }
         if left.unknown_in().is_some() || right.unknown_in().is_some() {
@@ -645,32 +650,36 @@ impl Loader<'_> {
         &self,
         frame: &Frame,
         id: NodeId,
-        op: &str,
+        op: BinaryOp,
         left: Value,
         right: Value,
     ) -> Result<Value, Error> {
+        let ints = |compare: fn(&i64, &i64) -> bool| match (&left, &right) {
+            (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(compare(a, b))),
+            _ => Err(self.error_at(
+                frame,
+                id,
+                format!(
+                    "{op} compares integers, not a {} and a {}",
+                    left.type_name(),
+                    right.type_name()
+                ),
+            )),
+        };
         match op {
-            "+" => self.add(frame, id, left, right),
-            "-" => self.subtract(frame, id, left, right),
-            "==" => Ok(Value::Bool(left == right)),
-            "!=" => Ok(Value::Bool(left != right)),
-            _ => match (&left, &right) {
-                (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(match op {
-                    "<" => a < b,
-                    "<=" => a <= b,
-                    ">" => a > b,
-                    _ => a >= b,
-                })),
-                _ => Err(self.error_at(
-                    frame,
-                    id,
-                    format!(
-                        "{op} compares integers, not a {} and a {}",
-                        left.type_name(),
-                        right.type_name()
-                    ),
-                )),
-            },
+            BinaryOp::Add => self.add(frame, id, left, right),
+            BinaryOp::Sub => self.subtract(frame, id, left, right),
+            BinaryOp::Eq => Ok(Value::Bool(left == right)),
+            BinaryOp::Ne => Ok(Value::Bool(left != right)),
+            BinaryOp::Lt => ints(i64::lt),
+            BinaryOp::Le => ints(i64::le),
+            BinaryOp::Gt => ints(i64::gt),
+            BinaryOp::Ge => ints(i64::ge),
+            BinaryOp::And | BinaryOp::Or => Err(self.error_at(
+                frame,
+                id,
+                format!("{op} is evaluated with its operands, not applied to values"),
+            )),
         }
     }
 }

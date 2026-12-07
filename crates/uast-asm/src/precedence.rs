@@ -1,3 +1,5 @@
+use crate::constant_op::ConstantOp;
+
 /// How tightly the binary operators of a constant expression bind, which differs
 /// between assemblers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,19 +19,20 @@ pub enum Precedence {
 impl Precedence {
     /// How tightly `operator` binds, higher binding tighter, or `None` when this
     /// assembler has no such binary operator.
-    pub(crate) fn level(self, operator: &str) -> Option<u8> {
+    pub(crate) fn level(self, operator: ConstantOp) -> Option<u8> {
+        use ConstantOp::*;
         Some(match (self, operator) {
-            (Self::Gnu, "+" | "-") => 1,
-            (Self::Gnu, "|" | "^" | "&" | "!") => 2,
-            (Self::Gnu, "*" | "/" | "%" | "<<" | ">>") => 3,
-            (Self::Nasm, "|") => 1,
-            (Self::Nasm, "^") => 2,
-            (Self::Nasm, "&") => 3,
-            (Self::Nasm, "<<" | ">>") => 4,
-            (Self::Nasm, "+" | "-") => 5,
-            (Self::Nasm, "*" | "/" | "%" | "//" | "%%") => 6,
-            (Self::Masm, "+" | "-") => 1,
-            (Self::Masm, "*") => 2,
+            (Self::Gnu, Add | Sub) => 1,
+            (Self::Gnu, Or | Xor | And | OrNot) => 2,
+            (Self::Gnu, Mul | Div | Rem | Shl | Shr) => 3,
+            (Self::Nasm, Or) => 1,
+            (Self::Nasm, Xor) => 2,
+            (Self::Nasm, And) => 3,
+            (Self::Nasm, Shl | Shr) => 4,
+            (Self::Nasm, Add | Sub) => 5,
+            (Self::Nasm, Mul | Div | Rem | DivSigned | RemSigned) => 6,
+            (Self::Masm, Add | Sub) => 1,
+            (Self::Masm, Mul) => 2,
             _ => return None,
         })
     }
