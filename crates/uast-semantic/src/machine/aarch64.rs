@@ -1,7 +1,7 @@
 use super::flags;
 use super::{
-    BitOp, Comparison, ControlEffect, Effect, InstructionView, IsaSemantics, Location, Operand,
-    RegisterRef, ShiftKind, Target, Transfer, UnaryBitOp, Value,
+    ArmCondition, BitOp, Comparison, ControlEffect, Effect, InstructionView, IsaSemantics,
+    Location, Operand, RegisterRef, ShiftKind, Target, Transfer, UnaryBitOp, Value,
 };
 use uast_core::ByteOrder;
 
@@ -206,7 +206,7 @@ impl AArch64 {
 
     fn condition(view: &InstructionView) -> Option<Value> {
         let modifier = view.modifiers.first()?;
-        flags::arm_condition(modifier.trim_start_matches('.'))
+        ArmCondition::from_name(modifier.trim_start_matches('.')).map(ArmCondition::test)
     }
 }
 
@@ -506,7 +506,7 @@ impl AArch64 {
     fn select(&self, mnemonic: &str, view: &InstructionView) -> Option<Effect> {
         let operands = view.operands.as_slice();
         let condition = |operand: &Operand| match operand {
-            Operand::Symbol(_, code) => flags::arm_condition(code),
+            Operand::Symbol(_, code) => ArmCondition::from_name(code).map(ArmCondition::test),
             _ => None,
         };
         let (destination, condition, then, otherwise) = match (mnemonic, operands) {

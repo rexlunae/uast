@@ -1,5 +1,12 @@
 use std::fmt;
 
+use uast_core::Span;
+use uast_semantic::{Expression, ExpressionKind};
+
+/// The prefix of the names the machine lowering calls its operations by,
+/// which only [`Operation::call`] writes and [`Operation::of_call`] reads.
+const PREFIX: &str = "$machine.";
+
 /// An operation the machine lowering calls, as `$machine.` and its
 /// [name](Operation::name): what a program with machine types does with
 /// memory and with `Fixed` integers, which the evaluator's own values do
@@ -309,11 +316,32 @@ impl Operation {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|o| o.name() == name)
     }
+
+    /// A call of this operation on `arguments`, as the lowering hands it to
+    /// the interpreter in the semantic program, whose calls name what they
+    /// call.
+    pub(crate) fn call(self, arguments: Vec<Expression>, span: Span) -> Expression {
+        Expression::new(
+            ExpressionKind::Call {
+                function: self.to_string(),
+                arguments,
+            },
+            span,
+        )
+    }
+
+    /// What a call of `function` runs, read where the interpreter meets the
+    /// call: `None` when it is not a machine operation's name, and
+    /// `Some(None)` when it starts as one but names no operation (a program
+    /// the lowering did not write).
+    pub(crate) fn of_call(function: &str) -> Option<Option<Self>> {
+        function.strip_prefix(PREFIX).map(Self::from_name)
+    }
 }
 
 impl fmt::Display for Operation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{}", super::PREFIX, self.name())
+        write!(f, "{PREFIX}{}", self.name())
     }
 }
 
@@ -327,5 +355,18 @@ mod tests {
             assert_eq!(Operation::from_name(o.name()), Some(o));
         }
         assert_eq!(Operation::from_name("nothing"), None);
+    }
+
+    #[test]
+    fn calls_are_read_back_as_their_operation() {
+        for o in Operation::ALL {
+            let call = o.call(vec![], Span::EMPTY);
+            let ExpressionKind::Call { function, .. } = &call.kind else {
+                panic!("{call:?} is not a call");
+            };
+            assert_eq!(Operation::of_call(function), Some(Some(o)));
+        }
+        assert_eq!(Operation::of_call("$machine.nothing"), Some(None));
+        assert_eq!(Operation::of_call("load"), None);
     }
 }
