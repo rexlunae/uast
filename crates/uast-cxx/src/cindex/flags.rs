@@ -1,8 +1,10 @@
+use super::{Standard, X86Feature};
+
 /// The flags given that change what clang predefines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Flags {
     /// The language standard: `c++17`, `gnu++20` and so on.
-    pub standard: String,
+    pub standard: Standard,
     pub exceptions: bool,
     pub rtti: bool,
     pub optimize: bool,
@@ -17,16 +19,16 @@ pub struct Flags {
     pub aligned_new: bool,
     pub char8_t: bool,
     pub stack_protector: bool,
-    /// The x86 instruction set extensions enabled beyond x86-64's own
-    /// (`sse4.2`, `avx2`), in the order given, `no-` before those
-    /// turned off.
-    pub features: Vec<String>,
+    /// The x86 instruction set extensions given beyond x86-64's own
+    /// (`-msse4.2`, `-mno-avx2`), in the order given, with whether each
+    /// is turned on. Flags that name none this knows are dropped.
+    pub features: Vec<(X86Feature, bool)>,
 }
 
 impl Default for Flags {
     fn default() -> Flags {
         Flags {
-            standard: "gnu++17".into(),
+            standard: Standard::default(),
             exceptions: true,
             rtti: true,
             optimize: false,
@@ -70,10 +72,18 @@ impl Flags {
             "-fno-stack-protector" => self.stack_protector = false,
             _ if a.starts_with("-fstack-protector") => self.stack_protector = true,
             _ if a.starts_with("-O") => self.optimize = true,
-            _ if a.starts_with("-std=") => self.standard = a["-std=".len()..].to_string(),
-            _ if a.starts_with("--std=") => self.standard = a["--std=".len()..].to_string(),
+            _ if a.starts_with("-std=") => self.standard = Standard::from_name(&a["-std=".len()..]),
+            _ if a.starts_with("--std=") => {
+                self.standard = Standard::from_name(&a["--std=".len()..])
+            }
             _ if a.starts_with("-m") && !a.starts_with("-march") && !a.starts_with("-mtune") => {
-                self.features.push(a[2..].to_string())
+                let (on, name) = match a[2..].strip_prefix("no-") {
+                    Some(n) => (false, n),
+                    None => (true, &a[2..]),
+                };
+                if let Some(f) = X86Feature::from_name(name) {
+                    self.features.push((f, on));
+                }
             }
             _ => {}
         }

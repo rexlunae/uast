@@ -2441,7 +2441,9 @@ impl<'t> Parser<'t> {
             loop {
                 match self.peek() {
                     "override" | "final" if matches!(declarator.ty, TypeName::Function(_)) => {
-                        declarator.virt_specifiers.push(Rc::from(self.peek()));
+                        declarator
+                            .virt_specifiers
+                            .extend(VirtSpecifier::from_token(self.peek()));
                         self.bump();
                     }
                     "requires" => {
@@ -2942,13 +2944,10 @@ impl<'t> Parser<'t> {
         let tail = (|| {
             self.attributes()?;
             let qualifiers = self.qualifiers();
-            let reference = if self.at("&") || self.at("&&") {
-                let r: Rc<str> = Rc::from(self.peek());
+            let reference = RefQualifier::from_token(self.peek());
+            if reference.is_some() {
                 self.bump();
-                Some(r)
-            } else {
-                None
-            };
+            }
             let mut noexcept = false;
             loop {
                 if self.eat("noexcept") {

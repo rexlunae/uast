@@ -296,3 +296,30 @@ fn an_inline_namespace_member_does_not_define_its_outer_namesake() {
     assert_eq!(tu.spelling(outer), "x");
     assert_eq!(tu.definition(outer), None);
 }
+
+#[test]
+fn std_and_feature_flags_parse_at_the_boundary() {
+    use super::{CxxVersion, Flags, Standard, X86Feature};
+    let mut f = Flags::default();
+    assert_eq!(f.standard.to_string(), "gnu++17");
+    for (flag, gnu, version) in [
+        ("-std=c++0x", false, CxxVersion::Cxx11),
+        ("-std=gnu++1z", true, CxxVersion::Cxx17),
+        ("--std=c++2a", false, CxxVersion::Cxx20),
+        ("-std=c++2b", false, CxxVersion::Cxx23),
+        ("-std=gnu++03", true, CxxVersion::Cxx98),
+    ] {
+        f.read(flag);
+        assert_eq!(f.standard, Standard { gnu, version });
+    }
+    f.read("-std=c++99x");
+    assert_eq!(f.standard.version, CxxVersion::Other("99x".into()));
+    f.read("-msse4.2");
+    f.read("-mno-avx2");
+    f.read("-mfoo");
+    f.read("-march=native");
+    assert_eq!(
+        f.features,
+        vec![(X86Feature::Sse42, true), (X86Feature::Avx2, false)]
+    );
+}
