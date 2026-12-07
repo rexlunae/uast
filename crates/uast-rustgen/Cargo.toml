@@ -26,7 +26,9 @@ uast-treesitter.workspace = true
 tree-sitter.workspace = true
 
 [dev-dependencies]
-# Generated SIMD fixtures run Cargo offline; resolve their backends first.
+# The SIMD backends a generated fixture names. The fixture resolves them in a
+# crate of its own, so these only warm a cache for it; they do not decide
+# which version it picks.
 fearless_simd = "1.2"
 wide = "1.7"
 uast-asm.workspace = true
