@@ -103,7 +103,7 @@ impl LayoutBuilder {
         self.builder.push(
             NodeType::ERROR,
             span(start, end),
-            vec![("message".into(), text(message))],
+            vec![(AttributeKey::Message.into(), text(message))],
             children,
         )
     }

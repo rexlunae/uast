@@ -63,6 +63,8 @@ pub enum AttributeKey {
     Effect,
     /// `expect` of a `Hole` (§9).
     Expect,
+    /// `message` of an `Error`: what went wrong.
+    Message,
     /// `position` of a math `Script` or `UnderOver`: which rule it follows.
     Position,
     /// `syntax_kind`: the grammar's own name for the node, kept by syntax
@@ -82,7 +84,7 @@ pub enum AttributeKey {
 
 impl AttributeKey {
     /// Every core key, in the order of this declaration.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Language,
         Self::ByteOrder,
         Self::Title,
@@ -105,6 +107,7 @@ impl AttributeKey {
         Self::Effects,
         Self::Effect,
         Self::Expect,
+        Self::Message,
         Self::Position,
         Self::SyntaxKind,
         Self::SyntaxField,
@@ -139,6 +142,7 @@ impl AttributeKey {
             Self::Effects => "effects",
             Self::Effect => "effect",
             Self::Expect => "expect",
+            Self::Message => "message",
             Self::Position => "position",
             Self::SyntaxKind => "syntax_kind",
             Self::SyntaxField => "syntax_field",
@@ -216,6 +220,7 @@ mod tests {
             assert_eq!(AttributeKey::parse(key.as_str()), Some(key));
             assert_eq!(key.to_string(), key.as_str());
         }
+        assert_eq!(AttributeKey::parse("message"), Some(AttributeKey::Message));
         assert_eq!(AttributeKey::parse("vertex_count"), None);
         assert_eq!(AttributeKey::parse("Kind"), None);
     }
