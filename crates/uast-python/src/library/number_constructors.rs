@@ -8,6 +8,7 @@
 
 use crate::library::builtins::raise;
 use crate::library::bytes_methods::{buffer_bytes, is_bytearray};
+use crate::library::exception_class::ExceptionClass;
 use crate::library::format::{py_repr, quote};
 use crate::library::helpers::Outcome;
 use crate::library::sys_module::{class_name, index, whole};
@@ -152,11 +153,11 @@ fn parse_real(text: &[u8]) -> Option<f64> {
 }
 
 fn type_error(i: &mut Interpreter, message: String) -> Exception {
-    raise(i, "TypeError", vec![Value::str(message)])
+    raise(i, ExceptionClass::TypeError, vec![Value::str(message)])
 }
 
 fn value_error(i: &mut Interpreter, message: String) -> Exception {
-    raise(i, "ValueError", vec![Value::str(message)])
+    raise(i, ExceptionClass::ValueError, vec![Value::str(message)])
 }
 
 /// What a value that was given is shown as where it is refused: asked
@@ -263,7 +264,7 @@ fn whole_of(i: &mut Interpreter, v: &Value) -> Outcome {
         }
         Value::Float(f) if f.is_infinite() => Err(raise(
             i,
-            "OverflowError",
+            ExceptionClass::OverflowError,
             vec![Value::str("cannot convert float infinity to integer")],
         )),
         Value::Str(text) => whole_of_text(i, &plain(text), 10, &|_| Ok(quote(text))),

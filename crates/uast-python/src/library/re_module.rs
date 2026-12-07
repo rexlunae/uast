@@ -3,6 +3,7 @@
 //! templates follow Python here.
 
 use crate::library::builtins::raise;
+use crate::library::exception_class::ExceptionClass;
 use crate::library::exceptions::Exceptions;
 use crate::library::format::py_str;
 use crate::library::helpers::{Outcome, arg, fail, integer, method, native, opt};
@@ -38,7 +39,11 @@ pub(crate) fn module(exceptions: &Exceptions) -> Map {
     members.insert_str("__init__", Native::method("__init__", pattern_error));
     let error = Rc::new(Class {
         name: PATTERN_ERROR.into(),
-        bases: vec![exceptions.classes["Exception"].clone()],
+        bases: vec![
+            exceptions
+                .class(crate::library::exception_class::ExceptionClass::Exception)
+                .clone(),
+        ],
         members: RefCell::new(members),
         constructor: "__init__".into(),
         resolution: Default::default(),
@@ -468,7 +473,11 @@ fn place_given(i: &mut Interpreter, v: &Value) -> Result<i128, Exception> {
     let n = index(i, v)?;
     if i64::try_from(n).is_err() {
         let message = "Python int too large to convert to C ssize_t";
-        return Err(raise(i, "OverflowError", vec![Value::str(message)]));
+        return Err(raise(
+            i,
+            ExceptionClass::OverflowError,
+            vec![Value::str(message)],
+        ));
     }
     Ok(n)
 }
@@ -809,7 +818,7 @@ fn expand(i: &mut Interpreter, m: &PyMatch, template: &str) -> Result<String, Ex
             Some(other) if other.is_ascii_alphabetic() => {
                 return Err(raise(
                     i,
-                    "ValueError",
+                    ExceptionClass::ValueError,
                     vec![Value::str(format!("bad escape \\{other}"))],
                 ));
             }
@@ -820,7 +829,7 @@ fn expand(i: &mut Interpreter, m: &PyMatch, template: &str) -> Result<String, Ex
             None => {
                 return Err(raise(
                     i,
-                    "ValueError",
+                    ExceptionClass::ValueError,
                     vec![Value::str("bad escape (end of pattern)")],
                 ));
             }

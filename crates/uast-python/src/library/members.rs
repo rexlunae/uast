@@ -1,7 +1,9 @@
 //! What the host adds to values: the methods of Python's built-in types,
 //! operators on sets, and iterating the library's own values.
 
+use crate::library::builtin_type::BuiltinType;
 use crate::library::container_methods::{list_member, map_member, tuple_member};
+use crate::library::exception_class::ExceptionClass;
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::helpers::method;
 use crate::library::kind::Kind;
@@ -26,33 +28,34 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
     if name == "__class__" && !matches!(value, Value::Object(_)) {
         // The type of one of Python's own values, as type() gives it.
         let kind = match value {
-            Value::Str(_) => "str",
-            Value::Bytes(_) => "bytes",
-            Value::Int(_) => "int",
-            Value::Float(_) => "float",
-            Value::Bool(_) => "bool",
-            Value::List(_) => "list",
+            Value::Str(_) => BuiltinType::Str,
+            Value::Bytes(_) => BuiltinType::Bytes,
+            Value::Int(_) => BuiltinType::Int,
+            Value::Float(_) => BuiltinType::Float,
+            Value::Bool(_) => BuiltinType::Bool,
+            Value::List(_) => BuiltinType::List,
             // A named tuple's is the type `namedtuple` made, as type()
             // gives it.
             Value::Tuple(tuple) => match host.named.entry(tuple) {
                 Some((_, Some(made))) => return Some(Value::Native(made)),
-                _ => "tuple",
+                _ => BuiltinType::Tuple,
             },
-            Value::Map(_) => "dict",
+            Value::Map(_) => BuiltinType::Dict,
             Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.view) => {
                 // The same class as type() gives.
-                return Some(crate::library::builtins::plain_class_of(host, "dict_keys"));
+                return Some(crate::library::builtins::plain_class_of(
+                    host,
+                    crate::library::plain_class::PlainClass::DictKeys,
+                ));
             }
-            Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
-            Value::Opaque(_) if value.opaque::<PySet>().is_some() => "set",
+            Value::Opaque(_) if value.opaque::<PySet>().is_some_and(|s| s.frozen) => {
+                BuiltinType::Frozenset
+            }
+            Value::Opaque(_) if value.opaque::<PySet>().is_some() => BuiltinType::Set,
             // An iterator that makes its elements when asked has the type
             // `type()` gives it, so that `type(m) is map` and
             // `m.__class__ is map` agree.
-            Value::Opaque(_) if crate::library::builtins::lazy_name(value).is_some() => {
-                return host
-                    .builtins
-                    .get_str(crate::library::builtins::lazy_name(value)?);
-            }
+            Value::Opaque(_) if let Some(kind) = crate::library::builtins::lazy_kind(value) => kind,
             // A generator's, as type() gives it: types.GeneratorType.
             Value::Opaque(_) if value.opaque::<uast_eval::Generator>().is_some() => {
                 return host.kind(Kind::Generator);
@@ -74,18 +77,22 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
             Value::Method(_) => return host.kind(Kind::Method),
             // What `staticmethod(f)` or `classmethod(f)` made, as type()
             // gives it.
-            Value::Native(n) if crate::library::builtins::decorator_made(n) => &n.name,
-            Value::Native(n) if crate::library::builtins::is_builtin_type(n) => "type",
+            Value::Native(n) if crate::library::builtins::decorator_made(n) => {
+                return host.builtins.get_str(&n.name);
+            }
+            Value::Native(n) if crate::library::builtins::is_builtin_type(n) => BuiltinType::Type,
             Value::Native(_) => return host.kind(Kind::Builtin),
             // What `property(...)` made, as type() gives it.
-            Value::Opaque(_) if value.opaque::<uast_eval::Accessor>().is_some() => "property",
+            Value::Opaque(_) if value.opaque::<uast_eval::Accessor>().is_some() => {
+                BuiltinType::Property
+            }
             Value::None => {
                 // The same type as type() gives: types.NoneType.
                 return host.kind(Kind::NoneType);
             }
             Value::Class(c) => match c.member(METACLASS) {
                 Some(meta) => return Some(meta),
-                None => "type",
+                None => BuiltinType::Type,
             },
             // A file's io class, as type() gives it, once io is loaded
             // (type() loads it; this cannot import).
@@ -94,12 +101,12 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
                 let io = host.modules.borrow().get_str("io");
                 match io.and_then(|io| crate::library::builtins::module_holds(&io, class)) {
                     Some(class) => return Some(class),
-                    None => "object",
+                    None => BuiltinType::Object,
                 }
             }
-            _ => "object",
+            _ => BuiltinType::Object,
         };
-        return host.builtins.get_str(kind);
+        return host.builtins.get_str(kind.name());
     }
     // `x.__hash__`: none for a value Python cannot hash (a list, a dict, a
     // set, an object whose class defines equality but no hash, as
@@ -139,7 +146,7 @@ pub(crate) fn member(host: &mut PythonHost, value: &Value, name: &str) -> Option
     // class metaclasses derive from (Mako calls `type.__call__(cls, ...)`
     // to make an object past its metaclass's own `__call__`).
     if let Value::Native(n) = value
-        && &*n.name == "type"
+        && BuiltinType::Type.is(n)
         && matches!(name, "__call__" | "__new__" | "__init__")
         && let Some(Value::Class(ty)) = host
             .builtins
@@ -262,7 +269,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             "__module__" => Some(Value::str("builtins")),
             // Every class derives from `object`, whose `__new__` it has
             // unless it defines its own: `C.__new__ is object.__new__`.
-            "__new__" => match host.builtins.get_str("object")? {
+            "__new__" => match host.builtins.get_str(BuiltinType::Object.name())? {
                 Value::Class(object) => object.member("__new__"),
                 _ => None,
             },
@@ -331,7 +338,7 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                 }
             },
         },
-        Value::Native(n) => match (&*n.name, name) {
+        Value::Native(n) => match (BuiltinType::of(n), name) {
             (_, "__func__" | "__wrapped__") if decorated(value).is_some() => decorated(value),
             // A builtin type's method bound to the type.
             (_, "__self__") if n.fields.borrow().has_str(crate::library::helpers::OWNER) => {
@@ -346,33 +353,45 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             (_, "__module__") if crate::library::builtins::is_builtin_type(n) => {
                 Some(Value::str("builtins"))
             }
-            ("type", "__new__") => Some(crate::library::helpers::native(
+            (Some(BuiltinType::Type), "__new__") => Some(crate::library::helpers::native(
                 "__new__",
                 crate::library::builtins::type_new,
             )),
-            ("int", "from_bytes") => Some(crate::library::helpers::native(
+            (Some(BuiltinType::Int), "from_bytes") => Some(crate::library::helpers::native(
                 "from_bytes",
                 int_from_bytes,
             )),
-            ("str", "maketrans") => Some(crate::library::helpers::native(
+            (Some(BuiltinType::Str), "maketrans") => Some(crate::library::helpers::native(
                 "maketrans",
                 crate::library::str_methods::maketrans,
             )),
-            ("dict", "fromkeys") => {
+            (Some(BuiltinType::Dict), "fromkeys") => {
                 Some(crate::library::helpers::native("fromkeys", dict_fromkeys))
             }
-            ("bytes" | "bytearray", "maketrans") => Some(crate::library::helpers::native(
-                "maketrans",
-                crate::library::bytes_methods::maketrans,
-            )),
-            ("bytes" | "bytearray", "fromhex") => {
+            (Some(BuiltinType::Bytes | BuiltinType::Bytearray), "maketrans") => {
+                Some(crate::library::helpers::native(
+                    "maketrans",
+                    crate::library::bytes_methods::maketrans,
+                ))
+            }
+            (Some(BuiltinType::Bytes | BuiltinType::Bytearray), "fromhex") => {
                 Some(crate::library::helpers::native("fromhex", bytes_fromhex))
             }
             (_, "__doc__") => Some(Value::None),
             // `list[str]` and the like (PEP 585) mean the type itself here,
             // as subscripting a class does: usable as a base or an
             // annotation.
-            ("list" | "dict" | "tuple" | "set" | "frozenset" | "type", "__class_getitem__") => {
+            (
+                Some(
+                    BuiltinType::List
+                    | BuiltinType::Dict
+                    | BuiltinType::Tuple
+                    | BuiltinType::Set
+                    | BuiltinType::Frozenset
+                    | BuiltinType::Type,
+                ),
+                "__class_getitem__",
+            ) => {
                 let kind = value.clone();
                 Some(uast_eval::Native::value(
                     "__class_getitem__",
@@ -382,27 +401,37 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
             // What `hash` uses for the type's values: none for the mutable
             // containers, which have no hash (dataclasses reads
             // `default.__class__.__hash__` to refuse them as defaults).
-            ("list" | "dict" | "set" | "bytearray", "__hash__") => Some(Value::None),
+            (
+                Some(
+                    BuiltinType::List
+                    | BuiltinType::Dict
+                    | BuiltinType::Set
+                    | BuiltinType::Bytearray,
+                ),
+                "__hash__",
+            ) => Some(Value::None),
             (_, "__hash__") => host.builtins.get_str("hash"),
             // What the type has from `object` rather than its own:
             // `object`'s, which takes any value (`list.__str__(42)` is
             // `'42'`), as CPython's descriptor is the one `object` defines.
-            (kind, _) if from_object(kind, name) => match host.builtins.get_str("object") {
-                Some(Value::Class(object)) => object.member(name),
-                _ => None,
-            },
-            (kind, _) if crate::library::builtins::TYPES.contains(&kind) => {
+            (Some(kind), _) if from_object(kind, name) => {
+                match host.builtins.get_str(BuiltinType::Object.name()) {
+                    Some(Value::Class(object)) => object.member(name),
+                    _ => None,
+                }
+            }
+            (Some(kind), _) if kind.derivable() => {
                 // Only what values of the type have: `hasattr(dict,
                 // "__deepcopy__")` is false.
                 let sample = match kind {
-                    "str" => Value::str(""),
-                    "bytes" => Value::bytes(b""),
-                    "int" => Value::Int(0),
-                    "float" => Value::Float(0.0),
-                    "tuple" => Value::tuple(vec![]),
-                    "list" => Value::list(vec![]),
-                    "dict" => Value::map(uast_eval::Map::data()),
-                    "set" => set_methods::make(uast_eval::Map::new(), false),
+                    BuiltinType::Str => Value::str(""),
+                    BuiltinType::Bytes => Value::bytes(b""),
+                    BuiltinType::Int => Value::Int(0),
+                    BuiltinType::Float => Value::Float(0.0),
+                    BuiltinType::Tuple => Value::tuple(vec![]),
+                    BuiltinType::List => Value::list(vec![]),
+                    BuiltinType::Dict => Value::map(uast_eval::Map::data()),
+                    BuiltinType::Set => set_methods::make(uast_eval::Map::new(), false),
                     _ => set_methods::make(uast_eval::Map::new(), true),
                 };
                 let known = matches!(name, "__new__" | "__init__" | "__iter__" | "__hash__")
@@ -503,7 +532,11 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                     // iterator: Devin on #272).
                     "__next__" => Some(method(name, value, |i, r, _| {
                         r.opaque::<Cursor>().and_then(Cursor::step).ok_or_else(|| {
-                            crate::library::builtins::raise(i, "StopIteration", vec![])
+                            crate::library::builtins::raise(
+                                i,
+                                ExceptionClass::StopIteration,
+                                vec![],
+                            )
                         })
                     })),
                     _ => None,
@@ -517,7 +550,11 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                             None => None,
                         };
                         next.ok_or_else(|| {
-                            crate::library::builtins::raise(i, "StopIteration", vec![])
+                            crate::library::builtins::raise(
+                                i,
+                                ExceptionClass::StopIteration,
+                                vec![],
+                            )
                         })
                     })),
                     _ => None,
@@ -528,9 +565,11 @@ fn own_member(host: &mut PythonHost, value: &Value, name: &str) -> Option<Value>
                     "__next__" => Some(method(name, value, |i, r, _| {
                         match r.opaque::<StructIter>().and_then(|it| it.next_record()) {
                             Some(record) => Ok(record),
-                            None => {
-                                Err(crate::library::builtins::raise(i, "StopIteration", vec![]))
-                            }
+                            None => Err(crate::library::builtins::raise(
+                                i,
+                                ExceptionClass::StopIteration,
+                                vec![],
+                            )),
                         }
                     })),
                     _ => None,
@@ -641,7 +680,8 @@ fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Va
         Value::Object(o) => {
             let wrapped = o.fields.borrow().get_str(crate::library::builtins::WRAPPED);
             let Some(inner) = wrapped else {
-                let Some(Value::Class(object)) = builtins.get_str("object") else {
+                let Some(Value::Class(object)) = builtins.get_str(BuiltinType::Object.name())
+                else {
                     return None;
                 };
                 let found = object.members.borrow().get_str(name)?;
@@ -672,7 +712,7 @@ fn after(proxy: &SuperProxy, name: &str, builtins: &uast_eval::Map) -> Option<Va
         // `super()` in a class method: `object`'s, a class method bound to
         // the class.
         Value::Class(class) => {
-            let Some(Value::Class(object)) = builtins.get_str("object") else {
+            let Some(Value::Class(object)) = builtins.get_str(BuiltinType::Object.name()) else {
                 return None;
             };
             let found = object.members.borrow().get_str(name)?;
@@ -784,19 +824,10 @@ fn code(host: &mut PythonHost, c: &uast_eval::Closure) -> Value {
     code.insert_str("co_argcount", Value::Int(positional as i128));
     code.insert_str("co_varnames", Value::tuple(names));
     code.insert_str("co_flags", Value::Int(0));
-    let class = host
-        .type_classes
-        .entry("$code".to_string())
-        .or_insert_with(|| {
-            Value::Class(Rc::new(uast_eval::Class {
-                name: Rc::from("code"),
-                bases: vec![],
-                members: std::cell::RefCell::new(uast_eval::Map::new()),
-                constructor: Rc::from("__init__"),
-                resolution: Default::default(),
-            }))
-        })
-        .clone();
+    let class = crate::library::builtins::plain_class_of(
+        host,
+        crate::library::plain_class::PlainClass::Code,
+    );
     let Value::Class(class) = class else {
         unreachable!("the code class is a class")
     };
@@ -883,15 +914,14 @@ fn unbound(kind: Rc<uast_eval::Native>, name: &str) -> Value {
 /// Whether Python's own type `kind` has its member `name` from `object`
 /// rather than defining its own, as CPython's types do: the immutable
 /// ones `__init__`, and all but `str` and `bytes` their `__str__`.
-fn from_object(kind: &str, name: &str) -> bool {
+fn from_object(kind: BuiltinType, name: &str) -> bool {
+    use BuiltinType as T;
     match name {
         "__init__" => matches!(
             kind,
-            "str" | "bytes" | "int" | "float" | "tuple" | "frozenset"
+            T::Str | T::Bytes | T::Int | T::Float | T::Tuple | T::Frozenset
         ),
-        "__str__" => {
-            crate::library::builtins::TYPES.contains(&kind) && !matches!(kind, "str" | "bytes")
-        }
+        "__str__" => kind.derivable() && !matches!(kind, T::Str | T::Bytes),
         _ => false,
     }
 }
@@ -900,26 +930,26 @@ fn from_object(kind: &str, name: &str) -> bool {
 /// takes `receiver` as its value: a value of the type, or an object of a
 /// class deriving from it. A type that is no container or number of
 /// Python's own (`types.MappingProxyType`) is not asked.
-fn applies(kind: &uast_eval::Native, receiver: &Value) -> bool {
-    let kind = &*kind.name;
-    if !crate::library::builtins::TYPES.contains(&kind) {
+fn applies(native: &uast_eval::Native, receiver: &Value) -> bool {
+    use BuiltinType as T;
+    let Some(kind) = BuiltinType::of(native).filter(|kind| kind.derivable()) else {
         return true;
-    }
+    };
     match receiver {
         Value::Object(object) => matches!(
             object.class.member("$builtin"),
-            Some(Value::Native(own)) if *own.name == *kind
+            Some(Value::Native(own)) if own.name == native.name
         ),
-        Value::Str(_) => kind == "str",
-        Value::Bytes(_) => kind == "bytes",
-        Value::Int(_) | Value::Bool(_) => kind == "int",
-        Value::Float(_) => kind == "float",
-        Value::Tuple(_) => kind == "tuple",
-        Value::List(_) => kind == "list",
-        Value::Map(_) => kind == "dict",
+        Value::Str(_) => kind == T::Str,
+        Value::Bytes(_) => kind == T::Bytes,
+        Value::Int(_) | Value::Bool(_) => kind == T::Int,
+        Value::Float(_) => kind == T::Float,
+        Value::Tuple(_) => kind == T::Tuple,
+        Value::List(_) => kind == T::List,
+        Value::Map(_) => kind == T::Dict,
         other => other
             .opaque::<PySet>()
-            .is_some_and(|set| !set.view && kind == if set.frozen { "frozenset" } else { "set" }),
+            .is_some_and(|set| !set.view && kind == if set.frozen { T::Frozenset } else { T::Set }),
     }
 }
 
@@ -935,16 +965,17 @@ fn init_builtin(
     a: uast_eval::Arguments,
 ) -> crate::library::helpers::Outcome {
     let kind_name = &*kind.name;
-    let (clear, fill) = match kind_name {
-        "list" => (true, "extend"),
-        "dict" => (false, "update"),
-        "set" => (true, "update"),
+    let of = BuiltinType::of(kind);
+    let (clear, fill) = match of {
+        Some(BuiltinType::List) => (true, "extend"),
+        Some(BuiltinType::Dict) => (false, "update"),
+        Some(BuiltinType::Set) => (true, "update"),
         _ => return Ok(Value::None),
     };
-    let fits = match kind_name {
-        "list" => matches!(inner, Value::List(_)),
+    let fits = match of {
+        Some(BuiltinType::List) => matches!(inner, Value::List(_)),
         // A module's `__dict__` among them; a module itself is no dict.
-        "dict" => matches!(inner, Value::Map(_)),
+        Some(BuiltinType::Dict) => matches!(inner, Value::Map(_)),
         _ => inner
             .opaque::<PySet>()
             .is_some_and(|s| !s.frozen && !s.view),
@@ -960,7 +991,7 @@ fn init_builtin(
             "{kind_name} expected at most 1 argument, got {}",
             a.positional.len()
         ))
-    } else if kind_name != "dict" && !a.keywords.is_empty() {
+    } else if of != Some(BuiltinType::Dict) && !a.keywords.is_empty() {
         Some(format!("{kind_name}() takes no keyword arguments"))
     } else {
         None

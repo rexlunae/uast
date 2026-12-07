@@ -3,6 +3,7 @@
 use crate::function_frame::FunctionFrame;
 use crate::intrinsic::Intrinsic;
 use crate::ir::*;
+use crate::library::exception_class::ExceptionClass;
 use crate::locals::Locals;
 use crate::loop_frame::LoopFrame;
 use crate::namespace_names::NamespaceNames;
@@ -396,7 +397,7 @@ impl<'a> Lowering<'a> {
                         span,
                     ),
                     then_body: vec![Statement::Raise {
-                        value: Some(call("AssertionError", arguments, span)),
+                        value: Some(call(ExceptionClass::AssertionError.name(), arguments, span)),
                     }],
                     else_body: vec![],
                 }]
@@ -1361,7 +1362,7 @@ impl<'a> Lowering<'a> {
             let message = format!("{def_name} is a coroutine, which is not supported");
             let raise = Statement::Raise {
                 value: Some(call(
-                    "NotImplementedError",
+                    ExceptionClass::NotImplementedError.name(),
                     vec![string(&message, span)],
                     span,
                 )),

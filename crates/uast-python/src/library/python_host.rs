@@ -1,3 +1,4 @@
+use crate::library::builtin_type::BuiltinType;
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::exceptions::Exceptions;
 use crate::library::found::Found;
@@ -7,6 +8,7 @@ use crate::library::named_tuples::NamedTuples;
 use crate::library::not_implemented::NotImplemented;
 use crate::library::own_classes::OwnClasses;
 use crate::library::path_module::{join, normpath};
+use crate::library::plain_class::PlainClass;
 use crate::library::standard_finder::StandardFinder;
 use crate::library::zip_archive::ZipArchive;
 use crate::library::{
@@ -56,8 +58,11 @@ pub struct PythonHost {
     /// (`sys.version_info`, `os.stat` results) do.
     pub(crate) named: NamedTuples,
     /// The classes Python's own types are as bases, made when first
-    /// derived from, by name.
-    pub(crate) type_classes: HashMap<String, Value>,
+    /// derived from.
+    pub(crate) type_classes: HashMap<BuiltinType, Value>,
+    /// The classes of the host's own that stand for Python's types that
+    /// are no class here, made when first asked for.
+    pub(crate) plain_classes: HashMap<PlainClass, Value>,
     /// The types of the values that have no class here (a function, a
     /// generator, `None`). A value's type is the one here, whatever a
     /// program has bound the `types` module's name for it to.
@@ -127,6 +132,7 @@ impl PythonHost {
             environ: None,
             named: NamedTuples::default(),
             type_classes: HashMap::new(),
+            plain_classes: HashMap::new(),
             kinds: crate::library::small_modules::kinds(),
             own_classes,
             type_members: HashMap::new(),
@@ -511,6 +517,9 @@ impl Host for PythonHost {
         for class in std::mem::take(&mut self.type_classes).into_values() {
             empty(&class);
         }
+        for class in std::mem::take(&mut self.plain_classes).into_values() {
+            empty(&class);
+        }
         self.kinds.clear();
         self.type_members.clear();
         if let Ok(mut path) = self.path.try_borrow_mut() {
@@ -685,7 +694,10 @@ impl Host for PythonHost {
             return None;
         }
         let own = object.fields.borrow().get_str("__getattr__")?;
-        match crate::library::builtins::plain_class_of(self, "module") {
+        match crate::library::builtins::plain_class_of(
+            self,
+            crate::library::plain_class::PlainClass::Module,
+        ) {
             Value::Class(module) if object.class.derives(&module) => Some(own),
             _ => None,
         }
@@ -799,8 +811,11 @@ impl Host for PythonHost {
     }
 
     fn exhausted(&mut self, exception: &Value) -> bool {
-        match (exception, self.exceptions.classes.get("StopIteration")) {
-            (Value::Object(o), Some(stop)) => o.class.derives(stop),
+        let stop = self
+            .exceptions
+            .class(crate::library::exception_class::ExceptionClass::StopIteration);
+        match exception {
+            Value::Object(o) => o.class.derives(stop),
             _ => false,
         }
     }

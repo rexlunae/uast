@@ -3,6 +3,7 @@
 use crate::library::builtins::raise;
 use crate::library::bytes_methods::{Handler, handler_named};
 use crate::library::error_mode::ErrorMode;
+use crate::library::exception_class::ExceptionClass;
 use crate::library::file_changes::FileChanges;
 use crate::library::file_mode::FileMode;
 use crate::library::file_opening::FileOpening;
@@ -149,7 +150,7 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
             fill(i, f, InputWanted::Line)?;
             match f.next_line() {
                 Some(line) => Ok(f.read_value(line)),
-                None => Err(raise(i, "StopIteration", vec![])),
+                None => Err(raise(i, ExceptionClass::StopIteration, vec![])),
             }
         },
         "readlines" => |i, _, f, a| {
@@ -800,7 +801,7 @@ fn decoded(i: &mut Interpreter, f: &PyFile, bytes: &[u8]) -> Result<String, Exce
     if unit > 0 && bytes.len() >= unit && encoding.as_read(bytes) == encoding.unmarked() {
         return Err(raise(
             i,
-            "UnicodeDecodeError",
+            ExceptionClass::UnicodeDecodeError,
             vec![Value::str(format!(
                 "'{codec}' codec can't decode bytes in position 0-{}: Stream does not start with BOM",
                 unit - 1

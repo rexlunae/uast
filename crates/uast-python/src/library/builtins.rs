@@ -1,6 +1,8 @@
 //! Python's built-in functions and types.
 
 use crate::intrinsic::Intrinsic;
+use crate::library::builtin_type::BuiltinType;
+use crate::library::exception_class::ExceptionClass;
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::exceptions::Exceptions;
 use crate::library::file_mode::FileMode;
@@ -12,6 +14,7 @@ use crate::library::line_endings::LineEndings;
 use crate::library::members::METACLASS;
 use crate::library::modules::os_error;
 use crate::library::own_classes::OwnClasses;
+use crate::library::plain_class::PlainClass;
 use crate::library::py_file::PyFile;
 use crate::library::py_set::PySet;
 use crate::library::python_host::PythonHost;
@@ -27,7 +30,7 @@ use uast_semantic::BinaryOp;
 
 pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
     let mut m = Map::new();
-    for (name, class) in &exceptions.classes {
+    for (name, class) in exceptions.named() {
         m.insert_str(name, Value::Class(class.clone()));
     }
     let mut object_members = Map::new();
@@ -639,7 +642,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 if !callable(&v) {
                     return Err(raise(
                         i,
-                        "TypeError",
+                        ExceptionClass::TypeError,
                         vec![Value::str("iter(v, w): v must be callable")],
                     ));
                 }
@@ -677,28 +680,28 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
                 return match (i.step(&mut steps)?, a.positional.get(1)) {
                     (Some(value), _) => Ok(value),
                     (None, Some(default)) => Ok(default.clone()),
-                    (None, None) => Err(raise(i, "StopIteration", vec![])),
+                    (None, None) => Err(raise(i, ExceptionClass::StopIteration, vec![])),
                 };
             }
             if let Some(made) = v.opaque::<Lazy>() {
                 return match (i.advance(made)?, a.positional.get(1)) {
                     (Some(value), _) => Ok(value),
                     (None, Some(default)) => Ok(default.clone()),
-                    (None, None) => Err(raise(i, "StopIteration", vec![])),
+                    (None, None) => Err(raise(i, ExceptionClass::StopIteration, vec![])),
                 };
             }
             if let Some(records) = v.opaque::<StructIter>() {
                 return match (records.next_record(), a.positional.get(1)) {
                     (Some(value), _) => Ok(value),
                     (None, Some(default)) => Ok(default.clone()),
-                    (None, None) => Err(raise(i, "StopIteration", vec![])),
+                    (None, None) => Err(raise(i, ExceptionClass::StopIteration, vec![])),
                 };
             }
             if let Some(scanner) = v.opaque::<crate::library::py_scanner::PyScanner>() {
                 return match (scanner.step(i)?, a.positional.get(1)) {
                     (Some(value), _) => Ok(value),
                     (None, Some(default)) => Ok(default.clone()),
-                    (None, None) => Err(raise(i, "StopIteration", vec![])),
+                    (None, None) => Err(raise(i, ExceptionClass::StopIteration, vec![])),
                 };
             }
             // A file's next line, as its `__next__` gives it.
@@ -715,7 +718,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             match (cursor.step(), a.positional.get(1)) {
                 (Some(value), _) => Ok(value),
                 (None, Some(default)) => Ok(default.clone()),
-                (None, None) => Err(raise(i, "StopIteration", vec![])),
+                (None, None) => Err(raise(i, ExceptionClass::StopIteration, vec![])),
             }
         }),
     );
@@ -1242,7 +1245,7 @@ pub(crate) fn builtins(exceptions: &Exceptions) -> Map {
             _ => {
                 return Err(raise(
                     i,
-                    "ImportError",
+                    ExceptionClass::ImportError,
                     vec![Value::str(
                         "from-import-* object has no __dict__ and no __all__",
                     )],
@@ -1415,7 +1418,7 @@ fn cannot_import(i: &mut Interpreter, module: &Value, name: &str, member: &str) 
         _ => ("unknown location".to_string(), Value::None),
     };
     let message = format!("cannot import name '{member}' from '{name}' ({place})");
-    let e = raise(i, "ImportError", vec![Value::str(message)]);
+    let e = raise(i, ExceptionClass::ImportError, vec![Value::str(message)]);
     if let Value::Object(object) = &e.value {
         let mut fields = object.fields.borrow_mut();
         fields.insert_str("name", Value::str(name));
@@ -1503,26 +1506,10 @@ fn class_own(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// keeps the value of that type in.
 pub(crate) const WRAPPED: &str = "$value";
 
-/// Python's own types a program's class can derive from, and whether the
-/// values of each change (so that `__init__`, not `__new__`, gives them).
-pub(crate) const TYPES: [&str; 9] = [
-    "str",
-    "bytes",
-    "int",
-    "float",
-    "tuple",
-    "frozenset",
-    "list",
-    "dict",
-    "set",
-];
-
 /// Whether a native is one of Python's own types, which is itself a
 /// `type`, rather than a function.
 pub(crate) fn is_builtin_type(native: &Native) -> bool {
-    TYPES.contains(&&*native.name)
-        || matches!(&*native.name, "bool" | "object" | "type")
-        || LAZY_TYPES.contains(&&*native.name)
+    BuiltinType::of(native).is_some_and(BuiltinType::known_by_name)
         || native.fields.try_borrow().is_ok_and(|f| f.has_str(KIND))
         || crate::library::named_tuples::is_type(native)
 }
@@ -1544,17 +1531,14 @@ pub(crate) fn as_type(function: Value) -> Value {
     function
 }
 
-/// Python's types whose objects make each element when it is asked for.
-const LAZY_TYPES: [&str; 4] = ["enumerate", "zip", "map", "filter"];
-
 /// The value an iterator that makes its elements when asked is.
 fn lazy(made: Lazy) -> Value {
     Value::Opaque(Rc::new(made))
 }
 
-/// The name of Python's type for `value`, when it is an iterator that
-/// makes its elements when asked and has a type of its own here.
-pub(crate) fn lazy_name(value: &Value) -> Option<&'static str> {
+/// Python's type for `value`, when it is an iterator that makes its
+/// elements when asked and has a type of its own here.
+pub(crate) fn lazy_kind(value: &Value) -> Option<BuiltinType> {
     value.opaque::<Lazy>().and_then(lazy_type)
 }
 
@@ -1645,14 +1629,13 @@ fn exactly(i: &mut Interpreter, a: &Arguments, name: &str, count: usize) -> Resu
     ))
 }
 
-/// The name of Python's type for `made`, where it has one of its own
-/// here.
-fn lazy_type(made: &Lazy) -> Option<&'static str> {
+/// Python's type for `made`, where it has one of its own here.
+fn lazy_type(made: &Lazy) -> Option<BuiltinType> {
     match made {
-        Lazy::Numbered { .. } => Some("enumerate"),
-        Lazy::Together { .. } => Some("zip"),
-        Lazy::Mapped { .. } => Some("map"),
-        Lazy::Chosen { .. } => Some("filter"),
+        Lazy::Numbered { .. } => Some(BuiltinType::Enumerate),
+        Lazy::Together { .. } => Some(BuiltinType::Zip),
+        Lazy::Mapped { .. } => Some(BuiltinType::Map),
+        Lazy::Chosen { .. } => Some(BuiltinType::Filter),
         Lazy::Backwards { .. } => None,
     }
 }
@@ -1745,10 +1728,6 @@ pub(crate) fn property_of(
     }))
 }
 
-fn mutable(name: &str) -> bool {
-    matches!(name, "list" | "dict" | "set")
-}
-
 /// `T.__new__(class, ...)` of Python's type `builtin` (`T`) for a class
 /// that is no class of the program: `T` itself, a named tuple type when
 /// `T` is `tuple`, or what is refused in CPython's words. `given` is what
@@ -1763,7 +1742,8 @@ fn new_of_type(
     let other = match &class {
         Value::Native(native) if Rc::ptr_eq(native, builtin) => return i.call(&class, given),
         Value::Native(native)
-            if &**of == "tuple" && crate::library::named_tuples::shape_of(native).is_some() =>
+            if BuiltinType::Tuple.is(builtin)
+                && crate::library::named_tuples::shape_of(native).is_some() =>
         {
             // Names are refused unless the type has an `__init__` of its
             // own to take them, as CPython's tuple refuses them.
@@ -1802,16 +1782,17 @@ fn new_of_type(
 /// change), which is what they are wherever the class does not say
 /// otherwise.
 pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
-    let name = builtin.name.to_string();
-    if let Some(host) = i.host_as::<PythonHost>()
-        && let Some(class) = host.type_classes.get(&name)
+    let kind = BuiltinType::of(builtin);
+    if let Some(kind) = kind
+        && let Some(host) = i.host_as::<PythonHost>()
+        && let Some(class) = host.type_classes.get(&kind)
     {
         return class.clone();
     }
     let mut members = Map::new();
     members.insert_str("$builtin", Value::Native(builtin.clone()));
     let make = Value::Native(builtin.clone());
-    let changes = mutable(&name);
+    let changes = kind.is_some_and(BuiltinType::mutable);
     let new_make = make.clone();
     let new_of = builtin.clone();
     let new = native("__new__", move |i, a| {
@@ -1864,14 +1845,16 @@ pub(crate) fn type_class(i: &mut Interpreter, builtin: &Rc<Native>) -> Value {
     };
     members.insert_str("__hash__", hash);
     let class = Value::Class(Rc::new(Class {
-        name: name.as_str().into(),
+        name: builtin.name.clone(),
         bases: vec![],
         members: RefCell::new(members),
         constructor: "__init__".into(),
         resolution: Default::default(),
     }));
-    if let Some(host) = i.host_as::<PythonHost>() {
-        host.type_classes.insert(name, class.clone());
+    if let Some(kind) = kind
+        && let Some(host) = i.host_as::<PythonHost>()
+    {
+        host.type_classes.insert(kind, class.clone());
     }
     class
 }
@@ -2010,7 +1993,7 @@ pub(crate) fn class_check(
                 return Ok(true);
             }
         }
-        if &*c.name == "PathLike" {
+        if *c.name == *PlainClass::PathLike.name() {
             let own = match value {
                 Value::Object(o) if instance => Some(o.class.clone()),
                 Value::Class(k) if !instance => Some(k.clone()),
@@ -2027,11 +2010,13 @@ pub(crate) fn class_check(
 fn base(i: &mut Interpreter, a: Arguments) -> Outcome {
     match arg(i, &a, 0, "base")? {
         class @ Value::Class(_) => Ok(class),
-        Value::Native(n) if &*n.name == "type" => Ok(i
+        Value::Native(n) if BuiltinType::Type.is(&n) => Ok(i
             .host()
             .global(Intrinsic::Type.symbol())
             .unwrap_or(Value::None)),
-        Value::Native(n) if TYPES.contains(&&*n.name) => Ok(type_class(i, &n)),
+        Value::Native(n) if BuiltinType::of(&n).is_some_and(BuiltinType::derivable) => {
+            Ok(type_class(i, &n))
+        }
         // The built-in argparse parser, as a class that holds one.
         Value::Native(n) if &*n.name == "ArgumentParser" => {
             let module = i.import("_argparse_class")?;
@@ -2091,7 +2076,10 @@ pub(crate) fn is_attribute_error(i: &mut Interpreter, e: &Exception) -> bool {
     if e.kind == Some(ErrorKind::Attribute) {
         return true;
     }
-    match (&e.value, i.host().global("AttributeError")) {
+    match (
+        &e.value,
+        i.host().global(ExceptionClass::AttributeError.name()),
+    ) {
         (Value::Object(o), Some(Value::Class(c))) => o.class.derives(&c),
         _ => false,
     }
@@ -2103,7 +2091,7 @@ pub(crate) fn is_module_object(i: &mut Interpreter, value: &Value) -> bool {
     let Value::Object(object) = value else {
         return false;
     };
-    match plain_class(i, "module") {
+    match plain_class(i, PlainClass::Module) {
         Value::Class(module) => object.class.derives(&module),
         _ => false,
     }
@@ -2111,22 +2099,23 @@ pub(crate) fn is_module_object(i: &mut Interpreter, value: &Value) -> bool {
 
 /// A class of the host's own with no members, made once, standing for one
 /// of Python's types that is not a class here.
-pub(crate) fn plain_class(i: &mut Interpreter, name: &str) -> Value {
+pub(crate) fn plain_class(i: &mut Interpreter, which: PlainClass) -> Value {
     match i.host_as::<PythonHost>() {
-        Some(host) => plain_class_of(host, name),
+        Some(host) => plain_class_of(host, which),
         None => Value::None,
     }
 }
 
 /// [`plain_class`] from the host itself.
-pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
-    host.type_classes
-        .entry(format!("${name}"))
+pub(crate) fn plain_class_of(host: &mut PythonHost, which: PlainClass) -> Value {
+    host.plain_classes
+        .entry(which)
         .or_insert_with(|| {
+            let name = which.name();
             let mut members = Map::new();
             // `types.ModuleType`, the class modules are objects of: one it
             // makes, or a class deriving from it makes, knows its name.
-            if name == "module" {
+            if which == PlainClass::Module {
                 members.insert_str(
                     "__init__",
                     Native::method("__init__", |i, a| {
@@ -2141,7 +2130,7 @@ pub(crate) fn plain_class_of(host: &mut PythonHost, name: &str) -> Value {
             }
             // An abstract base (`os.PathLike`): classes registered with it
             // count as its subclasses, as `abc.ABCMeta.register` makes them.
-            if name == "PathLike" {
+            if which == PlainClass::PathLike {
                 let registry = Value::list(vec![]);
                 members.insert_str("_abc_registry", registry.clone());
                 members.insert_str(
@@ -2181,7 +2170,7 @@ pub(crate) fn module_holds(module: &Value, name: &str) -> Option<Value> {
 /// fields are `namespace`, so that its `__dict__` is that map and what
 /// its code binds is set on it.
 pub(crate) fn module_object(host: &mut PythonHost, namespace: Rc<RefCell<Map>>) -> Value {
-    let Value::Class(class) = plain_class_of(host, "module") else {
+    let Value::Class(class) = plain_class_of(host, PlainClass::Module) else {
         return Value::Map(namespace);
     };
     // Its keys are data to the program, which reads the module's
@@ -2230,7 +2219,7 @@ fn made_class(i: &mut Interpreter, a: Arguments) -> Outcome {
     // The metaclass given, or else its bases': a `__metaclass__` the body
     // itself defines is an attribute like any other, as in Python 3.
     let metaclass = match a.positional.get(1) {
-        Some(Value::Native(n)) if &*n.name == "type" => None,
+        Some(Value::Native(n)) if BuiltinType::Type.is(n) => None,
         Some(given) => Some(given.clone()),
         None => made.bases.iter().find_map(|base| base.member(METACLASS)),
     };
@@ -2406,7 +2395,11 @@ fn imported(i: &mut Interpreter, name: &str) -> Outcome {
 
 /// A ModuleNotFoundError saying `message`, for the module `name`.
 fn module_not_found(i: &mut Interpreter, message: String, name: &str) -> Exception {
-    let e = raise(i, "ModuleNotFoundError", vec![Value::str(message)]);
+    let e = raise(
+        i,
+        ExceptionClass::ModuleNotFoundError,
+        vec![Value::str(message)],
+    );
     if let Value::Object(object) = &e.value {
         object
             .fields
@@ -2559,25 +2552,25 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
     if let Some(factory) = crate::library::named_tuples::factory_of(i, v) {
         return Value::Native(factory);
     }
-    let name = match v {
+    let kind = match v {
         Value::Object(o) => return Value::Class(o.class.clone()),
-        Value::Str(_) => "str",
-        Value::Bytes(_) => "bytes",
-        Value::Int(_) => "int",
-        Value::Float(_) => "float",
-        Value::Bool(_) => "bool",
-        Value::List(_) => "list",
-        Value::Tuple(_) => "tuple",
-        Value::Map(_) => "dict",
+        Value::Str(_) => BuiltinType::Str,
+        Value::Bytes(_) => BuiltinType::Bytes,
+        Value::Int(_) => BuiltinType::Int,
+        Value::Float(_) => BuiltinType::Float,
+        Value::Bool(_) => BuiltinType::Bool,
+        Value::List(_) => BuiltinType::List,
+        Value::Tuple(_) => BuiltinType::Tuple,
+        Value::Map(_) => BuiltinType::Dict,
         Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.view) => {
-            return plain_class(i, "dict_keys");
+            return plain_class(i, PlainClass::DictKeys);
         }
-        Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen) => "frozenset",
-        Value::Opaque(_) if v.opaque::<PySet>().is_some() => "set",
+        Value::Opaque(_) if v.opaque::<PySet>().is_some_and(|s| s.frozen) => BuiltinType::Frozenset,
+        Value::Opaque(_) if v.opaque::<PySet>().is_some() => BuiltinType::Set,
         Value::None => return value_type(i, Kind::NoneType),
         Value::Class(c) => match c.member(METACLASS) {
             Some(meta) => return meta,
-            None => "type",
+            None => BuiltinType::Type,
         },
         // The types the `types` module names.
         Value::Function(_) => return value_type(i, Kind::Function),
@@ -2588,11 +2581,13 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         }
         Value::Method(_) => return value_type(i, Kind::Method),
         // What `staticmethod(f)` or `classmethod(f)` made is of that type.
-        Value::Native(n) if decorator_made(n) => &n.name,
-        Value::Native(n) if is_builtin_type(n) => "type",
+        Value::Native(n) if decorator_made(n) => {
+            return i.host().global(&n.name).unwrap_or(Value::None);
+        }
+        Value::Native(n) if is_builtin_type(n) => BuiltinType::Type,
         Value::Native(_) => return value_type(i, Kind::Builtin),
-        Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => "slice",
-        Value::Opaque(_) if v.opaque::<uast_eval::Accessor>().is_some() => "property",
+        Value::Opaque(_) if v.opaque::<uast_eval::SliceValue>().is_some() => BuiltinType::Slice,
+        Value::Opaque(_) if v.opaque::<uast_eval::Accessor>().is_some() => BuiltinType::Property,
         Value::Opaque(_) if v.opaque::<PyFile>().is_some() => {
             let class = file_classes(v)[0];
             return match i.import("io") {
@@ -2609,9 +2604,12 @@ pub(crate) fn type_of(i: &mut Interpreter, v: &Value) -> Value {
         {
             return value_type(i, Kind::NotImplementedType);
         }
-        Value::Opaque(_) => v.opaque::<Lazy>().and_then(lazy_type).unwrap_or("object"),
+        Value::Opaque(_) => v
+            .opaque::<Lazy>()
+            .and_then(lazy_type)
+            .unwrap_or(BuiltinType::Object),
     };
-    i.host().global(name).unwrap_or(Value::None)
+    i.host().global(kind.name()).unwrap_or(Value::None)
 }
 
 /// The type values of `kind` have.
@@ -2664,44 +2662,62 @@ fn is_instance(v: &Value, class: &Value, own: &OwnClasses) -> bool {
         // A named tuple type has the name the program gave it, and is
         // asked as one (`named_tuples::instance_of`).
         Value::Native(n) if crate::library::named_tuples::is_type(n) => false,
-        Value::Native(n) => match (&*n.name, v) {
-            (name, Value::Object(o)) if !matches!(name, "function" | "method") => {
-                matches!(o.class.member("$builtin"), Some(Value::Native(b)) if b.name == n.name)
+        Value::Native(n) => {
+            let Some(kind) = BuiltinType::of(n) else {
+                // Some other built-in, which an object of a class deriving
+                // from it is an instance of.
+                return matches!(
+                    v,
+                    Value::Object(o) if matches!(o.class.member("$builtin"), Some(Value::Native(b)) if b.name == n.name)
+                );
+            };
+            use BuiltinType as T;
+            match (kind, v) {
+                (T::Kind(Kind::Function | Kind::Method), Value::Object(_)) => false,
+                (_, Value::Object(o)) => {
+                    matches!(o.class.member("$builtin"), Some(Value::Native(b)) if b.name == n.name)
+                }
+                (T::Str, Value::Str(_)) => true,
+                (T::Bytes, Value::Bytes(_)) => true,
+                (T::Int, Value::Int(_) | Value::Bool(_)) => true,
+                (T::Float, Value::Float(_)) => true,
+                (T::Bool, Value::Bool(_)) => true,
+                (T::List, Value::List(_)) => true,
+                (T::Tuple, Value::Tuple(_)) => true,
+                (T::Dict, Value::Map(_)) => true,
+                (T::Set | T::Frozenset, Value::Opaque(_)) => {
+                    v.opaque::<PySet>().is_some_and(|s| !s.view)
+                }
+                (T::Type, Value::Class(_)) => true,
+                (T::Type, Value::Native(k)) => is_builtin_type(k),
+                (T::Kind(Kind::Function), Value::Function(_)) => true,
+                // A built-in bound to an object is a built-in, not a method.
+                (T::Kind(Kind::Method), Value::Method(m)) => {
+                    !matches!(m.function, Value::Native(_))
+                }
+                (T::Kind(Kind::Builtin), Value::Native(_)) => true,
+                (T::Kind(Kind::Builtin), Value::Method(m)) => {
+                    matches!(m.function, Value::Native(_))
+                }
+                (T::Kind(Kind::NoneType), Value::None) => true,
+                (T::Kind(Kind::NotImplementedType), Value::Opaque(_)) => v
+                    .opaque::<crate::library::not_implemented::NotImplemented>()
+                    .is_some(),
+                (T::Slice, Value::Opaque(_)) => v.opaque::<uast_eval::SliceValue>().is_some(),
+                (T::Property, Value::Opaque(_)) => v.opaque::<uast_eval::Accessor>().is_some(),
+                (T::Kind(Kind::Generator), Value::Opaque(_)) => {
+                    v.opaque::<uast_eval::Generator>().is_some()
+                }
+                (lazy, Value::Opaque(_)) if lazy.lazy() => {
+                    v.opaque::<Lazy>().and_then(lazy_type) == Some(lazy)
+                }
+                // What `staticmethod(f)` and `classmethod(f)` made.
+                (T::StaticMethod | T::ClassMethod, Value::Native(made)) => {
+                    matches!(made.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
+                }
+                _ => false,
             }
-            ("str", Value::Str(_)) => true,
-            ("bytes", Value::Bytes(_)) => true,
-            ("int", Value::Int(_) | Value::Bool(_)) => true,
-            ("float", Value::Float(_)) => true,
-            ("bool", Value::Bool(_)) => true,
-            ("list", Value::List(_)) => true,
-            ("tuple", Value::Tuple(_)) => true,
-            ("dict", Value::Map(_)) => true,
-            ("set" | "frozenset", Value::Opaque(_)) => v.opaque::<PySet>().is_some_and(|s| !s.view),
-            ("type", Value::Class(_)) => true,
-            ("type", Value::Native(k)) => is_builtin_type(k),
-            ("function", Value::Function(_)) => true,
-            // A built-in bound to an object is a built-in, not a method.
-            ("method", Value::Method(m)) => !matches!(m.function, Value::Native(_)),
-            ("builtin_function_or_method", Value::Native(_)) => true,
-            ("builtin_function_or_method", Value::Method(m)) => {
-                matches!(m.function, Value::Native(_))
-            }
-            ("NoneType", Value::None) => true,
-            ("NotImplementedType", Value::Opaque(_)) => v
-                .opaque::<crate::library::not_implemented::NotImplemented>()
-                .is_some(),
-            ("slice", Value::Opaque(_)) => v.opaque::<uast_eval::SliceValue>().is_some(),
-            ("property", Value::Opaque(_)) => v.opaque::<uast_eval::Accessor>().is_some(),
-            ("generator", Value::Opaque(_)) => v.opaque::<uast_eval::Generator>().is_some(),
-            (name, Value::Opaque(_)) if LAZY_TYPES.contains(&name) => {
-                v.opaque::<Lazy>().and_then(lazy_type) == Some(name)
-            }
-            // What `staticmethod(f)` and `classmethod(f)` made.
-            ("staticmethod" | "classmethod", Value::Native(made)) => {
-                matches!(made.fields.borrow().get_str(DESCRIPTOR), Some(Value::Str(k)) if *k == *n.name)
-            }
-            _ => false,
-        },
+        }
         _ => false,
     }
 }
@@ -2721,10 +2737,10 @@ fn subclass(c: &Value, base: &Value, own: &OwnClasses) -> bool {
         },
         // And it is a type of tuples.
         (Value::Native(c), Value::Native(b)) if crate::library::named_tuples::is_type(c) => {
-            &*b.name == "tuple"
+            BuiltinType::Tuple.is(b)
         }
         (Value::Native(c), Value::Native(b)) => {
-            Rc::ptr_eq(c, b) || (&*c.name == "bool" && &*b.name == "int")
+            Rc::ptr_eq(c, b) || (BuiltinType::Bool.is(c) && BuiltinType::Int.is(b))
         }
         (Value::Native(c), Value::Class(b)) => is_builtin_type(c) && own.is_object(b),
         // A metaclass derives from `type`.
@@ -2733,7 +2749,7 @@ fn subclass(c: &Value, base: &Value, own: &OwnClasses) -> bool {
         // keeps as its `$builtin`.
         (Value::Class(c), Value::Native(b)) => match c.member("$builtin") {
             Some(Value::Native(of)) => {
-                of.name == b.name || (&*of.name == "bool" && &*b.name == "int")
+                of.name == b.name || (BuiltinType::Bool.is(&of) && BuiltinType::Int.is(b))
             }
             _ => false,
         },
@@ -2776,9 +2792,10 @@ fn kept_by_every_type(i: &mut Interpreter, kind: &str, name: &str) -> Option<Exc
     }
 }
 
-/// Raises a built-in exception by name.
-pub(crate) fn raise(i: &mut Interpreter, class: &str, args: Vec<Value>) -> Exception {
-    let class = i.host().global(class);
+/// Raises the built-in exception `class`, as the program's builtins name
+/// it.
+pub(crate) fn raise(i: &mut Interpreter, class: ExceptionClass, args: Vec<Value>) -> Exception {
+    let class = i.host().global(class.name());
     match class {
         Some(Value::Class(c)) => Exception::raised(Exceptions::make(&c, args)),
         _ => fail(
@@ -2791,7 +2808,7 @@ pub(crate) fn raise(i: &mut Interpreter, class: &str, args: Vec<Value>) -> Excep
 
 pub(crate) fn exit(i: &mut Interpreter, a: Arguments) -> Outcome {
     let code = a.positional.first().cloned().unwrap_or(Value::None);
-    Err(raise(i, "SystemExit", vec![code]))
+    Err(raise(i, ExceptionClass::SystemExit, vec![code]))
 }
 
 fn print(i: &mut Interpreter, a: Arguments) -> Outcome {

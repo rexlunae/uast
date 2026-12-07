@@ -9,6 +9,7 @@
 
 use crate::library::builtins::raise;
 use crate::library::dump_hooks::DumpHooks;
+use crate::library::exception_class::ExceptionClass;
 use crate::library::helpers::{Outcome, arg, native, opt};
 use crate::library::load_hooks::LoadHooks;
 use crate::library::modules::module_of;
@@ -114,7 +115,7 @@ fn builtin(i: &mut Interpreter, name: &str) -> Outcome {
         }
         None => Err(raise(
             i,
-            "NameError",
+            ExceptionClass::NameError,
             vec![Value::str(format!("name '{name}' is not defined"))],
         )),
     }
@@ -175,7 +176,11 @@ fn loads(
     let parsed = match read {
         Ok(parsed) => parsed,
         Err(PickleError::Truncated { .. }) if bytes.is_empty() => {
-            return Err(raise(i, "EOFError", vec![Value::str("Ran out of input")]));
+            return Err(raise(
+                i,
+                ExceptionClass::EOFError,
+                vec![Value::str("Ran out of input")],
+            ));
         }
         Err(PickleError::Truncated { .. }) => {
             return Err(unpickling(i, "pickle data was truncated"));

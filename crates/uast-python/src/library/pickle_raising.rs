@@ -1,5 +1,6 @@
 //! A pickle tree to Python values, for `_pickle.loads`.
 
+use crate::library::exception_class::ExceptionClass;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -124,7 +125,7 @@ impl<'t> PickleRaising<'t> {
                         Err(_) => {
                             return Err(crate::library::builtins::raise(
                                 i,
-                                "OverflowError",
+                                ExceptionClass::OverflowError,
                                 vec![Value::str(format!(
                                     "the integer {digits} is past the interpreter's 128 bits"
                                 ))],

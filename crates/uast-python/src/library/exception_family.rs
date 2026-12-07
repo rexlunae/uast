@@ -1,5 +1,6 @@
 //! Which of the built-in exceptions a class belongs with.
 
+use crate::library::exception_class::ExceptionClass;
 use std::rc::Rc;
 use uast_eval::{Class, Value};
 
@@ -42,26 +43,6 @@ impl ExceptionFamily {
     /// The member a built-in exception class has its family under.
     pub(crate) const MARK: &'static str = "$exception";
 
-    /// The family the built-in class called `name` starts, `None` for one
-    /// that belongs with its base.
-    pub(crate) fn started_by(name: &str) -> Option<Self> {
-        match name {
-            "BaseException" => Some(Self::Plain),
-            "StopIteration" => Some(Self::Stop),
-            "SystemExit" => Some(Self::Exit),
-            "OSError" => Some(Self::Os),
-            "BlockingIOError" => Some(Self::Blocking),
-            "KeyError" => Some(Self::Key),
-            "ImportError" => Some(Self::Import),
-            "NameError" => Some(Self::Name),
-            "AttributeError" => Some(Self::Attribute),
-            "UnicodeEncodeError" => Some(Self::UnicodeEncode),
-            "UnicodeDecodeError" => Some(Self::UnicodeDecode),
-            "UnicodeTranslateError" => Some(Self::UnicodeTranslate),
-            _ => None,
-        }
-    }
-
     /// This family as the member a class carries it in.
     pub(crate) fn mark(self) -> Value {
         Value::Opaque(Rc::new(self))
@@ -98,11 +79,11 @@ impl ExceptionFamily {
 
     /// The built-in class whose constructor takes those, as the
     /// constructor names itself when it refuses another.
-    pub(crate) fn constructor(self) -> Option<&'static str> {
+    pub(crate) fn constructor(self) -> Option<ExceptionClass> {
         match self {
-            Self::Import => Some("ImportError"),
-            Self::Name => Some("NameError"),
-            Self::Attribute => Some("AttributeError"),
+            Self::Import => Some(ExceptionClass::ImportError),
+            Self::Name => Some(ExceptionClass::NameError),
+            Self::Attribute => Some(ExceptionClass::AttributeError),
             _ => None,
         }
     }
