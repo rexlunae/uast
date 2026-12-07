@@ -24,8 +24,10 @@
 //! compiled, is an error.
 mod bridge_step;
 mod bridged_include;
+mod condition_kind;
 mod condition_on_missing;
 mod config;
+mod directive;
 mod error;
 mod expr;
 mod file_state;
@@ -55,6 +57,8 @@ pub use syntax::{LANGUAGE, parse};
 pub use uast_treesitter::CFamilyLanguage;
 pub use unexpanded_include::UnexpandedInclude;
 
+use condition_kind::ConditionKind;
+use directive::Directive;
 use lexer::{Origin, Token};
 use preprocessor::Preprocessor;
 use std::{

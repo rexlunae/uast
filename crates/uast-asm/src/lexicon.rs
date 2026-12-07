@@ -82,7 +82,7 @@ pub struct Lexicon {
 impl Lexicon {
     /// The rules for `syntax` applied to `isa`.
     pub fn of(isa: InstructionSet, syntax: AssemblySyntax) -> Self {
-        let x86 = matches!(isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu");
+        let x86 = isa.is_x86();
         match syntax {
             AssemblySyntax::Spirv => Self {
                 line_comments: &[";"],
@@ -187,29 +187,62 @@ impl Lexicon {
                 precedence: Precedence::Gnu,
             },
             AssemblySyntax::Gnu => {
-                let (line_comments, separator): (&'static [&'static str], Option<char>) =
-                    match isa.as_str() {
-                        "arm" | "thumb" => (&["@", "//"], Some(';')),
-                        "aarch64" | "hexagon" | "ptx" | "sass" | "ia64" => (&["//"], Some(';')),
-                        "sparc" | "sparcv9" | "sh" | "lanai" => (&["!"], Some(';')),
-                        // LLVM writes AMDGPU comments with `;`, and `llvm-objdump` with `//`.
-                        "amdgcn" => (&[";", "//"], None),
-                        "m68k" | "coldfire" | "avr" | "msp430" | "z80" | "sm83" | "mos6502"
-                        | "wdc65816" | "8051" | "pic" => (&[";"], None),
-                        _ => (&["#"], Some(';')),
-                    };
-                let immediate_marks: &'static [char] = match isa.as_str() {
+                let (line_comments, separator): (&'static [&'static str], Option<char>) = match isa
+                {
+                    InstructionSet::ARM | InstructionSet::THUMB => (&["@", "//"], Some(';')),
+                    InstructionSet::AARCH64
+                    | InstructionSet::HEXAGON
+                    | InstructionSet::PTX
+                    | InstructionSet::SASS
+                    | InstructionSet::IA64 => (&["//"], Some(';')),
+                    InstructionSet::SPARC | InstructionSet::SPARCV9 | InstructionSet::SH => {
+                        (&["!"], Some(';'))
+                    }
+                    // LLVM writes AMDGPU comments with `;`, and `llvm-objdump` with `//`.
+                    InstructionSet::AMDGCN => (&[";", "//"], None),
+                    InstructionSet::M68K
+                    | InstructionSet::COLDFIRE
+                    | InstructionSet::AVR
+                    | InstructionSet::MSP430
+                    | InstructionSet::Z80
+                    | InstructionSet::SM83
+                    | InstructionSet::MOS6502
+                    | InstructionSet::WDC65816
+                    | InstructionSet::I8051
+                    | InstructionSet::PIC => (&[";"], None),
+                    _ => (&["#"], Some(';')),
+                };
+                let immediate_marks: &'static [char] = match isa {
                     // GNU `as` writes VAX immediates as Unix does, not with DEC's `#`.
                     _ if x86 => &['$'],
-                    "vax" => &['$'],
-                    "arm" | "thumb" | "aarch64" | "m68k" | "coldfire" | "msp430" | "hexagon"
-                    | "sh" | "mos6502" | "wdc65816" | "8051" | "pdp11" => &['#'],
+                    InstructionSet::VAX => &['$'],
+                    InstructionSet::ARM
+                    | InstructionSet::THUMB
+                    | InstructionSet::AARCH64
+                    | InstructionSet::M68K
+                    | InstructionSet::COLDFIRE
+                    | InstructionSet::MSP430
+                    | InstructionSet::HEXAGON
+                    | InstructionSet::SH
+                    | InstructionSet::MOS6502
+                    | InstructionSet::WDC65816
+                    | InstructionSet::I8051
+                    | InstructionSet::PDP11 => &['#'],
                     _ => &[],
                 };
-                let register_sigils: &'static [char] = match isa.as_str() {
+                let register_sigils: &'static [char] = match isa {
                     _ if x86 => &['%'],
-                    "sparc" | "sparcv9" | "m68k" | "coldfire" | "s390" | "s390x" | "ptx" => &['%'],
-                    "mips" | "mips64" | "loongarch32" | "loongarch64" => &['$'],
+                    InstructionSet::SPARC
+                    | InstructionSet::SPARCV9
+                    | InstructionSet::M68K
+                    | InstructionSet::COLDFIRE
+                    | InstructionSet::S390
+                    | InstructionSet::S390X
+                    | InstructionSet::PTX => &['%'],
+                    InstructionSet::MIPS
+                    | InstructionSet::MIPS64
+                    | InstructionSet::LOONGARCH32
+                    | InstructionSet::LOONGARCH64 => &['$'],
                     _ => &[],
                 };
                 Self {
@@ -222,19 +255,21 @@ impl Lexicon {
                     register_sigils,
                     dotted_modifiers: !x86,
                     bare_directives: false,
-                    quoting: if isa.as_str() == "z80" {
+                    quoting: if isa == InstructionSet::Z80 {
                         Quoting::Primed
                     } else {
                         Quoting::Gnu
                     },
-                    mnemonic_prefix: match isa.as_str() {
-                        "riscv32" | "riscv64" | "riscv128" => Some("c."),
+                    mnemonic_prefix: match isa {
+                        InstructionSet::RISCV32
+                        | InstructionSet::RISCV64
+                        | InstructionSet::RISCV128 => Some("c."),
                         _ => None,
                     },
                     s_expressions: false,
                     result_ids: false,
-                    ptx: isa.as_str() == "ptx",
-                    sass: isa.as_str() == "sass",
+                    ptx: isa == InstructionSet::PTX,
+                    sass: isa == InstructionSet::SASS,
                     fxc: false,
                     precedence: Precedence::Gnu,
                 }

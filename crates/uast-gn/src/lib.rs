@@ -12,6 +12,8 @@
 //!
 //! Nothing is run: neither `gn` nor `ninja`, nor the scripts the build
 //! names. Files are read and `exec_script` answered through a [`Host`].
+mod assign_op;
+mod binary_op;
 mod caller;
 mod config_def;
 mod error;
@@ -54,6 +56,8 @@ mod unknown_values;
 mod value;
 mod walk;
 
+use assign_op::AssignOp;
+use binary_op::BinaryOp;
 pub use caller::Caller;
 pub use error::Error;
 pub use evaluation::Evaluation;

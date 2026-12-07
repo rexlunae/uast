@@ -62,18 +62,18 @@ macro_rules! decode_with {
 impl CrateTarget {
     /// The decoder for `isa`, if a yaxpeax crate reads it.
     pub fn of(isa: InstructionSet) -> Option<Self> {
-        Some(match isa.as_str() {
-            "avr" => Self::Avr,
-            "msp430" => Self::Msp430,
-            "sm83" => Self::Sm83,
-            "pic" => Self::Pic18,
-            "m16c" => Self::M16c,
-            "rx" => Self::Rx,
-            "hexagon" => Self::Hexagon,
-            "ia64" => Self::Ia64,
-            "vax" => Self::Vax,
-            "z80" => Self::Z80,
-            "8051" => Self::I8051,
+        Some(match isa {
+            InstructionSet::AVR => Self::Avr,
+            InstructionSet::MSP430 => Self::Msp430,
+            InstructionSet::SM83 => Self::Sm83,
+            InstructionSet::PIC => Self::Pic18,
+            InstructionSet::M16C => Self::M16c,
+            InstructionSet::RX => Self::Rx,
+            InstructionSet::HEXAGON => Self::Hexagon,
+            InstructionSet::IA64 => Self::Ia64,
+            InstructionSet::VAX => Self::Vax,
+            InstructionSet::Z80 => Self::Z80,
+            InstructionSet::I8051 => Self::I8051,
             _ => return None,
         })
     }

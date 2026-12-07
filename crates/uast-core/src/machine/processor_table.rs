@@ -1,4 +1,4 @@
-use super::{ProcessorKind, ProcessorRecord};
+use super::{ProcessorFeature, ProcessorKind, ProcessorRecord};
 
 const LEVEL: ProcessorKind = ProcessorKind::Level;
 const PROFILE: ProcessorKind = ProcessorKind::Profile;
@@ -12,165 +12,278 @@ const GENERATION: ProcessorKind = ProcessorKind::Generation;
 /// ELF flags name.
 pub(crate) const PROCESSORS: &[ProcessorRecord] = &[
     // x86-64 micro-architecture levels.
-    ProcessorRecord::new("x86-64", "x86-64 baseline", "x86-64", LEVEL)
-        .features(&["cmov", "cx8", "fxsr", "mmx", "sse", "sse2"]),
+    ProcessorRecord::new("x86-64", "x86-64 baseline", "x86-64", LEVEL).features(&[
+        ProcessorFeature::Cmov,
+        ProcessorFeature::Cx8,
+        ProcessorFeature::Fxsr,
+        ProcessorFeature::Mmx,
+        ProcessorFeature::Sse,
+        ProcessorFeature::Sse2,
+    ]),
     ProcessorRecord::new("x86-64-v2", "x86-64-v2 (SSE4.2, POPCNT)", "x86-64", LEVEL)
         .base("x86-64")
         .features(&[
-            "cx16", "sahf", "popcnt", "sse3", "sse4.1", "sse4.2", "ssse3",
+            ProcessorFeature::Cx16,
+            ProcessorFeature::Sahf,
+            ProcessorFeature::Popcnt,
+            ProcessorFeature::Sse3,
+            ProcessorFeature::Sse41,
+            ProcessorFeature::Sse42,
+            ProcessorFeature::Ssse3,
         ]),
     ProcessorRecord::new("x86-64-v3", "x86-64-v3 (AVX2, BMI, FMA)", "x86-64", LEVEL)
         .base("x86-64-v2")
         .features(&[
-            "avx", "avx2", "bmi", "bmi2", "f16c", "fma", "lzcnt", "movbe", "xsave",
+            ProcessorFeature::Avx,
+            ProcessorFeature::Avx2,
+            ProcessorFeature::Bmi,
+            ProcessorFeature::Bmi2,
+            ProcessorFeature::F16c,
+            ProcessorFeature::Fma,
+            ProcessorFeature::Lzcnt,
+            ProcessorFeature::Movbe,
+            ProcessorFeature::Xsave,
         ]),
     ProcessorRecord::new("x86-64-v4", "x86-64-v4 (AVX-512)", "x86-64", LEVEL)
         .base("x86-64-v3")
-        .features(&["avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"]),
+        .features(&[
+            ProcessorFeature::Avx512f,
+            ProcessorFeature::Avx512bw,
+            ProcessorFeature::Avx512cd,
+            ProcessorFeature::Avx512dq,
+            ProcessorFeature::Avx512vl,
+        ]),
     // x86-64 models.
     ProcessorRecord::new("haswell", "Intel Haswell", "x86-64", MODEL)
         .base("x86-64-v3")
-        .features(&["aes", "pclmul", "fsgsbase", "rdrnd", "invpcid"]),
+        .features(&[
+            ProcessorFeature::Aes,
+            ProcessorFeature::Pclmul,
+            ProcessorFeature::Fsgsbase,
+            ProcessorFeature::Rdrnd,
+            ProcessorFeature::Invpcid,
+        ]),
     ProcessorRecord::new("skylake", "Intel Skylake", "x86-64", MODEL)
         .base("haswell")
-        .features(&["adx", "rdseed", "clflushopt"]),
+        .features(&[
+            ProcessorFeature::Adx,
+            ProcessorFeature::Rdseed,
+            ProcessorFeature::Clflushopt,
+        ]),
     ProcessorRecord::new("skylake-avx512", "Intel Skylake-SP", "x86-64", MODEL)
         .base("skylake")
         .features(&[
-            "avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl", "clwb", "pku",
+            ProcessorFeature::Avx512f,
+            ProcessorFeature::Avx512bw,
+            ProcessorFeature::Avx512cd,
+            ProcessorFeature::Avx512dq,
+            ProcessorFeature::Avx512vl,
+            ProcessorFeature::Clwb,
+            ProcessorFeature::Pku,
         ]),
     ProcessorRecord::new("icelake-server", "Intel Ice Lake-SP", "x86-64", MODEL)
         .base("skylake-avx512")
         .features(&[
-            "avx512vbmi",
-            "avx512vbmi2",
-            "avx512vnni",
-            "avx512bitalg",
-            "avx512vpopcntdq",
-            "avx512ifma",
-            "gfni",
-            "vaes",
-            "vpclmulqdq",
-            "rdpid",
-            "sha",
-            "wbnoinvd",
+            ProcessorFeature::Avx512vbmi,
+            ProcessorFeature::Avx512vbmi2,
+            ProcessorFeature::Avx512vnni,
+            ProcessorFeature::Avx512bitalg,
+            ProcessorFeature::Avx512vpopcntdq,
+            ProcessorFeature::Avx512ifma,
+            ProcessorFeature::Gfni,
+            ProcessorFeature::Vaes,
+            ProcessorFeature::Vpclmulqdq,
+            ProcessorFeature::Rdpid,
+            ProcessorFeature::Sha,
+            ProcessorFeature::Wbnoinvd,
         ]),
     ProcessorRecord::new("znver1", "AMD Zen", "x86-64", MODEL)
         .base("x86-64-v3")
         .features(&[
-            "aes",
-            "pclmul",
-            "fsgsbase",
-            "rdrnd",
-            "adx",
-            "rdseed",
-            "clflushopt",
-            "clzero",
-            "sha",
+            ProcessorFeature::Aes,
+            ProcessorFeature::Pclmul,
+            ProcessorFeature::Fsgsbase,
+            ProcessorFeature::Rdrnd,
+            ProcessorFeature::Adx,
+            ProcessorFeature::Rdseed,
+            ProcessorFeature::Clflushopt,
+            ProcessorFeature::Clzero,
+            ProcessorFeature::Sha,
         ]),
     ProcessorRecord::new("znver2", "AMD Zen 2", "x86-64", MODEL)
         .base("znver1")
-        .features(&["clwb", "rdpid", "wbnoinvd"]),
+        .features(&[
+            ProcessorFeature::Clwb,
+            ProcessorFeature::Rdpid,
+            ProcessorFeature::Wbnoinvd,
+        ]),
     ProcessorRecord::new("znver3", "AMD Zen 3", "x86-64", MODEL)
         .base("znver2")
-        .features(&["vaes", "vpclmulqdq", "pku", "invpcid"]),
+        .features(&[
+            ProcessorFeature::Vaes,
+            ProcessorFeature::Vpclmulqdq,
+            ProcessorFeature::Pku,
+            ProcessorFeature::Invpcid,
+        ]),
     ProcessorRecord::new("znver4", "AMD Zen 4", "x86-64", MODEL)
         .base("znver3")
         .features(&[
-            "avx512f",
-            "avx512bw",
-            "avx512cd",
-            "avx512dq",
-            "avx512vl",
-            "avx512vbmi",
-            "avx512vbmi2",
-            "avx512vnni",
-            "avx512bitalg",
-            "avx512vpopcntdq",
-            "avx512bf16",
-            "avx512ifma",
-            "gfni",
+            ProcessorFeature::Avx512f,
+            ProcessorFeature::Avx512bw,
+            ProcessorFeature::Avx512cd,
+            ProcessorFeature::Avx512dq,
+            ProcessorFeature::Avx512vl,
+            ProcessorFeature::Avx512vbmi,
+            ProcessorFeature::Avx512vbmi2,
+            ProcessorFeature::Avx512vnni,
+            ProcessorFeature::Avx512bitalg,
+            ProcessorFeature::Avx512vpopcntdq,
+            ProcessorFeature::Avx512bf16,
+            ProcessorFeature::Avx512ifma,
+            ProcessorFeature::Gfni,
         ]),
     ProcessorRecord::new("znver5", "AMD Zen 5", "x86-64", MODEL)
         .base("znver4")
         .features(&[
-            "avxvnni",
-            "movdiri",
-            "movdir64b",
-            "avx512vp2intersect",
-            "prefetchi",
+            ProcessorFeature::Avxvnni,
+            ProcessorFeature::Movdiri,
+            ProcessorFeature::Movdir64b,
+            ProcessorFeature::Avx512vp2intersect,
+            ProcessorFeature::Prefetchi,
         ]),
     // Arm A-profile versions, each building on the one before; Armv9.x builds on
     // Armv8.(x+5).
     ProcessorRecord::new("armv8-a", "Armv8.0-A", "aarch64", PROFILE)
-        .features(&["fp-armv8", "neon"]),
+        .features(&[ProcessorFeature::FpArmv8, ProcessorFeature::Neon]),
     ProcessorRecord::new("armv8.1-a", "Armv8.1-A", "aarch64", PROFILE)
         .base("armv8-a")
-        .features(&["crc", "lse", "rdm"]),
+        .features(&[
+            ProcessorFeature::Crc,
+            ProcessorFeature::Lse,
+            ProcessorFeature::Rdm,
+        ]),
     ProcessorRecord::new("armv8.2-a", "Armv8.2-A", "aarch64", PROFILE)
         .base("armv8.1-a")
-        .features(&["ras"]),
+        .features(&[ProcessorFeature::Ras]),
     ProcessorRecord::new("armv8.3-a", "Armv8.3-A", "aarch64", PROFILE)
         .base("armv8.2-a")
-        .features(&["rcpc", "pauth", "jsconv", "complxnum"]),
+        .features(&[
+            ProcessorFeature::Rcpc,
+            ProcessorFeature::Pauth,
+            ProcessorFeature::Jsconv,
+            ProcessorFeature::Complxnum,
+        ]),
     ProcessorRecord::new("armv8.4-a", "Armv8.4-A", "aarch64", PROFILE)
         .base("armv8.3-a")
-        .features(&["dotprod", "dit", "flagm"]),
+        .features(&[
+            ProcessorFeature::Dotprod,
+            ProcessorFeature::Dit,
+            ProcessorFeature::Flagm,
+        ]),
     ProcessorRecord::new("armv8.5-a", "Armv8.5-A", "aarch64", PROFILE)
         .base("armv8.4-a")
-        .features(&["sb", "ssbs", "predres", "bti", "altnzcv", "fptoint"]),
+        .features(&[
+            ProcessorFeature::Sb,
+            ProcessorFeature::Ssbs,
+            ProcessorFeature::Predres,
+            ProcessorFeature::Bti,
+            ProcessorFeature::Altnzcv,
+            ProcessorFeature::Fptoint,
+        ]),
     ProcessorRecord::new("armv8.6-a", "Armv8.6-A", "aarch64", PROFILE)
         .base("armv8.5-a")
-        .features(&["bf16", "i8mm"]),
+        .features(&[ProcessorFeature::Bf16, ProcessorFeature::I8mm]),
     ProcessorRecord::new("armv8.7-a", "Armv8.7-A", "aarch64", PROFILE)
         .base("armv8.6-a")
-        .features(&["wfxt", "xs"]),
+        .features(&[ProcessorFeature::Wfxt, ProcessorFeature::Xs]),
     ProcessorRecord::new("armv8.8-a", "Armv8.8-A", "aarch64", PROFILE)
         .base("armv8.7-a")
-        .features(&["hbc", "mops"]),
+        .features(&[ProcessorFeature::Hbc, ProcessorFeature::Mops]),
     ProcessorRecord::new("armv8.9-a", "Armv8.9-A", "aarch64", PROFILE)
         .base("armv8.8-a")
-        .features(&["cssc", "clrbhb", "rasv2"]),
+        .features(&[
+            ProcessorFeature::Cssc,
+            ProcessorFeature::Clrbhb,
+            ProcessorFeature::Rasv2,
+        ]),
     ProcessorRecord::new("armv9-a", "Armv9.0-A", "aarch64", PROFILE)
         .base("armv8.5-a")
-        .features(&["fullfp16", "sve", "sve2"]),
+        .features(&[
+            ProcessorFeature::Fullfp16,
+            ProcessorFeature::Sve,
+            ProcessorFeature::Sve2,
+        ]),
     ProcessorRecord::new("armv9.1-a", "Armv9.1-A", "aarch64", PROFILE)
         .base("armv9-a")
-        .features(&["bf16", "i8mm"]),
+        .features(&[ProcessorFeature::Bf16, ProcessorFeature::I8mm]),
     ProcessorRecord::new("armv9.2-a", "Armv9.2-A", "aarch64", PROFILE)
         .base("armv9.1-a")
-        .features(&["wfxt", "xs"]),
+        .features(&[ProcessorFeature::Wfxt, ProcessorFeature::Xs]),
     ProcessorRecord::new("armv9.3-a", "Armv9.3-A", "aarch64", PROFILE)
         .base("armv9.2-a")
-        .features(&["hbc", "mops"]),
+        .features(&[ProcessorFeature::Hbc, ProcessorFeature::Mops]),
     ProcessorRecord::new("armv9.4-a", "Armv9.4-A", "aarch64", PROFILE)
         .base("armv9.3-a")
-        .features(&["cssc", "clrbhb", "rasv2"]),
+        .features(&[
+            ProcessorFeature::Cssc,
+            ProcessorFeature::Clrbhb,
+            ProcessorFeature::Rasv2,
+        ]),
     ProcessorRecord::new("armv9.5-a", "Armv9.5-A", "aarch64", PROFILE)
         .base("armv9.4-a")
-        .features(&["cpa", "faminmax", "lut"]),
+        .features(&[
+            ProcessorFeature::Cpa,
+            ProcessorFeature::Faminmax,
+            ProcessorFeature::Lut,
+        ]),
     // Arm models.
     ProcessorRecord::new("cortex-a53", "Arm Cortex-A53", "aarch64", MODEL)
         .base("armv8-a")
-        .features(&["crc"]),
+        .features(&[ProcessorFeature::Crc]),
     ProcessorRecord::new("cortex-a72", "Arm Cortex-A72", "aarch64", MODEL)
         .base("armv8-a")
-        .features(&["crc"]),
+        .features(&[ProcessorFeature::Crc]),
     ProcessorRecord::new("cortex-a76", "Arm Cortex-A76", "aarch64", MODEL)
         .base("armv8.2-a")
-        .features(&["dotprod", "rcpc", "fullfp16", "ssbs"]),
+        .features(&[
+            ProcessorFeature::Dotprod,
+            ProcessorFeature::Rcpc,
+            ProcessorFeature::Fullfp16,
+            ProcessorFeature::Ssbs,
+        ]),
     ProcessorRecord::new("neoverse-n1", "Arm Neoverse N1", "aarch64", MODEL)
         .base("armv8.2-a")
-        .features(&["dotprod", "rcpc", "fullfp16", "ssbs", "spe"]),
+        .features(&[
+            ProcessorFeature::Dotprod,
+            ProcessorFeature::Rcpc,
+            ProcessorFeature::Fullfp16,
+            ProcessorFeature::Ssbs,
+            ProcessorFeature::Spe,
+        ]),
     ProcessorRecord::new("neoverse-v1", "Arm Neoverse V1", "aarch64", MODEL)
         .base("armv8.4-a")
-        .features(&["fullfp16", "sve", "bf16", "i8mm", "rand"]),
+        .features(&[
+            ProcessorFeature::Fullfp16,
+            ProcessorFeature::Sve,
+            ProcessorFeature::Bf16,
+            ProcessorFeature::I8mm,
+            ProcessorFeature::Rand,
+        ]),
     ProcessorRecord::new("neoverse-n2", "Arm Neoverse N2", "aarch64", MODEL)
         .base("armv9-a")
-        .features(&["bf16", "i8mm", "mte"]),
+        .features(&[
+            ProcessorFeature::Bf16,
+            ProcessorFeature::I8mm,
+            ProcessorFeature::Mte,
+        ]),
     ProcessorRecord::new("neoverse-v2", "Arm Neoverse V2", "aarch64", MODEL)
         .base("armv9-a")
-        .features(&["bf16", "i8mm", "sve2-bitperm", "rand"]),
+        .features(&[
+            ProcessorFeature::Bf16,
+            ProcessorFeature::I8mm,
+            ProcessorFeature::Sve2Bitperm,
+            ProcessorFeature::Rand,
+        ]),
     // NVIDIA SM generations.
     ProcessorRecord::new("sm_20", "NVIDIA Fermi", "sass", GENERATION),
     ProcessorRecord::new("sm_21", "NVIDIA Fermi", "sass", GENERATION),

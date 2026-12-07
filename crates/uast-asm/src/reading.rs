@@ -184,7 +184,7 @@ impl<'a> Reading<'a, '_> {
 
         // An objdump listing's framing lines name files and symbols, which may hold
         // brackets of their own (`kernel[old.o:  file format elf64-amdgpu`).
-        if self.isa.as_str() == "amdgcn"
+        if self.isa == InstructionSet::AMDGCN
             && let Some(statement) = self.objdump_frame(&range)?
         {
             return Ok(statement);
@@ -389,7 +389,7 @@ impl<'a> Reading<'a, '_> {
                 AttributeValue::Text(syntax.name().to_string()),
             ));
         }
-        let x86 = matches!(self.isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu");
+        let x86 = self.isa.is_x86();
         let mut children = Vec::new();
         let mut cursor = range.clone();
         // `%5 = OpLoad …`: the id the instruction defines, an operand marked `result`.
@@ -429,7 +429,7 @@ impl<'a> Reading<'a, '_> {
             cursor = self.trimmed(word.end..cursor.end);
         }
         // IA-64 `(p6) br.cond …`: the qualifying predicate, in parentheses.
-        if self.isa.as_str() == "ia64"
+        if self.isa == InstructionSet::IA64
             && let Some(word) = words(self.source, &cursor).next()
             && self.grouped(&word)
             && let Some(name) = self.register_name(self.text(&(word.start + 1..word.end - 1)))
@@ -459,7 +459,7 @@ impl<'a> Reading<'a, '_> {
         // An AMDGPU dual-issue instruction, `v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1,
         // s4`, carries two operations, each a mnemonic and its operands.
         // The `::` is found outside brackets and quotes, with any space around it.
-        let split = (self.isa.as_str() == "amdgcn")
+        let split = (self.isa == InstructionSet::AMDGCN)
             .then(|| top_level_separator(self.text(&cursor), "::", self.lexicon.quoting))
             .flatten()
             .map(|at| {
@@ -537,7 +537,7 @@ impl<'a> Reading<'a, '_> {
         // IA-64 writes the operands an instruction sets before an `=` and those it reads
         // after (`cmp.eq p6, p7 = r0, r1`); the ones before are marked `result`.
         let mut groups = vec![(operands.clone(), false)];
-        if self.isa.as_str() == "ia64"
+        if self.isa == InstructionSet::IA64
             && let Some(at) = top_level_separator(self.text(&operands), "=", self.lexicon.quoting)
         {
             groups = vec![
@@ -554,7 +554,10 @@ impl<'a> Reading<'a, '_> {
             } else {
                 Vec::new()
             };
-            let arm = matches!(self.isa.as_str(), "arm" | "thumb" | "aarch64");
+            let arm = matches!(
+                self.isa,
+                InstructionSet::ARM | InstructionSet::THUMB | InstructionSet::AARCH64
+            );
             let separator = self.lexicon.operand_separator;
             let pieces = split_top_level(self.source, &operands, separator, self.lexicon.quoting);
             let mut index = 0;
@@ -675,7 +678,7 @@ impl<'a> Reading<'a, '_> {
     /// Whether an operand being read is an x86 AT&T instruction's, outside a branch,
     /// where a bare constant addresses memory.
     fn att_operand(&self) -> bool {
-        let x86 = matches!(self.isa.as_str(), "x86" | "x86-64" | "x86-16" | "iamcu");
+        let x86 = self.isa.is_x86();
         let op = self.operation.as_str();
         let branch = op.starts_with('j')
             || op.starts_with("call")
@@ -737,20 +740,20 @@ impl<'a> Reading<'a, '_> {
         if let Some(register) = self.register(range)? {
             return Ok(vec![register]);
         }
-        if self.isa.as_str() == "vax"
+        if self.isa == InstructionSet::VAX
             && let Some(memory) = self.vax_memory(range)?
         {
             return Ok(vec![memory]);
         }
         // Z80 parentheses, and the SM83's brackets as yaxpeax prints them, mean memory:
         // `(hl)`, `(ix+5)`, `(0x1234)`, `[hl+]`.
-        if matches!(self.isa.as_str(), "z80" | "sm83")
+        if matches!(self.isa, InstructionSet::Z80 | InstructionSet::SM83)
             && (self.grouped(range) || (text.starts_with('[') && text.ends_with(']')))
         {
             return Ok(vec![self.z80_operand(range)?]);
         }
         // An 8051 bit operand complemented, `/0x21`: the bit, marked `negated`.
-        if self.isa.as_str() == "8051"
+        if self.isa == InstructionSet::I8051
             && let Some(bit) = text.strip_prefix('/')
             && !bit.is_empty()
         {
@@ -1107,8 +1110,8 @@ impl<'a> Reading<'a, '_> {
     /// `@a+dptr`.
     fn pointer_register(&mut self, range: &Range<usize>) -> Result<Option<NodeId>, AsmError> {
         let text = self.text(range);
-        let (register, attributes, displacement) = match self.isa.as_str() {
-            "avr" => {
+        let (register, attributes, displacement) = match self.isa {
+            InstructionSet::AVR => {
                 if let Some(register) = text.strip_prefix('-') {
                     let flag = ("pre_decrement".to_string(), AttributeValue::Flag(true));
                     (
@@ -1132,7 +1135,7 @@ impl<'a> Reading<'a, '_> {
                     return Ok(None);
                 }
             }
-            "msp430" => {
+            InstructionSet::MSP430 => {
                 let Some(rest) = text.strip_prefix('@') else {
                     return Ok(None);
                 };
@@ -1149,7 +1152,7 @@ impl<'a> Reading<'a, '_> {
                 }
             }
             // `@r0`, `@dptr`, and `@a+dptr`, whose base is the last register.
-            "8051" => {
+            InstructionSet::I8051 => {
                 let Some(rest) = text.strip_prefix('@') else {
                     return Ok(None);
                 };

@@ -1,6 +1,7 @@
 //! What an AMDGPU code object's header says about the processor its code is for.
 
-use uast_core::AttributeValue;
+use crate::amdgpu_header::AmdgpuHeader;
+use uast_core::{AttributeValue, Processor};
 
 /// `EF_AMDGPU_MACH` values and the processors they name, as LLVM's `ELF.h` lists them.
 const MACHINES: &[(u32, &str)] = &[
@@ -101,21 +102,25 @@ const MESA3D: u8 = 66;
 /// A generic target (`gfx11-generic`) carries its version in the flags' top byte, kept
 /// as `generic_version`.
 pub(crate) fn attributes(flags: u32, os_abi: u8, abi_version: u8) -> Vec<(String, AttributeValue)> {
+    header(flags, os_abi, abi_version).map_or_else(Vec::new, |header| header.attributes())
+}
+
+/// What the header says about the processor, with the processor as a type and the
+/// settings beside it as the attributes that state them.
+pub(crate) fn header(flags: u32, os_abi: u8, abi_version: u8) -> Option<AmdgpuHeader> {
     let text = |key: &str, value: &str| (key.to_string(), AttributeValue::Text(value.to_string()));
-    let Some(processor) = (match os_abi {
-        HSA if abi_version >= 1 => Some(()),
-        PAL | MESA3D => Some(()),
-        _ => None,
-    })
-    .and_then(|()| MACHINES.iter().find(|(mach, _)| *mach == flags & 0xff))
-    .map(|(_, name)| *name) else {
-        return Vec::new();
-    };
-    let mut attributes = vec![text("processor", processor)];
+    match os_abi {
+        HSA if abi_version >= 1 => {}
+        PAL | MESA3D => {}
+        _ => return None,
+    }
+    let (_, name) = MACHINES.iter().find(|(mach, _)| *mach == flags & 0xff)?;
+    let processor: Processor = name.parse().ok()?;
+    let mut settings = vec![];
     if os_abi == HSA && abi_version == 1 {
         for (bit, feature) in [(0x100, "xnack"), (0x200, "sramecc")] {
             if flags & bit != 0 {
-                attributes.push(text(feature, "on"));
+                settings.push(text(feature, "on"));
             }
         }
     } else {
@@ -127,24 +132,27 @@ pub(crate) fn attributes(flags: u32, os_abi: u8, abi_version: u8) -> Vec<(String
                 _ => None,
             };
             if let Some(setting) = setting {
-                attributes.push(text(feature, setting));
+                settings.push(text(feature, setting));
             }
         }
     }
     let generic = flags >> 24;
-    if processor.ends_with("generic") && generic != 0 {
-        attributes.push((
+    if name.ends_with("generic") && generic != 0 {
+        settings.push((
             "generic_version".to_string(),
             AttributeValue::Integer(i64::from(generic)),
         ));
     }
-    attributes
+    Some(AmdgpuHeader {
+        processor,
+        settings,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::attributes;
-    use uast_core::AttributeValue;
+    use uast_core::{AttributeValue, InstructionSet};
 
     fn texts(flags: u32, os_abi: u8, abi_version: u8) -> Vec<(String, String)> {
         attributes(flags, os_abi, abi_version)
@@ -196,7 +204,10 @@ mod tests {
         for &(_, name) in super::MACHINES {
             let processor: uast_core::Processor = name.parse().unwrap();
             assert!(
-                matches!(processor.isa().as_str(), "amdgcn" | "r600"),
+                matches!(
+                    processor.isa(),
+                    InstructionSet::AMDGCN | InstructionSet::R600
+                ),
                 "{name}"
             );
         }

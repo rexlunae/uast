@@ -8,6 +8,7 @@
 mod asm_error;
 mod assembly_reader;
 mod constant;
+mod constant_op;
 mod lexicon;
 mod piece;
 mod precedence;

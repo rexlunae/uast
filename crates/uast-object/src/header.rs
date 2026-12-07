@@ -3,17 +3,17 @@
 //! siblings) decide the instruction set.
 
 use object::FileKind;
-use uast_core::{AttributeValue, ByteOrder, InstructionSet};
+use uast_core::{ByteOrder, InstructionSet};
 use uast_machine::{AmdgpuReader, SassReader};
 
-use crate::amdgpu;
+use crate::{amdgpu, object_format::ObjectFormat};
 
 /// The facts a header states: the format's name, the processor, the byte order and
 /// the word size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Header {
-    /// The format, as a grammar name (`elf`, `pe`, `coff`, `mach-o`, `xcoff`).
-    pub(crate) language: &'static str,
+    /// The format, which names its grammar.
+    pub(crate) format: ObjectFormat,
     /// The instruction set, when the registry knows the header's machine number.
     pub(crate) isa: Option<InstructionSet>,
     /// The byte order of the header, and of the code unless an instruction set says
@@ -64,7 +64,7 @@ impl Header {
                     .then(|| amdgpu_reader(flags, *bytes.get(7)?, *bytes.get(8)?))
                     .flatten();
                 Some(Self {
-                    language: "elf",
+                    format: ObjectFormat::Elf,
                     isa: InstructionSet::of_elf(machine, is_64, flags),
                     order,
                     bits: if is_64 { 64 } else { 32 },
@@ -79,7 +79,7 @@ impl Header {
                 let pe = ByteOrder::Little.read_u32(bytes.get(0x3C..0x40)?)? as usize;
                 let machine = ByteOrder::Little.read_u16(bytes.get(pe + 4..pe + 6)?)?;
                 Some(Self {
-                    language: "pe",
+                    format: ObjectFormat::Pe,
                     isa: InstructionSet::of_pe(machine),
                     order: ByteOrder::Little,
                     bits: if kind == FileKind::Pe64 { 64 } else { 32 },
@@ -98,7 +98,7 @@ impl Header {
                 let machine = ByteOrder::Little.read_u16(bytes.get(at..at + 2)?)?;
                 let isa = InstructionSet::of_pe(machine);
                 Some(Self {
-                    language: "coff",
+                    format: ObjectFormat::Coff,
                     isa,
                     order: ByteOrder::Little,
                     bits: isa
@@ -121,7 +121,7 @@ impl Header {
                 let subtype = order.read_u32(bytes.get(8..12)?)?;
                 let is_64 = kind == FileKind::MachO64;
                 Some(Self {
-                    language: "mach-o",
+                    format: ObjectFormat::MachO,
                     isa: InstructionSet::of_macho(cputype),
                     order,
                     bits: if is_64 { 64 } else { 32 },
@@ -135,7 +135,7 @@ impl Header {
             FileKind::Xcoff32 | FileKind::Xcoff64 => {
                 let is_64 = kind == FileKind::Xcoff64;
                 Some(Self {
-                    language: "xcoff",
+                    format: ObjectFormat::Xcoff,
                     isa: Some(if is_64 {
                         InstructionSet::POWERPC64
                     } else {
@@ -158,12 +158,6 @@ impl Header {
 /// The reader for the code of the AMDGPU processor the header names, if the tables
 /// read its generation.
 fn amdgpu_reader(flags: u32, os_abi: u8, abi_version: u8) -> Option<AmdgpuReader> {
-    amdgpu::attributes(flags, os_abi, abi_version)
-        .into_iter()
-        .find_map(|(key, value)| match value {
-            AttributeValue::Text(processor) if key == "processor" => {
-                AmdgpuReader::of_processor(&processor)
-            }
-            _ => None,
-        })
+    let header = amdgpu::header(flags, os_abi, abi_version)?;
+    AmdgpuReader::of_processor(header.processor.as_str())
 }
