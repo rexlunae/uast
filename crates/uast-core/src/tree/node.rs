@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{AttributeValue, LiteralKind, LoopKind, NodeId, NodeType, Span, TokenKind};
+use super::{AttributeValue, GroupRole, LiteralKind, LoopKind, NodeId, NodeType, Span, TokenKind};
 
 /// One node of the tree spine: a node type, a source span, ordered
 /// attributes, ordered children, and the size of its subtree (spec 0001).
@@ -57,6 +57,17 @@ impl Node {
     /// loop or its `kind` is absent or not in the loop vocabulary.
     pub fn loop_kind(&self) -> Option<LoopKind> {
         self.kind_of(NodeType::LOOP).and_then(LoopKind::parse)
+    }
+
+    /// The `role` of a `Group` (spec 0001 §5.2), or `None` when this is not a
+    /// group or it has no text `role`.
+    pub fn group_role(&self) -> Option<GroupRole> {
+        if self.node_type != NodeType::GROUP {
+            return None;
+        }
+        self.attribute("role")
+            .and_then(AttributeValue::as_text)
+            .map(GroupRole::parse)
     }
 
     /// The text of the `kind` attribute when the node is of `node_type`.

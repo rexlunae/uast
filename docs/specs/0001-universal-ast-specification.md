@@ -316,6 +316,23 @@ pending v1 feedback (§15, Q5). This keeps the core table small; a future
 minor version MAY promote frequent operator groups to named types
 **additively**.
 
+The operator roles are a closed vocabulary inside the otherwise free
+`role` tag:
+
+| `role` | Operands | Operators |
+|---|---|---|
+| `binop:OP` | 2 | `+` `-` `*` `/` `//` `%` `**` `@` `<<` `>>` `&` `\|` `^` `and` `or` `==` `!=` `<` `<=` `>` `>=` `in` `not in` `is` `is not` |
+| `unop:OP` | 1 | `-` `+` `~` `not` |
+| `paren` | 1 | a parenthesized expression |
+
+A reader also accepts `binop:&&`, `binop:\|\|` and `unop:!` for `and`, `or`
+and `not`, and `parenthesized` or `parenthesized_expression` (a grammar's
+node kind) for `paren`; a writer emits the spellings in the table. Any
+other `role` is a dialect's own tag. In `uast-core` the vocabulary is
+`GroupRole` (`Binary(BinaryOperator)`, `Unary(UnaryOperator)`, `Paren`,
+`Other(String)`), read with `Node::group_role` and written with
+`role_group`; `group` writes a dialect's tag as given.
+
 **Stream and special (0xF0–0xFF)**
 
 | Id | Name | Children | Attributes |

@@ -3,6 +3,7 @@
 use sqlparser::{dialect::GenericDialect, parser::Parser, tokenizer::Tokenizer};
 use uast_core::{Tree, TreeBuilder};
 
+use crate::sql_role::SqlRole;
 use crate::tiling;
 
 /// The keywords an SQL statement can open with.
@@ -53,14 +54,17 @@ pub(crate) fn read(text: &str) -> Option<Tree> {
     for pair in starts.windows(2) {
         let (start, end) = (pair[0], pair[1]);
         if start < end {
-            parts.push((
-                start,
-                end,
-                tiling::token(&mut builder, text, start, end, None)?,
-            ));
+            parts.push((start, end, tiling::token(&mut builder, text, start, end)?));
         }
     }
-    let body = tiling::group(&mut builder, text, 0, text.len(), "statements", &parts)?;
+    let body = tiling::group(
+        &mut builder,
+        text,
+        0,
+        text.len(),
+        SqlRole::Statements,
+        &parts,
+    )?;
     tiling::finish(builder, body, text, &tiling::grammar("sql"))
 }
 
@@ -80,6 +84,11 @@ mod tests {
             .map(|node| &text[node.span.start as usize..node.span.end as usize])
             .collect();
         assert_eq!(leaves, text);
+        let body = tree.body().expect("a body");
+        assert_eq!(
+            tree.node(body).attribute("role").and_then(|r| r.as_text()),
+            Some("statements")
+        );
         assert!(
             read("Select the file to open").is_none(),
             "prose is not SQL"

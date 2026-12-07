@@ -68,6 +68,11 @@ tests check reconstruction.
   each with `as_str` and `parse`. The attribute stays text in the tree; read
   it through `Node::token_kind`, `Node::literal_kind` and `Node::loop_kind`
   (or the type's `parse`) rather than comparing strings.
+- A `Group`'s `role` is a free tag, but its operator roles are a closed
+  vocabulary: `GroupRole` reads `binop:+`, `unop:not` and `paren` into
+  `Binary(BinaryOperator)`, `Unary(UnaryOperator)` and `Paren`, and keeps any
+  other tag as `Other`. Read it with `Node::group_role`; write it with
+  `role_group`, or write a dialect's own tag as given with `group`.
 
 ### Rules
 

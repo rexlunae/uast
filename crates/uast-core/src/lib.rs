@@ -74,13 +74,14 @@ pub use rational::Rational;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
-    Arity, AttributeValue, CadNode, CfbNode, CompactError, CompactFieldId, CompactKind,
-    CompactKindId, CompactNode, CompactOptions, CompactTree, DialectId, Emitted, Ext4Node, FatNode,
-    GeoNode, GgufNode, GptNode, Iso9660Node, LanguageBearing, LiteralKind, LoopKind, MachineNode,
-    MappingError, MarkupNode, MbrNode, MeshNode, Node, NodeId, NodeType, ObjectNode, ParameterKind,
-    PickleNode, Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind,
-    TokenizerNode, Tree, TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, WireNode,
-    XmlNode, group, is_leaf_only, leaf, literal, name, structural, token,
+    Arity, AttributeValue, BinaryOperator, CadNode, CfbNode, CompactError, CompactFieldId,
+    CompactKind, CompactKindId, CompactNode, CompactOptions, CompactTree, DialectId, Emitted,
+    Ext4Node, FatNode, GeoNode, GgufNode, GptNode, GroupRole, Iso9660Node, LanguageBearing,
+    LiteralKind, LoopKind, MachineNode, MappingError, MarkupNode, MbrNode, MeshNode, Node, NodeId,
+    NodeType, ObjectNode, ParameterKind, PickleNode, Qcow2Node, SafetensorsNode, Span,
+    SquashfsNode, StreamEffect, TokenKind, TokenizerNode, Tree, TreeBuilder, TreeError,
+    UnaryOperator, VdiNode, VhdNode, VhdxNode, VmdkNode, WireNode, XmlNode, group, is_leaf_only,
+    leaf, literal, name, role_group, structural, token,
 };
 pub use uast::Uast;
 pub use vocabulary_census::VocabularyCensus;

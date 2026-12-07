@@ -7,7 +7,7 @@
 //! compile, pass hand-written tests, and then reject every file containing a
 //! string literal.
 
-use crate::tree::{LiteralKind, MappingError};
+use crate::tree::{GroupRole, LiteralKind, MappingError};
 use crate::{AttributeValue, NodeType, TokenKind};
 
 /// A spine node type together with the attributes the spine requires.
@@ -105,8 +105,21 @@ pub fn literal(kind: LiteralKind) -> Result<Emitted, MappingError> {
     )
 }
 
-/// A `Group` carrying `role` as its role attribute.
+/// A `Group` carrying a dialect's own role tag, written as given (spec 0001
+/// §5.2: the role is a free tag). A tree-sitter dialect passes the grammar's
+/// node kind. For the spine's operator and parenthesis roles use
+/// [`role_group`], which writes their canonical spelling.
 pub fn group(role: &str) -> Result<Emitted, MappingError> {
+    structural(
+        NodeType::GROUP,
+        vec![("role".to_string(), AttributeValue::Text(role.to_string()))],
+    )
+}
+
+/// A `Group` carrying `role`, written in its canonical spelling
+/// (`binop:+`, `unop:not`, `paren`, or an [`Other`](GroupRole::Other) tag as
+/// it is).
+pub fn role_group(role: &GroupRole) -> Result<Emitted, MappingError> {
     structural(
         NodeType::GROUP,
         vec![("role".to_string(), AttributeValue::Text(role.to_string()))],
@@ -122,8 +135,33 @@ pub fn name(text: String) -> Result<Emitted, MappingError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{literal, structural, token};
-    use crate::{LiteralKind, NodeType, TokenKind, is_leaf_only};
+    use super::{group, literal, role_group, structural, token};
+    use crate::{
+        BinaryOperator, GroupRole, LiteralKind, Node, NodeType, Span, TokenKind, is_leaf_only,
+    };
+
+    fn emitted_role(emitted: super::Emitted) -> Option<GroupRole> {
+        let (node_type, attributes) = emitted.into_parts();
+        Node::leaf(node_type, Span::new(0, 1).expect("ordered"), attributes).group_role()
+    }
+
+    #[test]
+    fn group_roles_round_trip_through_the_attribute() {
+        for role in [
+            GroupRole::Binary(BinaryOperator::FloorDivide),
+            GroupRole::Paren,
+            GroupRole::Other("lambda".to_string()),
+        ] {
+            assert_eq!(emitted_role(role_group(&role).unwrap()), Some(role));
+        }
+        // A dialect's tag is written as given and read in the vocabulary.
+        let (_, attributes) = group("parenthesized_expression").unwrap().into_parts();
+        assert_eq!(attributes[0].1.as_text(), Some("parenthesized_expression"));
+        assert_eq!(
+            emitted_role(group("parenthesized_expression").unwrap()),
+            Some(GroupRole::Paren)
+        );
+    }
 
     #[test]
     fn a_leaf_type_cannot_be_structural() {
@@ -133,20 +171,11 @@ mod tests {
 
     #[test]
     fn literal_kinds_use_the_specified_vocabulary() {
-        for kind in [
-            LiteralKind::String,
-            LiteralKind::Number,
-            LiteralKind::Boolean,
-            LiteralKind::None,
-        ] {
+        for kind in LiteralKind::ALL {
             let (node_type, attributes) = literal(kind).unwrap().into_parts();
             assert_eq!(node_type, NodeType::LITERAL);
-            assert!(
-                attributes
-                    .iter()
-                    .any(|(k, v)| k == "kind" && v.as_text() == Some(kind.as_str())),
-                "{kind:?}"
-            );
+            let read = Node::leaf(node_type, Span::new(0, 1).expect("ordered"), attributes);
+            assert_eq!(read.literal_kind(), Some(kind));
         }
     }
 
