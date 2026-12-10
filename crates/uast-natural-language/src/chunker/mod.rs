@@ -1293,6 +1293,9 @@ impl<'a> Chunker<'a> {
         if readings.is_empty() {
             readings.push(nodes[target].features.clone());
         }
+        readings.retain_mut(|reading| {
+            merge_features(reading, words[target].morphology_features.clone()).is_ok()
+        });
         let explicit_copula = nodes.iter().any(|word| {
             word.head == Some(predicate) && word.relation.relation == UniversalRelation::Cop
         });
@@ -1300,16 +1303,16 @@ impl<'a> Chunker<'a> {
             for reading in &mut readings {
                 if let Some(case) = reading
                     .iter_mut()
-                    .find(|feature| feature.name.as_str() == "Case")
+                    .find(|feature| feature.name == FeatureName::CASE)
                 {
                     case.values
-                        .retain(|value| matches!(value.as_str(), "Nom" | "Ins"));
+                        .retain(|value| *value == FeatureValue::NOM || *value == FeatureValue::INS);
                 }
             }
             readings.retain(|reading| {
                 reading
                     .iter()
-                    .find(|feature| feature.name.as_str() == "Case")
+                    .find(|feature| feature.name == FeatureName::CASE)
                     .is_none_or(|case| !case.values.is_empty())
             });
             if readings.is_empty() {
@@ -1322,7 +1325,7 @@ impl<'a> Chunker<'a> {
                 .filter_map(|reading| {
                     reading
                         .iter()
-                        .find(|feature| feature.name.as_str() == "Case")
+                        .find(|feature| feature.name == FeatureName::CASE)
                         .cloned()
                 })
                 .collect();
@@ -1333,7 +1336,7 @@ impl<'a> Chunker<'a> {
                 || (!cases.is_empty() && cases.len() != readings.len())
             {
                 for reading in &mut readings {
-                    reading.retain(|feature| feature.name.as_str() != "Case");
+                    reading.retain(|feature| feature.name != FeatureName::CASE);
                 }
             }
         }
@@ -1343,7 +1346,7 @@ impl<'a> Chunker<'a> {
             .agreement
             .marked
             .iter()
-            .filter(|name| !explicit_copula || name.as_str() != "Case")
+            .filter(|name| !explicit_copula || **name != FeatureName::CASE)
             .cloned()
             .collect();
         let reading =

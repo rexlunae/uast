@@ -242,7 +242,7 @@ impl LanguageProfile {
         Self {
             order: Linearization::new(rules, Side::After),
             agreement: Agreement::new(
-                &["Gender", "Number"],
+                &[FeatureName::GENDER, FeatureName::NUMBER],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
             )
             .taking_from(&[(UniversalRelation::Nsubj, UPos::Adj)]),
@@ -270,7 +270,14 @@ impl LanguageProfile {
                 grouping_separator: Some('\u{202f}'),
                 grouping_digits: 3,
             },
-            inflects: inflects(&["Number", "Gender", "Tense", "Mood", "Person", "VerbForm"]),
+            inflects: vec![
+                FeatureName::NUMBER,
+                FeatureName::GENDER,
+                FeatureName::TENSE,
+                FeatureName::MOOD,
+                FeatureName::PERSON,
+                FeatureName::VERB_FORM,
+            ],
             predicate: Predicate::Verbal,
         }
     }

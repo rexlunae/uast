@@ -748,6 +748,59 @@ fn morphology_constraints_select_any_compatible_surface_reading() {
 }
 
 #[test]
+fn predicate_agreement_preserves_morphology_and_selects_compatible_readings() {
+    let english = tag("en");
+    let profile = LanguageProfile::english();
+    let morphology = TestMorphology::new();
+    for past_number in ["Number=Sing", "Number=Plur"] {
+        let catalog = Catalog {
+            languages: Vec::new(),
+            lexicon: vec![
+                lexical_entry("en", UPos::Propn, "Mary", &[("Mary", &["Number=Sing"])]),
+                Lexeme {
+                    valency: Valency::Intransitive,
+                    ..lexical_entry(
+                        "en",
+                        UPos::Verb,
+                        "sing",
+                        &[
+                            ("sang", &["Tense=Pres", "Number=Sing"]),
+                            ("sang", &["Tense=Past", past_number]),
+                        ],
+                    )
+                },
+            ],
+        }
+        .with_languages();
+        let result = SentenceAnalysis::read_with_morphology(
+            "Mary sang.",
+            LanguageResources {
+                language: &english,
+                catalog: &catalog,
+                profile: &profile,
+            },
+            &morphology,
+        );
+        if past_number == "Number=Sing" {
+            let sentence = result.expect("the compatible past reading is selected");
+            let verb = sentence
+                .analysis
+                .words
+                .iter()
+                .find(|word| word.lemma.as_deref() == Some("sing"))
+                .unwrap();
+            assert!(verb.features.contains(&"Tense=Past".parse().unwrap()));
+            assert!(verb.features.contains(&"Number=Sing".parse().unwrap()));
+        } else {
+            assert!(
+                result.is_err(),
+                "the past reading disagrees with the subject"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_sentence_is_read_once_and_lowered_to_several_targets() {
     let sentence = SentenceAnalysis::read(
         "Общество с ограниченной ответственностью «ИБС Экспертиза»!",
