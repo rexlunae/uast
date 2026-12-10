@@ -211,6 +211,12 @@ fn korean_morphology_splits_attached_josa_with_batchim_checking() {
             .any(|word| word.relation.relation == UniversalRelation::Obj
                 && word.concept.as_ref().map(ConceptId::as_str) == Some("uast:book"))
     );
+    // Lowering the same analysis into English omits core Korean case particles
+    // (`가`/`을`) and reorders SOV -> SVO cleanly.
+    let en_out = analysis
+        .realize(&ko, &tag("en"), &[])
+        .expect("realizes attached Korean into English");
+    assert_eq!(en_out, "Child read book.");
 
     // Wrong batchim allomorph (`책가` instead of `책이`) must NOT be split.
     let wrong = Piece {

@@ -507,7 +507,9 @@ impl Translator {
             // - definite articles in an article-less, non-particle language
             //   (e.g., Russian);
             // - present-tense copulas in a bare-predicate language (e.g.,
-            //   Russian *Книга большая*), while keeping past/future copulas.
+            //   Russian *Книга большая*), while keeping past/future copulas;
+            // - core grammatical case particles (`Nsubj`/`Obj`, such as Korean
+            //   *가*/*을*) when lowering into a non-particle target.
             if !resolved_lexically {
                 let is_leaf_in_tree = !(0..out.words.len()).any(|j| out.words[j].head == Some(at));
                 let drop_article = is_leaf_in_tree
@@ -528,7 +530,19 @@ impl Translator {
                     && !is_non_present_tense
                     && (out.words[at].concept.as_ref() == Some(&ConceptId::COPULA)
                         || out.words[at].upos == UPos::Aux);
-                if drop_article || drop_present_copula {
+                let drop_case_particle = is_leaf_in_tree
+                    && target.case_marking == CaseMarking::None
+                    && out.words[at].relation.relation == UniversalRelation::Case
+                    && source_profile
+                        .case_marking
+                        .marker(&lemma)
+                        .is_some_and(|marker| {
+                            matches!(
+                                marker.relation,
+                                Some(UniversalRelation::Nsubj | UniversalRelation::Obj)
+                            )
+                        });
+                if drop_article || drop_present_copula || drop_case_particle {
                     *dropped = true;
                     continue;
                 }
