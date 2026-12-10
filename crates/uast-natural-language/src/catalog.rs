@@ -3,8 +3,8 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use uast_core::{
     Character, CharacterCategory, Component, ComponentRole, DependencyAnalysis, Dialect,
-    GrammaticalCategory, Inflection, Language, LanguageError, LanguageFamily, LanguageTag, Lexeme,
-    LexemeMatch, Script, ScriptKind, Spelling, Valency, WritingSystem,
+    GrammaticalCategory, Inflection, Language, LanguageError, LanguageFamily, LanguageRegistry,
+    LanguageTag, Lexeme, LexemeMatch, Script, ScriptKind, Spelling, Valency, WritingSystem,
 };
 
 /// The languages and lexicon the parser can draw on.
@@ -660,9 +660,20 @@ pub(crate) fn language_record(code: &str) -> Option<Language> {
     let mut record = match Catalog::builtin().language(&base) {
         Some(record) => record.clone(),
         // A language the built-in catalog does not list, but whose family this
-        // crate knows from its profiles: German is one, and a lexicon built for
-        // it must still name it.
-        None => known_language(&base)?,
+        // crate knows from its profiles or detector records; failing that, fall
+        // back to the full IANA registry with `LanguageFamily::Unclassified`
+        // rather than inventing a family.
+        None => known_language(&base).or_else(|| {
+            let entry = LanguageRegistry::lookup(base.as_str())?;
+            Some(Language {
+                name: entry.name.to_string(),
+                code: base.clone(),
+                family: LanguageFamily::Unclassified,
+                lineage: Vec::new(),
+                dialects: Vec::new(),
+                scripts: Vec::new(),
+            })
+        })?,
     };
     record.code = base.clone();
     if tag != base && record.dialects.iter().all(|dialect| dialect.tag != tag) {
@@ -1408,6 +1419,30 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn with_languages_names_any_registered_human_language_from_the_iana_registry() {
+        for (code, expected_name) in [
+            ("nv", "Navajo"),
+            ("tok", "Toki Pona"),
+            ("chr", "Cherokee"),
+            ("haw", "Hawaiian"),
+        ] {
+            let tag: LanguageTag = code.parse().expect("valid tag");
+            let catalog = Catalog {
+                languages: Vec::new(),
+                lexicon: vec![uast_core::Lexeme {
+                    headword: "sample".to_string(),
+                    language: tag.clone(),
+                    ..uast_core::Lexeme::default()
+                }],
+            }
+            .with_languages();
+            let language = catalog.language(&tag).expect("registered language");
+            assert_eq!(language.name, expected_name);
+            assert_eq!(language.family, LanguageFamily::Unclassified);
+        }
     }
 
     #[test]
