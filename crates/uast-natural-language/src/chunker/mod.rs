@@ -296,6 +296,7 @@ impl<'a> Chunker<'a> {
                 relation: "dep".parse().expect("a relation"),
                 span: word.span,
                 misc: None,
+                concept: word.concept.clone(),
                 morphemes: word.morphemes.clone(),
             })
             .collect();
@@ -381,6 +382,7 @@ impl<'a> Chunker<'a> {
                 relation: "root".parse::<DependencyRelation>()?,
                 span: word.span,
                 misc: None,
+                concept: word.concept,
                 morphemes: word.morphemes,
             }],
             multiword_tokens: Vec::new(),
@@ -461,6 +463,7 @@ impl<'a> Chunker<'a> {
             features: matched.features,
             morphology_features: Vec::new(),
             span,
+            concept: lexeme.unique_concept().cloned(),
             morphemes: Vec::new(),
         })
     }
@@ -547,6 +550,7 @@ impl<'a> Chunker<'a> {
             features,
             morphology_features,
             span: Some(units.span),
+            concept: lexeme.unique_concept().cloned(),
             morphemes: units.morphemes.clone(),
         })
     }
@@ -1154,6 +1158,7 @@ impl<'a> Chunker<'a> {
                 relation: "dep".parse().expect("a relation"),
                 span: word.span,
                 misc: None,
+                concept: word.concept.clone(),
                 morphemes: word.morphemes.clone(),
             })
             .collect();
@@ -1239,6 +1244,7 @@ impl<'a> Chunker<'a> {
                 relation: "dep".parse().expect("a relation"),
                 span: word.span,
                 misc: None,
+                concept: word.concept.clone(),
                 morphemes: word.morphemes.clone(),
             })
             .collect();
@@ -1545,6 +1551,7 @@ impl<'a> Chunker<'a> {
                 relation: "punct".parse().expect("a relation"),
                 span: Some(span),
                 misc: None,
+                concept: None,
                 morphemes: Vec::new(),
             });
         }
@@ -1574,6 +1581,7 @@ impl<'a> Chunker<'a> {
             },
             span: None,
             misc: None,
+            concept: None,
             morphemes: Vec::new(),
         };
         self.profile.order.key(&word, None).0 == Side::After

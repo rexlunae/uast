@@ -1,3 +1,4 @@
+mod concept_id;
 mod dialect;
 mod glottocode;
 mod grammar;
@@ -28,6 +29,7 @@ mod syntax;
 mod word_occurrence;
 mod writing;
 
+pub use concept_id::ConceptId;
 pub use dialect::Dialect;
 pub use glottocode::Glottocode;
 pub use grammar::Grammar;

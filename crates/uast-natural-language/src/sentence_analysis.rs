@@ -1,6 +1,6 @@
 use uast_core::{
-    DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue, LanguageError,
-    LanguageTag, Lexeme, SyntacticWord, UPos, UniversalRelation,
+    ConceptId, DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue,
+    LanguageError, LanguageTag, Lexeme, SyntacticWord, UPos, UniversalRelation,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -303,6 +303,7 @@ impl SentenceAnalysis {
         let mut target_catalog = language_catalog(target.catalog, target.language, &target_tag);
 
         let mut translator = Translator::new()
+            .with_source_lexicon(&source_catalog)
             .in_profile(&source_tag, source.profile.clone())
             .in_profile(&target_tag, target_profile.clone());
         for (source_lemma, target_lemma) in words {
@@ -334,13 +335,18 @@ impl SentenceAnalysis {
             );
             add_target_lexeme(&mut target_catalog, &target_tag, &name, Some(UPos::Propn));
             translator = translator
-                .say(
+                .express(
                     &source_tag,
-                    &target_tag,
+                    ConceptId::LIMITED_LIABILITY_COMPANY,
                     CompanyPart::LegalForm.lemma(),
-                    &legal_form,
                 )
-                .say(&source_tag, &target_tag, CompanyPart::Name.lemma(), &name);
+                .express(
+                    &source_tag,
+                    ConceptId::COMPANY_NAME,
+                    CompanyPart::Name.lemma(),
+                )
+                .express(&target_tag, ConceptId::LIMITED_LIABILITY_COMPANY, &legal_form)
+                .express(&target_tag, ConceptId::COMPANY_NAME, &name);
         }
         let mut translated = translator
             .with_lexicon(&target_catalog)
@@ -439,6 +445,7 @@ impl SentenceAnalysis {
                     },
                     span: None,
                     misc: None,
+                    concept: (lemma == "the").then_some(ConceptId::DEFINITE_ARTICLE),
                     morphemes: Vec::new(),
                 });
             }
@@ -549,6 +556,7 @@ fn single_word_analysis(text: &str, catalog: &Catalog) -> Option<DependencyAnaly
             },
             span: None,
             misc: None,
+            concept: entry.unique_concept().cloned(),
             morphemes: Vec::new(),
         }],
         multiword_tokens: Vec::new(),
@@ -577,6 +585,7 @@ fn company_analysis<'a>(
                 },
                 span: None,
                 misc: None,
+                concept: Some(CompanyPart::LegalForm.concept()),
                 morphemes: Vec::new(),
             },
             SyntacticWord {
@@ -592,6 +601,7 @@ fn company_analysis<'a>(
                 },
                 span: None,
                 misc: None,
+                concept: Some(CompanyPart::Name.concept()),
                 morphemes: Vec::new(),
             },
         ],

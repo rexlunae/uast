@@ -236,6 +236,53 @@ impl<'a> Realizer<'a> {
                     features.push(feature);
                 }
             }
+            // Inherent lexical features of an agreeing dependent (such as a
+            // target noun's grammatical gender, which a source language like
+            // English does not carry) also govern predicate agreement: *The
+            // house is white* into French/Spanish needs `maison`/`casa`'s
+            // feminine gender on `grande`/`blanca`. Only features invariant
+            // across the dependent's paradigm are copied, so unmarked number or
+            // case is never guessed.
+            for dependent in analysis.dependents(at) {
+                let dep = &analysis.words[dependent];
+                if !profile
+                    .agreement
+                    .from_dependent
+                    .iter()
+                    .any(|(relation, upos)| *relation == dep.relation.relation && *upos == word.upos)
+                {
+                    continue;
+                }
+                let Some(dep_lemma) = &dep.lemma else {
+                    continue;
+                };
+                let Some(dep_lexeme) = lexicon_entry_for_upos(
+                    &self.catalog.lexicon,
+                    language,
+                    dep_lemma,
+                    Some(dep.upos),
+                ) else {
+                    continue;
+                };
+                for name in &profile.agreement.marked {
+                    if features.iter().any(|own| &own.name == name)
+                        || dep.features.iter().any(|own| &own.name == name)
+                    {
+                        continue;
+                    }
+                    let mut values = dep_lexeme.inflections.iter().filter_map(|inflection| {
+                        inflection.features.iter().find(|feature| &feature.name == name)
+                    });
+                    if let Some(first) = values.next()
+                        && !dep_lexeme.inflections.is_empty()
+                        && dep_lexeme.inflections.iter().all(|inflection| {
+                            inflection.features.iter().any(|feature| feature == first)
+                        })
+                    {
+                        features.push(first.clone());
+                    }
+                }
+            }
             // A copula's subject is not its dependent. In a UD copular clause
             // the predicate is the root and both the subject and the copula
             // hang from it -- *The dogs are white* is `dogs -> white (nsubj)`
@@ -1066,6 +1113,7 @@ mod tests {
             relation: "punct".parse().expect("a relation"),
             span: None,
             misc: None,
+            concept: None,
             morphemes: Vec::new(),
         }
     }

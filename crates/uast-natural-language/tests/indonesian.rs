@@ -121,6 +121,7 @@ fn synthetic(relation: &str) -> uast_core::SyntacticWord {
         relation: relation.parse().expect("a relation"),
         span: None,
         misc: None,
+        concept: None,
         morphemes: Vec::new(),
     }
 }

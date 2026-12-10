@@ -1048,6 +1048,7 @@ mod tests {
             relation: relation.parse().expect("a relation"),
             span: None,
             misc: None,
+            concept: None,
             morphemes: Vec::new(),
         }
     }
