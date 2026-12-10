@@ -7,8 +7,8 @@ use rspirv::spirv::{MAGIC_NUMBER, Op};
 use serde::{Deserialize, Serialize};
 use uast_asm::AssemblyReader;
 use uast_core::{
-    AssemblySyntax, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, NodeType, Span,
-    Tree, TreeBuilder, Uast,
+    AssemblySyntax, AttributeKey, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId,
+    NodeType, Span, Tree, TreeBuilder, Uast,
 };
 
 use crate::MachineCodeError;
@@ -86,7 +86,7 @@ impl SpirvReader {
     pub fn read(&self, bytes: &[u8]) -> Result<Tree, MachineCodeError> {
         let mut builder = TreeBuilder::new();
         let program = self.program_into(&mut builder, bytes, 0)?;
-        let language = vec![("language".to_string(), text("code:machine"))];
+        let language = vec![(AttributeKey::Language.into(), text("code:machine"))];
         let root = builder.push(NodeType::ROOT, span(0, bytes.len()), language, &[program])?;
         Ok(builder.finish(root)?)
     }
@@ -173,7 +173,7 @@ impl SpirvReader {
 
         let (major, minor) = header.version();
         let mut attributes = vec![
-            ("language".to_string(), text("code:machine")),
+            (AttributeKey::Language.into(), text("code:machine")),
             ("isa".to_string(), text(isa.as_str())),
             ("syntax".to_string(), text(AssemblySyntax::Spirv.name())),
             ("version".to_string(), text(format!("{major}.{minor}"))),
@@ -183,7 +183,7 @@ impl SpirvReader {
             ),
         ];
         if let Some(order) = isa.stated_byte_order(order) {
-            attributes.push((Tree::BYTE_ORDER.to_string(), text(order.name())));
+            attributes.push((AttributeKey::ByteOrder.to_string(), text(order.name())));
         }
         let whole = span(offset, offset + bytes.len());
         Ok(builder.push(MachineNode::Program.node_type(), whole, attributes, &items)?)

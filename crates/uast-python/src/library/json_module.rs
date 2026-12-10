@@ -1,6 +1,7 @@
 //! The `json` module, through rython's `stdpython` encoder and decoder.
 
 use crate::library::builtins::raise;
+use crate::library::exception_class::ExceptionClass;
 use crate::library::helpers::{Outcome, arg, native, text};
 use crate::library::json_encode::dump;
 use crate::library::modules::module_of;
@@ -92,7 +93,11 @@ fn load(i: &mut Interpreter, s: &str, a: &Arguments) -> Outcome {
                     let value = i.call(&class, Arguments::new(args))?;
                     Err(Exception::raised(value))
                 }
-                None => Err(raise(i, "ValueError", vec![Value::str(e.message)])),
+                None => Err(raise(
+                    i,
+                    ExceptionClass::ValueError,
+                    vec![Value::str(e.message)],
+                )),
             }
         }
     }

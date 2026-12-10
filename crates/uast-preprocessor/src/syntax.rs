@@ -30,18 +30,25 @@ mod open_conditional;
 
 pub(crate) use node_kind::NodeKind;
 
+use crate::Directive;
 use crate::lexer::{self, Kind, Origin, Token};
 use embedded::Embedded;
 use open_conditional::OpenConditional;
 use std::rc::Rc;
-use uast_core::{AttributeValue, NodeId, NodeType, Span, Tree, TreeBuilder, TreeError};
+use uast_core::{
+    AttributeKey, AttributeName, AttributeValue, NodeId, NodeType, Span, Tree, TreeBuilder,
+    TreeError,
+};
 use uast_treesitter::CFamilyLanguage;
 
 /// The language of a preprocessor syntax tree.
 pub const LANGUAGE: &str = "code:c-preprocessor";
 
-fn text(key: &str, value: &str) -> (String, AttributeValue) {
-    (key.to_string(), AttributeValue::Text(value.to_string()))
+fn text(key: impl AttributeName, value: &str) -> (String, AttributeValue) {
+    (
+        key.attribute_name().to_owned(),
+        AttributeValue::Text(value.to_string()),
+    )
 }
 
 /// Reads one file of C or C++ source as the preprocessor's language, with
@@ -66,7 +73,7 @@ pub fn parse(source: &[u8], language: CFamilyLanguage) -> Result<Tree, TreeError
     let root = b.push(
         NodeType::ROOT,
         span,
-        vec![text("language", LANGUAGE)],
+        vec![text(AttributeKey::Language, LANGUAGE)],
         &[body],
     )?;
     b.finish(root)
@@ -85,7 +92,7 @@ fn group(
         }
         _ => Span::EMPTY,
     };
-    attributes.push(text("syntax_kind", kind.name()));
+    attributes.push(text(AttributeKey::SyntaxKind, kind.name()));
     b.push(NodeType::GROUP, span, attributes, children)
 }
 
@@ -94,7 +101,10 @@ fn line(b: &mut TreeBuilder, source: &[u8], tokens: &[Token]) -> Result<Vec<Node
         .iter()
         .map(|t| {
             let span = Span::new(t.origin.offset as u64, t.end as u64).unwrap_or(Span::EMPTY);
-            let mut attributes = vec![text("syntax_kind", NodeKind::Token(t.kind).name())];
+            let mut attributes = vec![text(
+                AttributeKey::SyntaxKind,
+                NodeKind::Token(t.kind).name(),
+            )];
             if source.get(t.origin.offset as usize..t.end as usize) != Some(t.text.as_bytes()) {
                 attributes.push(text("spelling", &t.text));
             }
@@ -144,7 +154,7 @@ fn text_run(
             b.push_leaf(
                 NodeType::STRING,
                 span,
-                vec![text("syntax_kind", NodeKind::Unparsed.name())],
+                vec![text(AttributeKey::SyntaxKind, NodeKind::Unparsed.name())],
             )?
         }
     };
@@ -178,8 +188,8 @@ fn items(
             continue;
         };
         at += 1;
-        match name {
-            "if" | "ifdef" | "ifndef" => {
+        match Directive::from_name(name) {
+            Directive::If | Directive::Ifdef | Directive::Ifndef => {
                 let head = directive(b, source, tokens)?;
                 open.push(OpenConditional {
                     branches: vec![],
@@ -187,14 +197,16 @@ fn items(
                     items: vec![],
                 });
             }
-            "elif" | "elifdef" | "elifndef" | "else" if !open.is_empty() => {
+            Directive::Elif | Directive::Elifdef | Directive::Elifndef | Directive::Else
+                if !open.is_empty() =>
+            {
                 let head = directive(b, source, tokens)?;
                 let o = open.last_mut().expect("open");
                 let branch = close_branch(b, o)?;
                 o.branches.push(branch);
                 o.head = head;
             }
-            "endif" if !open.is_empty() => {
+            Directive::Endif if !open.is_empty() => {
                 let endif = directive(b, source, tokens)?;
                 let mut o = open.pop().expect("open");
                 let branch = close_branch(b, &mut o)?;
@@ -251,11 +263,11 @@ pub(crate) struct Reader {
 impl Reader {
     /// What node `n` is; `None` for a node this crate does not make.
     pub(crate) fn kind(&self, n: NodeId) -> Option<NodeKind> {
-        self.text_attribute(n, "syntax_kind")
+        self.text_attribute(n, AttributeKey::SyntaxKind)
             .and_then(NodeKind::from_name)
     }
 
-    pub(crate) fn text_attribute(&self, n: NodeId, key: &str) -> Option<&str> {
+    pub(crate) fn text_attribute(&self, n: NodeId, key: impl AttributeName) -> Option<&str> {
         self.tree
             .node(n)
             .attribute(key)
@@ -335,7 +347,7 @@ mod tests {
     fn outline(tree: &Tree, n: NodeId, out: &mut String) {
         let node = tree.node(n);
         let kind = node
-            .attribute("syntax_kind")
+            .attribute(AttributeKey::SyntaxKind)
             .and_then(AttributeValue::as_text)
             .unwrap_or("?");
         if node.node_type == NodeType::TOKEN {
@@ -351,7 +363,7 @@ mod tests {
         if kind == "text" {
             let child = tree.node(node.children[0]);
             let language = child
-                .attribute("language")
+                .attribute(AttributeKey::Language)
                 .and_then(AttributeValue::as_text);
             out.push_str(&format!("[{}]", language.unwrap_or("unparsed")));
             return;
@@ -386,7 +398,7 @@ mod tests {
         let tree = parse(source, CFamilyLanguage::C).unwrap();
         assert_eq!(
             tree.node(tree.root())
-                .attribute("language")
+                .attribute(AttributeKey::Language)
                 .and_then(AttributeValue::as_text),
             Some(LANGUAGE)
         );

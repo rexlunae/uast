@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use uast_core::{AttributeValue, NodeId, NodeType, Tree, XmlNode};
+use uast_core::{AttributeValue, NodeId, TokenKind, Tree, XmlNode};
 
 /// An XML tree together with the source it spans.
 ///
@@ -72,7 +72,7 @@ impl<'a> XmlDocument<'a> {
             .children
             .iter()
             .copied()
-            .find(|&child| self.is_token(child, "word"))
+            .find(|&child| self.is_token(child, TokenKind::Word))
             .map(|token| self.slice(token))
     }
 
@@ -192,9 +192,7 @@ impl<'a> XmlDocument<'a> {
             .collect()
     }
 
-    fn is_token(&self, id: NodeId, kind: &str) -> bool {
-        let node = self.tree.node(id);
-        node.node_type == NodeType::TOKEN
-            && node.attribute("kind").and_then(AttributeValue::as_text) == Some(kind)
+    fn is_token(&self, id: NodeId, kind: TokenKind) -> bool {
+        self.tree.node(id).token_kind() == Some(kind)
     }
 }

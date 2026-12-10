@@ -117,7 +117,7 @@ impl Arity {
         match kind {
             MathNode::Script | MathNode::UnderOver => {
                 let Some(position) = node
-                    .attribute("position")
+                    .attribute(super::AttributeKey::Position)
                     .and_then(crate::AttributeValue::as_text)
                 else {
                     return MathRule::Unknown;

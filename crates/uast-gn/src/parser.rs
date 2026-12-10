@@ -1,8 +1,8 @@
 //! GN's grammar (GN reference, "Grammar"), read into a lossless tree: every
 //! token is a leaf, comments included, under the node of the construct it
 //! belongs to.
-use crate::{Error, NodeKind, token::Token, token_kind::TokenKind};
-use uast_core::{AttributeValue, NodeId, Span, TreeBuilder};
+use crate::{AssignOp, BinaryOp, Error, NodeKind, token::Token, token_kind::TokenKind};
+use uast_core::{AttributeKey, AttributeValue, NodeId, Span, TreeBuilder};
 
 /// Reads the tokens of one file into a [`TreeBuilder`].
 pub(crate) struct Parser<'a> {
@@ -17,19 +17,6 @@ pub(crate) struct Parser<'a> {
 }
 
 type Kids = Vec<NodeId>;
-
-/// Binary operators and their precedence (GN: `||` 2, `&&` 3, equality 4,
-/// relation 5, sum 6).
-fn precedence(op: &str) -> Option<u8> {
-    Some(match op {
-        "||" => 2,
-        "&&" => 3,
-        "==" | "!=" => 4,
-        "<" | "<=" | ">" | ">=" => 5,
-        "+" | "-" => 6,
-        _ => return None,
-    })
-}
 
 impl<'a> Parser<'a> {
     pub fn new(source: &'a str, path: &'a str, tokens: Vec<Token>) -> Self {
@@ -97,7 +84,7 @@ impl<'a> Parser<'a> {
                 kind.node_type(),
                 span,
                 vec![(
-                    "syntax_kind".into(),
+                    AttributeKey::SyntaxKind.into(),
                     AttributeValue::Text(kind.name().into()),
                 )],
             )
@@ -162,7 +149,7 @@ impl<'a> Parser<'a> {
                 kind.node_type(),
                 span,
                 vec![(
-                    "syntax_kind".into(),
+                    AttributeKey::SyntaxKind.into(),
                     AttributeValue::Text(kind.name().into()),
                 )],
                 kids,
@@ -202,7 +189,7 @@ impl<'a> Parser<'a> {
             match op {
                 Some(op)
                     if op.kind == TokenKind::Operator
-                        && matches!(op.text(self.source), "=" | "+=" | "-=") =>
+                        && AssignOp::from_text(op.text(self.source)).is_some() =>
                 {
                     self.take(&mut kids)?;
                 }
@@ -283,7 +270,8 @@ impl<'a> Parser<'a> {
                 if op.kind != TokenKind::Operator {
                     break;
                 }
-                let Some(p) = precedence(op.text(self.source)) else {
+                let Some(p) = BinaryOp::from_text(op.text(self.source)).map(BinaryOp::precedence)
+                else {
                     break;
                 };
                 if p < min {

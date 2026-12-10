@@ -1,5 +1,6 @@
 //! Python values to a pickle graph, for `_pickle.dumps`.
 
+use crate::library::hidden_member::HiddenMember;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -7,7 +8,7 @@ use uast_core::{AttributeValue, PickleNode};
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Value};
 use uast_pickle::{PickleGraph, VertexId};
 
-use crate::library::builtins::{WRAPPED, callable, is_builtin_type, type_of};
+use crate::library::builtins::{callable, is_builtin_type, type_of};
 use crate::library::bytes_methods::{buffer_bytes, is_bytearray};
 use crate::library::dump_hooks::DumpHooks;
 use crate::library::exception_family::ExceptionFamily;
@@ -508,7 +509,11 @@ fn plain_object(value: &Value) -> Option<Value> {
     let class = &object.class;
     if class.member("__reduce_ex__").is_some()
         || class.member("__reduce__").is_some()
-        || object.fields.borrow().get_str(WRAPPED).is_some()
+        || object
+            .fields
+            .borrow()
+            .get_str(HiddenMember::Value.key())
+            .is_some()
         || ExceptionFamily::of(class).is_some()
         || is_bytearray(value)
     {
@@ -618,7 +623,7 @@ fn is_iterator(i: &mut Interpreter, value: &Value) -> bool {
             if object.class.member("__next__").is_some() {
                 return true;
             }
-            let inner = object.fields.borrow().get_str(WRAPPED);
+            let inner = object.fields.borrow().get_str(HiddenMember::Value.key());
             inner.is_some_and(|inner| i.member(&inner, "__next__").is_ok())
         }
         other => i.member(other, "__next__").is_ok(),

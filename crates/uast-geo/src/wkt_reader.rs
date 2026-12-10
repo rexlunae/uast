@@ -3,8 +3,8 @@
 use crate::wkt_lexeme::Lexeme;
 use crate::{Wkt, WktError};
 use uast_core::{
-    AttributeValue, CoordinateDimension, CrsId, GeoNode, Geometry, GeometryKind, NodeId, NodeType,
-    Ordinate, Position, RingOrientation, Span, TokenKind, TreeBuilder,
+    AttributeKey, AttributeValue, CoordinateDimension, CrsId, GeoNode, Geometry, GeometryKind,
+    NodeId, NodeType, Ordinate, Position, RingOrientation, Span, TokenKind, TreeBuilder,
 };
 
 /// How deep geometries may nest — collections in collections — before the reader
@@ -102,7 +102,7 @@ impl<'a> Reader<'a> {
             NodeType::ROOT,
             Span::new(0, self.source.len() as u64).unwrap_or(Span::EMPTY),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(language.to_string()),
             )],
             &children,
@@ -139,10 +139,7 @@ impl<'a> Reader<'a> {
         Ok(self.builder.push_leaf(
             NodeType::TOKEN,
             Span::new(lexeme.start as u64, lexeme.end as u64).unwrap_or(Span::EMPTY),
-            vec![(
-                "kind".to_string(),
-                AttributeValue::Text(lexeme.kind.as_str().to_string()),
-            )],
+            vec![AttributeKey::Kind.text(lexeme.kind.as_str())],
         )?)
     }
 

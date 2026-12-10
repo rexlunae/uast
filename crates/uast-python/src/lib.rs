@@ -3,9 +3,11 @@
 //! A file is read into a lossless tree ([`parse`]), lowered into the
 //! dynamic layer of `uast-semantic` ([`lower`]), and run by `uast-eval`.
 
+mod comprehension;
 mod error;
 mod expressions;
 mod function_frame;
+mod intrinsic;
 mod ir;
 mod library;
 mod locals;

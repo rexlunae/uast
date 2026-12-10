@@ -1,5 +1,5 @@
 use super::{MemoryOperand, Operand, ShiftKind};
-use uast_core::{AttributeValue, MachineNode, MemoryRole, NodeId, Tree};
+use uast_core::{AttributeKey, AttributeValue, MachineNode, MemoryRole, NodeId, Tree};
 
 /// An `Instruction` node read into the parts the lifting tables match on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +50,7 @@ fn flag(tree: &Tree, id: NodeId, key: &str) -> bool {
 
 fn role(tree: &Tree, id: NodeId) -> Option<MemoryRole> {
     tree.node(id)
-        .attribute(MemoryRole::KEY)
+        .attribute(AttributeKey::Role)
         .and_then(AttributeValue::as_text)
         .and_then(MemoryRole::from_name)
 }

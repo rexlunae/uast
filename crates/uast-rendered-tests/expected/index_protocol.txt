@@ -1,0 +1,123 @@
+-- indexes
+list idx 20
+list whole 30
+list enum 20
+tuple idx 1
+str idx 'c'
+bytes whole 98
+slice idx [20, 30]
+slice enum 'b'
+tuple slice (2, 3)
+str step 'ace'
+bytes slice b'bc'
+range idx [0, 1, 2]
+range enum [2, 3, 4]
+range step [0, 3, 6, 9]
+set and del [9, 3]
+list mul idx [1, 1]
+idx mul str 'abab'
+str mul enum 'abab'
+hex '0xff'
+bin '0b11'
+chr 'A'
+pop 1
+insert [1, 9, 2]
+str index 1
+round 2.6
+bytes of idx b'\x00\x00'
+-- what is no index
+float index TypeError list indices must be integers or slices, not float
+object index TypeError list indices must be integers or slices, not object
+bad index TypeError __index__ returned non-int (type str)
+bad slice TypeError __index__ returned non-int (type str)
+float slice TypeError slice indices must be integers or None or have an __index__ method
+object slice TypeError slice indices must be integers or None or have an __index__ method
+range float TypeError 'float' object cannot be interpreted as an integer
+range object TypeError 'object' object cannot be interpreted as an integer
+range bad TypeError __index__ returned non-int (type str)
+mul bad TypeError __index__ returned non-int (type str)
+mul float TypeError can't multiply sequence by non-int of type 'float'
+-- int enums
+add 2
+radd 3
+eq True
+type 'int'
+neg -2
+isinstance (True, True)
+issubclass True
+int 3
+float 3.0
+mul float 1.5
+divmod (1, 1)
+percent '1 1 <Color.RED: 1>'
+format '1 001    1|1'
+str ('1', '1')
+repr '<Color.RED: 1>'
+hash True
+key 'one'
+cross eq True
+cross key 'x'
+lt True
+sorted [1, <Color.RED: 1>, <Color.GREEN: 2>, 3]
+max sum (<Color.BLUE: 3>, 6)
+bool True
+value name (1, 'RED', 3)
+by value <Color.GREEN: 2>
+is True
+by name <Color.GREEN: 2>
+bad value ValueError 7 is not a valid Color
+in True
+list [<Color.RED: 1>, <Color.GREEN: 2>, <Color.BLUE: 3>]
+len 3
+members ['RED', 'GREEN', 'BLUE']
+json '{"c": 1}'
+pickle True
+copy True
+deepcopy True
+-- int flags
+or <Perm.R|W: 6>
+and <Perm.W: 2>
+xor <Perm.R|W: 6>
+inv <Perm.W|X: 3>
+inv combo <Perm.X: 1>
+int or <Perm.R|X: 5>
+ror <Perm.R|X: 5>
+and int <Perm.R: 4>
+type 'Perm'
+in True
+int 5
+zero (<Perm: 0>, False)
+all <Perm.R|W|X: 7>
+list [<Perm.R: 4>, <Perm.W: 2>, <Perm.X: 1>]
+isinstance True
+add 5
+eq True
+str ('6', '6')
+repr '<Perm.R|W: 6>'
+hex '0x5'
+pickle <Perm.R|W: 6>
+-- string enums
+member (<Mode.READ: 'read'>, 'read', True)
+methods 'W'
+add 'wx'
+json '["w", 1]'
+key 1
+isinstance True
+format 'w!  w'
+by value <Mode.WRITE: 'w'>
+pickle True
+-- other enums
+flag or <Plain.A|B: 3>
+flag inv <Plain.B|C: 6>
+flag str 'Plain.A|C'
+flag int or TypeError unsupported operand type(s) for |: 'Plain' and 'int'
+flag bool False
+enum ('Shade.DARK', '<Shade.DARK: 1>', <Shade.LIGHT: 2>, <Shade.DARK: 1>)
+enum eq False
+enum format 'Shade.DARK'
+enum key 1
+http status (True, 'Not Found')
+http status int 404
+http status str ('200', '<HTTPStatus.OK: 200>')
+http method (<HTTPMethod.GET>, 'GET')
+http method eq True

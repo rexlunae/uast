@@ -4,8 +4,8 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 use uast_asm::AssemblyReader;
 use uast_core::{
-    AssemblySyntax, AttributeValue, InstructionSet, MachineNode, NodeId, NodeType, Span, Tree,
-    TreeBuilder, Uast,
+    AssemblySyntax, AttributeKey, AttributeValue, InstructionSet, MachineNode, NodeId, NodeType,
+    Span, Tree, TreeBuilder, Uast,
 };
 use wasmparser::{DataKind, Encoding, FunctionBody, Operator, Parser, Payload};
 
@@ -110,7 +110,7 @@ impl WasmReader {
         let mut builder = TreeBuilder::new();
         let program = self.program_into(&mut builder, bytes, 0)?;
         let whole = span(&(0..bytes.len() as u64), 0);
-        let language = vec![("language".to_string(), text("code:machine"))];
+        let language = vec![(AttributeKey::Language.into(), text("code:machine"))];
         let root = builder.push(NodeType::ROOT, whole, language, &[program])?;
         Ok(builder.finish(root)?)
     }
@@ -222,7 +222,7 @@ impl WasmReader {
         }
 
         let attributes = vec![
-            ("language".to_string(), text("code:machine")),
+            (AttributeKey::Language.into(), text("code:machine")),
             ("isa".to_string(), text(isa.as_str())),
             ("syntax".to_string(), text(AssemblySyntax::Wat.name())),
         ];

@@ -1,5 +1,7 @@
 //! Python expressions into the semantic IR.
 
+use crate::comprehension::Comprehension;
+use crate::intrinsic::Intrinsic;
 use crate::ir::*;
 use crate::lowering::{Lowering, R, binary_op, deeper};
 use crate::strings::{prefix, unbrace, unescape, unescape_bytes};
@@ -56,16 +58,16 @@ impl Lowering<'_> {
                 let inner = t.children(n)[0];
                 self.expression(inner)?
             }
-            "list" => self.sequence(n, "$list")?,
+            "list" => self.sequence(n, Intrinsic::List)?,
             "tuple" | "expression_list" | "pattern_list" => {
-                let tuple = self.sequence(n, "$tuple")?;
+                let tuple = self.sequence(n, Intrinsic::Tuple)?;
                 match tuple.kind {
                     K::Sequence { elements, .. } => e(K::Tuple { elements }, span),
                     other => e(other, span),
                 }
             }
             "set" => {
-                let elements = self.sequence(n, "$list")?;
+                let elements = self.sequence(n, Intrinsic::List)?;
                 call("set", vec![elements], span)
             }
             "dictionary" => self.dictionary(n)?,
@@ -98,7 +100,7 @@ impl Lowering<'_> {
                 match operator {
                     "-" => unary(UnaryOp::Negate, operand, span),
                     "~" => unary(UnaryOp::BitNot, operand, span),
-                    _ => call("$positive", vec![operand], span),
+                    _ => run(Intrinsic::Positive, vec![operand], span),
                 }
             }
             "comparison_operator" => self.comparison(n)?,
@@ -297,8 +299,8 @@ impl Lowering<'_> {
             Some(s) => self.format_spec(s)?,
             None => string("", span),
         };
-        Ok(call(
-            "$format",
+        Ok(run(
+            Intrinsic::Format,
             vec![value, string(conversion, span), spec],
             span,
         ))
@@ -341,7 +343,7 @@ impl Lowering<'_> {
 
     /// The elements of a list, tuple or set display; with a `*spread`, a
     /// call of the host's `builder` with them.
-    fn sequence(&mut self, n: NodeId, builder: &str) -> R<Expression> {
+    fn sequence(&mut self, n: NodeId, builder: Intrinsic) -> R<Expression> {
         let t = self.t;
         let span = t.span(n);
         let children = t.children(n);
@@ -354,7 +356,7 @@ impl Lowering<'_> {
                     arguments.push(Argument::Positional(self.expression(c)?));
                 }
             }
-            return Ok(invoke(name(builder, span), arguments, span));
+            return Ok(invoke(intrinsic(builder, span), arguments, span));
         }
         let mut elements = vec![];
         for c in children {
@@ -383,7 +385,7 @@ impl Lowering<'_> {
                     )));
                 }
             }
-            return Ok(invoke(name("$dict", span), arguments, span));
+            return Ok(invoke(intrinsic(Intrinsic::Dict, span), arguments, span));
         }
         let mut entries = vec![];
         for c in children {
@@ -539,7 +541,7 @@ impl Lowering<'_> {
                         condition: Box::new(binary(
                             uast_semantic::BinaryOp::Is,
                             name("dir", span),
-                            name("$dir", span),
+                            intrinsic(Intrinsic::Dir, span),
                             span,
                         )),
                         then_value: Box::new(call("sorted", vec![locals], span)),
@@ -586,7 +588,7 @@ impl Lowering<'_> {
                     K::Conditional {
                         condition: Box::new(e(K::Bound { name: n.clone() }, span)),
                         then_value: Box::new(name(n, span)),
-                        else_value: Box::new(name("$unbound", span)),
+                        else_value: Box::new(intrinsic(Intrinsic::Unbound, span)),
                     },
                     span,
                 );
@@ -595,12 +597,12 @@ impl Lowering<'_> {
             .collect();
         let snapshot = e(K::Map { entries }, span);
         Some(match class_locals {
-            Some(held) => call(
-                "$class_locals_sync",
+            Some(held) => run(
+                Intrinsic::ClassLocalsSync,
                 vec![name(&held, span), snapshot],
                 span,
             ),
-            None => call("$locals", vec![snapshot], span),
+            None => run(Intrinsic::Locals, vec![snapshot], span),
         })
     }
 
@@ -609,7 +611,9 @@ impl Lowering<'_> {
     fn comprehension(&mut self, n: NodeId) -> R<Expression> {
         let t = self.t;
         let span = t.span(n);
-        let kind = t.kind(n);
+        let Some(kind) = Comprehension::from_kind(t.kind(n)) else {
+            return Err(self.error(n, "not a comprehension"));
+        };
         let result = self.fresh("result");
         let body = t.required(n, "body")?;
         let clauses: Vec<NodeId> = t
@@ -639,7 +643,7 @@ impl Lowering<'_> {
             ));
             outer = Some(held);
         }
-        if kind == "generator_expression" {
+        if kind == Comprehension::Generator {
             // A generator giving each value as it is asked for: its loops
             // run in a body of their own, which the generator resumes.
             self.frames.push(crate::function_frame::FunctionFrame {
@@ -658,8 +662,8 @@ impl Lowering<'_> {
             self.frames.pop();
             let loops = self.function_of("genexpr", vec![], inner?, span);
             statements.push(Statement::Return {
-                value: call(
-                    "$generator",
+                value: run(
+                    Intrinsic::Generator,
                     vec![
                         e(K::Function { name: loops }, span),
                         crate::ir::string(&named, span),
@@ -671,8 +675,10 @@ impl Lowering<'_> {
             return Ok(invoke(e(K::Function { name: function }, span), given, span));
         }
         let start = match kind {
-            "dictionary_comprehension" => e(K::Map { entries: vec![] }, span),
-            _ => list(vec![], span),
+            Comprehension::Dict => e(K::Map { entries: vec![] }, span),
+            Comprehension::List | Comprehension::Set | Comprehension::Generator => {
+                list(vec![], span)
+            }
         };
         statements.push(let_(&result, start, span));
         self.frames.push(Default::default());
@@ -686,7 +692,7 @@ impl Lowering<'_> {
         });
         let function = self.function_of("comprehension", parameters, statements, span);
         let value = invoke(e(K::Function { name: function }, span), given, span);
-        Ok(if kind == "set_comprehension" {
+        Ok(if kind == Comprehension::Set {
             call("set", vec![value], span)
         } else {
             value
@@ -711,13 +717,13 @@ impl Lowering<'_> {
         clauses: &[NodeId],
         body: NodeId,
         result: &str,
-        kind: &str,
+        kind: Comprehension,
     ) -> R<Vec<Statement>> {
         let t = self.t;
         let span = t.span(body);
         let Some((&clause, rest)) = clauses.split_first() else {
             return Ok(match kind {
-                "dictionary_comprehension" => {
+                Comprehension::Dict => {
                     let key = self.expression(t.required(body, "key")?)?;
                     let value = self.expression(t.required(body, "value")?)?;
                     vec![Statement::Set {
@@ -729,10 +735,10 @@ impl Lowering<'_> {
                         span,
                     }]
                 }
-                "generator_expression" => vec![Statement::Evaluate {
-                    value: call("$yield", vec![self.expression(body)?], span),
+                Comprehension::Generator => vec![Statement::Evaluate {
+                    value: run(Intrinsic::Yield, vec![self.expression(body)?], span),
                 }],
-                _ => vec![Statement::Push {
+                Comprehension::List | Comprehension::Set => vec![Statement::Push {
                     list: name(result, span),
                     value: self.expression(body)?,
                 }],

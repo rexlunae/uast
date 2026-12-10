@@ -1,9 +1,11 @@
 //! How Python shows values: `str`, `repr`, `%` formatting and format specs.
 
 use crate::library::builtins::raise;
+use crate::library::exception_class::ExceptionClass;
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::formatted::Formatted;
 use crate::library::helpers::{Outcome, fail, float, integer, text};
+use crate::library::hidden_member::HiddenMember;
 use crate::library::numbering::Numbering;
 use crate::library::py_set::PySet;
 use crate::library::side::Side;
@@ -303,7 +305,7 @@ fn repr_once(i: &mut Interpreter, v: &Value) -> Result<String, Exception> {
             }
             // An iterator of one of Python's own types, and a generator,
             // are named by their type and where they are.
-            if let Some(name) = crate::library::builtins::lazy_name(v) {
+            if let Some(name) = crate::library::builtins::lazy_kind(v) {
                 return Ok(format!("<{name} object at {:#x}>", v.identity()));
             }
             if let Some(generator) = v.opaque::<uast_eval::Generator>() {
@@ -332,7 +334,7 @@ fn module_repr(i: &mut Interpreter, module: &RefCell<Map>) -> Result<String, Exc
     if MODULE_REPRS.with(|r| r.borrow().contains(&id)) {
         return Err(raise(
             i,
-            "RecursionError",
+            ExceptionClass::RecursionError,
             vec![Value::str("maximum recursion depth exceeded")],
         ));
     }
@@ -608,7 +610,7 @@ fn percent_text(
         _ => match values {
             Value::Object(o) => o.class.member("__getitem__").is_some(),
             Value::Class(c) => matches!(
-                c.member(crate::library::members::METACLASS),
+                c.member(HiddenMember::Metaclass.key()),
                 Some(Value::Class(meta)) if meta.member("__getitem__").is_some()
             ),
             _ => false,
@@ -836,8 +838,8 @@ fn star(i: &mut Interpreter, positional: &mut Vec<Value>) -> Result<i128, Except
     let given = match &given {
         Value::Object(o)
             if matches!(
-                o.class.member("$builtin"),
-                Some(Value::Native(b)) if &*b.name == "int"
+                o.class.member(HiddenMember::Builtin.key()),
+                Some(Value::Native(b)) if crate::library::builtin_type::BuiltinType::Int.is(&b)
             ) =>
         {
             i.host().unwrap(&given).unwrap_or(given)
@@ -1364,7 +1366,7 @@ fn argument(i: &mut Interpreter, name: &str, a: &Arguments, numbering: &mut Numb
     } else {
         match a.keyword(head) {
             Some(value) => value.clone(),
-            None => return Err(raise(i, "KeyError", vec![Value::str(head)])),
+            None => return Err(raise(i, ExceptionClass::KeyError, vec![Value::str(head)])),
         }
     };
     while !rest.is_empty() {

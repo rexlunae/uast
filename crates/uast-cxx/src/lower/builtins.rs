@@ -10,6 +10,7 @@ use super::body::Result;
 use super::conversions::{address_integer, binary, constant};
 use super::{Body, LowerError, Operand};
 use crate::sema::{Builtin, Type};
+use crate::syntax::Operator;
 
 impl Body<'_, '_> {
     /// A call of the built-in function `name`, or none when it is not one
@@ -53,7 +54,7 @@ impl Body<'_, '_> {
             if self.is_class_operand(&f) {
                 let mut operands = vec![f];
                 operands.extend(args);
-                return self.overloaded("operator()", operands, at, out).map(Some);
+                return self.overloaded(Operator::Call, operands, at, out).map(Some);
             }
             return self.call(f, args, at, out).map(Some);
         }

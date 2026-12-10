@@ -2,6 +2,7 @@
 //! grammar, so each argument is read again as an expression.
 
 use super::{Lowering, R};
+use crate::intrinsic::Intrinsic;
 use crate::ir::*;
 use uast_core::{NodeId, Span};
 use uast_semantic::{Argument, Expression, Statement};
@@ -44,7 +45,7 @@ impl Lowering<'_> {
                     self.format(n, &arguments)?
                 };
                 call(
-                    "$print",
+                    Intrinsic::Print,
                     vec![string(stream, span), text, bool_(newline, span)],
                     span,
                 )
@@ -61,11 +62,15 @@ impl Lowering<'_> {
                     self.format(n, rest)?
                 };
                 if name_ == "writeln" {
-                    text = call("$add", vec![text, string("\n", span)], span);
+                    text = call(Intrinsic::Add, vec![text, string("\n", span)], span);
                 }
                 invoke(
                     field(destination, "write_str", span),
-                    vec![Argument::Positional(call("$as_str", vec![text], span))],
+                    vec![Argument::Positional(call(
+                        Intrinsic::AsStr,
+                        vec![text],
+                        span,
+                    ))],
                     span,
                 )
             }
@@ -91,13 +96,17 @@ impl Lowering<'_> {
                         formatted
                     } else {
                         call(
-                            "$add",
+                            Intrinsic::Add,
                             vec![string(&format!("{prefix}: "), span), formatted],
                             span,
                         )
                     }
                 };
-                call("$panic", vec![message, string(&self.place(n), span)], span)
+                call(
+                    Intrinsic::Panic,
+                    vec![message, string(&self.place(n), span)],
+                    span,
+                )
             }
             "assert" | "debug_assert" => {
                 let Some((condition, rest)) = arguments.split_first() else {
@@ -115,7 +124,11 @@ impl Lowering<'_> {
                 self.s.pre.push(if_(
                     not(test, span),
                     vec![Statement::Evaluate {
-                        value: call("$panic", vec![message, string(&self.place(n), span)], span),
+                        value: call(
+                            Intrinsic::Panic,
+                            vec![message, string(&self.place(n), span)],
+                            span,
+                        ),
                     }],
                     vec![],
                 ));
@@ -133,7 +146,7 @@ impl Lowering<'_> {
                     none(span)
                 };
                 call(
-                    "$assert_equal",
+                    Intrinsic::AssertEqual,
                     vec![left, right, bool_(name_.ends_with("eq"), span), message],
                     span,
                 )
@@ -160,21 +173,21 @@ impl Lowering<'_> {
                     return self.unsupported(n, "the env!");
                 };
                 let key = self.reread_expr(n, &first.text, None)?;
-                call("$compile_env", vec![key, bool_(true, span)], span)
+                call(Intrinsic::CompileEnv, vec![key, bool_(true, span)], span)
             }
             "option_env" => {
                 let Some(first) = arguments.first() else {
                     return self.unsupported(n, "the option_env!");
                 };
                 let key = self.reread_expr(n, &first.text, None)?;
-                call("$compile_env", vec![key, bool_(false, span)], span)
+                call(Intrinsic::CompileEnv, vec![key, bool_(false, span)], span)
             }
             "concat" => {
                 let parts = arguments
                     .iter()
                     .map(|a| self.reread_expr(n, &a.text, None))
                     .collect::<R<Vec<_>>>()?;
-                call("$concat", parts, span)
+                call(Intrinsic::Concat, parts, span)
             }
             "stringify" => string(inner.trim(), span),
             "include_str" | "include_bytes" => {
@@ -183,7 +196,7 @@ impl Lowering<'_> {
                 };
                 let path = self.reread_expr(n, &first.text, None)?;
                 call(
-                    "$include",
+                    Intrinsic::Include,
                     vec![
                         path,
                         string(&self.s.file, span),
@@ -205,7 +218,11 @@ impl Lowering<'_> {
             "dbg" => match arguments.first() {
                 Some(first) => {
                     let value = self.reread_expr(n, &first.text, hint)?;
-                    call("$dbg", vec![value, string(first.text.trim(), span)], span)
+                    call(
+                        Intrinsic::Dbg,
+                        vec![value, string(first.text.trim(), span)],
+                        span,
+                    )
                 }
                 None => none(span),
             },
@@ -260,7 +277,7 @@ impl Lowering<'_> {
                 ));
             }
         }
-        Ok(invoke(name("$format", span), lowered, span))
+        Ok(invoke(intrinsic(Intrinsic::Format, span), lowered, span))
     }
 
     /// The arguments of a macro: its tokens split at the commas outside

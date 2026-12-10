@@ -1,6 +1,7 @@
 //! The program's own types: structs, enums, impls and traits, made when
 //! the program's items run.
 
+use crate::class_kind::ClassKind;
 use crate::library::compare::{clone_value, compare, equal};
 use crate::library::helpers::*;
 use crate::library::values::UnknownDefault;
@@ -27,7 +28,7 @@ fn strings(v: &Value) -> Vec<String> {
 fn class(
     name: &str,
     base: Option<Rc<Class>>,
-    kind: &str,
+    kind: ClassKind,
     fields: Vec<String>,
     types: Vec<String>,
 ) -> Rc<Class> {
@@ -40,7 +41,7 @@ fn class(
     });
     {
         let mut m = class.members.borrow_mut();
-        m.insert_str("$kind", Value::str(kind));
+        kind.mark(&mut m);
         m.insert_str(
             "$fields",
             Value::tuple(fields.iter().map(Value::str).collect()),
@@ -49,7 +50,7 @@ fn class(
             "$types",
             Value::tuple(types.iter().map(Value::str).collect()),
         );
-        if kind == "tuple" {
+        if kind == ClassKind::Tuple {
             let count = fields.len();
             m.insert_str(
                 "$init",
@@ -123,14 +124,20 @@ fn add_derived(class: &Rc<Class>) {
     );
 }
 
+/// The kind the lowering passed for a struct or variant.
+fn class_kind(i: &mut Interpreter, v: &Value) -> Result<ClassKind, uast_eval::Exception> {
+    let name = text(v).unwrap_or_default();
+    ClassKind::from_name(&name).ok_or_else(|| wrong(i, format!("a struct of the kind {name:?}")))
+}
+
 /// `$struct_type(name, kind, fields, types)`: a struct's class, or for a
 /// unit struct its one value.
 pub(crate) fn struct_type(i: &mut Interpreter, a: Arguments) -> Outcome {
     let name = text(&arg(&a, 0)).unwrap_or_default();
-    let kind = text(&arg(&a, 1)).unwrap_or_default();
+    let kind = class_kind(i, &arg(&a, 1))?;
     let fields = strings(&arg(&a, 2));
     let types = strings(&arg(&a, 3));
-    let c = class(&name, None, &kind, fields.clone(), types.clone());
+    let c = class(&name, None, kind, fields.clone(), types.clone());
     // `Default::default()` field by field, as `#[derive(Default)]` makes.
     let defaults = types.clone();
     let names = fields.clone();
@@ -146,7 +153,7 @@ pub(crate) fn struct_type(i: &mut Interpreter, a: Arguments) -> Outcome {
             Ok(object)
         }),
     );
-    Ok(if kind == "unit" {
+    Ok(if kind == ClassKind::Unit {
         i.allocate(&c)
     } else {
         Value::Class(c)
@@ -158,7 +165,7 @@ pub(crate) fn struct_type(i: &mut Interpreter, a: Arguments) -> Outcome {
 /// that does not.
 pub(crate) fn enum_type(i: &mut Interpreter, a: Arguments) -> Outcome {
     let name = text(&arg(&a, 0)).unwrap_or_default();
-    let e = class(&name, None, "enum", vec![], vec![]);
+    let e = class(&name, None, ClassKind::Enum, vec![], vec![]);
     let Value::Tuple(variants) = arg(&a, 1) else {
         return Err(wrong(i, "an enum without variants"));
     };
@@ -167,7 +174,7 @@ pub(crate) fn enum_type(i: &mut Interpreter, a: Arguments) -> Outcome {
     for (index, v) in variants.iter().enumerate() {
         let Value::Tuple(parts) = v else { continue };
         let vname = text(&parts[0]).unwrap_or_default();
-        let kind = text(&parts[1]).unwrap_or_default();
+        let kind = class_kind(i, &parts[1])?;
         let fields = strings(&parts[2]);
         let types = strings(&parts[3]);
         let discriminant = match &parts[4] {
@@ -175,14 +182,14 @@ pub(crate) fn enum_type(i: &mut Interpreter, a: Arguments) -> Outcome {
             _ => next_discriminant,
         };
         next_discriminant = discriminant + 1;
-        let c = class(&vname, Some(e.clone()), &kind, fields, types);
+        let c = class(&vname, Some(e.clone()), kind, fields, types);
         c.members
             .borrow_mut()
             .insert_str("$index", Value::Int(index as i128));
         c.members
             .borrow_mut()
             .insert_str("$discriminant", Value::Int(discriminant));
-        let value = if kind == "unit" {
+        let value = if kind == ClassKind::Unit {
             i.allocate(&c)
         } else {
             Value::Class(c)

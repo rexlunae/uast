@@ -16,9 +16,13 @@ workspace, in two forms:
 - `NaturalLanguageParser` analyses text against a `Catalog` of languages and
   a lexicon: it segments words, matches them to lexemes, classifies their
   characters by writing system, and ranks the languages the text may be
-  written in, down from a family to a language and a dialect. The result is a
-  `uast_core::NaturalLanguageAnalysis`, an annotation layer rather than a
-  tree.
+  written in, down from a family to a language and a dialect. For sufficiently
+  long unmatched text, it also uses statistical evidence to distinguish
+  languages that share a script. The built-in catalog includes detection
+  records for every language supported by that model; a detection record does
+  not imply that a parser, lexicon, or translation profile exists for it. The
+  result is a `uast_core::NaturalLanguageAnalysis`, an annotation layer rather
+  than a tree.
 - `Translator` moves a `DependencyAnalysis` from one language to another --
   substituting lemmas through a phrase table, spelling numbers the target's
   way -- and every hop is a tree, so a chain of hops is trees all the way.
@@ -72,11 +76,21 @@ For unseeded words, `SentenceAnalysis::realize_with_catalog` accepts target lexi
 data: for example, an explicit `flower` inflection with `Number=Sing` permits
 the singular, while `premises` recorded only with `Number=Plur` cannot supply it.
 An empty paradigm is not assumed to be singular.
+Applications can also supply both languages' data: `read_with_language_data`
+reads with a caller-provided `Catalog` and `LanguageProfile`,
+`read_with_morphology` adds a caller-provided segmentation and morphology layer,
+and `realize_with_language_data` transfers the resulting dependency analysis
+using caller-provided source and target catalogs and profiles. This permits an
+application to add a language without editing the built-in seed tables; it does
+not supply that language's lexicon, grammar, morphology, or semantic transfer
+rules. Coverage remains limited to the constructions those data and the
+shared clause reader can represent.
 For regional targets, entries tagged with the requested language (such as
-`en-GB`) shadow base-language entries for the same lemma, including when a
-requested form is missing. Base entries supply otherwise absent lemmas; an
-unrelated region's entries are not used. Both transfer and realization use
-this same resolved lexical view.
+`en-GB`) shadow base-language entries for the same lemma and part of speech,
+including when a requested form is missing. A regional entry without a part of
+speech shadows all base entries for that lemma. Other base-language homographs
+remain available; an unrelated region's entries are not used. Both transfer
+and realization use this same resolved lexical view.
 The positional verb-second reader rejects case-marked object-fronted clauses
 rather than reversing subject and object. Supporting those clauses remains a
 source-analysis gap. Case-slot checks consider every matching inflection and
@@ -437,6 +451,11 @@ assert_eq!(learnt.headword, "learn");
 // Latin script alone cannot tell English from Spanish.
 assert!(!NaturalLanguageParser::parse("Hello world.").is_decided());
 ```
+
+Longer unmatched text can also be identified statistically when the detected
+language is present in the catalog. The built-in catalog includes every
+built-in language profile; a custom catalog does not claim languages it does
+not describe.
 
 ## Through `uast-grammar`
 

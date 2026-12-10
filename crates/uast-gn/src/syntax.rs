@@ -1,5 +1,5 @@
 use crate::{Error, NodeKind, lexer, parser::Parser};
-use uast_core::{AttributeValue, NodeType, Span, Tree};
+use uast_core::{AttributeKey, AttributeValue, NodeType, Span, Tree};
 
 /// The language of a GN syntax tree.
 pub const LANGUAGE: &str = "code:gn";
@@ -21,7 +21,10 @@ pub fn parse(source: &str, path: &str) -> Result<Tree, Error> {
         p.b.push(
             NodeType::ROOT,
             span,
-            vec![("language".into(), AttributeValue::Text(LANGUAGE.into()))],
+            vec![(
+                AttributeKey::Language.into(),
+                AttributeValue::Text(LANGUAGE.into()),
+            )],
             &[file],
         )
         .map_err(|e| Error::new(format!("{path}: the syntax tree is not well formed: {e}")))?;
@@ -32,7 +35,7 @@ pub fn parse(source: &str, path: &str) -> Result<Tree, Error> {
 /// The kind of a node of a GN syntax tree.
 pub fn kind_of(tree: &Tree, id: uast_core::NodeId) -> Option<NodeKind> {
     tree.node(id)
-        .attribute("syntax_kind")
+        .attribute(AttributeKey::SyntaxKind)
         .and_then(AttributeValue::as_text)
         .and_then(NodeKind::from_name)
 }

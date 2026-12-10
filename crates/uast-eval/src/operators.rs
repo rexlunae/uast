@@ -227,6 +227,26 @@ impl Interpreter {
                 return self.binary(op, &left_value, &right_value);
             }
         }
+        // A sequence repeated by an object standing for a whole number
+        // (Python's `__index__`).
+        if op == B::Multiply {
+            let sequence = |v: &Value| {
+                matches!(
+                    v,
+                    Value::List(_) | Value::Tuple(_) | Value::Str(_) | Value::Bytes(_)
+                )
+            };
+            if sequence(left)
+                && let Some(count) = self.whole_index(right)?
+            {
+                return self.binary(op, left, &Value::Int(count));
+            }
+            if sequence(right)
+                && let Some(count) = self.whole_index(left)?
+            {
+                return self.binary(op, &Value::Int(count), right);
+            }
+        }
         match op {
             B::Equal => return Ok(Value::Bool(self.equal(left, right)?)),
             B::NotEqual => return Ok(Value::Bool(!self.equal(left, right)?)),

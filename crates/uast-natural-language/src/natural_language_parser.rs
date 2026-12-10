@@ -7,6 +7,14 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{Catalog, words};
 
+pub(crate) const DETECTOR_LANGUAGE_CODES: &[&str] = &[
+    "eo", "en", "ru", "zh", "es", "pt", "it", "bn", "fr", "de", "uk", "ka", "ar", "hi", "ja", "he",
+    "yi", "pl", "am", "jv", "ko", "nb", "da", "sv", "fi", "tr", "nl", "hu", "cs", "el", "bg", "be",
+    "mr", "kn", "ro", "sl", "hr", "sr", "mk", "lt", "lv", "et", "ta", "vi", "ur", "th", "gu", "uz",
+    "pa", "az", "id", "te", "fa", "ml", "or", "my", "ne", "si", "km", "tk", "ak", "zu", "sn", "af",
+    "la", "sk", "ca", "tl", "hy", "cy",
+];
+
 /// Parses text down from a language family into a specific language, tagging
 /// every word with its lexeme metadata along the way.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,14 +239,36 @@ fn rank_hypotheses(
     // Sort on the raw weights, then round. Ranking by the rounded parts per
     // million would let two near-equal candidates tie and fall back to the
     // language tag, letting alphabetical order decide a near-tie.
-    let mut ranked: Vec<(LanguageHypothesis, f64)> = candidates
-        .into_iter()
-        .map(|(h, w)| (h.with_confidence(w / total), w))
-        .collect();
+    let mut ranked = candidates;
     ranked.sort_by(|(a_h, a_w), (b_h, b_w)| {
         b_w.total_cmp(a_w)
             .then_with(|| a_h.path.language.code.cmp(&b_h.path.language.code))
     });
+    let mut remainders = Vec::with_capacity(ranked.len());
+    let mut rounded_total = 0_u32;
+    for (hypothesis, weight) in &mut ranked {
+        let scaled = *weight / total * 1_000_000.0;
+        let rounded_down = scaled.floor();
+        hypothesis.confidence_ppm = rounded_down as u32;
+        rounded_total += hypothesis.confidence_ppm;
+        // Quotas that are mathematically tied can differ by a few binary
+        // floating-point ulps. Bucket at sub-billionth-of-a-ppm precision so
+        // the deterministic raw-rank tie-break does not move a decision
+        // margin below its threshold.
+        remainders.push(((scaled - rounded_down) * 1_000_000_000.0).round() as u64);
+    }
+    let correction = 1_000_000_u32.saturating_sub(rounded_total);
+    debug_assert!(rounded_total <= 1_000_000);
+    let mut remainder_order: Vec<_> = (0..ranked.len()).collect();
+    remainder_order.sort_by(|&left, &right| {
+        remainders[right]
+            .cmp(&remainders[left])
+            .then_with(|| left.cmp(&right))
+    });
+    debug_assert!(correction as usize <= remainder_order.len());
+    for index in remainder_order.into_iter().take(correction as usize) {
+        ranked[index].0.confidence_ppm += 1;
+    }
     ranked.into_iter().map(|(h, _)| h).collect()
 }
 
@@ -464,6 +494,8 @@ fn hypothesis_rationale(
                     | WritingSystem::Arabic
                     | WritingSystem::Devanagari
                     | WritingSystem::Hebrew
+                    | WritingSystem::Greek
+                    | WritingSystem::Georgian
             )
     });
     if unique.count() > 0
@@ -707,7 +739,7 @@ fn winner<'a>(votes: &[(&'a LanguageTag, usize, usize)]) -> Option<&'a LanguageT
 
 #[cfg(test)]
 mod tests {
-    use super::NaturalLanguageParser;
+    use super::{DETECTOR_LANGUAGE_CODES, NaturalLanguageParser, detector_code};
     use crate::Catalog;
     use uast_core::{
         Character, CharacterCategory, Component, ComponentRole, Dialect, GrammaticalCategory,
@@ -1162,16 +1194,13 @@ mod tests {
 
     #[test]
     fn unmatched_text_resolves_from_script_alone() {
-        // The lexicon is silent on these words, so the path comes from the
-        // script. Latin is shared by English and Spanish, and the catalog
-        // defaults it to English; the words themselves stay unmatched.
+        // The words are unmatched and Latin is shared by several candidates,
+        // so the best-ranked path remains an uncertain guess.
         let analysis = NaturalLanguageParser::parse("xyzzy plugh");
 
-        let path = analysis.path.expect("script resolves a language");
-        assert_eq!(
-            path.language.code,
-            "en".parse::<LanguageTag>().expect("valid language tag")
-        );
+        assert!(analysis.path.is_some());
+        assert!(!analysis.is_decided());
+        assert!(analysis.hypotheses.len() > 1);
         assert_eq!(analysis.words.len(), 2);
         assert!(analysis.words.iter().all(|word| word.lexeme.is_none()));
         assert_eq!(analysis.text.source, "xyzzy plugh");
@@ -1192,6 +1221,54 @@ mod tests {
                 "The travelers crossed the mountains and rested beside the river before continuing.",
                 "en",
             ),
+            (
+                "Die Reisenden überquerten die Berge und ruhten sich am Fluss aus, bevor sie weiterzogen.",
+                "de",
+            ),
+            (
+                "Os viajantes atravessaram as montanhas e descansaram perto do rio antes de continuarem a viagem.",
+                "pt",
+            ),
+            (
+                "Polscy podróżnicy wędrowali przez góry i odpoczywali nad rzeką, zanim ruszyli dalej.",
+                "pl",
+            ),
+            (
+                "Українські мандрівники пройшли через гори й відпочили біля річки, перш ніж продовжити шлях.",
+                "uk",
+            ),
+            (
+                "Пътешествениците прекосиха планините и си починаха край реката, преди да продължат пътуването си.",
+                "bg",
+            ),
+            (
+                "Ђаци су у школи читали књиге, решавали задатке и разговарали о важним питањима са наставницима.",
+                "sr",
+            ),
+            (
+                "Патниците поминаа низ планините и се одморија покрај реката пред да го продолжат патувањето.",
+                "mk",
+            ),
+            (
+                "Падарожнікі перайшлі праз горы і адпачылі каля ракі, перш чым працягнуць шлях.",
+                "be",
+            ),
+            (
+                "यात्रियों ने पहाड़ पार किए और आगे बढ़ने से पहले नदी के किनारे आराम किया।",
+                "hi",
+            ),
+            (
+                "مسافران از میان کوه‌ها گذشتند و پیش از ادامهٔ مسیر کنار رودخانه استراحت کردند.",
+                "fa",
+            ),
+            (
+                "مسافروں نے پہاڑوں کو عبور کیا اور سفر جاری رکھنے سے پہلے دریا کے کنارے آرام کیا۔",
+                "ur",
+            ),
+            (
+                "המטיילים חצו את ההרים ונחו ליד הנהר לפני שהמשיכו במסע.",
+                "he",
+            ),
         ] {
             let analysis = NaturalLanguageParser::parse(text);
             assert!(
@@ -1209,19 +1286,96 @@ mod tests {
     }
 
     #[test]
-    fn statistical_evidence_does_not_force_an_unavailable_language() {
-        let text = "Die Reisenden wanderten mehrere Tage durch die Berge und ruhten am Fluss.";
-        let analysis = NaturalLanguageParser::parse(text);
+    fn unique_scripts_identify_languages_without_realization_profiles() {
+        for (text, expected) in [
+            ("ተጓዦቹ ተራሮችን አቋርጠው ጉዞውን ከመቀጠላቸው በፊት በወንዙ አጠገብ አረፉ።", "am"),
+            (
+                "ভ্রমণকারীরা পাহাড় পেরিয়ে নদীর পাশে বিশ্রাম নিল, তারপর তারা যাত্রা চালিয়ে গেল।",
+                "bn",
+            ),
+            (
+                "ಪ್ರಯಾಣಿಕರು ಪರ್ವತಗಳನ್ನು ದಾಟಿ, ಮುಂದುವರಿಯುವ ಮೊದಲು ನದಿಯ ದಡದಲ್ಲಿ ವಿಶ್ರಾಂತಿ ಪಡೆದರು.",
+                "kn",
+            ),
+            (
+                "பயணிகள் மலைகளை கடந்து, தொடர்ந்து செல்லும் முன் ஆற்றங்கரையில் ஓய்வெடுத்தனர்.",
+                "ta",
+            ),
+            ("Ճանապարհորդները լեռները անցան և գետի մոտ հանգստացան։", "hy"),
+        ] {
+            let analysis = NaturalLanguageParser::parse(text);
+            assert!(analysis.is_decided(), "{text:?}: {:?}", analysis.hypotheses);
+            assert_eq!(analysis.best().unwrap().tag().as_str(), expected, "{text}");
+            assert_eq!(
+                analysis.best().unwrap().rationale,
+                uast_core::HypothesisRationale::UniqueScript
+            );
+        }
+    }
+
+    #[test]
+    fn shared_scripts_do_not_decide_a_language_with_one_catalog_claimant() {
+        for (text, code) in [("ἄνδρα μοι ἔννεπε", "el"), ("მარგალური ნინა", "ka")]
+        {
+            let mut catalog = Catalog::builtin().clone();
+            catalog
+                .languages
+                .retain(|language| language.code.as_str() == code);
+            catalog.lexicon.clear();
+            let analysis = NaturalLanguageParser::parse_with(&catalog, text);
+            assert!(
+                !analysis.is_decided(),
+                "{text:?}: {:?}",
+                analysis.hypotheses
+            );
+            assert!(
+                analysis
+                    .hypotheses
+                    .iter()
+                    .all(|hypothesis| !hypothesis.is_finding()),
+                "{text:?}: {:?}",
+                analysis.hypotheses
+            );
+        }
+    }
+
+    #[test]
+    fn confidence_rounding_is_exact_and_preserves_rank_order() {
+        let analysis = NaturalLanguageParser::parse("το აქ 안녕");
+        let confidences: Vec<_> = analysis
+            .hypotheses
+            .iter()
+            .map(|hypothesis| hypothesis.confidence_ppm)
+            .collect();
+        assert_eq!(confidences.len(), 3, "{:?}", analysis.hypotheses);
         assert!(
-            analysis
-                .hypotheses
-                .iter()
-                .all(|hypothesis| hypothesis.rationale
-                    != uast_core::HypothesisRationale::Statistical),
+            confidences.windows(2).all(|pair| pair[0] >= pair[1]),
             "{:?}",
             analysis.hypotheses
         );
-        assert!(!analysis.is_decided());
+        assert_eq!(confidences.iter().sum::<u32>(), 1_000_000);
+        assert_eq!(
+            analysis.best().unwrap().confidence_ppm,
+            confidences[0],
+            "{:?}",
+            analysis.hypotheses
+        );
+    }
+
+    #[test]
+    fn statistical_evidence_does_not_force_a_language_missing_from_the_catalog() {
+        let text =
+            "Polscy podróżnicy wędrowali przez góry i odpoczywali nad rzeką, zanim ruszyli dalej.";
+        assert_eq!(
+            whatlang::detect(text).map(|info| detector_code(info.lang())),
+            Some("pl")
+        );
+        let analysis = NaturalLanguageParser::parse(text);
+        assert_eq!(analysis.best().unwrap().tag().as_str(), "pl");
+        assert_eq!(
+            analysis.best().unwrap().rationale,
+            uast_core::HypothesisRationale::Statistical
+        );
         let mut catalog = Catalog::builtin().clone();
         catalog
             .languages
@@ -1229,6 +1383,17 @@ mod tests {
         catalog.lexicon.clear();
         let restricted = NaturalLanguageParser::parse_with(&catalog, text);
         assert!(!restricted.is_decided(), "{:?}", restricted.hypotheses);
+    }
+
+    #[test]
+    fn every_statistical_detector_language_is_in_the_builtin_catalog() {
+        let catalog = Catalog::builtin();
+        for code in DETECTOR_LANGUAGE_CODES {
+            let tag = code
+                .parse::<LanguageTag>()
+                .expect("a detector language tag");
+            assert!(catalog.language(&tag).is_some(), "{code}");
+        }
     }
 
     #[test]
@@ -1416,7 +1581,7 @@ mod tests {
             let analysis = NaturalLanguageParser::parse(source);
             let total: u32 = analysis.hypotheses.iter().map(|h| h.confidence_ppm).sum();
             assert!(
-                total.abs_diff(1_000_000) <= 8,
+                total == 1_000_000,
                 "{source:?} confidences sum to {total} ppm"
             );
         }

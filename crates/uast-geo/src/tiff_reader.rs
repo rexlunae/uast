@@ -2,7 +2,9 @@
 
 use crate::{Tiff, TiffDirectory, TiffEntry, TiffError, TiffFieldType};
 use std::collections::HashSet;
-use uast_core::{AttributeValue, ByteOrder, NodeId, NodeType, Ordinate, Span, TreeBuilder};
+use uast_core::{
+    AttributeKey, AttributeValue, ByteOrder, NodeId, NodeType, Ordinate, Span, TreeBuilder,
+};
 
 /// How many directories the reader follows: a pyramid has a few dozen.
 const DIRECTORY_LIMIT: usize = 1024;
@@ -102,7 +104,7 @@ impl<'a> Reader<'a> {
                     AttributeValue::Text("header".to_string()),
                 ),
                 (
-                    "byte_order".to_string(),
+                    AttributeKey::ByteOrder.into(),
                     AttributeValue::Text(order.name().to_string()),
                 ),
             ],
@@ -134,7 +136,7 @@ impl<'a> Reader<'a> {
             NodeType::ROOT,
             span(0, bytes.len() as u64),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(
                     if georeferenced {
                         "code:geotiff"

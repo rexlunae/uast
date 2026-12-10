@@ -26,10 +26,14 @@
 
 mod content_parser;
 mod format_embedder;
+mod format_role;
 mod parts;
 mod prose;
 mod regex_reader;
+mod regex_role;
+mod role;
 mod sql_reader;
+mod sql_role;
 mod tiling;
 
 pub use content_parser::ContentParser;

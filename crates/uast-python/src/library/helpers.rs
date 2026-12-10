@@ -1,5 +1,7 @@
 //! Argument handling for the library's native functions.
 
+use crate::library::exception_class::ExceptionClass;
+use crate::library::hidden_member::HiddenMember;
 use std::rc::Rc;
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Native, Value};
 
@@ -12,9 +14,16 @@ pub(crate) fn native(
     Native::value(name, body)
 }
 
-/// The field of a builtin type's method that holds the type it is bound
-/// to, a `BuiltinOwner`.
-pub(crate) const OWNER: &str = "$owner";
+/// Binds the intrinsic `which` in `m` to a native of `body`, under the
+/// name the lowering calls it by.
+pub(crate) fn intrinsic(
+    m: &mut uast_eval::Map,
+    which: crate::intrinsic::Intrinsic,
+    body: impl Fn(&mut Interpreter, Arguments) -> Outcome + 'static,
+) {
+    let symbol = which.symbol();
+    m.insert_str(symbol, Native::value(symbol, body));
+}
 
 /// `method`, a native function, as a method of the builtin type `owner`
 /// that Python binds to the type (`object.__new__`): its `__self__` is
@@ -29,7 +38,7 @@ pub(crate) fn owned_by(method: Value, owner: &Value) -> Value {
         native
             .fields
             .borrow_mut()
-            .insert_str(OWNER, Value::Opaque(Rc::new(owner)));
+            .insert_str(HiddenMember::Owner.key(), Value::Opaque(Rc::new(owner)));
     }
     method
 }
@@ -71,7 +80,7 @@ pub(crate) fn only(i: &mut Interpreter, a: &Arguments, function: &str) -> Outcom
     };
     Err(crate::library::builtins::raise(
         i,
-        "TypeError",
+        ExceptionClass::TypeError,
         vec![Value::str(message)],
     ))
 }
@@ -114,15 +123,14 @@ pub(crate) fn path_text(i: &mut Interpreter, v: &Value) -> Result<Rc<str>, Excep
     text(i, v)
 }
 
+/// The whole number `v` is: an int or a bool, or an object of a class
+/// deriving from int or with an `__index__`, as CPython takes an integer
+/// argument (an `IntEnum` member is one).
 pub(crate) fn integer(i: &mut Interpreter, v: &Value) -> Result<i128, Exception> {
     match v {
         Value::Int(n) => Ok(*n),
         Value::Bool(b) => Ok(i128::from(*b)),
-        other => Err(fail(
-            i,
-            ErrorKind::Type,
-            format!("expected an integer, not {}", other.kind_name()),
-        )),
+        _ => crate::library::sys_module::index(i, v),
     }
 }
 
@@ -176,7 +184,7 @@ pub(crate) fn is_type_error(i: &mut Interpreter, e: &Exception) -> bool {
     if e.kind == Some(ErrorKind::Type) {
         return true;
     }
-    match (&e.value, i.host().global("TypeError")) {
+    match (&e.value, i.host().global(ExceptionClass::TypeError.name())) {
         (Value::Object(o), Some(Value::Class(c))) => o.class.derives(&c),
         _ => false,
     }
@@ -200,8 +208,8 @@ pub(crate) fn int_value(i: &mut Interpreter, v: &Value) -> Option<i128> {
         Value::Bool(b) => Some(i128::from(*b)),
         Value::Object(o) => {
             let int_class = matches!(
-                o.class.member("$builtin"),
-                Some(Value::Native(n)) if &*n.name == "int"
+                o.class.member(HiddenMember::Builtin.key()),
+                Some(Value::Native(n)) if crate::library::builtin_type::BuiltinType::Int.is(&n)
             );
             match i.host().unwrap(v) {
                 Some(Value::Int(n)) if int_class => Some(n),

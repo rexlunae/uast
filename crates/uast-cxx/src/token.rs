@@ -1,6 +1,6 @@
 use crate::{FileId, TokenKind};
 use std::rc::Rc;
-use uast_core::{AttributeValue, Tree};
+use uast_core::{AttributeKey, AttributeValue, Tree};
 
 /// A token of a preprocessed translation unit, with where it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub fn tokens(tree: &Tree) -> Vec<Token> {
     let Some(body) = tree.body() else {
         return vec![];
     };
-    let text = |node: &uast_core::Node, key: &str| match node.attribute(key) {
+    let text = |node: &uast_core::Node, key: AttributeKey| match node.attribute(key) {
         Some(AttributeValue::Text(t)) => Some(t.clone()),
         _ => None,
     };
@@ -39,7 +39,7 @@ pub fn tokens(tree: &Tree) -> Vec<Token> {
     let mut out = Vec::with_capacity(tree.node(body).children.len());
     for &id in &tree.node(body).children {
         let node = tree.node(id);
-        let kind = match text(node, "syntax_kind").as_deref() {
+        let kind = match text(node, AttributeKey::SyntaxKind).as_deref() {
             Some("identifier") => TokenKind::Identifier,
             Some("number") => TokenKind::Number,
             Some("character") => TokenKind::Character,
@@ -49,7 +49,7 @@ pub fn tokens(tree: &Tree) -> Vec<Token> {
         };
         out.push(Token {
             kind,
-            text: Rc::from(text(node, "text").unwrap_or_default()),
+            text: Rc::from(text(node, AttributeKey::Text).unwrap_or_default()),
             file: FileId(number(node, "file")),
             at: number(node, "at"),
         });

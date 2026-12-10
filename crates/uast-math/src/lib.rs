@@ -21,6 +21,7 @@
 mod ambiguity;
 mod asciimath_reader;
 mod binding;
+mod content_dictionary;
 mod content_mathml_reader;
 mod content_mathml_writer;
 mod conventions;
@@ -62,6 +63,7 @@ mod xml_text;
 pub use ambiguity::Ambiguity;
 pub use asciimath_reader::AsciiMathReader;
 pub use binding::Binding;
+pub use content_dictionary::ContentDictionary;
 pub use content_mathml_reader::ContentMathmlReader;
 pub use content_mathml_writer::ContentMathmlWriter;
 pub use conventions::Conventions;

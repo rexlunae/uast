@@ -2,8 +2,8 @@ use crate::flat_buffer_table::{Table, read};
 use crate::{FgbColumn, FgbColumnType, FgbHeader, HeaderError};
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    AttributeValue, CoordinateDimension, CrsAuthority, CrsId, Envelope, GeoNode, GeometryKind,
-    NodeId, NodeType, Ordinate, Position, Span, TreeBuilder,
+    AttributeKey, AttributeValue, CoordinateDimension, CrsAuthority, CrsId, Envelope, GeoNode,
+    GeometryKind, NodeId, NodeType, Ordinate, Position, Span, TreeBuilder,
 };
 
 /// The magic bytes before the version's patch byte: `fgb`, major version 3, `fgb`.
@@ -335,7 +335,7 @@ impl FgbParser {
             NodeType::ROOT,
             span(0, bytes.len()),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:flatgeobuf".to_string()),
             )],
             &[body],

@@ -2,7 +2,9 @@
 //! [`ContentReader`] can read it and the walker can graft the result losslessly.
 
 use tree_sitter::Node as Cst;
-use uast_core::{AttributeValue, NodeId, NodeType, Span, TokenKind, Tree, TreeBuilder};
+use uast_core::{
+    AttributeKey, AttributeValue, NodeId, NodeType, Span, TokenKind, Tree, TreeBuilder,
+};
 
 use crate::decoded::Decoded;
 use crate::markers::Markers;
@@ -205,10 +207,7 @@ fn marker(builder: &mut TreeBuilder, start: usize, end: usize) -> Result<NodeId,
         .push_leaf(
             NodeType::TOKEN,
             Span::new(start as u64, end as u64).expect("ordered"),
-            vec![(
-                "kind".to_string(),
-                AttributeValue::Text(TokenKind::Symbol.as_str().to_string()),
-            )],
+            vec![AttributeKey::Kind.text(TokenKind::Symbol.as_str())],
         )
         .map_err(|_| "tree too large".to_string())
 }
@@ -227,8 +226,10 @@ fn graft(
     let Some(tree) = reader.read(content) else {
         return Ok(None);
     };
-    let (Some(body), Some(language)) = (tree.body(), tree.node(tree.root()).attribute("language"))
-    else {
+    let (Some(body), Some(language)) = (
+        tree.body(),
+        tree.node(tree.root()).attribute(AttributeKey::Language),
+    ) else {
         return Ok(None);
     };
     if !tiles(&tree, body, content.text.len()) {
@@ -240,7 +241,7 @@ fn graft(
         body,
         &|at| decoded.place(at),
         vec![
-            ("language".to_string(), language.clone()),
+            (AttributeKey::Language.into(), language.clone()),
             (
                 "content_role".to_string(),
                 AttributeValue::Text(content.role.as_str().to_string()),

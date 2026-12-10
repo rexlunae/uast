@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::gguf_source::Source;
 use crate::{
     GgufError, GgufFile, GgufLimits, GgufTensor, GgufTensorType, GgufValue, GgufValueType,
+    GgufWellKnownKey,
 };
 
 /// A reader for the GGUF container the checkpoints are written in.
@@ -80,7 +81,7 @@ impl GgufParser {
 
         let alignment = match metadata
             .iter()
-            .find(|(key, _)| key == "general.alignment")
+            .find(|(key, _)| key == GgufWellKnownKey::Alignment.key())
             .map(|(_, value)| value)
         {
             Some(GgufValue::Uint32(value)) => u64::from(*value),
@@ -454,7 +455,7 @@ mod tests {
         let root = tree.node(tree.root());
         assert_eq!(root.node_type, NodeType::ROOT);
         // A container names no language; `Root.language` defaults to `und`.
-        assert_eq!(root.attribute("language"), None);
+        assert_eq!(root.attribute(uast_core::AttributeKey::Language), None);
 
         // The root says `und`, because a container has no language, so the
         // dialect has to come from the body: a client asking the tree what it is

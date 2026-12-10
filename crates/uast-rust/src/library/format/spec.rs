@@ -1,3 +1,5 @@
+use super::FormatKind;
+
 /// How one `{}` of a format string says to show its argument.
 #[derive(Debug, Clone, Default)]
 pub struct Spec {
@@ -8,6 +10,6 @@ pub struct Spec {
     pub zero: bool,
     pub width: Option<usize>,
     pub precision: Option<usize>,
-    /// `""`, `"?"`, `"x"`, `"X"`, `"o"`, `"b"`, `"e"`, `"E"`.
-    pub kind: String,
+    /// The trait the argument is shown through.
+    pub kind: FormatKind,
 }

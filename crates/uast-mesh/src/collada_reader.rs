@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use uast_core::{Decimal, MeshNode, NodeId, Unit, XmlNode};
+use uast_core::{Decimal, LengthUnit, MeshNode, NodeId, Unit, XmlNode};
 use uast_xml::XmlDocument;
 
 use crate::xml_mesh::{XmlMesh, flag, text};
@@ -21,21 +21,21 @@ const NAMESPACES: [&str; 2] = [
 /// The attributes whose `#id` values name an element of the document.
 const REFERENCES: [&str; 3] = ["url", "source", "target"];
 
-/// The UCUM unit a `meter` value is, when it is one.
-fn unit_code(meter: Decimal) -> Option<&'static str> {
+/// The unit a `meter` value is, when it is one.
+fn length_unit(meter: Decimal) -> Option<LengthUnit> {
     [
-        (Decimal::new(1, 0), "m"),
-        (Decimal::new(1, -2), "cm"),
-        (Decimal::new(1, -3), "mm"),
-        (Decimal::new(1, -6), "um"),
-        (Decimal::new(1, 3), "km"),
-        (Decimal::new(254, -4), "[in_i]"),
-        (Decimal::new(3048, -4), "[ft_i]"),
-        (Decimal::new(9144, -4), "[yd_i]"),
+        (Decimal::new(1, 0), LengthUnit::Metre),
+        (Decimal::new(1, -2), LengthUnit::Centimetre),
+        (Decimal::new(1, -3), LengthUnit::Millimetre),
+        (Decimal::new(1, -6), LengthUnit::Micron),
+        (Decimal::new(1, 3), LengthUnit::Kilometre),
+        (Decimal::new(254, -4), LengthUnit::Inch),
+        (Decimal::new(3048, -4), LengthUnit::Foot),
+        (Decimal::new(9144, -4), LengthUnit::Yard),
     ]
     .into_iter()
     .find(|(value, _)| meter.cmp_value(value) == Ordering::Equal)
-    .map(|(_, code)| code)
+    .map(|(_, length)| length)
 }
 
 /// The whitespace-separated values of a list.
@@ -227,7 +227,7 @@ impl<'a> ColladaReader<'a> {
     fn asset(&mut self, root: NodeId) -> (Decimal, Option<Unit>, UpAxis) {
         let one = Decimal::from_integer(1);
         let Some(asset) = self.mesh.element(root, "asset") else {
-            return (one, Some(Unit::from_ucum("m").expect("UCUM")), UpAxis::Y);
+            return (one, Some(LengthUnit::Metre.unit()), UpAxis::Y);
         };
         let mut meter = one;
         if let Some(unit) = self.mesh.element(asset, "unit")
@@ -249,16 +249,16 @@ impl<'a> ColladaReader<'a> {
                 }
             }
         }
-        let code = unit_code(meter);
+        let length = length_unit(meter);
         let mut attributes = vec![
             text("meter", meter.to_string()),
             text("up_axis", up_axis.name()),
         ];
-        if let Some(code) = code {
-            attributes.push(text("unit", code));
+        if let Some(length) = length {
+            attributes.push(text("unit", length.ucum()));
         }
         self.mesh.mark(asset, MeshNode::Header, attributes);
-        let unit = code.map(|code| Unit::from_ucum(code).expect("the codes are UCUM"));
+        let unit = length.map(LengthUnit::unit);
         (meter, unit, up_axis)
     }
 

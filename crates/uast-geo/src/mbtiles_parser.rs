@@ -1,6 +1,6 @@
 use crate::{HeaderError, MbTilesHeader, SqliteTextEncoding};
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, NodeType, Span, TreeBuilder};
+use uast_core::{AttributeKey, AttributeValue, NodeType, Span, TreeBuilder};
 
 /// The SQLite header's length.
 const HEADER_LENGTH: usize = 100;
@@ -108,7 +108,7 @@ impl MbTilesParser {
             NodeType::ROOT,
             span(0, bytes.len()),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:mbtiles".to_string()),
             )],
             &[body],

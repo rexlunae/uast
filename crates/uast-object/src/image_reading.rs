@@ -8,8 +8,8 @@ use object::{
     SymbolIndex, SymbolKind,
 };
 use uast_core::{
-    AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, ObjectNode, Span, Tree,
-    TreeBuilder,
+    AttributeKey, AttributeName, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId,
+    ObjectNode, Span, TreeBuilder,
 };
 use uast_machine::{MachineCodeError, MachineReader};
 
@@ -18,7 +18,9 @@ use crate::amdgpu;
 use crate::code_run::{self, CodeRun};
 use crate::fatbin::{fatbin_into, is_fatbin};
 use crate::header::Header;
+use crate::object_format::ObjectFormat;
 use crate::processor_notes;
+use crate::symbol_table::SymbolTable;
 
 type Attributes = Vec<(String, AttributeValue)>;
 
@@ -92,19 +94,22 @@ pub(crate) fn image_into(
     let in_symbol_table: HashSet<_> = file.symbols().map(|symbol| key(&symbol)).collect();
     let tables = file
         .symbols()
-        .map(|symbol| (symbol, "static"))
-        .chain(file.dynamic_symbols().map(|symbol| (symbol, "dynamic")));
+        .map(|symbol| (symbol, SymbolTable::Static))
+        .chain(
+            file.dynamic_symbols()
+                .map(|symbol| (symbol, SymbolTable::Dynamic)),
+        );
     for (symbol, table) in tables {
         let Ok(name) = symbol.name() else { continue };
         if name.is_empty()
             || header
                 .isa
                 .is_some_and(|isa| code_run::is_mapping_symbol(isa, name))
-            || (table == "dynamic" && in_symbol_table.contains(&key(&symbol)))
+            || (table == SymbolTable::Dynamic && in_symbol_table.contains(&key(&symbol)))
         {
             continue;
         }
-        let mut attributes = vec![text("name", name), text("table", table)];
+        let mut attributes = vec![text("name", name), text("table", table.name())];
         if !symbol.is_undefined() {
             attributes.push(integer("address", symbol.address()));
             attributes.push(integer("size", symbol.size()));
@@ -126,7 +131,10 @@ pub(crate) fn image_into(
 
     let mut attributes = Attributes::new();
     if state_language {
-        attributes.push(text("language", &format!("code:{}", header.language)));
+        attributes.push(text(
+            AttributeKey::Language,
+            &format!("code:{}", header.format),
+        ));
     }
     attributes.push(text("kind", object_kind(file.kind())));
     if let Some(isa) = header.isa {
@@ -137,14 +145,14 @@ pub(crate) fn image_into(
     }
     // The part of the instruction set the code needs, where the file says: the x86-64
     // level of a GNU property note, the ISA string of the RISC-V attributes.
-    if header.language == "elf"
+    if header.format == ObjectFormat::Elf
         && let Some(processor) = elf_processor(&file, &header)
     {
         attributes.push(text("processor", &processor));
     }
     // EM_AMDGPU: the processor and its features, from the flags, the OS ABI and its
     // version.
-    if header.language == "elf"
+    if header.format == ObjectFormat::Elf
         && header.machine == 224
         && let (Some(flags), Some(&os_abi), Some(&abi_version)) =
             (header.flags, bytes.get(7), bytes.get(8))
@@ -154,7 +162,7 @@ pub(crate) fn image_into(
     attributes.push(integer("bits", u64::from(header.bits)));
     // An object file's header and tables are read in its byte order, so the image
     // always states it.
-    attributes.push(text(Tree::BYTE_ORDER, header.order.name()));
+    attributes.push(text(AttributeKey::ByteOrder, header.order.name()));
     if file.kind() == ObjectKind::Executable || file.kind() == ObjectKind::Dynamic {
         attributes.push(integer("entry", file.entry()));
     }
@@ -166,8 +174,8 @@ pub(crate) fn image_into(
 /// instruction set's terms.
 fn elf_processor(file: &object::File<'_>, header: &Header) -> Option<String> {
     let big = header.order == ByteOrder::Big;
-    match header.isa?.as_str() {
-        "x86-64" => {
+    match header.isa? {
+        InstructionSet::X86_64 => {
             let alignment = if header.bits == 64 { 8 } else { 4 };
             // A file without sections (a stripped executable) keeps the note in its
             // `PT_GNU_PROPERTY` segment.
@@ -177,7 +185,7 @@ fn elf_processor(file: &object::File<'_>, header: &Header) -> Option<String> {
             };
             processor_notes::x86_64_level(notes, alignment, big).map(|level| level.to_string())
         }
-        "riscv32" | "riscv64" | "riscv128" => {
+        InstructionSet::RISCV32 | InstructionSet::RISCV64 | InstructionSet::RISCV128 => {
             let section = file.section_by_name(".riscv.attributes")?;
             processor_notes::riscv_arch(section.data().ok()?, big).map(|arch| arch.to_string())
         }
@@ -518,8 +526,11 @@ fn within(base: usize, length: usize, offset: u64, size: u64) -> Span {
     }
 }
 
-fn text(key: &str, value: &str) -> (String, AttributeValue) {
-    (key.to_string(), AttributeValue::Text(value.to_string()))
+fn text(key: impl AttributeName, value: &str) -> (String, AttributeValue) {
+    (
+        key.attribute_name().to_owned(),
+        AttributeValue::Text(value.to_string()),
+    )
 }
 
 /// An address or size, as the 64 bits of an `Integer` in two's complement.

@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    AttributeValue, LanguageTag, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree,
+    AttributeKey, LanguageTag, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree,
     TreeBuilder, TreeError,
 };
 
@@ -143,14 +143,8 @@ impl DiscourseParser {
             NodeType::ROOT,
             whole,
             vec![
-                (
-                    "language".to_string(),
-                    AttributeValue::Text(SourceLanguage::Natural(language.clone()).to_string()),
-                ),
-                (
-                    "form".to_string(),
-                    AttributeValue::Text(form.name().to_string()),
-                ),
+                AttributeKey::Language.text(SourceLanguage::Natural(language.clone()).to_string()),
+                AttributeKey::Form.text(form.name()),
             ],
             &[body],
         )?;
@@ -269,10 +263,7 @@ fn token(
     builder.push_leaf(
         NodeType::TOKEN,
         span(start, end),
-        vec![(
-            "kind".to_string(),
-            AttributeValue::Text(kind.as_str().to_string()),
-        )],
+        vec![AttributeKey::Kind.text(kind.as_str())],
     )
 }
 
@@ -283,7 +274,7 @@ fn span(start: usize, end: usize) -> Span {
 #[cfg(test)]
 mod tests {
     use super::{DiscourseParser, Embedder};
-    use crate::Catalog;
+    use crate::{Catalog, NaturalLanguageParser};
     use std::ops::Range;
     use uast_core::{
         AttributeValue, Language, LanguageBearing, LanguageFamily, LanguageTag, Lexeme, NodeType,
@@ -358,7 +349,8 @@ mod tests {
     fn a_tag_spelled_like_a_legacy_grammar_name_keeps_its_escape() {
         let tree = parse("Mɔ ni ji.", "ada");
         assert_eq!(
-            tree.node(tree.root()).attribute("language"),
+            tree.node(tree.root())
+                .attribute(uast_core::AttributeKey::Language),
             Some(&AttributeValue::Text("natural:ada".into()))
         );
         assert!(matches!(
@@ -505,6 +497,54 @@ mod tests {
                 .expect("a language")
                 .expect("a tag")
                 .is_undetermined()
+        );
+    }
+
+    #[test]
+    fn a_shared_script_without_distinguishing_evidence_stays_undetermined() {
+        for (source, code) in [("ἄνδρα μοι ἔννεπε", "el"), ("მარგალური ნინა", "ka")]
+        {
+            let mut catalog = Catalog::builtin().clone();
+            catalog
+                .languages
+                .retain(|language| language.code.as_str() == code);
+            catalog.lexicon.clear();
+            let tree = DiscourseParser::parse_detected_with(&catalog, source).expect("it parses");
+            assert!(
+                tree.natural_language()
+                    .expect("a language")
+                    .expect("a tag")
+                    .is_undetermined(),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn confidence_allocation_preserves_the_decision_margin() {
+        let source = "안녕하세요 안녕하세요 안녕하세요 안녕하세요 բարեւ ձեզ բարեւ აქ";
+        let analysis = NaturalLanguageParser::parse(source);
+        assert_eq!(
+            analysis
+                .hypotheses
+                .iter()
+                .map(|h| h.confidence_ppm)
+                .sum::<u32>(),
+            1_000_000
+        );
+        assert!(
+            analysis.is_decided(),
+            "confidence allocation must not erase the raw 200,000 ppm lead: {:?}",
+            analysis.hypotheses
+        );
+        assert_eq!(analysis.best().unwrap().tag().as_str(), "ko");
+        let tree = DiscourseParser::parse_detected(source).expect("it parses");
+        assert_eq!(
+            tree.natural_language()
+                .expect("a language")
+                .expect("a tag")
+                .as_str(),
+            "ko"
         );
     }
 

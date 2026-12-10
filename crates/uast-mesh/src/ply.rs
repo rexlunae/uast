@@ -1,6 +1,6 @@
 //! PLY, the polygon file format, ASCII and binary in both byte orders.
 
-use uast_core::{AttributeValue, ByteOrder, MeshNode, TokenKind};
+use uast_core::{AttributeKey, AttributeValue, ByteOrder, MeshNode, TokenKind};
 
 use crate::emitter::{Emitter, number, text};
 use crate::lexeme::Lexeme;
@@ -298,7 +298,7 @@ pub(crate) fn read(bytes: &[u8], limits: MeshLimits) -> Result<MeshDocument, Mes
             peeked: None,
         },
         PlyEncoding::Binary(order) => {
-            out.attribute(text("byte_order", order.name()));
+            out.attribute(text(AttributeKey::ByteOrder, order.name()));
             Values::Binary {
                 order,
                 offset: data,

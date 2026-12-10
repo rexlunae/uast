@@ -1,6 +1,7 @@
 //! Patterns: whether a value matches one, and the names it binds.
 
 use super::{Lowering, R};
+use crate::intrinsic::Intrinsic;
 use crate::ir::*;
 use crate::lowering::names::raw;
 use uast_core::NodeId;
@@ -97,7 +98,7 @@ impl Lowering<'_> {
             "_" | "remaining_field_pattern" => bool_(true, span),
             "identifier" if is_path_like(t.text(p)) => {
                 let path = self.path(&[raw(t.text(p))], span);
-                call("$pattern_equal", vec![value.clone(), path], span)
+                call(Intrinsic::PatternEqual, vec![value.clone(), path], span)
             }
             "identifier" | "self" => bool_(true, span),
             "mut_pattern" | "ref_pattern" | "reference_pattern" => {
@@ -118,12 +119,12 @@ impl Lowering<'_> {
             "scoped_identifier" => {
                 let segments = self.segments(p)?;
                 let path = self.path(&segments, span);
-                call("$pattern_equal", vec![value.clone(), path], span)
+                call(Intrinsic::PatternEqual, vec![value.clone(), path], span)
             }
             "integer_literal" | "string_literal" | "char_literal" | "boolean_literal"
             | "float_literal" | "raw_string_literal" | "negative_literal" => {
                 let literal = self.literal_pattern(p)?;
-                call("$pattern_equal", vec![value.clone(), literal], span)
+                call(Intrinsic::PatternEqual, vec![value.clone(), literal], span)
             }
             "range_pattern" => {
                 let left = t.field(p, "left");
@@ -133,7 +134,7 @@ impl Lowering<'_> {
                 if let Some(left) = left {
                     let low = self.literal_pattern(left)?;
                     test = call(
-                        "$compare",
+                        Intrinsic::Compare,
                         vec![string(">=", span), value.clone(), low],
                         span,
                     );
@@ -144,7 +145,7 @@ impl Lowering<'_> {
                     test = and(
                         test,
                         call(
-                            "$compare",
+                            Intrinsic::Compare,
                             vec![string(op, span), value.clone(), high],
                             span,
                         ),
@@ -167,7 +168,7 @@ impl Lowering<'_> {
             "tuple_pattern" => {
                 let parts = t.parts(p);
                 let mut test = call(
-                    "$is_tuple",
+                    Intrinsic::IsTuple,
                     vec![value.clone(), int(parts.len() as i128, span)],
                     span,
                 );
@@ -191,7 +192,7 @@ impl Lowering<'_> {
                 let ty = t.required(p, "type")?;
                 let segments = self.segments(ty)?;
                 let path = self.path(&segments, span);
-                let mut test = call("$is", vec![value.clone(), path], span);
+                let mut test = call(Intrinsic::Is, vec![value.clone(), path], span);
                 let parts: Vec<NodeId> = t.parts(p).into_iter().filter(|c| *c != ty).collect();
                 let rest = parts
                     .iter()
@@ -202,7 +203,7 @@ impl Lowering<'_> {
                     }
                     let element = match rest {
                         Some(r) if i > r => call(
-                            "$field_from_end",
+                            Intrinsic::FieldFromEnd,
                             vec![value.clone(), int((parts.len() - i - 1) as i128, span)],
                             span,
                         ),
@@ -217,7 +218,7 @@ impl Lowering<'_> {
                 let ty = t.required(p, "type")?;
                 let segments = self.segments(ty)?;
                 let path = self.path(&segments, span);
-                let mut test = call("$is", vec![value.clone(), path], span);
+                let mut test = call(Intrinsic::Is, vec![value.clone(), path], span);
                 for f in t.parts(p) {
                     if f == ty || t.kind(f) != "field_pattern" {
                         continue;
@@ -237,7 +238,7 @@ impl Lowering<'_> {
                     t.kind(*c) == "remaining_field_pattern"
                         || (t.kind(*c) == "captured_pattern" && t.text(*c).ends_with(".."))
                 });
-                let length = call("$length", vec![value.clone()], span);
+                let length = call(Intrinsic::Length, vec![value.clone()], span);
                 let mut test = match rest {
                     Some(_) => binary(
                         BinaryOp::GreaterEqual,
@@ -299,7 +300,7 @@ impl Lowering<'_> {
     ) -> Expression {
         match rest {
             Some(r) if i > r => call(
-                "$from_end",
+                Intrinsic::FromEnd,
                 vec![value.clone(), int((count - i) as i128, span)],
                 span,
             ),
@@ -318,11 +319,15 @@ impl Lowering<'_> {
     ) -> Expression {
         match rest {
             Some(r) if i > r => call(
-                "$from_end",
+                Intrinsic::FromEnd,
                 vec![value.clone(), int((count - i) as i128, span)],
                 span,
             ),
-            _ => call("$index", vec![value.clone(), int(i as i128, span)], span),
+            _ => call(
+                Intrinsic::Index,
+                vec![value.clone(), int(i as i128, span)],
+                span,
+            ),
         }
     }
 
@@ -437,7 +442,7 @@ impl Lowering<'_> {
                     }
                     let element = match rest {
                         Some(r) if i > r => call(
-                            "$field_from_end",
+                            Intrinsic::FieldFromEnd,
                             vec![name(&temp, span), int((parts.len() - i - 1) as i128, span)],
                             span,
                         ),
@@ -475,7 +480,7 @@ impl Lowering<'_> {
                     if Some(i) == rest {
                         if t.kind(*part) == "captured_pattern" {
                             let middle = call(
-                                "$middle",
+                                Intrinsic::Middle,
                                 vec![
                                     name(&temp, span),
                                     int(i as i128, span),

@@ -5,6 +5,7 @@ use crate::library::helpers::{Outcome, arg, fail, integer, native, opt, path_tex
 use crate::library::modules::{module_of, os_error, with_environment};
 use crate::library::named_tuples::{self, Shape};
 use crate::library::path_module::{self, join};
+use crate::library::plain_class::PlainClass;
 use crate::library::python_host::PythonHost;
 use crate::library::{RunInput, RunRequest};
 use uast_eval::{Arguments, ErrorKind, Exception, Interpreter, Map, Value};
@@ -21,7 +22,7 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
         .native("os.path")
         .unwrap_or_else(|| Value::map(path_module::module()));
     // The class of objects that stand for a path through `__fspath__`.
-    let path_like = crate::library::builtins::plain_class_of(host, "PathLike");
+    let path_like = crate::library::builtins::plain_class_of(host, PlainClass::PathLike);
     module_of(
         "os",
         vec![
@@ -137,8 +138,8 @@ pub(crate) fn module(host: &mut PythonHost) -> Map {
             // Given as `followlinks`, `walk` lists a link to a directory
             // among the files, as `Path.walk` wants by default.
             (
-                "_walk_symlinks_as_files",
-                crate::library::builtins::plain_class_of(host, WALK_SYMLINKS_AS_FILES),
+                PlainClass::WalkSymlinksAsFiles.name(),
+                crate::library::builtins::plain_class_of(host, PlainClass::WalkSymlinksAsFiles),
             ),
             ("utime", native("utime", utime)),
             ("chmod", native("chmod", chmod)),
@@ -442,9 +443,6 @@ fn stat(i: &mut Interpreter, a: Arguments, follow: bool) -> Outcome {
     ];
     named_tuples::make(i, items, std::rc::Rc::new(shape), None)
 }
-
-/// The name of the class `os._walk_symlinks_as_files` is.
-const WALK_SYMLINKS_AS_FILES: &str = "_walk_symlinks_as_files";
 
 /// `os.walk(top, topdown=True, onerror=None, followlinks=False)`: each
 /// directory under `top` with the names of its directories and its other

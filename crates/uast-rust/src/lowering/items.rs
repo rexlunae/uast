@@ -2,6 +2,9 @@
 
 use super::{Lowering, R, State, Target};
 use crate::SourceFile;
+use crate::class_kind::ClassKind;
+use crate::intrinsic::Intrinsic;
+use crate::intrinsic_keyword::IntrinsicKeyword;
 use crate::ir::*;
 use crate::lowering::names::raw;
 use crate::source_tree::SourceTree;
@@ -424,7 +427,7 @@ impl Lowering<'_> {
             Some("std" | "core" | "alloc")
         ) {
             let segments = path[1..].iter().map(|s| string(s, span)).collect();
-            return call("$std_item", vec![tuple(segments, span)], span);
+            return call(Intrinsic::StdItem, vec![tuple(segments, span)], span);
         }
         let mut value = self.path(path, span);
         let mut fields = vec![];
@@ -444,9 +447,9 @@ impl Lowering<'_> {
         fields.reverse();
         let marker = self.scope_marker(span);
         call(
-            "$members_or_none",
+            Intrinsic::MembersOrNone,
             vec![
-                call("$previous", vec![string(&root, span), marker], span),
+                call(Intrinsic::Previous, vec![string(&root, span), marker], span),
                 tuple(fields, span),
             ],
             span,
@@ -466,7 +469,7 @@ impl Lowering<'_> {
         // is the module's value.
         let marker = self.scope_marker(span);
         inner.push(uast_semantic::Statement::Return {
-            value: call("$module_items", vec![marker], span),
+            value: call(Intrinsic::ModuleItems, vec![marker], span),
         });
         let unique = self.fresh(&format!("module_{name}"));
         self.s.functions.push(uast_semantic::Function {
@@ -568,8 +571,13 @@ impl Lowering<'_> {
                 body.push(let_(
                     &name,
                     call(
-                        "$struct_type",
-                        vec![string(&name, span), string(kind, span), fields, types],
+                        Intrinsic::StructType,
+                        vec![
+                            string(&name, span),
+                            string(kind.as_str(), span),
+                            fields,
+                            types,
+                        ],
                         span,
                     ),
                     span,
@@ -596,7 +604,7 @@ impl Lowering<'_> {
                         variants.push(tuple(
                             vec![
                                 string(&vname, span),
-                                string(kind, span),
+                                string(kind.as_str(), span),
                                 fields,
                                 types,
                                 discriminant,
@@ -608,7 +616,7 @@ impl Lowering<'_> {
                 body.push(let_(
                     &name,
                     call(
-                        "$enum_type",
+                        Intrinsic::EnumType,
                         vec![string(&name, span), tuple(variants, span)],
                         span,
                     ),
@@ -628,7 +636,7 @@ impl Lowering<'_> {
                 body.push(let_(
                     &name,
                     call(
-                        "$trait",
+                        Intrinsic::Trait,
                         vec![
                             string(&name, span),
                             e(
@@ -691,7 +699,7 @@ impl Lowering<'_> {
                         continue;
                     }
                     body.push(evaluate(call(
-                        "$impl",
+                        Intrinsic::Impl,
                         vec![
                             target.clone(),
                             string(&type_text, span),
@@ -796,11 +804,11 @@ impl Lowering<'_> {
 
     /// A struct's or variant's fields: its kind (`named`, `tuple` or
     /// `unit`), their names and their types as written.
-    fn fields(&mut self, body: Option<NodeId>) -> R<(&'static str, Expression, Expression)> {
+    fn fields(&mut self, body: Option<NodeId>) -> R<(ClassKind, Expression, Expression)> {
         let t = self.t;
         let span = body.map(|b| t.span(b)).unwrap_or(Span::EMPTY);
         let Some(body) = body else {
-            return Ok(("unit", tuple(vec![], span), tuple(vec![], span)));
+            return Ok((ClassKind::Unit, tuple(vec![], span), tuple(vec![], span)));
         };
         let mut names = vec![];
         let mut types = vec![];
@@ -816,14 +824,14 @@ impl Lowering<'_> {
                         span,
                     ));
                 }
-                "named"
+                ClassKind::Named
             }
             "ordered_field_declaration_list" => {
                 for (i, ty) in t.fields(body, "type").into_iter().enumerate() {
                     names.push(string(&i.to_string(), span));
                     types.push(string(t.text(ty), span));
                 }
-                "tuple"
+                ClassKind::Tuple
             }
             _ => return self.unsupported(body, "the fields"),
         };
@@ -853,7 +861,8 @@ impl Lowering<'_> {
             if tracked {
                 // Where it was called from, which a caller that knows it
                 // is `#[track_caller]` passes; else its own place.
-                let mut caller = Parameter::new("$caller", ValueType::Dynamic, span);
+                let mut caller =
+                    Parameter::new(IntrinsicKeyword::Caller.as_str(), ValueType::Dynamic, span);
                 caller.default = Some(l.location_at(n));
                 caller.kind = uast_semantic::ParameterKind::KeywordOnly;
                 parameters.push(caller);

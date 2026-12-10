@@ -1,7 +1,10 @@
-//! The functions the lowering calls by `$name` (and the prelude by
-//! `__rt_name`): what Rust's syntax means where the semantic layer has no
-//! construct of its own for it.
+//! The bodies of the [`Intrinsic`]s, the functions the lowering calls by
+//! `$name` (and the prelude by `__rt_name`): what Rust's syntax means where
+//! the semantic layer has no construct of its own for it.
 
+use crate::class_kind::ClassKind;
+use crate::intrinsic::Intrinsic;
+use crate::library::bit_op::BitOp;
 use crate::library::collections;
 use crate::library::compare::{compare, equal};
 use crate::library::helpers::*;
@@ -12,24 +15,24 @@ use uast_eval::{Arguments, Exception, Interpreter, Native, Value};
 
 type Body = fn(&mut Interpreter, Arguments) -> Outcome;
 
-/// The native `$name`, if there is one.
-pub(crate) fn native(name: &str) -> Option<Value> {
-    let body: Body = match name {
-        "struct_type" => types::struct_type,
-        "enum_type" => types::enum_type,
-        "impl" => types::implement,
-        "trait" => types::declare_trait,
-        "struct" => types::make_struct,
-        "is" => types::is,
-        "is_tuple" => is_tuple,
-        "pattern_equal" => pattern_equal,
-        "field_from_end" => field_from_end,
-        "from_end" => from_end,
-        "middle" => middle,
-        "length" => |_, a| Ok(Value::Int(collections::length(&arg(&a, 0)) as i128)),
-        "index" => collections::index,
-        "slice_method" => collections::slice_method,
-        "std_item" => |i, a| {
+/// The native that runs `which`.
+pub(crate) fn native(which: Intrinsic) -> Value {
+    let body: Body = match which {
+        Intrinsic::StructType => types::struct_type,
+        Intrinsic::EnumType => types::enum_type,
+        Intrinsic::Impl => types::implement,
+        Intrinsic::Trait => types::declare_trait,
+        Intrinsic::Struct => types::make_struct,
+        Intrinsic::Is => types::is,
+        Intrinsic::IsTuple => is_tuple,
+        Intrinsic::PatternEqual => pattern_equal,
+        Intrinsic::FieldFromEnd => field_from_end,
+        Intrinsic::FromEnd => from_end,
+        Intrinsic::Middle => middle,
+        Intrinsic::Length => |_, a| Ok(Value::Int(collections::length(&arg(&a, 0)) as i128)),
+        Intrinsic::Index => collections::index,
+        Intrinsic::SliceMethod => collections::slice_method,
+        Intrinsic::StdItem => |i, a| {
             // What a path through the standard library names, or nothing.
             let Some(mut value) = crate::library::globals::global(host(i), "std") else {
                 return Ok(Value::None);
@@ -43,7 +46,7 @@ pub(crate) fn native(name: &str) -> Option<Value> {
             }
             Ok(value)
         },
-        "members_or_none" => |i, a| {
+        Intrinsic::MembersOrNone => |i, a| {
             // The members of a value, one through another, or nothing.
             let mut value = arg(&a, 0);
             for segment in elements(&arg(&a, 1)) {
@@ -58,14 +61,14 @@ pub(crate) fn native(name: &str) -> Option<Value> {
             }
             Ok(value)
         },
-        "set_index" => collections::set_index,
-        "repeat" => collections::repeat,
-        "range" => collections::range,
-        "array" => |_, a| Ok(deref(&arg(&a, 0))),
+        Intrinsic::SetIndex => collections::set_index,
+        Intrinsic::Repeat => collections::repeat,
+        Intrinsic::Range => collections::range,
+        Intrinsic::Array => |_, a| Ok(deref(&arg(&a, 0))),
         // A value as it is: what a field holds, read as a value rather
         // than as the method a call of the field's name would be.
-        "held" => |_, a| Ok(arg(&a, 0)),
-        "set_field" => |i, a| {
+        Intrinsic::Held => |_, a| Ok(arg(&a, 0)),
+        Intrinsic::SetField => |i, a| {
             set_field(
                 i,
                 &arg(&a, 0),
@@ -74,15 +77,15 @@ pub(crate) fn native(name: &str) -> Option<Value> {
             )?;
             Ok(Value::None)
         },
-        "ref" => reference,
-        "previous" => |_, a| {
+        Intrinsic::Ref => reference,
+        Intrinsic::Previous => |_, a| {
             let name = text(&arg(&a, 0)).unwrap_or_default();
             Ok(match arg(&a, 1) {
                 Value::Function(marker) => marker.scope().lookup(&name).unwrap_or(Value::None),
                 _ => Value::None,
             })
         },
-        "module_items" => |i, a| {
+        Intrinsic::ModuleItems => |i, a| {
             let Value::Function(marker) = arg(&a, 0) else {
                 return Err(wrong(i, "a module without its scope"));
             };
@@ -94,84 +97,84 @@ pub(crate) fn native(name: &str) -> Option<Value> {
             }
             Ok(Value::map(items))
         },
-        "ref_field" => |_, a| {
+        Intrinsic::RefField => |_, a| {
             let object = arg(&a, 0);
             let field = text(&arg(&a, 1)).unwrap_or_default();
             Ok(Value::Opaque(Rc::new(Reference::Field(object, field))))
         },
-        "ref_index" => |_, a| {
+        Intrinsic::RefIndex => |_, a| {
             let container = deref(&arg(&a, 0));
             Ok(Value::Opaque(Rc::new(Reference::Element(
                 container,
                 deref(&arg(&a, 1)),
             ))))
         },
-        "deref" => deref_value,
-        "deref_set" => |i, a| {
+        Intrinsic::Deref => deref_value,
+        Intrinsic::DerefSet => |i, a| {
             let target = arg(&a, 0);
             write_through(i, &target, arg(&a, 1))?;
             Ok(Value::None)
         },
-        "char" => |_, a| Ok(deref(&arg(&a, 0))),
+        Intrinsic::Char => |_, a| Ok(deref(&arg(&a, 0))),
         // `c"..."`: its bytes, the NUL the literal ends with left off.
-        "cstr" => |i, a| match bytes_of(&arg(&a, 0)) {
+        Intrinsic::Cstr => |i, a| match bytes_of(&arg(&a, 0)) {
             Some(b) => Ok(crate::library::c_strings::c_str(&b)),
             None => Err(wrong(i, "a C string of no bytes")),
         },
-        "cast" => numbers::cast,
-        "compare" => compare_values,
-        "add" => numbers::add,
-        "add_assign" => numbers::add_assign,
-        "div" => numbers::divide,
-        "bitand" => |i, a| numbers::bits(i, "&", a),
-        "bitor" => |i, a| numbers::bits(i, "|", a),
-        "bitxor" => |i, a| numbers::bits(i, "^", a),
-        "not" => numbers::not,
-        "into_iter" => |i, a| iterators::into_iter(i, &arg(&a, 0)),
-        "is_none" => |_, a| Ok(Value::Bool(matches!(option_of(&arg(&a, 0)), Some(None)))),
-        "is_break" => is_break,
-        "residual" => residual,
-        "output" => |_, a| Ok(read_field(&arg(&a, 0), "0").unwrap_or(Value::None)),
-        "default" => |i, a| {
+        Intrinsic::Cast => numbers::cast,
+        Intrinsic::Compare => compare_values,
+        Intrinsic::Add => numbers::add,
+        Intrinsic::AddAssign => numbers::add_assign,
+        Intrinsic::Div => numbers::divide,
+        Intrinsic::BitAnd => |i, a| numbers::bits(i, BitOp::And, a),
+        Intrinsic::BitOr => |i, a| numbers::bits(i, BitOp::Or, a),
+        Intrinsic::BitXor => |i, a| numbers::bits(i, BitOp::Xor, a),
+        Intrinsic::Not => numbers::not,
+        Intrinsic::IntoIter => |i, a| iterators::into_iter(i, &arg(&a, 0)),
+        Intrinsic::IsNone => |_, a| Ok(Value::Bool(matches!(option_of(&arg(&a, 0)), Some(None)))),
+        Intrinsic::IsBreak => is_break,
+        Intrinsic::Residual => residual,
+        Intrinsic::Output => |_, a| Ok(read_field(&arg(&a, 0), "0").unwrap_or(Value::None)),
+        Intrinsic::Default => |i, a| {
             let ty = text(&arg(&a, 0)).unwrap_or_default();
             numbers::default_of(i, &ty)
         },
-        "option_iter" => |i, a| {
+        Intrinsic::OptionIter => |i, a| {
             let items = match option_of(&arg(&a, 0)) {
                 Some(Some(v)) => vec![v],
                 _ => vec![],
             };
             Ok(iterators::iter_of(i, items))
         },
-        "option_method" => option_method,
-        "context_error" => |_, a| {
+        Intrinsic::OptionMethod => option_method,
+        Intrinsic::ContextError => |_, a| {
             Ok(Value::Opaque(Rc::new(ContextError {
                 context: arg(&a, 1),
                 cause: arg(&a, 0),
             })))
         },
-        "panic" => |i, a| {
+        Intrinsic::Panic => |i, a| {
             let message = format::display(i, &arg(&a, 0))?;
             Err(panic_at(message, text(&arg(&a, 1))))
         },
-        "print" => print,
-        "format" => format::format,
-        "as_str" => |_, a| Ok(Value::str(text(&arg(&a, 0)).unwrap_or_default())),
-        "assert_equal" => assert_equal,
-        "cfg" => |i, a| {
+        Intrinsic::Print => print,
+        Intrinsic::Format => format::format,
+        Intrinsic::AsStr => |_, a| Ok(Value::str(text(&arg(&a, 0)).unwrap_or_default())),
+        Intrinsic::AssertEqual => assert_equal,
+        Intrinsic::Cfg => |i, a| {
             let predicate = text(&arg(&a, 0)).unwrap_or_default();
             Ok(Value::Bool(host(i).cfg_holds(&predicate)))
         },
-        "compile_env" => compile_env,
-        "concat" => |i, a| {
+        Intrinsic::CompileEnv => compile_env,
+        Intrinsic::Concat => |i, a| {
             let mut out = String::new();
             for v in &a.positional {
                 out.push_str(&format::display(i, v)?);
             }
             Ok(Value::str(out))
         },
-        "include" => include,
-        "dbg" => |i, a| {
+        Intrinsic::Include => include,
+        Intrinsic::Dbg => |i, a| {
             let v = arg(&a, 0);
             let shown = format::debug(i, &v, true, 0)?;
             let line = format!(
@@ -182,9 +185,8 @@ pub(crate) fn native(name: &str) -> Option<Value> {
             host(i).out(true, line.as_bytes());
             Ok(v)
         },
-        _ => return None,
     };
-    Some(Native::value(&format!("${name}"), body))
+    Native::value(&which.to_string(), body)
 }
 
 fn is_tuple(_: &mut Interpreter, a: Arguments) -> Outcome {
@@ -206,7 +208,7 @@ fn pattern_equal(i: &mut Interpreter, a: Arguments) -> Outcome {
         (Value::Object(o), Value::Object(q)) if !Rc::ptr_eq(&o.class, &q.class) => false,
         // A unit variant or struct: its class says all.
         (Value::Object(_), Value::Object(q))
-            if q.class.member("$kind").and_then(|k| text(&k)).as_deref() == Some("unit") =>
+            if ClassKind::of(&q.class) == Some(ClassKind::Unit) =>
         {
             true
         }

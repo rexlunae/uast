@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use super::{Arg, Context, EntityId, Env, EvalError, Sema, Type, Value};
-use crate::syntax::Tokens;
+use crate::syntax::{Operator, Tokens};
 
 impl Sema {
     /// Whether the constraint the template `e` was declared with holds
@@ -116,11 +116,11 @@ impl Sema {
     }
 
     fn holds(&mut self, tokens: Tokens, ctx: &Context) -> bool {
-        let disjuncts = self.split_top(tokens.clone(), "||");
+        let disjuncts = self.split_top(tokens.clone(), Operator::PipePipe);
         if disjuncts.len() > 1 {
             return disjuncts.into_iter().any(|d| self.holds(d, ctx));
         }
-        let conjuncts = self.split_top(tokens.clone(), "&&");
+        let conjuncts = self.split_top(tokens.clone(), Operator::AmpAmp);
         if conjuncts.len() > 1 {
             return conjuncts.into_iter().all(|c| self.holds(c, ctx));
         }
@@ -180,7 +180,7 @@ impl Sema {
 
     /// The parts of `tokens` between the `op`s outside brackets and
     /// template argument lists.
-    pub(crate) fn split_top(&self, tokens: Tokens, op: &str) -> Vec<Tokens> {
+    pub(crate) fn split_top(&self, tokens: Tokens, op: Operator) -> Vec<Tokens> {
         self.split_top_except(tokens, op, &std::collections::HashSet::new())
     }
 
@@ -208,7 +208,7 @@ impl Sema {
                 comparisons.insert(i);
             }
         }
-        self.split_top_except(tokens, ",", &comparisons)
+        self.split_top_except(tokens, Operator::Comma, &comparisons)
     }
 
     /// [`split_top`](Self::split_top), with the `<`s at `comparisons`
@@ -216,7 +216,7 @@ impl Sema {
     fn split_top_except(
         &self,
         tokens: Tokens,
-        op: &str,
+        op: Operator,
         comparisons: &std::collections::HashSet<usize>,
     ) -> Vec<Tokens> {
         let mut out = vec![];
@@ -241,7 +241,7 @@ impl Sema {
                 // `!(a && b)` and `C<A && B>` keep theirs within brackets.
                 _ if angle > 0 => {}
                 // `T&&` before `,` or `>` is a type, not an operator.
-                t if t == op
+                t if t == op.token()
                     && depth == 0
                     && !matches!(
                         self.tokens.get(i + 1).map(|t| &*t.text),

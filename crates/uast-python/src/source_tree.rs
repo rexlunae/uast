@@ -1,5 +1,5 @@
 use crate::Error;
-use uast_core::{AttributeValue, NodeId, Span, Tree};
+use uast_core::{AttributeKey, AttributeValue, NodeId, Span, Tree};
 
 /// A parsed file and the text its spans index.
 #[derive(Clone, Copy)]
@@ -12,7 +12,7 @@ impl<'a> SourceTree<'a> {
     pub fn kind(&self, n: NodeId) -> &'a str {
         self.tree
             .node(n)
-            .attribute("syntax_kind")
+            .attribute(AttributeKey::SyntaxKind)
             .and_then(AttributeValue::as_text)
             .unwrap_or("")
     }
@@ -27,13 +27,13 @@ impl<'a> SourceTree<'a> {
     }
 
     pub(crate) fn named(&self, n: NodeId) -> bool {
-        self.tree.node(n).attribute("syntax_named") == Some(&AttributeValue::Flag(true))
+        self.tree.node(n).attribute(AttributeKey::SyntaxNamed) == Some(&AttributeValue::Flag(true))
     }
 
     pub(crate) fn field_of(&self, n: NodeId) -> Option<&'a str> {
         self.tree
             .node(n)
-            .attribute("syntax_field")
+            .attribute(AttributeKey::SyntaxField)
             .and_then(AttributeValue::as_text)
     }
 

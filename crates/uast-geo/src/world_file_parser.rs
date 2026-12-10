@@ -1,6 +1,8 @@
 use crate::{WorldFile, WorldFileError};
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, NodeType, Ordinate, Span, TokenKind, Tree, TreeBuilder};
+use uast_core::{
+    AttributeKey, AttributeValue, NodeType, Ordinate, Span, TokenKind, Tree, TreeBuilder,
+};
 
 /// A reader for world files: six numbers, one per line.
 ///
@@ -28,10 +30,7 @@ impl WorldFileParser {
                 children.push(builder.push_leaf(
                     NodeType::TOKEN,
                     span,
-                    vec![(
-                        "kind".to_string(),
-                        AttributeValue::Text(TokenKind::Whitespace.as_str().to_string()),
-                    )],
+                    vec![AttributeKey::Kind.text(TokenKind::Whitespace.as_str())],
                 )?);
                 continue;
             }
@@ -69,7 +68,7 @@ impl WorldFileParser {
             NodeType::ROOT,
             whole,
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:world-file".to_string()),
             )],
             &[body],

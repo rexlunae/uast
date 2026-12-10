@@ -24,8 +24,10 @@
 //! compiled, is an error.
 mod bridge_step;
 mod bridged_include;
+mod condition_kind;
 mod condition_on_missing;
 mod config;
+mod directive;
 mod error;
 mod expr;
 mod file_state;
@@ -55,6 +57,8 @@ pub use syntax::{LANGUAGE, parse};
 pub use uast_treesitter::CFamilyLanguage;
 pub use unexpanded_include::UnexpandedInclude;
 
+use condition_kind::ConditionKind;
+use directive::Directive;
 use lexer::{Origin, Token};
 use preprocessor::Preprocessor;
 use std::{
@@ -62,7 +66,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
 };
-use uast_core::{AttributeValue, NodeType, Span, Tree, TreeBuilder};
+use uast_core::{AttributeKey, AttributeValue, NodeType, Span, Tree, TreeBuilder};
 
 pub(crate) fn position(bytes: &[u8], offset: usize) -> (usize, usize) {
     let before = &bytes[..offset.min(bytes.len())];
@@ -237,8 +241,8 @@ fn token_tree(
     let mut presumed = presumed.iter().peekable();
     for (i, t) in tokens.iter().enumerate() {
         let mut attributes = vec![
-            text("syntax_kind", syntax::NodeKind::Token(t.kind).name()),
-            text("text", &t.text),
+            AttributeKey::SyntaxKind.text(syntax::NodeKind::Token(t.kind).name()),
+            AttributeKey::Text.text(&*t.text),
             ("file".into(), AttributeValue::Integer(t.origin.file as i64)),
             ("at".into(), AttributeValue::Integer(t.origin.offset as i64)),
         ];
@@ -256,14 +260,14 @@ fn token_tree(
     let body = b.push(
         NodeType::GROUP,
         Span::EMPTY,
-        vec![text("syntax_kind", "token_sequence")],
+        vec![AttributeKey::SyntaxKind.text("token_sequence")],
         &leaves,
     )?;
     let language = if cplusplus { "code:c++" } else { "code:c" };
     let root = b.push(
         NodeType::ROOT,
         Span::EMPTY,
-        vec![text("language", language)],
+        vec![AttributeKey::Language.text(language)],
         &[body],
     )?;
     b.finish(root)

@@ -10,7 +10,9 @@
 //! files on disk are exactly the tree that was built.
 use crate::failure::{Context, Result};
 use crate::{Error, bail, ensure};
-use uast_core::{AttributeValue, NodeId, NodeType, Span, Tree, TreeBuilder, Uast};
+use uast_core::{
+    AttributeKey, AttributeName, AttributeValue, NodeId, NodeType, Span, Tree, TreeBuilder, Uast,
+};
 
 mod cargo_feature;
 mod cfg_predicate;
@@ -53,20 +55,20 @@ fn push_syntax(builder: &mut TreeBuilder, syntax: &Syntax) -> Result<NodeId> {
         .map(|child| push_syntax(builder, child))
         .collect::<Result<Vec<_>>>()?;
     let mut attributes = vec![
-        ("syntax_kind".to_string(), text(&syntax.kind)),
-        ("syntax_named".into(), AttributeValue::Flag(syntax.named)),
+        AttributeKey::SyntaxKind.text(&syntax.kind),
+        AttributeKey::SyntaxNamed.flag(syntax.named),
     ];
     if let Some(field) = syntax.field {
-        attributes.push(("syntax_field".into(), text(field)));
+        attributes.push(AttributeKey::SyntaxField.text(field));
     }
     if let Some(token) = &syntax.text {
         ensure!(syntax.children.is_empty(), "a Rust token has no children");
-        attributes.push(("text".into(), text(token)));
+        attributes.push(AttributeKey::Text.text(token));
     }
     Ok(builder.push(NodeType::GROUP, Span::EMPTY, attributes, &children)?)
 }
 
-fn attribute<'a>(tree: &'a Tree, node: NodeId, key: &str) -> Option<&'a str> {
+fn attribute(tree: &Tree, node: NodeId, key: impl AttributeName) -> Option<&str> {
     tree.node(node)
         .attribute(key)
         .and_then(AttributeValue::as_text)
@@ -79,7 +81,7 @@ fn attribute<'a>(tree: &'a Tree, node: NodeId, key: &str) -> Option<&'a str> {
 /// a string literal, whose parts are its text and are printed as they are.
 fn print(tree: &Tree, node: NodeId, out: &mut String) {
     let children = &tree.node(node).children;
-    let literal = attribute(tree, node, "syntax_kind") == Some("string_literal");
+    let literal = attribute(tree, node, AttributeKey::SyntaxKind) == Some("string_literal");
     if children.is_empty() || literal {
         let mut token = String::new();
         text_under(tree, node, &mut token);
@@ -89,7 +91,7 @@ fn print(tree: &Tree, node: NodeId, out: &mut String) {
         }
         out.push_str(&token);
         // A line comment runs to the end of its line, so one ends it.
-        let line_comment = attribute(tree, node, "syntax_kind") == Some("line_comment");
+        let line_comment = attribute(tree, node, AttributeKey::SyntaxKind) == Some("line_comment");
         if line_comment || !literal && matches!(token.as_str(), "{" | "}" | ";") {
             out.push('\n');
         }
@@ -104,7 +106,7 @@ fn print(tree: &Tree, node: NodeId, out: &mut String) {
 fn text_under(tree: &Tree, node: NodeId, out: &mut String) {
     let children = &tree.node(node).children;
     if children.is_empty() {
-        out.push_str(attribute(tree, node, "text").unwrap_or(""));
+        out.push_str(attribute(tree, node, AttributeKey::Text).unwrap_or(""));
     }
     for &child in children {
         text_under(tree, child, out);
@@ -114,14 +116,15 @@ fn text_under(tree: &Tree, node: NodeId, out: &mut String) {
 /// The syntax nodes under `node` in pre-order, as (kind, field, named),
 /// skipping whitespace and comments: what a rendering must parse back to.
 fn shape(tree: &Tree, node: NodeId, out: &mut Vec<(String, Option<String>, bool)>) {
-    if let Some(kind) = attribute(tree, node, "syntax_kind") {
+    if let Some(kind) = attribute(tree, node, AttributeKey::SyntaxKind) {
         if kind == "line_comment" || kind == "block_comment" {
             return;
         }
         out.push((
             kind.to_string(),
-            attribute(tree, node, "syntax_field").map(str::to_string),
-            tree.node(node).attribute("syntax_named") == Some(&AttributeValue::Flag(true)),
+            attribute(tree, node, AttributeKey::SyntaxField).map(str::to_string),
+            tree.node(node).attribute(AttributeKey::SyntaxNamed)
+                == Some(&AttributeValue::Flag(true)),
         ));
     }
     for &child in &tree.node(node).children {
@@ -134,7 +137,7 @@ fn shape(tree: &Tree, node: NodeId, out: &mut Vec<(String, Option<String>, bool)
 pub fn render(tree: &Tree) -> Result<Vec<(String, String)>> {
     let krate = tree.body().context("crate tree has no body")?;
     ensure!(
-        attribute(tree, krate, "kind") == Some("crate"),
+        attribute(tree, krate, AttributeKey::Kind) == Some("crate"),
         "not a crate tree"
     );
     let mut files = vec![];
@@ -145,10 +148,12 @@ pub fn render(tree: &Tree) -> Result<Vec<(String, String)>> {
         let &[body] = tree.node(file).children.as_slice() else {
             bail!("crate file {path} must hold exactly one node");
         };
-        if attribute(tree, body, "syntax_kind").is_none() {
+        if attribute(tree, body, AttributeKey::SyntaxKind).is_none() {
             files.push((
                 path,
-                attribute(tree, body, "text").unwrap_or("").to_string(),
+                attribute(tree, body, AttributeKey::Text)
+                    .unwrap_or("")
+                    .to_string(),
             ));
             continue;
         }

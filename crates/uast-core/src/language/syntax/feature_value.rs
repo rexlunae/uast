@@ -1,14 +1,80 @@
 use crate::LanguageError;
 use serde::{Deserialize, Serialize};
-use std::{fmt, str::FromStr};
+use std::{borrow::Cow, fmt, str::FromStr};
 
 /// One value of a UD morphological feature: `Nom`, `Plur`, `3`. UD requires an
 /// uppercase letter or digit first, then letters and digits.
+///
+/// Values our code decides on are associated constants
+/// ([`FeatureValue::SING`], [`FeatureValue::INF`], ...), so a comparison names
+/// the value rather than its spelling. UD lets languages add values, so any
+/// well-formed value still parses.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct FeatureValue(String);
+pub struct FeatureValue(Cow<'static, str>);
 
 impl FeatureValue {
+    /// `Yes`, the value of a boolean feature such as `Poss` or `Reflex`.
+    pub const YES: Self = Self::known("Yes");
+    /// `PronType=Rel`: a relative pronoun or determiner.
+    pub const REL: Self = Self::known("Rel");
+    /// `Number=Sing`: singular.
+    pub const SING: Self = Self::known("Sing");
+    /// `Number=Plur`: plural.
+    pub const PLUR: Self = Self::known("Plur");
+    /// `Number=Dual`: dual.
+    pub const DUAL: Self = Self::known("Dual");
+    /// `Person=1`: first person.
+    pub const FIRST: Self = Self::known("1");
+    /// `Person=2`: second person.
+    pub const SECOND: Self = Self::known("2");
+    /// `Person=3`: third person.
+    pub const THIRD: Self = Self::known("3");
+    /// `NumType=Card`: a cardinal numeral.
+    pub const CARD: Self = Self::known("Card");
+    /// `NumType=Ord`: an ordinal numeral.
+    pub const ORD: Self = Self::known("Ord");
+    /// `VerbForm=Fin`: a finite verb.
+    pub const FIN: Self = Self::known("Fin");
+    /// `VerbForm=Inf`: an infinitive.
+    pub const INF: Self = Self::known("Inf");
+    /// `VerbForm=Part`: a participle.
+    pub const PART: Self = Self::known("Part");
+    /// `VerbForm=Ger`: a gerund.
+    pub const GER: Self = Self::known("Ger");
+    /// `VerbForm=Conv`: a converb.
+    pub const CONV: Self = Self::known("Conv");
+    /// `VerbForm=Sup`: a supine.
+    pub const SUP: Self = Self::known("Sup");
+    /// `VerbForm=Vnoun`: a verbal noun.
+    pub const VNOUN: Self = Self::known("Vnoun");
+
+    /// The constants above, for tests and lookups.
+    pub const KNOWN: &'static [Self] = &[
+        Self::YES,
+        Self::REL,
+        Self::SING,
+        Self::PLUR,
+        Self::DUAL,
+        Self::FIRST,
+        Self::SECOND,
+        Self::THIRD,
+        Self::CARD,
+        Self::ORD,
+        Self::FIN,
+        Self::INF,
+        Self::PART,
+        Self::GER,
+        Self::CONV,
+        Self::SUP,
+        Self::VNOUN,
+    ];
+
+    /// A value spelled in this file; only well-formed values are passed.
+    const fn known(value: &'static str) -> Self {
+        Self(Cow::Borrowed(value))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -27,7 +93,7 @@ impl FromStr for FeatureValue {
                 "{value:?} is not a UD feature value"
             )));
         }
-        Ok(Self(value.to_string()))
+        Ok(Self(Cow::Owned(value.to_string())))
     }
 }
 
@@ -40,12 +106,30 @@ impl TryFrom<String> for FeatureValue {
 
 impl From<FeatureValue> for String {
     fn from(value: FeatureValue) -> Self {
-        value.0
+        value.0.into_owned()
     }
 }
 
 impl fmt::Display for FeatureValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FeatureValue;
+
+    #[test]
+    fn constants_are_well_formed_and_equal_their_parsed_spelling() {
+        for value in FeatureValue::KNOWN {
+            let parsed: FeatureValue = value.as_str().parse().expect("a UD feature value");
+            assert_eq!(&parsed, value);
+        }
+        assert_eq!("3".parse::<FeatureValue>().unwrap(), FeatureValue::THIRD);
+        assert_eq!(
+            serde_json::to_string(&FeatureValue::ORD).unwrap(),
+            "\"Ord\""
+        );
     }
 }

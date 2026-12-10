@@ -1,4 +1,6 @@
-//! The flag transfers arithmetic shares across x86 and Arm, and their condition codes.
+//! The flag transfers arithmetic shares across x86 and Arm, and the tests their
+//! condition codes ([`ArmCondition`](super::ArmCondition),
+//! [`X86Condition`](super::X86Condition)) make of them.
 
 use super::{Comparison, Flag, Location, Transfer, Value};
 
@@ -118,65 +120,12 @@ pub(crate) fn shift(result: &Value) -> Vec<Transfer> {
     transfers
 }
 
-fn flag(flag: Flag) -> Value {
-    Value::flag(flag)
-}
-
-fn not(value: Value) -> Value {
+/// `value == 0`, as one bit.
+pub(crate) fn not(value: Value) -> Value {
     Value::equal(value, Value::bit(false))
 }
 
 /// `sign != overflow`: signed less than, after a comparison.
-fn less() -> Value {
-    Value::not_equal(flag(Flag::Sign), flag(Flag::Overflow))
+pub(crate) fn less() -> Value {
+    Value::not_equal(Value::flag(Flag::Sign), Value::flag(Flag::Overflow))
 }
-
-/// The condition an x86 condition code (`e`, `l`, `nbe` …) tests, as one bit.
-pub(crate) fn x86_condition(code: &str) -> Option<Value> {
-    Some(match code {
-        "o" => flag(Flag::Overflow),
-        "no" => not(flag(Flag::Overflow)),
-        "b" | "c" | "nae" => flag(Flag::Carry),
-        "ae" | "nb" | "nc" => not(flag(Flag::Carry)),
-        "e" | "z" => flag(Flag::Zero),
-        "ne" | "nz" => not(flag(Flag::Zero)),
-        "be" | "na" => Value::or(flag(Flag::Carry), flag(Flag::Zero)),
-        "a" | "nbe" => not(Value::or(flag(Flag::Carry), flag(Flag::Zero))),
-        "s" => flag(Flag::Sign),
-        "ns" => not(flag(Flag::Sign)),
-        "l" | "nge" => less(),
-        "ge" | "nl" => not(less()),
-        "le" | "ng" => Value::or(flag(Flag::Zero), less()),
-        "g" | "nle" => not(Value::or(flag(Flag::Zero), less())),
-        _ => return None,
-    })
-}
-
-/// The condition an Arm or AArch64 condition code (`eq`, `hs`, `gt` …) tests, as one
-/// bit; `al` is `None`'s opposite, an always-true bit.
-pub(crate) fn arm_condition(code: &str) -> Option<Value> {
-    Some(match code {
-        "eq" => flag(Flag::Zero),
-        "ne" => not(flag(Flag::Zero)),
-        "cs" | "hs" => flag(Flag::Carry),
-        "cc" | "lo" => not(flag(Flag::Carry)),
-        "mi" => flag(Flag::Sign),
-        "pl" => not(flag(Flag::Sign)),
-        "vs" => flag(Flag::Overflow),
-        "vc" => not(flag(Flag::Overflow)),
-        "hi" => Value::and(flag(Flag::Carry), not(flag(Flag::Zero))),
-        "ls" => Value::or(not(flag(Flag::Carry)), flag(Flag::Zero)),
-        "ge" => not(less()),
-        "lt" => less(),
-        "gt" => Value::and(not(flag(Flag::Zero)), not(less())),
-        "le" => Value::or(flag(Flag::Zero), less()),
-        "al" => Value::bit(true),
-        _ => return None,
-    })
-}
-
-/// The Arm condition codes, for splitting a suffix off a mnemonic.
-pub(crate) const ARM_CONDITIONS: [&str; 17] = [
-    "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le",
-    "al",
-];

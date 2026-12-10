@@ -90,3 +90,48 @@ Newtypes derive `Debug`, `Clone`, `PartialEq`, `Eq`, `Hash` and serde, are
 `Copy` when their payload is, and implement `Display` for messages. Keep
 `Eq` on containing types: when a field is not `Eq` (a float confidence),
 store a scaled integer rather than forfeiting the bound.
+
+### Write it typed from the start
+
+The owner's words (2026-12-07): "in places where a semantic meaning is
+assigned to a fixed number of possible states, we should generally be using
+enums to represent that." A whole-repository scan that month found these
+shapes and filed them as issues (#410 to #431); do not add new ones. When
+you write code that names a kind, mode, op, role, state, phase, category,
+operator, intrinsic or similar, make it an enum (or a newtype with
+constants) at the moment you introduce it, not as a later refactor:
+
+- **No string tags between our own functions or stages.** A `&str` or
+  `String` parameter, field or return value whose values our code chooses
+  from a fixed list (`"while"`, `"binop:+"`, `"$add"`, `"unit" | "tuple"`,
+  `"&&"`, `"reactant"`) is an enum. So is a `match` on string literals, or a
+  chain of `== "..."`, over a value our own code produced.
+- **Read a typed attribute through its type.** When a node attribute's
+  values are a closed set (`LiteralKind`, `TokenKind`, `LoopKind`,
+  `GroupRole`), write it from the enum and read it back with the typed
+  accessor; never compare the attribute text with a literal.
+- **Name an attribute key through its type.** A core key is an
+  `AttributeKey` (`node.attribute(AttributeKey::Kind)`,
+  `AttributeKey::Role.text(role)`), not `"kind"` or `"role".to_string()`.
+  A dialect with fixed keys of its own gives them an enum implementing
+  `AttributeName`; a bare key string is for a key read from input.
+- **Don't compare a typed value through its text.** `isa.as_str() ==
+  "x86_64"` is a defect; compare with the constant or match the variant.
+- **Intrinsics and runtime calls are named by an enum.** A lowering that
+  hands the runtime a call named `"$list"` or `"$machine.add"` uses an enum
+  for the name; the spelling exists only where it is printed.
+- **A closed set used as a map key or table key is the enum**, not
+  `HashMap<String, _>` or `&[(&str, ..)]`.
+- **Keep the wire text.** Emitted attributes, serialized fields, printed
+  output and hashes keep their exact spelling: put it in one `as_str()` /
+  `name()` / `Display` and parse it once with `FromStr` / `from_name` where it
+  is read.
+- **Partly open sets get an escape variant.** When a dialect or an input can
+  add values (tree-sitter kinds used as roles, user-added platforms), use
+  `enum Foo { Known.., Other(String) }` rather than leaving the whole set a
+  string. Unknown input is an error or `Other`, never a panic.
+
+Still strings, because the set is open: identifiers and names from the
+translated program, external names kept as names (`O_RDONLY`), file paths,
+user text, messages and diagnostics, lexicon headwords, and a token or
+tree-sitter kind matched where it is read and converted on the spot.

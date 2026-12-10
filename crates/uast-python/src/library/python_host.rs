@@ -1,12 +1,14 @@
+use crate::library::builtin_type::BuiltinType;
 use crate::library::exception_family::ExceptionFamily;
 use crate::library::exceptions::Exceptions;
 use crate::library::found::Found;
+use crate::library::hidden_member::HiddenMember;
 use crate::library::kind::Kind;
-use crate::library::members::METACLASS;
 use crate::library::named_tuples::NamedTuples;
 use crate::library::not_implemented::NotImplemented;
 use crate::library::own_classes::OwnClasses;
 use crate::library::path_module::{join, normpath};
+use crate::library::plain_class::PlainClass;
 use crate::library::standard_finder::StandardFinder;
 use crate::library::zip_archive::ZipArchive;
 use crate::library::{
@@ -56,8 +58,11 @@ pub struct PythonHost {
     /// (`sys.version_info`, `os.stat` results) do.
     pub(crate) named: NamedTuples,
     /// The classes Python's own types are as bases, made when first
-    /// derived from, by name.
-    pub(crate) type_classes: HashMap<String, Value>,
+    /// derived from.
+    pub(crate) type_classes: HashMap<BuiltinType, Value>,
+    /// The classes of the host's own that stand for Python's types that
+    /// are no class here, made when first asked for.
+    pub(crate) plain_classes: HashMap<PlainClass, Value>,
     /// The types of the values that have no class here (a function, a
     /// generator, `None`). A value's type is the one here, whatever a
     /// program has bound the `types` module's name for it to.
@@ -127,6 +132,7 @@ impl PythonHost {
             environ: None,
             named: NamedTuples::default(),
             type_classes: HashMap::new(),
+            plain_classes: HashMap::new(),
             kinds: crate::library::small_modules::kinds(),
             own_classes,
             type_members: HashMap::new(),
@@ -511,6 +517,9 @@ impl Host for PythonHost {
         for class in std::mem::take(&mut self.type_classes).into_values() {
             empty(&class);
         }
+        for class in std::mem::take(&mut self.plain_classes).into_values() {
+            empty(&class);
+        }
         self.kinds.clear();
         self.type_members.clear();
         if let Ok(mut path) = self.path.try_borrow_mut() {
@@ -527,7 +536,7 @@ impl Host for PythonHost {
     fn class_call(&mut self, class: &Rc<uast_eval::Class>) -> Option<Value> {
         // A metaclass's own __call__ makes the class's objects (Mako's
         // _TagMeta picks the Tag subclass by the keyword it is given).
-        let Some(Value::Class(meta)) = class.member(METACLASS) else {
+        let Some(Value::Class(meta)) = class.member(HiddenMember::Metaclass.key()) else {
             return None;
         };
         match meta.member("__call__") {
@@ -548,7 +557,7 @@ impl Host for PythonHost {
         let Value::Class(made) = made else {
             return None;
         };
-        match made.member(METACLASS) {
+        match made.member(HiddenMember::Metaclass.key()) {
             Some(Value::Class(own)) if own.derives(class) => Some(own),
             _ => None,
         }
@@ -625,7 +634,9 @@ impl Host for PythonHost {
         // class's member is from its object: a property there runs with
         // the class.
         if let Value::Class(class) = value {
-            return class.member(METACLASS).map(|_| value.clone());
+            return class
+                .member(HiddenMember::Metaclass.key())
+                .map(|_| value.clone());
         }
         // A property of a named tuple's type runs with the tuple; one the
         // tuple holds as an element is only a value.
@@ -685,7 +696,10 @@ impl Host for PythonHost {
             return None;
         }
         let own = object.fields.borrow().get_str("__getattr__")?;
-        match crate::library::builtins::plain_class_of(self, "module") {
+        match crate::library::builtins::plain_class_of(
+            self,
+            crate::library::plain_class::PlainClass::Module,
+        ) {
             Value::Class(module) if object.class.derives(&module) => Some(own),
             _ => None,
         }
@@ -743,6 +757,10 @@ impl Host for PythonHost {
         crate::library::inherited_operators::inherited(op, own, other, right)
     }
 
+    fn index_method(&mut self) -> Option<&'static str> {
+        Some("__index__")
+    }
+
     fn in_place_method(&mut self, op: BinaryOp) -> Option<&'static str> {
         in_place::method(op)
     }
@@ -776,7 +794,7 @@ impl Host for PythonHost {
 
     fn unwrap(&mut self, value: &Value) -> Option<Value> {
         match value {
-            Value::Object(o) => o.fields.borrow().get_str(builtins::WRAPPED),
+            Value::Object(o) => o.fields.borrow().get_str(HiddenMember::Value.key()),
             _ => None,
         }
     }
@@ -799,8 +817,11 @@ impl Host for PythonHost {
     }
 
     fn exhausted(&mut self, exception: &Value) -> bool {
-        match (exception, self.exceptions.classes.get("StopIteration")) {
-            (Value::Object(o), Some(stop)) => o.class.derives(stop),
+        let stop = self
+            .exceptions
+            .class(crate::library::exception_class::ExceptionClass::StopIteration);
+        match exception {
+            Value::Object(o) => o.class.derives(stop),
             _ => false,
         }
     }
@@ -892,7 +913,7 @@ impl Host for PythonHost {
             Value::Tuple(tuple) => self.named.kind(tuple).map(Value::Native),
             // A class is read through its metaclass, which is what a
             // descriptor the metaclass defines is told owns it.
-            Value::Class(class) => match class.member(METACLASS) {
+            Value::Class(class) => match class.member(HiddenMember::Metaclass.key()) {
                 Some(meta @ Value::Class(_)) => Some(meta),
                 _ => None,
             },

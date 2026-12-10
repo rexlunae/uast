@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use uast_asm::AssemblyReader;
 use uast_core::{
-    AssemblySyntax, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId, NodeType,
-    Processor, Span, Tree, TreeBuilder, Uast,
+    AssemblySyntax, AttributeKey, AttributeValue, ByteOrder, InstructionSet, MachineNode, NodeId,
+    NodeType, Processor, ProcessorFeature, Span, Tree, TreeBuilder, Uast,
 };
 
 use crate::{CapstoneTarget, CrateTarget, MachineCodeError, processor_features};
@@ -100,7 +100,7 @@ impl MachineReader {
         let program = self.program_into(&mut builder, bytes, 0, &[])?;
         let whole = span(0, bytes.len());
         let language = vec![(
-            "language".to_string(),
+            AttributeKey::Language.into(),
             AttributeValue::Text("code:machine".to_string()),
         )];
         let root = builder.push(NodeType::ROOT, whole, language, &[program])?;
@@ -239,7 +239,8 @@ impl MachineReader {
             instruction.bytes(),
         )
         .into_iter()
-        .filter(|feature| processor.lacks(feature))
+        .filter(|&feature| processor.lacks(feature))
+        .map(ProcessorFeature::name)
         .collect();
         Ok((!missing.is_empty()).then(|| missing.join(",")))
     }
@@ -303,7 +304,7 @@ impl MachineReader {
     ) -> Result<NodeId, MachineCodeError> {
         let mut attributes = vec![
             (
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:machine".to_string()),
             ),
             (
@@ -323,7 +324,7 @@ impl MachineReader {
         }
         if let Some(order) = self.isa.stated_byte_order(order) {
             attributes.push((
-                Tree::BYTE_ORDER.to_string(),
+                AttributeKey::ByteOrder.to_string(),
                 AttributeValue::Text(order.name().to_string()),
             ));
         }

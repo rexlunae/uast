@@ -4,6 +4,7 @@
 use crate::library::compare::{clone_value, compare, equal, hash};
 use crate::library::helpers::*;
 use crate::library::iterators::{collect_all, iter_of};
+use crate::library::set_op::SetOp;
 use crate::library::values::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -41,7 +42,7 @@ pub(crate) fn is_set(v: &Value) -> bool {
 /// `&a | &b`, `&a & &b`, `&a ^ &b` of sets.
 pub(crate) fn set_operator(
     i: &mut Interpreter,
-    op: &str,
+    op: SetOp,
     a: &Value,
     b: &Value,
 ) -> Result<Value, Exception> {
@@ -55,16 +56,11 @@ pub(crate) fn set_operator(
     let ys = y.items(i)?;
     for (k, _) in &xs {
         let in_y = y.get(i, k)?.is_some();
-        if match op {
-            "|" => true,
-            "&" => in_y,
-            "^" => !in_y,
-            _ => !in_y,
-        } {
+        if op.keeps_left(in_y) {
             m.insert(i, k.clone(), Value::None)?;
         }
     }
-    if op == "|" || op == "^" {
+    if op.keeps_right_only() {
         for (k, _) in &ys {
             if x.get(i, k)?.is_none() {
                 m.insert(i, k.clone(), Value::None)?;
@@ -829,10 +825,10 @@ pub(crate) fn map_method(
         }
         "union" | "intersection" | "difference" | "symmetric_difference" => {
             let op = match name {
-                "union" => "|",
-                "intersection" => "&",
-                "difference" => "-",
-                _ => "^",
+                "union" => SetOp::Union,
+                "intersection" => SetOp::Intersection,
+                "difference" => SetOp::Difference,
+                _ => SetOp::SymmetricDifference,
             };
             let r = set_operator(i, op, &v, &a0)?;
             let items = r

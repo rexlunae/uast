@@ -1,6 +1,7 @@
 //! Running Python source a program builds while it runs: `compile`,
 //! `exec`, `eval`, and `ast.literal_eval`.
 
+use crate::library::exception_class::ExceptionClass;
 use crate::library::helpers::{Outcome, arg, fail, native, opt, text};
 use crate::library::python_host::compile_in_place;
 use crate::source_tree::SourceTree;
@@ -47,7 +48,7 @@ fn parse_tree(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
         other => text(i, other)?.to_string(),
     };
     let tree = crate::syntax::parse(&source).map_err(|e| {
-        crate::library::builtins::raise(i, "SyntaxError", vec![Value::str(e.message)])
+        crate::library::builtins::raise(i, ExceptionClass::SyntaxError, vec![Value::str(e.message)])
     })?;
     let t = SourceTree {
         tree: &tree,
@@ -223,8 +224,9 @@ fn evaluate_in(
             _ => None,
         })
         .unwrap_or_else(|| "<string>".to_string());
-    let program = compile_in_place(&source, filename, &name)
-        .map_err(|e| crate::library::builtins::raise(i, "SyntaxError", vec![Value::str(e)]))?;
+    let program = compile_in_place(&source, filename, &name).map_err(|e| {
+        crate::library::builtins::raise(i, ExceptionClass::SyntaxError, vec![Value::str(e)])
+    })?;
     // Without globals the program runs where it was called: at a module's
     // top level it reads and sets that module's names; in a function it
     // reads the function's names too, and what it sets there is not kept.
@@ -462,7 +464,7 @@ fn literal_eval(i: &mut Interpreter, a: uast_eval::Arguments) -> Outcome {
     let source = text(i, &source)?;
     let source = source.trim_start_matches([' ', '\t']).to_string();
     let tree = crate::syntax::parse(&source).map_err(|e| {
-        crate::library::builtins::raise(i, "SyntaxError", vec![Value::str(e.message)])
+        crate::library::builtins::raise(i, ExceptionClass::SyntaxError, vec![Value::str(e.message)])
     })?;
     let t = SourceTree {
         tree: &tree,

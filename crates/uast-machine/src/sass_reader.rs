@@ -2,7 +2,8 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 use uast_core::{
-    AttributeValue, InstructionSet, MachineNode, NodeId, NodeType, Span, Tree, TreeBuilder, Uast,
+    AttributeKey, AttributeValue, InstructionSet, MachineNode, NodeId, NodeType, Span, Tree,
+    TreeBuilder, Uast,
 };
 
 use crate::MachineCodeError;
@@ -120,7 +121,7 @@ impl SassReader {
             end: bytes.len() as u64,
         };
         let language = vec![(
-            "language".to_string(),
+            AttributeKey::Language.into(),
             AttributeValue::Text("code:machine".to_string()),
         )];
         let root = builder.push(NodeType::ROOT, whole, language, &[program])?;
@@ -187,7 +188,7 @@ impl SassReader {
 
         let attributes = vec![
             (
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:machine".to_string()),
             ),
             (

@@ -332,8 +332,8 @@ impl RegisterFile {
         let name = name.to_ascii_lowercase();
         let base = strip_qualifiers(&name);
         let qualifier = &name[base.len()..];
-        let renamed = match self.isa.as_str() {
-            "arm" | "thumb" => match base {
+        let renamed = match self.isa {
+            InstructionSet::ARM | InstructionSet::THUMB => match base {
                 "sb" => Some("r9"),
                 "sl" => Some("r10"),
                 "fp" => Some("r11"),
@@ -343,19 +343,21 @@ impl RegisterFile {
                 "r15" => Some("pc"),
                 _ => None,
             },
-            "aarch64" => match base {
+            InstructionSet::AARCH64 => match base {
                 "fp" => Some("x29"),
                 "lr" => Some("x30"),
                 _ => None,
             },
-            "riscv32" | "riscv64" | "riscv128" => match base {
-                "fp" => Some("s0"),
-                _ => base
-                    .strip_prefix('x')
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .and_then(|n| RISCV_ABI.get(n).copied()),
-            },
-            "mips" | "mips64" => match base {
+            InstructionSet::RISCV32 | InstructionSet::RISCV64 | InstructionSet::RISCV128 => {
+                match base {
+                    "fp" => Some("s0"),
+                    _ => base
+                        .strip_prefix('x')
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .and_then(|n| RISCV_ABI.get(n).copied()),
+                }
+            }
+            InstructionSet::MIPS | InstructionSet::MIPS64 => match base {
                 "s8" => Some("fp"),
                 _ => base
                     .parse::<usize>()
@@ -371,31 +373,40 @@ impl RegisterFile {
     }
 
     fn tables(&self) -> (&'static [&'static str], &'static [Family]) {
-        match self.isa.as_str() {
-            "x86" | "x86-64" | "x86-16" | "iamcu" => (X86_NAMED, X86_FAMILIES),
-            "aarch64" => (AARCH64_NAMED, AARCH64_FAMILIES),
-            "arm" | "thumb" => (ARM_NAMED, ARM_FAMILIES),
-            "riscv32" | "riscv64" | "riscv128" => (RISCV_NAMED, RISCV_FAMILIES),
-            "mips" | "mips64" => (MIPS_NAMED, MIPS_FAMILIES),
-            "powerpc" | "powerpc64" => (POWERPC_NAMED, POWERPC_FAMILIES),
-            "s390" | "s390x" => (&[], S390_FAMILIES),
-            "sparc" | "sparcv9" => (SPARC_NAMED, SPARC_FAMILIES),
-            "loongarch32" | "loongarch64" => (LOONGARCH_NAMED, LOONGARCH_FAMILIES),
-            "m68k" | "coldfire" => (M68K_NAMED, M68K_FAMILIES),
-            "avr" => (AVR_NAMED, AVR_FAMILIES),
-            "msp430" => (MSP430_NAMED, MSP430_FAMILIES),
-            "hexagon" => (HEXAGON_NAMED, HEXAGON_FAMILIES),
-            "ebpf" => (&[], EBPF_FAMILIES),
-            "sh" => (SH_NAMED, SH_FAMILIES),
-            "xtensa" => (XTENSA_NAMED, XTENSA_FAMILIES),
-            "vax" => (VAX_NAMED, VAX_FAMILIES),
-            "dxbc" => (DXBC_NAMED, DXBC_FAMILIES),
-            "ia64" => (IA64_NAMED, IA64_FAMILIES),
-            "z80" | "sm83" => (Z80_NAMED, &[]),
-            "mos6502" | "wdc65816" => (MOS6502_NAMED, &[]),
-            "amdgcn" => (AMDGCN_NAMED, AMDGCN_FAMILIES),
-            "sass" => (SASS_NAMED, SASS_FAMILIES),
-            "8051" => (I8051_NAMED, I8051_FAMILIES),
+        match self.isa {
+            InstructionSet::X86
+            | InstructionSet::X86_64
+            | InstructionSet::X86_16
+            | InstructionSet::IAMCU => (X86_NAMED, X86_FAMILIES),
+            InstructionSet::AARCH64 => (AARCH64_NAMED, AARCH64_FAMILIES),
+            InstructionSet::ARM | InstructionSet::THUMB => (ARM_NAMED, ARM_FAMILIES),
+            InstructionSet::RISCV32 | InstructionSet::RISCV64 | InstructionSet::RISCV128 => {
+                (RISCV_NAMED, RISCV_FAMILIES)
+            }
+            InstructionSet::MIPS | InstructionSet::MIPS64 => (MIPS_NAMED, MIPS_FAMILIES),
+            InstructionSet::POWERPC | InstructionSet::POWERPC64 => {
+                (POWERPC_NAMED, POWERPC_FAMILIES)
+            }
+            InstructionSet::S390 | InstructionSet::S390X => (&[], S390_FAMILIES),
+            InstructionSet::SPARC | InstructionSet::SPARCV9 => (SPARC_NAMED, SPARC_FAMILIES),
+            InstructionSet::LOONGARCH32 | InstructionSet::LOONGARCH64 => {
+                (LOONGARCH_NAMED, LOONGARCH_FAMILIES)
+            }
+            InstructionSet::M68K | InstructionSet::COLDFIRE => (M68K_NAMED, M68K_FAMILIES),
+            InstructionSet::AVR => (AVR_NAMED, AVR_FAMILIES),
+            InstructionSet::MSP430 => (MSP430_NAMED, MSP430_FAMILIES),
+            InstructionSet::HEXAGON => (HEXAGON_NAMED, HEXAGON_FAMILIES),
+            InstructionSet::EBPF => (&[], EBPF_FAMILIES),
+            InstructionSet::SH => (SH_NAMED, SH_FAMILIES),
+            InstructionSet::XTENSA => (XTENSA_NAMED, XTENSA_FAMILIES),
+            InstructionSet::VAX => (VAX_NAMED, VAX_FAMILIES),
+            InstructionSet::DXBC => (DXBC_NAMED, DXBC_FAMILIES),
+            InstructionSet::IA64 => (IA64_NAMED, IA64_FAMILIES),
+            InstructionSet::Z80 | InstructionSet::SM83 => (Z80_NAMED, &[]),
+            InstructionSet::MOS6502 | InstructionSet::WDC65816 => (MOS6502_NAMED, &[]),
+            InstructionSet::AMDGCN => (AMDGCN_NAMED, AMDGCN_FAMILIES),
+            InstructionSet::SASS => (SASS_NAMED, SASS_FAMILIES),
+            InstructionSet::I8051 => (I8051_NAMED, I8051_FAMILIES),
             // An instruction set with no table here: `r0`…`r63` is the commonest
             // convention, and a guess the tables above replace one ISA at a time.
             _ => (&[], GENERIC_FAMILIES),
@@ -404,11 +415,11 @@ impl RegisterFile {
 
     /// Registers no prefix-and-number pattern describes.
     fn special(&self, name: &str) -> bool {
-        match self.isa.as_str() {
+        match self.isa {
             // `st(3)` is the x87 stack.
             // `st(3)` is the x87 stack; `r8d`, `r8w` and `r8b` are the narrow halves of
             // the registers x86-64 added.
-            "x86" | "x86-64" | "x86-16" => {
+            InstructionSet::X86 | InstructionSet::X86_64 | InstructionSet::X86_16 => {
                 name.strip_prefix("st(")
                     .and_then(|rest| rest.strip_suffix(')'))
                     .is_some_and(|n| n.parse::<u8>().is_ok_and(|n| n < 8))
@@ -417,7 +428,7 @@ impl RegisterFile {
                         .is_some_and(|wide| numbered(wide, "r", 8, 31))
             }
             // AMDGPU names register tuples as ranges: `s[0:1]`, `v[4:7]`, `ttmp[4:5]`.
-            "amdgcn" => ["s[", "v[", "a[", "ttmp["].iter().any(|prefix| {
+            InstructionSet::AMDGCN => ["s[", "v[", "a[", "ttmp["].iter().any(|prefix| {
                 name.strip_prefix(prefix)
                     .and_then(|rest| rest.strip_suffix(']'))
                     .and_then(|range| range.split_once(':'))
@@ -426,7 +437,7 @@ impl RegisterFile {
                     })
             }),
             // `SR_TID.X`, `SR_LANEID`, `SR_CLOCKLO`: the dot is part of the name.
-            "sass" => name.strip_prefix("sr_").is_some_and(|rest| {
+            InstructionSet::SASS => name.strip_prefix("sr_").is_some_and(|rest| {
                 !rest.is_empty()
                     && rest
                         .bytes()

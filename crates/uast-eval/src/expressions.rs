@@ -70,8 +70,13 @@ impl Interpreter {
                 for argument in arguments {
                     values.push(self.expression(code, argument, scope)?);
                 }
-                if let Some(operation) = function.strip_prefix(crate::machine::PREFIX) {
-                    return self.machine_call(operation, values);
+                match crate::machine::Operation::of_call(function) {
+                    Some(Some(operation)) => return self.machine_operation(operation, values),
+                    Some(None) => {
+                        return Err(self
+                            .error(ErrorKind::Name, &format!("no machine operation {function}")));
+                    }
+                    None => {}
                 }
                 let callee = self.callee(code, function, scope)?;
                 self.call(&callee, Arguments::new(values))?

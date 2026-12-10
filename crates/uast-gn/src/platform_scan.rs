@@ -3,7 +3,7 @@
 //! system or processor with.
 use crate::exec::{kind, parts, text};
 use crate::parsed_file::ParsedFile;
-use crate::{NodeKind, kind_of};
+use crate::{BinaryOp, NodeKind, kind_of};
 use uast_build::PlatformNames;
 
 /// The variables that name the operating system a build is for.
@@ -27,7 +27,10 @@ pub(crate) fn platform_names<'a>(files: impl IntoIterator<Item = &'a ParsedFile>
             let [left, op, right] = p.as_slice() else {
                 continue;
             };
-            if !matches!(text(file, *op), "==" | "!=") {
+            if !matches!(
+                BinaryOp::from_text(text(file, *op)),
+                Some(BinaryOp::Eq | BinaryOp::Ne)
+            ) {
                 continue;
             }
             let (left, right) = (unwrapped(file, *left), unwrapped(file, *right));

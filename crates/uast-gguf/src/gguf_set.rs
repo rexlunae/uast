@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use uast_core::{AttributeValue, GgufNode, NodeType, Span, TreeBuilder, Uast};
 
-use crate::{GgufError, GgufFile, GgufSplit, GgufTensor, GgufValue};
+use crate::{GgufError, GgufFile, GgufSplit, GgufTensor, GgufValue, GgufWellKnownKey};
 
 /// The files one checkpoint is written as, in the order they declare.
 ///
@@ -41,7 +41,7 @@ impl GgufSet {
     ///
     /// `split.no` says which part *this* file is, so two files answering it differently is
     /// the point rather than a disagreement.
-    const PER_FILE_KEYS: [&'static str; 1] = ["split.no"];
+    const PER_FILE_KEYS: [GgufWellKnownKey; 1] = [GgufWellKnownKey::SplitNumber];
 
     /// The set the given files make, refusing a sequence that does not tile the
     /// checkpoint it declares.
@@ -200,7 +200,10 @@ impl GgufSet {
         let mut keys: Vec<&str> = Vec::new();
         for file in &self.files {
             for (key, _) in &file.metadata {
-                if Self::PER_FILE_KEYS.contains(&key.as_str()) || keys.contains(&key.as_str()) {
+                if GgufWellKnownKey::from_key(key)
+                    .is_some_and(|known| Self::PER_FILE_KEYS.contains(&known))
+                    || keys.contains(&key.as_str())
+                {
                     continue;
                 }
                 keys.push(key);

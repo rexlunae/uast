@@ -1,8 +1,8 @@
 //! Parsing one formula's lexemes.
 
 use uast_core::{
-    AttributeValue, LimitPosition, MathNode, NodeId, OperatorClass, OperatorForm, ScriptPosition,
-    TableKind, TokenKind, TreeError,
+    AttributeKey, AttributeValue, LimitPosition, MathNode, NodeId, OperatorClass, OperatorForm,
+    ScriptPosition, TableKind, TokenKind, TreeError,
 };
 
 use super::Expression;
@@ -292,7 +292,7 @@ impl Parser<'_> {
                 base.start,
                 self.position(),
                 vec![
-                    ("position".into(), text(position.name())),
+                    AttributeKey::Position.text(position.name()),
                     ("accent".into(), AttributeValue::Flag(false)),
                 ],
                 &children,
@@ -308,7 +308,7 @@ impl Parser<'_> {
                 MathNode::Script,
                 base.start,
                 self.position(),
-                vec![("position".into(), text(position.name()))],
+                vec![AttributeKey::Position.text(position.name())],
                 &children,
             )?
         };
@@ -590,7 +590,7 @@ impl Parser<'_> {
                 self.trivia(until, &mut children)?;
                 children.push(self.operand_of(until)?);
                 let attributes = vec![
-                    ("position".into(), text(position.name())),
+                    AttributeKey::Position.text(position.name()),
                     ("accent".into(), AttributeValue::Flag(true)),
                     ("base".into(), AttributeValue::Integer(1)),
                 ];
@@ -606,7 +606,7 @@ impl Parser<'_> {
                 self.trivia(until, &mut children)?;
                 children.push(self.operand_of(until)?);
                 let attributes = vec![
-                    ("position".into(), text(position.name())),
+                    AttributeKey::Position.text(position.name()),
                     ("accent".into(), AttributeValue::Flag(false)),
                     ("base".into(), AttributeValue::Integer(1)),
                 ];

@@ -1,6 +1,9 @@
 //! glTF 2.0: a `.gltf` JSON document, or a GLB file of a header and chunks.
 
-use uast_core::{AttributeValue, MeshNode, NodeId, NodeType, Span, TokenKind, Tree, Uast};
+use uast_core::{
+    AttributeKey, AttributeName, AttributeValue, MeshNode, NodeId, NodeType, Span, TokenKind, Tree,
+    Uast,
+};
 use uast_json::JsonParser;
 
 use crate::glb_chunk::Chunk;
@@ -27,8 +30,11 @@ pub(crate) fn glb_header_matches(bytes: &[u8]) -> bool {
 }
 const CHUNK_HEADER: usize = 8;
 
-fn text(key: &str, value: impl Into<String>) -> (String, AttributeValue) {
-    (key.to_string(), AttributeValue::Text(value.into()))
+fn text(key: impl AttributeName, value: impl Into<String>) -> (String, AttributeValue) {
+    (
+        key.attribute_name().to_owned(),
+        AttributeValue::Text(value.into()),
+    )
 }
 
 fn span(start: usize, end: usize) -> Span {
@@ -64,7 +70,10 @@ fn finish(
     let root = reader.builder.push(
         NodeType::ROOT,
         span(0, length),
-        vec![text("language", MeshFormat::Gltf.language().to_string())],
+        vec![text(
+            AttributeKey::Language,
+            MeshFormat::Gltf.language().to_string(),
+        )],
         &[body],
     )?;
     let tree = reader.builder.finish(root)?;
@@ -262,7 +271,7 @@ pub(crate) fn read_binary(bytes: &[u8], limits: MeshLimits) -> Result<GltfDocume
         span(0, bytes.len()),
         vec![
             ("binary".to_string(), AttributeValue::Flag(true)),
-            text("byte_order", uast_core::ByteOrder::Little.name()),
+            text(AttributeKey::ByteOrder, uast_core::ByteOrder::Little.name()),
             (
                 "length_ok".to_string(),
                 AttributeValue::Flag(declared == bytes.len()),

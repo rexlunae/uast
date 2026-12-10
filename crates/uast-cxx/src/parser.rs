@@ -1300,49 +1300,40 @@ impl<'t> Parser<'t> {
 
     fn operator_name(&mut self) -> Result<UnqualifiedName> {
         let t = self.peek().to_string();
-        match t.as_str() {
-            "new" | "delete" => {
-                self.bump();
-                if self.at("[") && self.text(1) == "]" {
-                    self.bump();
-                    self.bump();
-                    return Ok(UnqualifiedName::Operator(Rc::from(format!("{t}[]"))));
-                }
-                Ok(UnqualifiedName::Operator(Rc::from(t)))
-            }
-            "(" if self.text(1) == ")" => {
-                self.bump();
-                self.bump();
-                Ok(UnqualifiedName::Operator(Rc::from("()")))
-            }
-            "[" if self.text(1) == "]" => {
-                self.bump();
-                self.bump();
-                Ok(UnqualifiedName::Operator(Rc::from("[]")))
-            }
-            "co_await" => {
-                self.bump();
-                Ok(UnqualifiedName::Operator(Rc::from(t)))
-            }
+        let array = self.text(1) == "[" && self.text(2) == "]";
+        let (op, tokens) = match (t.as_str(), self.text(1)) {
+            ("new", _) if array => (Operator::NewArray, 3),
+            ("delete", _) if array => (Operator::DeleteArray, 3),
+            ("new", _) => (Operator::New, 1),
+            ("delete", _) => (Operator::Delete, 1),
+            ("co_await", _) => (Operator::CoAwait, 1),
+            ("(", ")") => (Operator::Call, 2),
+            ("[", "]") => (Operator::Subscript, 2),
             _ if self.token(0).is_some_and(|t| t.kind == TokenKind::String) => {
                 self.bump();
                 let suffix = self.identifier()?;
-                Ok(UnqualifiedName::Literal(suffix))
+                return Ok(UnqualifiedName::Literal(suffix));
             }
             _ if self
                 .token(0)
                 .is_some_and(|t| t.kind == TokenKind::Punctuator) =>
             {
-                self.bump();
-                Ok(UnqualifiedName::Operator(Rc::from(t)))
+                match Operator::from_token(&t) {
+                    Some(op) => (op, 1),
+                    None => return Err(self.error(&format!("`operator{t}` names no operator"))),
+                }
             }
             _ => {
                 // A conversion: `operator bool`, `operator T*`.
                 let (_, base) = self.decl_specifiers(false)?;
                 let ty = self.abstract_pointers(base)?;
-                Ok(UnqualifiedName::Conversion(Box::new(ty)))
+                return Ok(UnqualifiedName::Conversion(Box::new(ty)));
             }
+        };
+        for _ in 0..tokens {
+            self.bump();
         }
+        Ok(UnqualifiedName::Operator(op))
     }
 
     /// Pointer and reference operators after a conversion function's type.
@@ -2441,7 +2432,9 @@ impl<'t> Parser<'t> {
             loop {
                 match self.peek() {
                     "override" | "final" if matches!(declarator.ty, TypeName::Function(_)) => {
-                        declarator.virt_specifiers.push(Rc::from(self.peek()));
+                        declarator
+                            .virt_specifiers
+                            .extend(VirtSpecifier::from_token(self.peek()));
                         self.bump();
                     }
                     "requires" => {
@@ -2942,13 +2935,10 @@ impl<'t> Parser<'t> {
         let tail = (|| {
             self.attributes()?;
             let qualifiers = self.qualifiers();
-            let reference = if self.at("&") || self.at("&&") {
-                let r: Rc<str> = Rc::from(self.peek());
+            let reference = RefQualifier::from_token(self.peek());
+            if reference.is_some() {
                 self.bump();
-                Some(r)
-            } else {
-                None
-            };
+            }
             let mut noexcept = false;
             loop {
                 if self.eat("noexcept") {

@@ -1,5 +1,7 @@
 //! Which linear notation a formula is written in.
 
+use crate::{AsciiMathReader, UnicodeMathReader};
+
 /// Which linear notation a formula is written in, for the places where the
 /// two the shared parser reads differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,6 +13,14 @@ pub(crate) enum LinearNotation {
 }
 
 impl LinearNotation {
+    /// The wire form of the language a formula in this notation names at its root.
+    pub(crate) const fn language(self) -> &'static str {
+        match self {
+            Self::UnicodeMath => UnicodeMathReader::LANGUAGE,
+            Self::AsciiMath => AsciiMathReader::LANGUAGE,
+        }
+    }
+
     /// Whether `[[a,b],[c,d]]` is a matrix, as AsciiMath has it.
     pub(crate) fn matrices(self) -> bool {
         self == Self::AsciiMath

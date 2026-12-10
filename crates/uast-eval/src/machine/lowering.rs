@@ -1,6 +1,7 @@
 use super::operation::Operation as O;
 use super::owner_parts::OwnerParts;
 use super::owner_walk::Walk;
+use super::piece::Piece;
 use super::scalar::Scalar;
 use super::variable::Variable;
 use std::collections::{HashMap, HashSet};
@@ -194,16 +195,14 @@ impl<'p> Lowering<'p> {
             .map(|f| self.function(f))
             .collect();
         // Each text: its bytes and then a zero.
-        let byte = Scalar::of(ValueType::Fixed {
+        let byte = Piece::Scalar(Scalar::Integer {
             bits: 8,
-            signedness: uast_semantic::Signedness::Unsigned,
-        })
-        .map(|kind| kind.name())
-        .unwrap_or_default();
+            signed: false,
+        });
         for (at, bytes) in std::mem::take(&mut self.texts).iter().enumerate() {
             let mut arguments = vec![int(bytes.len() as u64 + 1), int(1)];
             for (offset, value) in bytes.iter().enumerate() {
-                arguments.extend([int(offset as u64), string(&byte), int(u64::from(*value))]);
+                arguments.extend([int(offset as u64), piece(byte), int(u64::from(*value))]);
             }
             program.body.insert(
                 at,
@@ -270,7 +269,7 @@ impl<'p> Lowering<'p> {
             {
                 body.push(Statement::Assign {
                     name: p.name.clone(),
-                    value: call(O::Cell, vec![string(&kind.name()), value], p.span),
+                    value: call(O::Cell, vec![scalar(kind), value], p.span),
                     span: p.span,
                 });
                 self.bind(&p.name, Variable::Cell(ty));
@@ -395,13 +394,15 @@ impl<'p> Lowering<'p> {
                 let (value, inferred, fresh) = self.expression(&value);
                 let ty = value_type.or(inferred);
                 match ty {
-                    Some(ty) if self.cells.contains(&n) && Scalar::of(ty).is_some() => {
-                        let kind = Scalar::of(ty).map(Scalar::name).unwrap_or_default();
+                    Some(ty)
+                        if self.cells.contains(&n)
+                            && let Some(kind) = Scalar::of(ty) =>
+                    {
                         self.bind(&n, Variable::Cell(ty));
                         S::Let {
                             name: n,
                             value_type: Some(ValueType::Pointer),
-                            value: call(O::Cell, vec![string(&kind), value], span),
+                            value: call(O::Cell, vec![scalar(kind), value], span),
                             span,
                         }
                     }
@@ -624,15 +625,12 @@ impl<'p> Lowering<'p> {
                 let (count, _, _) = self.expression(count);
                 let (each, _, _) = self.expression(each);
                 let (size, align) = self.layout(element);
-                let kind = match self.scalar(element) {
-                    Some(kind) => kind.name(),
-                    None => format!("c{size}"),
-                };
+                let kind = self.piece(element);
                 S::Assign {
                     name: self.runtime(&place.root),
                     value: call(
                         O::Resize,
-                        vec![held, count, int(size), int(align), string(&kind), each],
+                        vec![held, count, int(size), int(align), piece(kind), each],
                         span,
                     ),
                     span,
@@ -1013,7 +1011,7 @@ impl<'p> Lowering<'p> {
                 } else {
                     O::Store
                 };
-                call(op, vec![string(&kind.name()), address, value], span)
+                call(op, vec![scalar(kind), address, value], span)
             }
             None if matches!(ty, ValueType::Aggregate(_)) => {
                 let (size, _) = self.layout(ty);
@@ -1123,6 +1121,15 @@ impl<'p> Lowering<'p> {
         })
     }
 
+    /// How a value of `ty` is written into a block: as its scalar, or as
+    /// its bytes copied.
+    fn piece(&self, ty: ValueType) -> Piece {
+        match self.scalar(ty) {
+            Some(kind) => Piece::Scalar(kind),
+            None => Piece::Bytes(self.layout(ty).0),
+        }
+    }
+
     /// Whether `ty` is a reference that owns what it reaches.
     fn owns(&self, ty: ValueType) -> bool {
         matches!(ty, ValueType::Reference(id) if matches!(
@@ -1215,7 +1222,7 @@ impl<'p> Lowering<'p> {
                 } else {
                     O::Load
                 };
-                call(op, vec![string(&kind.name()), address], span)
+                call(op, vec![scalar(kind), address], span)
             }
             None => address,
         }
@@ -1543,14 +1550,11 @@ impl<'p> Lowering<'p> {
                 let (each, _, _) = self.expression(each);
                 let (count, _, _) = self.expression(count);
                 let (size, align) = self.layout(element);
-                let kind = match self.scalar(element) {
-                    Some(kind) => kind.name(),
-                    None => format!("c{size}"),
-                };
+                let kind = self.piece(element);
                 (
                     call(
                         O::Repeat,
-                        vec![each, count, int(size), int(align), string(&kind)],
+                        vec![each, count, int(size), int(align), piece(kind)],
                         span,
                     ),
                     Some(*value_type),
@@ -1933,11 +1937,7 @@ impl<'p> Lowering<'p> {
         let (size, align) = self.layout(ty);
         let mut arguments = vec![int(size), int(align)];
         for (offset, part_ty, value) in parts {
-            let kind = match self.scalar(part_ty) {
-                Some(kind) => kind.name(),
-                None => format!("c{}", self.layout(part_ty).0),
-            };
-            arguments.extend([int(offset), string(&kind), value]);
+            arguments.extend([int(offset), piece(self.piece(part_ty)), value]);
         }
         self.holding(call(O::Build, arguments, span), ty, span)
     }
@@ -2159,13 +2159,7 @@ fn literal_type(literal: &Literal) -> Option<ValueType> {
 }
 
 fn call(operation: O, arguments: Vec<Expression>, span: Span) -> Expression {
-    Expression::new(
-        K::Call {
-            function: operation.to_string(),
-            arguments,
-        },
-        span,
-    )
+    operation.call(arguments, span)
 }
 
 fn wrap(value: Expression, bits: u16, signedness: Signedness, span: Span) -> Expression {
@@ -2220,6 +2214,16 @@ fn int(n: u64) -> Expression {
 /// An integer wider than an address.
 fn wide(n: i128) -> Expression {
     Expression::new(K::Literal(Literal::Integer(n.to_string())), Span::EMPTY)
+}
+
+/// The argument naming the scalar a load, store or cell is of.
+fn scalar(kind: Scalar) -> Expression {
+    string(&kind.name())
+}
+
+/// The argument naming what a piece of a block holds.
+fn piece(kind: Piece) -> Expression {
+    string(&kind.name())
 }
 
 fn string(s: &str) -> Expression {

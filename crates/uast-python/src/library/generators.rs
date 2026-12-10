@@ -1,8 +1,10 @@
 //! Python's generators on the evaluator's: `yield`, `yield from`, and the
 //! methods a generator has (`send`, `throw`, `close`).
 
+use crate::intrinsic::Intrinsic;
 use crate::library::builtins::raise;
-use crate::library::helpers::{Outcome, arg, method, native};
+use crate::library::exception_class::ExceptionClass;
+use crate::library::helpers::{Outcome, arg, intrinsic, method};
 use std::rc::Rc;
 use uast_eval::{
     Arguments, Cursor, Exception, Generator, Interpreter, Map, Resume, Resumed, Steps, Value,
@@ -19,33 +21,27 @@ pub(crate) fn generator_of(value: &Value) -> Option<Rc<Generator>> {
 /// The natives the lowering calls: making a generator, and giving values
 /// from one.
 pub(crate) fn natives(m: &mut Map) {
-    m.insert_str(
-        "$generator",
-        native("$generator", |i, a| {
-            let body = arg(i, &a, 0, "body")?;
-            let name = match a.positional.get(1) {
-                Some(Value::Str(name)) => name.to_string(),
-                _ => "generator".to_string(),
-            };
-            i.generator(body, &name)
-        }),
-    );
-    m.insert_str(
-        "$yield",
-        native("$yield", |i, a| {
-            // Nothing of the value stays on this stack while it is
-            // stopped, where the collector cannot see it.
-            let value = a.positional.into_iter().next().unwrap_or(Value::None);
-            i.suspend(value)
-        }),
-    );
-    m.insert_str("$yield_from", native("$yield_from", yield_from));
+    intrinsic(m, Intrinsic::Generator, |i, a| {
+        let body = arg(i, &a, 0, "body")?;
+        let name = match a.positional.get(1) {
+            Some(Value::Str(name)) => name.to_string(),
+            _ => "generator".to_string(),
+        };
+        i.generator(body, &name)
+    });
+    intrinsic(m, Intrinsic::Yield, |i, a| {
+        // Nothing of the value stays on this stack while it is
+        // stopped, where the collector cannot see it.
+        let value = a.positional.into_iter().next().unwrap_or(Value::None);
+        i.suspend(value)
+    });
+    intrinsic(m, Intrinsic::YieldFrom, yield_from);
 }
 
 /// Whether the exception `value` is of the built-in class `class` or one
 /// derived from it.
-fn is(i: &mut Interpreter, value: &Value, class: &str) -> bool {
-    match (value, i.host().global(class)) {
+fn is(i: &mut Interpreter, value: &Value, class: ExceptionClass) -> bool {
+    match (value, i.host().global(class.name())) {
         (Value::Object(o), Some(Value::Class(c))) => o.class.derives(&c),
         _ => false,
     }
@@ -97,7 +93,7 @@ fn delegate(i: &mut Interpreter, outside: &mut dyn FnMut() -> Option<Rc<Generato
             Resumed::Yielded(value) => {
                 input = match i.suspend(value) {
                     Ok(sent) => Resume::Send(sent),
-                    Err(e) if is(i, &e.value, "GeneratorExit") => {
+                    Err(e) if is(i, &e.value, ExceptionClass::GeneratorExit) => {
                         if let Some(generator) = inner(i, outside) {
                             close(i, &generator)?;
                         }
@@ -121,7 +117,7 @@ fn advance(i: &mut Interpreter, generator: &Rc<Generator>, input: Resume) -> Out
             } else {
                 vec![value]
             };
-            Err(raise(i, "StopIteration", args))
+            Err(raise(i, ExceptionClass::StopIteration, args))
         }
     }
 }
@@ -133,7 +129,7 @@ pub(crate) fn next(
     default: Option<Value>,
 ) -> Outcome {
     match (advance(i, generator, Resume::Send(Value::None)), default) {
-        (Err(e), Some(default)) if is(i, &e.value, "StopIteration") => Ok(default),
+        (Err(e), Some(default)) if is(i, &e.value, ExceptionClass::StopIteration) => Ok(default),
         (result, _) => result,
     }
 }
@@ -141,10 +137,13 @@ pub(crate) fn next(
 /// `generator.close()`: GeneratorExit raised where it stopped, which it
 /// may only let through.
 fn close(i: &mut Interpreter, generator: &Rc<Generator>) -> Outcome {
-    let exit = raise(i, "GeneratorExit", vec![]);
+    let exit = raise(i, ExceptionClass::GeneratorExit, vec![]);
     match i.close(generator, exit) {
         Ok(()) => Ok(Value::None),
-        Err(e) if is(i, &e.value, "GeneratorExit") || is(i, &e.value, "StopIteration") => {
+        Err(e)
+            if is(i, &e.value, ExceptionClass::GeneratorExit)
+                || is(i, &e.value, ExceptionClass::StopIteration) =>
+        {
             Ok(Value::None)
         }
         Err(e) => Err(e),

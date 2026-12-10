@@ -57,7 +57,7 @@ pub use language::{
 pub use line::Line;
 pub use machine::{
     AssemblySyntax, InstructionSet, InstructionWidth, IsaKind, IsaRecord, MachineError, MemoryRole,
-    Processor, ProcessorKind, ProcessorRecord, RiscvExtension, RiscvIsaString,
+    Processor, ProcessorFeature, ProcessorKind, ProcessorRecord, RiscvExtension, RiscvIsaString,
 };
 pub use math::{
     LimitPosition, MathDisplay, MathNode, MathVariant, OperatorClass, OperatorForm, ScriptPosition,
@@ -67,20 +67,21 @@ pub use model::{Causality, Initial, JointKind, ModelNode, ShapeKind, Variability
 pub use parse_decimal_error::ParseDecimalError;
 pub use parse_rational_error::ParseRationalError;
 pub use quantity::{
-    BaseDimension, Dimension, Factor, Prefix, Quantity, Unit, UnitAtom, UnitError, UnitNotation,
-    UnitTerm,
+    BaseDimension, Dimension, Factor, LengthUnit, Prefix, Quantity, Unit, UnitAtom, UnitError,
+    UnitNotation, UnitTerm,
 };
 pub use rational::Rational;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
 pub use tree::{
-    Arity, AttributeValue, CadNode, CfbNode, CompactError, CompactFieldId, CompactKind,
-    CompactKindId, CompactNode, CompactOptions, CompactTree, DialectId, Emitted, Ext4Node, FatNode,
-    GeoNode, GgufNode, GptNode, Iso9660Node, LanguageBearing, LiteralKind, MachineNode,
-    MappingError, MarkupNode, MbrNode, MeshNode, Node, NodeId, NodeType, ObjectNode, PickleNode,
-    Qcow2Node, SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind, TokenizerNode, Tree,
-    TreeBuilder, TreeError, VdiNode, VhdNode, VhdxNode, VmdkNode, WireNode, XmlNode, group,
-    is_leaf_only, leaf, literal, name, structural, token,
+    Arity, AttributeKey, AttributeName, AttributeValue, BinaryOperator, CadNode, CfbNode,
+    CompactError, CompactFieldId, CompactKind, CompactKindId, CompactNode, CompactOptions,
+    CompactTree, DialectId, Emitted, Ext4Node, FatNode, GeoNode, GgufNode, GptNode, GroupRole,
+    Iso9660Node, LanguageBearing, LiteralKind, LoopKind, MachineNode, MappingError, MarkupNode,
+    MbrNode, MeshNode, Node, NodeId, NodeType, ObjectNode, ParameterKind, PickleNode, Qcow2Node,
+    SafetensorsNode, Span, SquashfsNode, StreamEffect, TokenKind, TokenizerNode, Tree, TreeBuilder,
+    TreeError, UnaryOperator, VdiNode, VhdNode, VhdxNode, VmdkNode, WireNode, XmlNode, group,
+    is_leaf_only, leaf, literal, name, role_group, structural, token,
 };
 pub use uast::Uast;
 pub use vocabulary_census::VocabularyCensus;

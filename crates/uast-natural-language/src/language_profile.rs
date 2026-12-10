@@ -1,5 +1,5 @@
 use uast_core::{
-    Agreement, Feature, Linearization, Rule, Side, SuffixRule, UPos, UniversalRelation,
+    Agreement, Feature, FeatureName, Linearization, Rule, Side, SuffixRule, UPos, UniversalRelation,
 };
 
 use crate::{
@@ -138,14 +138,6 @@ fn feature(text: &str) -> Feature {
     text.parse().expect("a UD feature")
 }
 
-/// The feature names a language's words inflect for, written out.
-fn inflects(names: &[&str]) -> Vec<uast_core::FeatureName> {
-    names
-        .iter()
-        .map(|name| name.parse().expect("a UD feature name"))
-        .collect()
-}
-
 impl LanguageProfile {
     /// English: adjectives before their noun, both objects after the verb, an
     /// imperative may stand without a subject, and pronouns show case.
@@ -158,7 +150,7 @@ impl LanguageProfile {
         Self {
             order: Linearization::new(rules, Side::After),
             agreement: Agreement::new(
-                &["Number"],
+                &[FeatureName::NUMBER],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
             )
             // An English verb agrees with its subject in number: *the dog is*,
@@ -225,7 +217,14 @@ impl LanguageProfile {
             // person and verb form. It has no grammatical gender: *he* and
             // *she* differ in what they refer to, not by a feature its nouns
             // and adjectives agree in.
-            inflects: inflects(&["Number", "Case", "Tense", "Mood", "Person", "VerbForm"]),
+            inflects: vec![
+                FeatureName::NUMBER,
+                FeatureName::CASE,
+                FeatureName::TENSE,
+                FeatureName::MOOD,
+                FeatureName::PERSON,
+                FeatureName::VERB_FORM,
+            ],
             predicate: Predicate::Verbal,
         }
     }
@@ -298,7 +297,7 @@ impl LanguageProfile {
         Self {
             order: Linearization::new(rules, Side::After),
             agreement: Agreement::new(
-                &["Gender", "Number"],
+                &[FeatureName::GENDER, FeatureName::NUMBER],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
             )
             .taking_from(&[(UniversalRelation::Nsubj, uast_core::UPos::Adj)]),
@@ -371,7 +370,14 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::spanish(),
-            inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
+            inflects: vec![
+                FeatureName::NUMBER,
+                FeatureName::CASE,
+                FeatureName::GENDER,
+                FeatureName::TENSE,
+                FeatureName::MOOD,
+                FeatureName::PERSON,
+            ],
             predicate: Predicate::Verbal,
         }
     }
@@ -390,7 +396,7 @@ impl LanguageProfile {
         Self {
             order: Linearization::new(rules, Side::After).verb_second(),
             agreement: Agreement::new(
-                &["Gender", "Number", "Case"],
+                &[FeatureName::GENDER, FeatureName::NUMBER, FeatureName::CASE],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
             ),
             // German's plural in `e` / `er` is the noun's and the adjective's:
@@ -416,7 +422,14 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::german(),
-            inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
+            inflects: vec![
+                FeatureName::NUMBER,
+                FeatureName::CASE,
+                FeatureName::GENDER,
+                FeatureName::TENSE,
+                FeatureName::MOOD,
+                FeatureName::PERSON,
+            ],
             predicate: Predicate::Bare,
         }
     }
@@ -453,7 +466,7 @@ impl LanguageProfile {
             // gives it.
             order: Linearization::new(rules, Side::After),
             agreement: Agreement::new(
-                &["Gender", "Number", "Case"],
+                &[FeatureName::GENDER, FeatureName::NUMBER, FeatureName::CASE],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
             )
             // Russian marks a bare predicate adjective for its subject:
@@ -477,7 +490,14 @@ impl LanguageProfile {
             orthography: Orthography::spaced(),
             // Russian writes a comma for the fraction, as German does.
             numbers: NumberFormat::german(),
-            inflects: inflects(&["Number", "Case", "Gender", "Tense", "Mood", "Person"]),
+            inflects: vec![
+                FeatureName::NUMBER,
+                FeatureName::CASE,
+                FeatureName::GENDER,
+                FeatureName::TENSE,
+                FeatureName::MOOD,
+                FeatureName::PERSON,
+            ],
             predicate: Predicate::Bare,
         }
     }
@@ -1039,7 +1059,7 @@ impl LanguageProfile {
         Self {
             order: Linearization::new(rules, Side::Before),
             agreement: Agreement::new(
-                &["Gender", "Number"],
+                &[FeatureName::GENDER, FeatureName::NUMBER],
                 &[UniversalRelation::Amod, UniversalRelation::Det],
             )
             .taking_from(&[(UniversalRelation::Nsubj, uast_core::UPos::Verb)]),
@@ -1055,7 +1075,7 @@ impl LanguageProfile {
                 cased: false,
             },
             numbers: NumberFormat::ungrouped(),
-            inflects: inflects(&["Gender", "Number"]),
+            inflects: vec![FeatureName::GENDER, FeatureName::NUMBER],
             predicate: Predicate::Verbal,
         }
     }

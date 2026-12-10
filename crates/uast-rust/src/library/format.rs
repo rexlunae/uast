@@ -1,5 +1,6 @@
 //! `format!` and its kin: format strings, `Display` and `Debug`.
 
+use crate::class_kind::ClassKind;
 use crate::library::collections::{RangeValue, RustMap};
 use crate::library::helpers::*;
 use crate::library::values::*;
@@ -8,6 +9,11 @@ use std::rc::Rc;
 use uast_eval::{Arguments, Exception, Interpreter, Value};
 mod spec;
 pub use spec::Spec;
+mod format_kind;
+pub use format_kind::FormatKind;
+mod debug_kind;
+mod radix;
+pub use debug_kind::DebugKind;
 mod formatter;
 pub use formatter::Formatter;
 mod debug_builder;
@@ -62,7 +68,7 @@ pub(crate) fn render(
                     ),
                     None => (inside.trim().to_string(), String::new()),
                 };
-                let mut spec = parse_spec(&spec_text);
+                let mut spec = parse_spec(&spec_text).map_err(|message| wrong(i, message))?;
                 // Width and precision named or numbered with `$`, or taken
                 // from the next argument with `.*`.
                 let resolve = |text: &str, next: &mut usize| -> Option<usize> {
@@ -121,7 +127,8 @@ fn precision_reference(spec: &str) -> Option<String> {
     Some(after[..end].to_string())
 }
 
-pub(crate) fn parse_spec(text: &str) -> Spec {
+/// The spec a `{}` writes after its `:`, or what is wrong with it.
+pub(crate) fn parse_spec(text: &str) -> Result<Spec, String> {
     let mut spec = Spec::default();
     let chars: Vec<char> = text.chars().collect();
     let mut at = 0;
@@ -152,49 +159,43 @@ pub(crate) fn parse_spec(text: &str) -> Spec {
         spec.zero = true;
         at += 1;
     }
-    let mut width = String::new();
-    while at < chars.len()
-        && (chars[at].is_alphanumeric() || chars[at] == '_')
-        && !matches!(chars[at], '?')
-    {
-        width.push(chars[at]);
-        at += 1;
-    }
-    if chars.get(at) == Some(&'$') {
-        at += 1;
-        width.clear();
-    } else if !width.is_empty() && !width.chars().all(|c| c.is_ascii_digit()) {
-        // A type letter, not a width.
-        at -= width.len();
-        width.clear();
-    }
-    spec.width = width.parse().ok();
+    // `count` is `integer | identifier '$' | integer '$'`; without a `$`
+    // only the leading digits belong to it and the rest is the type.
+    let count = |at: &mut usize| -> Option<usize> {
+        let start = *at;
+        let mut end = start;
+        while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_') {
+            end += 1;
+        }
+        if chars.get(end) == Some(&'$') {
+            *at = end + 1;
+            return None;
+        }
+        let digits = chars[start..end]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        *at = start + digits;
+        chars[start..start + digits]
+            .iter()
+            .collect::<String>()
+            .parse()
+            .ok()
+    };
+    spec.width = count(&mut at);
     if chars.get(at) == Some(&'.') {
         at += 1;
-        let mut precision = String::new();
-        while at < chars.len()
-            && (chars[at].is_alphanumeric() || chars[at] == '_' || chars[at] == '*')
-        {
-            precision.push(chars[at]);
+        if chars.get(at) == Some(&'*') {
             at += 1;
-            if precision == "*" {
-                break;
-            }
-        }
-        if chars.get(at) == Some(&'$') {
-            at += 1;
-        } else if let Ok(p) = precision.parse() {
-            spec.precision = Some(p);
-        } else if precision != "*" {
-            at -= precision.len();
+        } else {
+            spec.precision = count(&mut at);
         }
     }
-    spec.kind = chars[at.min(chars.len())..]
-        .iter()
-        .collect::<String>()
-        .trim()
-        .to_string();
-    spec
+    let kind: String = chars[at.min(chars.len())..].iter().collect();
+    let kind = kind.trim();
+    spec.kind = FormatKind::from_name(kind)
+        .ok_or_else(|| format!("unknown format trait `{kind}` in `{{:{text}}}`"))?;
+    Ok(spec)
 }
 
 /// `value` shown as `spec` says.
@@ -204,74 +205,62 @@ pub(crate) fn with_spec(
     spec: &Spec,
 ) -> Result<String, Exception> {
     let v = deref(value);
-    let body = match spec.kind.as_str() {
-        "?" | "#?" => debug(i, &v, spec.alternate, 0)?,
-        "x" | "X" | "o" | "b" | "x?" | "X?" => {
-            let n = int_of(&v).unwrap_or(0);
-            let kind = spec.kind.trim_end_matches('?');
-            let (digits, prefix) = match kind {
-                "x" => (format!("{n:x}"), "0x"),
-                "X" => (format!("{n:X}"), "0x"),
-                "o" => (format!("{n:o}"), "0o"),
-                _ => (format!("{n:b}"), "0b"),
-            };
-            let digits = if n < 0 {
-                // Two's complement in the narrowest width that holds it.
-                let bits = if n >= i32::MIN as i128 { 32 } else { 64 };
-                let u = n & ((1i128 << bits) - 1);
-                match kind {
-                    "x" => format!("{u:x}"),
-                    "X" => format!("{u:X}"),
-                    "o" => format!("{u:o}"),
-                    _ => format!("{u:b}"),
-                }
-            } else {
-                digits
-            };
-            if spec.alternate {
-                return Ok(pad_number(prefix, &digits, spec));
-            }
-            digits
+    let body = if let Some(radix) = spec.kind.radix() {
+        let n = int_of(&v).unwrap_or(0);
+        let digits = if n < 0 {
+            // Two's complement in the narrowest width that holds it.
+            let bits = if n >= i32::MIN as i128 { 32 } else { 64 };
+            radix.digits(n & ((1i128 << bits) - 1))
+        } else {
+            radix.digits(n)
+        };
+        if spec.alternate {
+            return Ok(pad_number(radix.prefix(), &digits, spec));
         }
-        "e" | "E" => {
-            let f = float_of(&v).unwrap_or(0.0);
-            let s = match spec.precision {
-                Some(p) => format!("{f:.p$e}"),
-                None => format!("{f:e}"),
-            };
-            if spec.kind == "E" {
-                s.to_uppercase()
-            } else {
-                s
-            }
-        }
-        _ => match &v {
-            Value::Float(f) => {
+        digits
+    } else {
+        match spec.kind {
+            FormatKind::Debug => debug(i, &v, spec.alternate, 0)?,
+            FormatKind::LowerExp | FormatKind::UpperExp => {
+                let f = float_of(&v).unwrap_or(0.0);
                 let s = match spec.precision {
-                    Some(p) => format!("{f:.p$}"),
-                    None => format!("{f}"),
+                    Some(p) => format!("{f:.p$e}"),
+                    None => format!("{f:e}"),
                 };
-                if spec.plus && *f >= 0.0 {
-                    format!("+{s}")
+                if spec.kind == FormatKind::UpperExp {
+                    s.to_uppercase()
                 } else {
                     s
                 }
             }
-            Value::Int(n) => {
-                if spec.plus && *n >= 0 {
-                    format!("+{n}")
-                } else {
-                    n.to_string()
+            _ => match &v {
+                Value::Float(f) => {
+                    let s = match spec.precision {
+                        Some(p) => format!("{f:.p$}"),
+                        None => format!("{f}"),
+                    };
+                    if spec.plus && *f >= 0.0 {
+                        format!("+{s}")
+                    } else {
+                        s
+                    }
                 }
-            }
-            _ => {
-                let s = display_with(i, &v, spec)?;
-                match spec.precision {
-                    Some(p) if is_text(&v) => s.chars().take(p).collect(),
-                    _ => s,
+                Value::Int(n) => {
+                    if spec.plus && *n >= 0 {
+                        format!("+{n}")
+                    } else {
+                        n.to_string()
+                    }
                 }
-            }
-        },
+                _ => {
+                    let s = display_with(i, &v, spec)?;
+                    match spec.precision {
+                        Some(p) if is_text(&v) => s.chars().take(p).collect(),
+                        _ => s,
+                    }
+                }
+            },
+        }
     };
     let numeric = matches!(v, Value::Int(_) | Value::Float(_));
     if spec.zero && numeric {
@@ -488,16 +477,13 @@ pub(crate) fn debug(
             {
                 let spec = Spec {
                     alternate: pretty,
-                    kind: "?".into(),
+                    kind: FormatKind::Debug,
                     ..Spec::default()
                 };
                 return user_fmt_with(i, &f, &v, &spec);
             }
             let name = o.class.name.to_string();
-            let kind = match o.class.member("$kind") {
-                Some(Value::Str(k)) => k.to_string(),
-                _ => "named".into(),
-            };
+            let kind = ClassKind::of(&o.class).unwrap_or(ClassKind::Named);
             let fields = match o.class.member("$fields") {
                 Some(Value::Tuple(t)) => t.iter().filter_map(text).collect::<Vec<_>>(),
                 _ => vec![],
@@ -506,13 +492,13 @@ pub(crate) fn debug(
                 .iter()
                 .map(|f| o.fields.borrow().get_str(f).unwrap_or(Value::None))
                 .collect();
-            match kind.as_str() {
-                "unit" | "enum" => name,
-                "tuple" => {
+            match kind {
+                ClassKind::Unit | ClassKind::Enum => name,
+                ClassKind::Tuple => {
                     let inner = list(i, "(", ")", values)?;
                     format!("{name}{inner}")
                 }
-                _ => {
+                ClassKind::Named => {
                     if fields.is_empty() {
                         return Ok(name);
                     }
@@ -706,12 +692,8 @@ pub(crate) fn formatter_method(
         "precision" => option(i, f.spec.precision.map(|w| Value::Int(w as i128))),
         "fill" => Value::str(f.spec.fill.unwrap_or(' ').to_string()),
         "debug_struct" | "debug_tuple" | "debug_list" | "debug_set" | "debug_map" => {
-            let kind = match name {
-                "debug_struct" => "struct",
-                "debug_tuple" => "tuple",
-                "debug_list" => "list",
-                "debug_set" => "set",
-                _ => "map",
+            let Some(kind) = DebugKind::from_method(name) else {
+                return Err(wrong(i, format!("a Formatter has no method {name}")));
             };
             Value::Opaque(Rc::new(DebugBuilder {
                 kind,
@@ -733,7 +715,7 @@ fn builder_method(
 ) -> Outcome {
     match name {
         "field" => {
-            let (label, value) = if b.kind == "struct" {
+            let (label, value) = if b.kind == DebugKind::Struct {
                 (text(&arg(&a, 0)), arg(&a, 1))
             } else {
                 (None, arg(&a, 0))
@@ -742,7 +724,7 @@ fn builder_method(
             Ok(v.clone())
         }
         "entry" => {
-            if b.kind == "map" {
+            if b.kind == DebugKind::Map {
                 let pair = Value::tuple(vec![arg(&a, 0), arg(&a, 1)]);
                 b.fields.borrow_mut().push((Some("$pair".into()), pair));
             } else {
@@ -752,7 +734,7 @@ fn builder_method(
         }
         "entries" => {
             for x in crate::library::iterators::collect_all(i, &arg(&a, 0))? {
-                if b.kind == "map" {
+                if b.kind == DebugKind::Map {
                     b.fields.borrow_mut().push((Some("$pair".into()), x));
                 } else {
                     b.fields.borrow_mut().push((None, x));
@@ -781,13 +763,13 @@ fn builder_method(
                 });
             }
             let (open, close) = match b.kind {
-                "struct" => (format!("{} {{ ", b.name), " }".to_string()),
-                "tuple" => (format!("{}(", b.name), ")".to_string()),
-                "list" => ("[".to_string(), "]".to_string()),
-                _ => ("{".to_string(), "}".to_string()),
+                DebugKind::Struct => (format!("{} {{ ", b.name), " }".to_string()),
+                DebugKind::Tuple => (format!("{}(", b.name), ")".to_string()),
+                DebugKind::List => ("[".to_string(), "]".to_string()),
+                DebugKind::Set | DebugKind::Map => ("{".to_string(), "}".to_string()),
             };
             let s = if parts.is_empty() {
-                if b.kind == "struct" || b.kind == "tuple" {
+                if matches!(b.kind, DebugKind::Struct | DebugKind::Tuple) {
                     b.name.clone()
                 } else {
                     format!("{}{}", open.trim(), close.trim())

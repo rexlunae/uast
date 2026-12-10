@@ -469,7 +469,7 @@ impl Sema {
     ) -> Option<Found> {
         let identifier: Rc<str> = match &part.name {
             UnqualifiedName::Identifier(i) => i.clone(),
-            UnqualifiedName::Operator(o) if !prefix => Rc::from(format!("operator{o}")),
+            UnqualifiedName::Operator(o) if !prefix => Rc::from(o.function_name()),
             UnqualifiedName::Decltype(tokens) => {
                 return Some(Found::Type(self.decltype_type(tokens.clone(), ctx)));
             }

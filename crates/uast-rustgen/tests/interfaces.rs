@@ -356,7 +356,11 @@ fn compiled_with(
         fs::write(target, contents).unwrap();
     }
     let output = Command::new(env!("CARGO"))
-        .args(["run", "--quiet", "--offline", "--manifest-path"])
+        // Not `--offline`: the fixture crate has its own `[workspace]` and
+        // lockfile, so it resolves its SIMD backend afresh. A machine that
+        // has the source but not the crates.io index entry cannot do that
+        // offline, and the fixture then fails to build for the wrong reason.
+        .args(["run", "--quiet", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
         .output()
         .unwrap();
@@ -401,7 +405,8 @@ fn library(program: &Program, package: &str) -> String {
         fs::write(target, contents).unwrap();
     }
     let output = Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "--offline", "--manifest-path"])
+        // Not `--offline`, for the reason the run above gives.
+        .args(["build", "--quiet", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
         .output()
         .unwrap();

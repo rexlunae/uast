@@ -4,13 +4,19 @@
 
 use std::collections::HashMap;
 
-use uast_core::{AttributeValue, MeshNode, NodeId, NodeType, Tree, TreeBuilder, TreeError};
+use uast_core::{
+    AttributeKey, AttributeName, AttributeValue, MeshNode, NodeId, NodeType, Tree, TreeBuilder,
+    TreeError,
+};
 use uast_xml::XmlDocument;
 
 pub(crate) type Attributes = Vec<(String, AttributeValue)>;
 
-pub(crate) fn text(key: &str, value: impl Into<String>) -> (String, AttributeValue) {
-    (key.to_string(), AttributeValue::Text(value.into()))
+pub(crate) fn text(key: impl AttributeName, value: impl Into<String>) -> (String, AttributeValue) {
+    (
+        key.attribute_name().to_owned(),
+        AttributeValue::Text(value.into()),
+    )
 }
 
 pub(crate) fn flag(key: &str, value: bool) -> (String, AttributeValue) {
@@ -116,7 +122,7 @@ impl<'a> XmlMesh<'a> {
             return builder.push(
                 NodeType::ROOT,
                 node.span,
-                vec![text("language", language)],
+                vec![text(AttributeKey::Language, language)],
                 &copied,
             );
         }

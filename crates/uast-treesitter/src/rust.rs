@@ -84,7 +84,7 @@ mod tests {
         let language = root
             .attributes
             .iter()
-            .find(|(k, _)| k == "language")
+            .find(|(k, _)| *k == uast_core::AttributeKey::Language)
             .and_then(|(_, v)| v.as_text());
         assert_eq!(language, Some("code:rust"));
     }

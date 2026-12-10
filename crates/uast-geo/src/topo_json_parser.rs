@@ -2,7 +2,8 @@ use crate::{GeoJsonError, TopoJson, TopoJsonObject};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uast_core::{
-    AttributeValue, Envelope, GeometryKind, NodeId, NodeType, Position, Tree, TreeBuilder, Uast,
+    AttributeKey, AttributeValue, Envelope, GeometryKind, NodeId, NodeType, Position, Tree,
+    TreeBuilder, Uast,
 };
 use uast_json::JsonParser;
 
@@ -111,7 +112,7 @@ impl TopoJsonParser {
             NodeType::ROOT,
             root.span,
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:topojson".to_string()),
             )],
             &[copied],
@@ -298,7 +299,7 @@ mod tests {
         );
         let root = topology.tree.node(topology.tree.root());
         assert_eq!(
-            root.attribute("language"),
+            root.attribute(uast_core::AttributeKey::Language),
             Some(&AttributeValue::Text("code:topojson".to_string()))
         );
     }

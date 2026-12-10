@@ -1,7 +1,8 @@
 //! The state of reading one formula's meaning, and the reading itself.
 
 use uast_core::{
-    AttributeValue, MathNode, MathVariant, NodeId, NodeType, Rational, TableKind, Tree,
+    AttributeKey, AttributeName, AttributeValue, MathNode, MathVariant, NodeId, NodeType, Rational,
+    TableKind, Tree,
 };
 
 use super::{
@@ -36,7 +37,7 @@ impl Lowering<'_> {
         MathNode::from_type(self.tree.node(id).node_type)
     }
 
-    fn text(&self, id: NodeId, key: &str) -> Option<&str> {
+    fn text(&self, id: NodeId, key: impl AttributeName) -> Option<&str> {
         self.tree
             .node(id)
             .attribute(key)
@@ -111,7 +112,7 @@ impl Lowering<'_> {
             .filter(|&(index, _)| index != base_index)
             .map(|(_, &child)| child)
             .collect();
-        let position = self.text(id, "position").unwrap_or("");
+        let position = self.text(id, AttributeKey::Position).unwrap_or("");
         let (low, high) = match (position, scripts.as_slice()) {
             ("sub" | "under", [low]) => (Some(*low), None),
             ("sup" | "over", [high]) => (None, Some(*high)),
@@ -126,7 +127,9 @@ impl Lowering<'_> {
 
     pub(super) fn node(&mut self, id: NodeId) -> MathExpression {
         if self.tree.node(id).node_type == NodeType::ERROR {
-            let message = self.text(id, "message").unwrap_or("unreadable layout");
+            let message = self
+                .text(id, AttributeKey::Message)
+                .unwrap_or("unreadable layout");
             return MathExpression::error(message).at(id);
         }
         let Some(kind) = self.kind(id) else {

@@ -1,6 +1,7 @@
 //! Constant expressions in operands: `$288+0+32`, `-128+32(%rsp)`, `$~15`, `$(1<<3)|1`.
 
 use crate::Precedence;
+use crate::constant_op::ConstantOp;
 use crate::reading::integer;
 
 /// The value of an integer constant expression, as the assembler whose operator
@@ -56,10 +57,7 @@ pub(crate) fn constant(text: &str, precedence: Precedence) -> Option<i64> {
             at += 1;
             continue;
         }
-        let rest = &text[at..];
-        let operator = OPERATORS
-            .iter()
-            .find(|operator| rest.starts_with(operator.as_bytes()))?;
+        let operator = ConstantOp::scan(&text[at..])?;
         let level = precedence.level(operator)?;
         while let Some(&top) = pending.last() {
             match top {
@@ -71,7 +69,7 @@ pub(crate) fn constant(text: &str, precedence: Precedence) -> Option<i64> {
             reduce(top, &mut values, precedence)?;
         }
         pending.push(Pending::Binary(operator, level));
-        at += operator.len();
+        at += operator.as_str().len();
         operand = true;
     }
     if operand {
@@ -86,19 +84,11 @@ pub(crate) fn constant(text: &str, precedence: Precedence) -> Option<i64> {
     }
 }
 
-/// The binary operators, longest first so `<<` is not read as `<`. Comparisons and
-/// logical operators are listed so that they end an expression rather than being
-/// read as two operators.
-const OPERATORS: &[&str] = &[
-    "<<", ">>", "//", "%%", "||", "&&", "==", "!=", "<=", ">=", "<>", "+", "-", "*", "/", "%", "|",
-    "^", "&", "!", "<", ">",
-];
-
 /// An operator waiting for its operands, or an open parenthesis.
 #[derive(Clone, Copy)]
 enum Pending {
     Unary(u8),
-    Binary(&'static str, u8),
+    Binary(ConstantOp, u8),
     Open,
 }
 
@@ -125,24 +115,33 @@ fn reduce(operator: Pending, values: &mut Vec<i64>, precedence: Precedence) -> O
     Some(())
 }
 
-fn apply(operator: &str, left: i64, right: i64, precedence: Precedence) -> Option<i64> {
+fn apply(operator: ConstantOp, left: i64, right: i64, precedence: Precedence) -> Option<i64> {
     let unsigned = precedence == Precedence::Nasm;
     let shift = || u32::try_from(right).ok().filter(|&n| n < 64);
     Some(match operator {
-        "+" => left.wrapping_add(right),
-        "-" => left.wrapping_sub(right),
-        "*" => left.wrapping_mul(right),
-        "/" if unsigned => (left as u64).checked_div(right as u64)? as i64,
-        "%" if unsigned => (left as u64).checked_rem(right as u64)? as i64,
-        "/" | "//" => left.checked_div(right)?,
-        "%" | "%%" => left.checked_rem(right)?,
-        "<<" => left << shift()?,
-        ">>" => ((left as u64) >> shift()?) as i64,
-        "|" => left | right,
-        "^" => left ^ right,
-        "&" => left & right,
-        "!" => left | !right,
-        _ => return None,
+        ConstantOp::Add => left.wrapping_add(right),
+        ConstantOp::Sub => left.wrapping_sub(right),
+        ConstantOp::Mul => left.wrapping_mul(right),
+        ConstantOp::Div if unsigned => (left as u64).checked_div(right as u64)? as i64,
+        ConstantOp::Rem if unsigned => (left as u64).checked_rem(right as u64)? as i64,
+        ConstantOp::Div | ConstantOp::DivSigned => left.checked_div(right)?,
+        ConstantOp::Rem | ConstantOp::RemSigned => left.checked_rem(right)?,
+        ConstantOp::Shl => left << shift()?,
+        ConstantOp::Shr => ((left as u64) >> shift()?) as i64,
+        ConstantOp::Or => left | right,
+        ConstantOp::Xor => left ^ right,
+        ConstantOp::And => left & right,
+        ConstantOp::OrNot => left | !right,
+        // Comparisons and logical operators are not evaluated.
+        ConstantOp::LogicalOr
+        | ConstantOp::LogicalAnd
+        | ConstantOp::Eq
+        | ConstantOp::Ne
+        | ConstantOp::Le
+        | ConstantOp::Ge
+        | ConstantOp::NotEqual
+        | ConstantOp::Lt
+        | ConstantOp::Gt => return None,
     })
 }
 

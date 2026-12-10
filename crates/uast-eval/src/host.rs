@@ -199,6 +199,13 @@ pub trait Host: Any {
         Inherited::Last
     }
 
+    /// The member an object's class says what whole number it stands for
+    /// with as an index (Python's `__index__`): a list's subscript, a slice
+    /// bound or a repetition count.
+    fn index_method(&mut self) -> Option<&'static str> {
+        None
+    }
+
     /// The member an object's class defines `left op= right` with, when
     /// the language lets a class say how its objects change where they are
     /// (Python's `__iadd__`): what it gives is what the target is then.

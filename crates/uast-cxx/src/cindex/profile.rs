@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::Flags;
+use super::{Flags, X86Feature};
 
 /// The macros predefined for `-std=c++20` with no other flags, as
 /// `clang -dM -E` lists them.
@@ -48,13 +48,8 @@ pub fn predefines(flags: &Flags) -> Vec<String> {
         .collect();
     let mut gone: Vec<&str> = vec![];
     let mut set: Vec<(&str, &str)> = vec![];
-    let gnu = flags.standard.starts_with("gnu");
-    let (by_standard, set_by_standard) = standard(
-        flags
-            .standard
-            .trim_start_matches("gnu++")
-            .trim_start_matches("c++"),
-    );
+    let gnu = flags.standard.gnu;
+    let (by_standard, set_by_standard) = standard(flags.standard.version.as_str());
     gone.extend(by_standard);
     set.extend(set_by_standard);
     if gnu {
@@ -132,74 +127,10 @@ pub fn predefines(flags: &Flags) -> Vec<String> {
 
 /// The macros each `-m` instruction set flag defines, with those it
 /// implies, as clang has them; `-mno-` ones undefine theirs.
-fn features(given: &[String]) -> Vec<(&'static str, bool)> {
-    const SSE3: &[&str] = &["__SSE3__"];
-    const SSSE3: &[&str] = &["__SSE3__", "__SSSE3__"];
-    const SSE41: &[&str] = &["__SSE3__", "__SSSE3__", "__SSE4_1__"];
-    const SSE42: &[&str] = &[
-        "__SSE3__",
-        "__SSSE3__",
-        "__SSE4_1__",
-        "__SSE4_2__",
-        "__CRC32__",
-        "__POPCNT__",
-    ];
-    const AVX: &[&str] = &[
-        "__SSE3__",
-        "__SSSE3__",
-        "__SSE4_1__",
-        "__SSE4_2__",
-        "__CRC32__",
-        "__POPCNT__",
-        "__AVX__",
-        "__XSAVE__",
-    ];
-    const AVX2: &[&str] = &[
-        "__SSE3__",
-        "__SSSE3__",
-        "__SSE4_1__",
-        "__SSE4_2__",
-        "__CRC32__",
-        "__POPCNT__",
-        "__AVX__",
-        "__XSAVE__",
-        "__AVX2__",
-    ];
-    const FMA: &[&str] = &[
-        "__SSE3__",
-        "__SSSE3__",
-        "__SSE4_1__",
-        "__SSE4_2__",
-        "__CRC32__",
-        "__POPCNT__",
-        "__AVX__",
-        "__XSAVE__",
-        "__FMA__",
-    ];
+fn features(given: &[(X86Feature, bool)]) -> Vec<(&'static str, bool)> {
     let mut out = vec![];
-    for f in given {
-        let (on, name) = match f.strip_prefix("no-") {
-            Some(n) => (false, n),
-            None => (true, f.as_str()),
-        };
-        let macros: &[&'static str] = match name {
-            "sse3" => SSE3,
-            "ssse3" => SSSE3,
-            "sse4.1" => SSE41,
-            "sse4.2" | "sse4" => SSE42,
-            "avx" => AVX,
-            "avx2" => AVX2,
-            "fma" => FMA,
-            "popcnt" => &["__POPCNT__"],
-            "lzcnt" => &["__LZCNT__"],
-            "bmi" => &["__BMI__"],
-            "bmi2" => &["__BMI2__"],
-            "aes" => &["__AES__"],
-            "pclmul" => &["__PCLMUL__"],
-            "cx16" => &["__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16"],
-            "f16c" => &["__F16C__"],
-            _ => &[],
-        };
+    for &(feature, on) in given {
+        let macros = feature.macros();
         // Turning one off turns off only its own macro, not what it
         // implies.
         let macros = if on {

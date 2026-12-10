@@ -2,7 +2,9 @@ use object::FileKind;
 use object::read::archive::ArchiveFile;
 use object::read::macho::{FatArch, MachOFatFile32, MachOFatFile64};
 use serde::{Deserialize, Serialize};
-use uast_core::{AttributeValue, NodeId, NodeType, ObjectNode, Span, Tree, TreeBuilder, Uast};
+use uast_core::{
+    AttributeKey, AttributeValue, NodeId, NodeType, ObjectNode, Span, Tree, TreeBuilder, Uast,
+};
 
 use crate::ObjectError;
 use crate::fatbin::{fatbin_into, is_fatbin};
@@ -64,7 +66,7 @@ impl ObjectReader {
             Self::file_into(&mut builder, bytes)?
         };
         let attributes = vec![(
-            "language".to_string(),
+            AttributeKey::Language.into(),
             AttributeValue::Text(format!("code:{language}")),
         )];
         let whole = Span {

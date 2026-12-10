@@ -1,5 +1,5 @@
 use super::lossless::Lossless;
-use uast_core::{AttributeValue, NodeId, TreeBuilder};
+use uast_core::{AttributeKey, AttributeValue, NodeId, TreeBuilder};
 use uast_treesitter::{CFamilyLanguage, spine_from_cst};
 
 /// The parser for the C or C++ between directives.
@@ -41,7 +41,7 @@ impl Embedded {
             body,
             start as u64,
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(dialect.to_string()),
             )],
         )

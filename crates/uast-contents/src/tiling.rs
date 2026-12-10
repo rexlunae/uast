@@ -1,29 +1,50 @@
 //! Building lossless trees over a text from the spans a parser reports.
 
 use uast_core::{
-    AttributeValue, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree, TreeBuilder,
+    AttributeKey, AttributeValue, NodeId, NodeType, SourceLanguage, Span, TokenKind, Tree,
+    TreeBuilder,
 };
+
+use crate::role::Role;
 
 /// The span `start..end`.
 pub(crate) fn span(start: usize, end: usize) -> Span {
     Span::new(start as u64, end as u64).expect("offsets come from one text in order")
 }
 
-/// A `Token` leaf over `text[start..end]`, classed by its text, with `role`
-/// when the parser named what it is.
+/// A `Token` leaf over `text[start..end]`, classed by its text.
 pub(crate) fn token(
     builder: &mut TreeBuilder,
     text: &str,
     start: usize,
     end: usize,
-    role: Option<&str>,
 ) -> Option<NodeId> {
-    let mut attributes = vec![(
-        "kind".to_string(),
-        AttributeValue::Text(TokenKind::of_text(&text[start..end]).as_str().to_string()),
-    )];
+    leaf(builder, text, start, end, None)
+}
+
+/// A `Token` leaf over `text[start..end]`, classed by its text, with the
+/// `role` the parser named.
+pub(crate) fn role_token(
+    builder: &mut TreeBuilder,
+    text: &str,
+    start: usize,
+    end: usize,
+    role: impl Role,
+) -> Option<NodeId> {
+    leaf(builder, text, start, end, Some(role.as_str()))
+}
+
+fn leaf(
+    builder: &mut TreeBuilder,
+    text: &str,
+    start: usize,
+    end: usize,
+    role: Option<&'static str>,
+) -> Option<NodeId> {
+    let mut attributes =
+        vec![AttributeKey::Kind.text(TokenKind::of_text(&text[start..end]).as_str())];
     if let Some(role) = role {
-        attributes.push(("role".to_string(), AttributeValue::Text(role.to_string())));
+        attributes.push(AttributeKey::Role.text(role));
     }
     builder
         .push_leaf(NodeType::TOKEN, span(start, end), attributes)
@@ -37,7 +58,7 @@ pub(crate) fn group(
     text: &str,
     start: usize,
     end: usize,
-    role: &str,
+    role: impl Role,
     parts: &[(usize, usize, NodeId)],
 ) -> Option<NodeId> {
     let mut children = Vec::with_capacity(parts.len() * 2 + 1);
@@ -47,19 +68,19 @@ pub(crate) fn group(
             return None;
         }
         if part_start > at {
-            children.push(token(builder, text, at, part_start, None)?);
+            children.push(token(builder, text, at, part_start)?);
         }
         children.push(id);
         at = part_end;
     }
     if at < end {
-        children.push(token(builder, text, at, end, None)?);
+        children.push(token(builder, text, at, end)?);
     }
     builder
         .push(
             NodeType::GROUP,
             span(start, end),
-            vec![("role".to_string(), AttributeValue::Text(role.to_string()))],
+            vec![AttributeKey::Role.text(role.as_str())],
             &children,
         )
         .ok()
@@ -77,7 +98,7 @@ pub(crate) fn finish(
             NodeType::ROOT,
             span(0, text.len()),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text(language.to_string()),
             )],
             &[body],
@@ -127,7 +148,7 @@ fn copy(builder: &mut TreeBuilder, tree: &Tree, id: NodeId, text: &str) -> Optio
             return None;
         }
         if child_start > at {
-            children.push(token(builder, text, at, child_start, None)?);
+            children.push(token(builder, text, at, child_start)?);
         }
         children.push(stacker::maybe_grow(64 * 1024, 1024 * 1024, || {
             copy(builder, tree, child, text)
@@ -135,7 +156,7 @@ fn copy(builder: &mut TreeBuilder, tree: &Tree, id: NodeId, text: &str) -> Optio
         at = at.max(child_end);
     }
     if at < end {
-        children.push(token(builder, text, at, end, None)?);
+        children.push(token(builder, text, at, end)?);
     }
     builder
         .push(

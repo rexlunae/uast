@@ -1,7 +1,7 @@
 use super::flags;
 use super::{
-    BitOp, ControlEffect, Effect, Flag, InstructionView, IsaSemantics, Location, Operand,
-    RegisterRef, ShiftKind, Target, Transfer, UnaryBitOp, Value,
+    ArmCondition, BitOp, ControlEffect, Effect, Flag, InstructionView, IsaSemantics, Location,
+    Operand, RegisterRef, ShiftKind, Target, Transfer, UnaryBitOp, Value,
 };
 use uast_core::ByteOrder;
 
@@ -69,7 +69,7 @@ const BASES: &[(&str, bool)] = &[
 struct Split<'a> {
     base: &'a str,
     sets_flags: bool,
-    condition: Option<&'a str>,
+    condition: Option<ArmCondition>,
 }
 
 /// Splits `mnemonic` into a known operation, an `s`, and a condition code, in UAL order
@@ -79,7 +79,7 @@ fn split(mnemonic: &str) -> Option<Split<'_>> {
         let rest = mnemonic.strip_prefix(base)?;
         let (sets_flags, rest) = match rest.strip_prefix('s') {
             Some(after)
-                if takes_s && (after.is_empty() || flags::ARM_CONDITIONS.contains(&after)) =>
+                if takes_s && (after.is_empty() || ArmCondition::from_name(after).is_some()) =>
             {
                 (true, after)
             }
@@ -87,8 +87,7 @@ fn split(mnemonic: &str) -> Option<Split<'_>> {
         };
         let condition = match rest {
             "" => None,
-            code if flags::ARM_CONDITIONS.contains(&code) => Some(code),
-            _ => return None,
+            code => Some(ArmCondition::from_name(code)?),
         };
         Some(Split {
             base,
@@ -522,8 +521,8 @@ impl IsaSemantics for Arm {
         let split = split(mnemonic)?;
         let effect = self.unguarded(&split, &view.operands)?;
         match split.condition {
-            None | Some("al") => Some(effect),
-            Some(code) => Some(effect.guarded(flags::arm_condition(code)?)),
+            None | Some(ArmCondition::Always) => Some(effect),
+            Some(condition) => Some(effect.guarded(condition.test())),
         }
     }
 }
@@ -531,19 +530,22 @@ impl IsaSemantics for Arm {
 #[cfg(test)]
 mod tests {
     use super::split;
+    use crate::machine::ArmCondition;
 
     #[test]
     fn mnemonics_split_into_operation_flags_and_condition() {
-        fn parts(m: &str) -> Option<(&str, bool, Option<&str>)> {
+        fn parts(m: &str) -> Option<(&str, bool, Option<ArmCondition>)> {
             split(m).map(|s| (s.base, s.sets_flags, s.condition))
         }
-        assert_eq!(parts("addseq"), Some(("add", true, Some("eq"))));
-        assert_eq!(parts("bls"), Some(("b", false, Some("ls"))));
-        assert_eq!(parts("blt"), Some(("b", false, Some("lt"))));
-        assert_eq!(parts("bleq"), Some(("bl", false, Some("eq"))));
+        use ArmCondition::{Equal, Less, LowerOrSame, NotEqual};
+        assert_eq!(parts("addseq"), Some(("add", true, Some(Equal))));
+        assert_eq!(parts("bls"), Some(("b", false, Some(LowerOrSame))));
+        assert_eq!(parts("blt"), Some(("b", false, Some(Less))));
+        assert_eq!(parts("bleq"), Some(("bl", false, Some(Equal))));
         assert_eq!(parts("movs"), Some(("mov", true, None)));
         assert_eq!(parts("teq"), Some(("teq", false, None)));
-        assert_eq!(parts("bxne"), Some(("bx", false, Some("ne"))));
+        assert_eq!(parts("bxne"), Some(("bx", false, Some(NotEqual))));
+        assert_eq!(parts("addhs"), parts("addcs"));
         assert_eq!(parts("vadd"), None);
     }
 }

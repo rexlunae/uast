@@ -1,8 +1,8 @@
 use crate::{BitRange, Endpoints, FieldValue, NetError, PortNumber, Transport};
 use std::ops::Range;
 use uast_core::{
-    AttributeValue, ByteOrder, Grammar, GrammarVersion, NodeId, NodeType, Span, TokenKind,
-    TreeBuilder, WireNode,
+    AttributeKey, AttributeValue, ByteOrder, Grammar, GrammarVersion, NodeId, NodeType, Span,
+    TokenKind, TreeBuilder, WireNode,
 };
 
 /// What a dissector writes one unit through: reads of the unit's bytes in its
@@ -213,7 +213,7 @@ impl<'a> UnitWriter<'a> {
         let mut attributes = field_attributes(name, value.into());
         if order != self.order {
             attributes.push((
-                "byte_order".to_string(),
+                AttributeKey::ByteOrder.into(),
                 AttributeValue::Text(order.name().to_string()),
             ));
         }
@@ -374,10 +374,7 @@ impl<'a> UnitWriter<'a> {
         Ok(self.builder.push_leaf(
             NodeType::TOKEN,
             span,
-            vec![(
-                "kind".to_string(),
-                AttributeValue::Text(kind.as_str().to_string()),
-            )],
+            vec![AttributeKey::Kind.text(kind.as_str())],
         )?)
     }
 

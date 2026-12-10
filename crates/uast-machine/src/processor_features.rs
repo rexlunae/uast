@@ -7,7 +7,7 @@
 //! mnemonic, the operands and, for x86's AVX-512, the encoding. What none of them
 //! names is not refused: a reader only refuses what it knows.
 
-use uast_core::InstructionSet;
+use uast_core::{InstructionSet, ProcessorFeature};
 
 /// The features an instruction of `isa` needs, given Capstone's `groups` for it, its
 /// `mnemonic` and `operands` as Capstone printed them, and its encoding `bytes`.
@@ -17,23 +17,23 @@ pub(crate) fn needed(
     mnemonic: &str,
     operands: &str,
     bytes: &[u8],
-) -> Vec<&'static str> {
+) -> Vec<ProcessorFeature> {
     let mut features = Vec::new();
-    match isa.as_str() {
-        "x86-64" => {
+    match isa {
+        InstructionSet::X86_64 => {
             features.extend(groups.iter().filter_map(|group| x86_group(group)));
             // Capstone leaves the groups off some AVX-512 instructions, and an
             // unmasked one on low registers prints as its VEX form does, so the
             // encoding decides.
             let evex = x86_evex(bytes);
             if evex {
-                features.push("avx512f");
+                features.push(ProcessorFeature::Avx512f);
             }
             // The last word, past any printed prefix (`lock cmpxchg16b`).
             let mnemonic = mnemonic.split_whitespace().last().unwrap_or(mnemonic);
             features.extend(x86_mnemonic(mnemonic, operands, evex));
         }
-        "aarch64" => {
+        InstructionSet::AARCH64 => {
             features.extend(
                 groups
                     .iter()
@@ -62,92 +62,98 @@ fn x86_evex(bytes: &[u8]) -> bool {
 }
 
 /// The feature a Capstone x86 group names.
-fn x86_group(group: &str) -> Option<&'static str> {
+fn x86_group(group: &str) -> Option<ProcessorFeature> {
     Some(match group {
-        "3dnow" => "3dnow",
-        "aes" => "aes",
-        "adx" => "adx",
-        "avx" => "avx",
-        "avx2" => "avx2",
-        "avx512" => "avx512f",
-        "bmi" => "bmi",
-        "bmi2" => "bmi2",
-        "bwi" => "avx512bw",
-        "cdi" => "avx512cd",
-        "cmov" => "cmov",
-        "dqi" => "avx512dq",
-        "eri" => "avx512er",
+        "3dnow" => ProcessorFeature::ThreeDNow,
+        "aes" => ProcessorFeature::Aes,
+        "adx" => ProcessorFeature::Adx,
+        "avx" => ProcessorFeature::Avx,
+        "avx2" => ProcessorFeature::Avx2,
+        "avx512" => ProcessorFeature::Avx512f,
+        "bmi" => ProcessorFeature::Bmi,
+        "bmi2" => ProcessorFeature::Bmi2,
+        "bwi" => ProcessorFeature::Avx512bw,
+        "cdi" => ProcessorFeature::Avx512cd,
+        "cmov" => ProcessorFeature::Cmov,
+        "dqi" => ProcessorFeature::Avx512dq,
+        "eri" => ProcessorFeature::Avx512er,
         // Capstone spells F16C's group `fc16`.
-        "fc16" => "f16c",
-        "fma" => "fma",
-        "fma4" => "fma4",
-        "fsgsbase" => "fsgsbase",
-        "hle" => "hle",
-        "mmx" => "mmx",
-        "pclmul" => "pclmul",
-        "pfi" => "avx512pf",
-        "rtm" => "rtm",
-        "sgx" => "sgx",
-        "sha" => "sha",
-        "sse1" => "sse",
-        "sse2" => "sse2",
-        "sse3" => "sse3",
-        "sse41" => "sse4.1",
-        "sse42" => "sse4.2",
-        "sse4a" => "sse4a",
-        "ssse3" => "ssse3",
-        "tbm" => "tbm",
-        "vlx" => "avx512vl",
-        "xop" => "xop",
+        "fc16" => ProcessorFeature::F16c,
+        "fma" => ProcessorFeature::Fma,
+        "fma4" => ProcessorFeature::Fma4,
+        "fsgsbase" => ProcessorFeature::Fsgsbase,
+        "hle" => ProcessorFeature::Hle,
+        "mmx" => ProcessorFeature::Mmx,
+        "pclmul" => ProcessorFeature::Pclmul,
+        "pfi" => ProcessorFeature::Avx512pf,
+        "rtm" => ProcessorFeature::Rtm,
+        "sgx" => ProcessorFeature::Sgx,
+        "sha" => ProcessorFeature::Sha,
+        "sse1" => ProcessorFeature::Sse,
+        "sse2" => ProcessorFeature::Sse2,
+        "sse3" => ProcessorFeature::Sse3,
+        "sse41" => ProcessorFeature::Sse41,
+        "sse42" => ProcessorFeature::Sse42,
+        "sse4a" => ProcessorFeature::Sse4a,
+        "ssse3" => ProcessorFeature::Ssse3,
+        "tbm" => ProcessorFeature::Tbm,
+        "vlx" => ProcessorFeature::Avx512vl,
+        "xop" => ProcessorFeature::Xop,
         _ => return None,
     })
 }
 
 /// The features an x86 mnemonic needs where Capstone states none; `evex` when the
 /// instruction is AVX-512's encoding of it.
-fn x86_mnemonic(mnemonic: &str, operands: &str, evex: bool) -> Vec<&'static str> {
+fn x86_mnemonic(mnemonic: &str, operands: &str, evex: bool) -> Vec<ProcessorFeature> {
     let wide = operands.contains("ymm") || operands.contains("zmm");
     let feature = match mnemonic {
-        "popcnt" => "popcnt",
-        "lzcnt" => "lzcnt",
-        "tzcnt" => "bmi",
-        "movbe" => "movbe",
-        "rdrand" => "rdrnd",
-        "rdseed" => "rdseed",
-        "cmpxchg16b" => "cx16",
-        "lahf" | "sahf" => "sahf",
-        "xsave" | "xsave64" | "xrstor" | "xrstor64" | "xgetbv" | "xsetbv" => "xsave",
-        "clflushopt" => "clflushopt",
-        "clwb" => "clwb",
-        "clzero" => "clzero",
-        "rdpid" => "rdpid",
-        "wbnoinvd" => "wbnoinvd",
-        "invpcid" => "invpcid",
-        "rdpkru" | "wrpkru" => "pku",
-        "movdiri" => "movdiri",
-        "movdir64b" => "movdir64b",
-        "prefetchit0" | "prefetchit1" => "prefetchi",
-        "rdfsbase" | "rdgsbase" | "wrfsbase" | "wrgsbase" => "fsgsbase",
-        "vpermb" | "vpermi2b" | "vpermt2b" | "vpmultishiftqb" => "avx512vbmi",
-        "vpcompressb" | "vpcompressw" | "vpexpandb" | "vpexpandw" => "avx512vbmi2",
-        "vpopcntb" | "vpopcntw" | "vpshufbitqmb" => "avx512bitalg",
-        "vpopcntd" | "vpopcntq" => "avx512vpopcntdq",
-        "vp2intersectd" | "vp2intersectq" => "avx512vp2intersect",
-        "vdpbf16ps" | "vcvtne2ps2bf16" => "avx512bf16",
-        "vcvtneps2bf16" if evex => "avx512bf16",
-        "vpmadd52luq" | "vpmadd52huq" if evex => "avx512ifma",
-        "vpdpbusd" | "vpdpbusds" | "vpdpwssd" | "vpdpwssds" if evex => "avx512vnni",
-        "vpdpbusd" | "vpdpbusds" | "vpdpwssd" | "vpdpwssds" => "avxvnni",
-        "gf2p8affineqb" | "gf2p8affineinvqb" | "gf2p8mulb" | "vgf2p8affineqb"
-        | "vgf2p8affineinvqb" | "vgf2p8mulb" => "gfni",
-        "vaesenc" | "vaesenclast" | "vaesdec" | "vaesdeclast" if wide || evex => "vaes",
-        "vaesenc" | "vaesenclast" | "vaesdec" | "vaesdeclast" | "vaesimc" | "vaeskeygenassist" => {
-            "aes"
+        "popcnt" => ProcessorFeature::Popcnt,
+        "lzcnt" => ProcessorFeature::Lzcnt,
+        "tzcnt" => ProcessorFeature::Bmi,
+        "movbe" => ProcessorFeature::Movbe,
+        "rdrand" => ProcessorFeature::Rdrnd,
+        "rdseed" => ProcessorFeature::Rdseed,
+        "cmpxchg16b" => ProcessorFeature::Cx16,
+        "lahf" | "sahf" => ProcessorFeature::Sahf,
+        "xsave" | "xsave64" | "xrstor" | "xrstor64" | "xgetbv" | "xsetbv" => {
+            ProcessorFeature::Xsave
         }
-        "vpclmulqdq" if wide || evex => "vpclmulqdq",
-        "vpclmulqdq" => "pclmul",
+        "clflushopt" => ProcessorFeature::Clflushopt,
+        "clwb" => ProcessorFeature::Clwb,
+        "clzero" => ProcessorFeature::Clzero,
+        "rdpid" => ProcessorFeature::Rdpid,
+        "wbnoinvd" => ProcessorFeature::Wbnoinvd,
+        "invpcid" => ProcessorFeature::Invpcid,
+        "rdpkru" | "wrpkru" => ProcessorFeature::Pku,
+        "movdiri" => ProcessorFeature::Movdiri,
+        "movdir64b" => ProcessorFeature::Movdir64b,
+        "prefetchit0" | "prefetchit1" => ProcessorFeature::Prefetchi,
+        "rdfsbase" | "rdgsbase" | "wrfsbase" | "wrgsbase" => ProcessorFeature::Fsgsbase,
+        "vpermb" | "vpermi2b" | "vpermt2b" | "vpmultishiftqb" => ProcessorFeature::Avx512vbmi,
+        "vpcompressb" | "vpcompressw" | "vpexpandb" | "vpexpandw" => ProcessorFeature::Avx512vbmi2,
+        "vpopcntb" | "vpopcntw" | "vpshufbitqmb" => ProcessorFeature::Avx512bitalg,
+        "vpopcntd" | "vpopcntq" => ProcessorFeature::Avx512vpopcntdq,
+        "vp2intersectd" | "vp2intersectq" => ProcessorFeature::Avx512vp2intersect,
+        "vdpbf16ps" | "vcvtne2ps2bf16" => ProcessorFeature::Avx512bf16,
+        "vcvtneps2bf16" if evex => ProcessorFeature::Avx512bf16,
+        "vpmadd52luq" | "vpmadd52huq" if evex => ProcessorFeature::Avx512ifma,
+        "vpdpbusd" | "vpdpbusds" | "vpdpwssd" | "vpdpwssds" if evex => ProcessorFeature::Avx512vnni,
+        "vpdpbusd" | "vpdpbusds" | "vpdpwssd" | "vpdpwssds" => ProcessorFeature::Avxvnni,
+        "gf2p8affineqb" | "gf2p8affineinvqb" | "gf2p8mulb" | "vgf2p8affineqb"
+        | "vgf2p8affineinvqb" | "vgf2p8mulb" => ProcessorFeature::Gfni,
+        "vaesenc" | "vaesenclast" | "vaesdec" | "vaesdeclast" if wide || evex => {
+            ProcessorFeature::Vaes
+        }
+        "vaesenc" | "vaesenclast" | "vaesdec" | "vaesdeclast" | "vaesimc" | "vaeskeygenassist" => {
+            ProcessorFeature::Aes
+        }
+        "vpclmulqdq" if wide || evex => ProcessorFeature::Vpclmulqdq,
+        "vpclmulqdq" => ProcessorFeature::Pclmul,
         "vpshldw" | "vpshldd" | "vpshldq" | "vpshldvw" | "vpshldvd" | "vpshldvq" | "vpshrdw"
-        | "vpshrdd" | "vpshrdq" | "vpshrdvw" | "vpshrdvd" | "vpshrdvq" => "avx512vbmi2",
+        | "vpshrdd" | "vpshrdq" | "vpshrdvw" | "vpshrdvd" | "vpshrdvq" => {
+            ProcessorFeature::Avx512vbmi2
+        }
         // FMA3 names its operand order (132, 213, 231); AVX-512's encoding needs only
         // AVX-512F, which its group states.
         fma if !evex
@@ -156,7 +162,7 @@ fn x86_mnemonic(mnemonic: &str, operands: &str, evex: bool) -> Vec<&'static str>
                 .iter()
                 .any(|order| fma.contains(order)) =>
         {
-            "fma"
+            ProcessorFeature::Fma
         }
         _ => return Vec::new(),
     };
@@ -166,23 +172,25 @@ fn x86_mnemonic(mnemonic: &str, operands: &str, evex: bool) -> Vec<&'static str>
 /// The feature a Capstone AArch64 group names. Pointer authentication's hint-space
 /// instructions (`paciasp`, `autiasp`) run as no-ops where it is absent, so they need
 /// nothing.
-fn aarch64_group(group: &str, mnemonic: &str) -> Option<&'static str> {
+fn aarch64_group(group: &str, mnemonic: &str) -> Option<ProcessorFeature> {
     Some(match group {
-        "crc" => "crc",
-        "dotprod" => "dotprod",
-        "f32mm" => "f32mm",
-        "f64mm" => "f64mm",
-        "fparmv8" => "fp-armv8",
-        "fullfp16" => "fullfp16",
-        "i8mm" => "i8mm",
-        "lse" => "lse",
-        "neon" => "neon",
-        "pointer authentication" if !AARCH64_PAUTH_HINTS.contains(&mnemonic) => "pauth",
-        "rcpc" => "rcpc",
-        "rdm" => "rdm",
-        "sme" => "sme",
-        "sve" => "sve",
-        "sve2" => "sve2",
+        "crc" => ProcessorFeature::Crc,
+        "dotprod" => ProcessorFeature::Dotprod,
+        "f32mm" => ProcessorFeature::F32mm,
+        "f64mm" => ProcessorFeature::F64mm,
+        "fparmv8" => ProcessorFeature::FpArmv8,
+        "fullfp16" => ProcessorFeature::Fullfp16,
+        "i8mm" => ProcessorFeature::I8mm,
+        "lse" => ProcessorFeature::Lse,
+        "neon" => ProcessorFeature::Neon,
+        "pointer authentication" if !AARCH64_PAUTH_HINTS.contains(&mnemonic) => {
+            ProcessorFeature::Pauth
+        }
+        "rcpc" => ProcessorFeature::Rcpc,
+        "rdm" => ProcessorFeature::Rdm,
+        "sme" => ProcessorFeature::Sme,
+        "sve" => ProcessorFeature::Sve,
+        "sve2" => ProcessorFeature::Sve2,
         _ => return None,
     })
 }
@@ -211,7 +219,7 @@ const AARCH64_LSE: [&str; 18] = [
 ];
 
 /// The features an AArch64 mnemonic and its operands need where Capstone states none.
-fn aarch64_mnemonic(mnemonic: &str, operands: &str) -> Vec<&'static str> {
+fn aarch64_mnemonic(mnemonic: &str, operands: &str) -> Vec<ProcessorFeature> {
     let registers: Vec<&str> = operands
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
         .map(|token| token.split('.').next().unwrap_or(token))
@@ -224,9 +232,9 @@ fn aarch64_mnemonic(mnemonic: &str, operands: &str) -> Vec<&'static str> {
         })
     };
     let matrix = match mnemonic {
-        "smmla" | "ummla" | "usmmla" | "usdot" | "sudot" => Some("i8mm"),
+        "smmla" | "ummla" | "usmmla" | "usdot" | "sudot" => Some(ProcessorFeature::I8mm),
         "bfdot" | "bfmmla" | "bfmlalb" | "bfmlalt" | "bfcvt" | "bfcvtn" | "bfcvtn2" | "bfcvtnt" => {
-            Some("bf16")
+            Some(ProcessorFeature::Bf16)
         }
         _ => None,
     };
@@ -234,22 +242,24 @@ fn aarch64_mnemonic(mnemonic: &str, operands: &str) -> Vec<&'static str> {
     // them. Its BF16 and I8MM forms need those too, but its dot products need only
     // SVE.
     if numbered('z') || numbered('p') {
-        return std::iter::once("sve").chain(matrix).collect();
+        return std::iter::once(ProcessorFeature::Sve)
+            .chain(matrix)
+            .collect();
     }
     if let Some(feature) = matrix {
         return vec![feature];
     }
     let feature = match mnemonic {
-        "ldapr" | "ldaprb" | "ldaprh" => "rcpc",
-        "sqrdmlah" | "sqrdmlsh" => "rdm",
-        "sdot" | "udot" => "dotprod",
+        "ldapr" | "ldaprb" | "ldaprh" => ProcessorFeature::Rcpc,
+        "sqrdmlah" | "sqrdmlsh" => ProcessorFeature::Rdm,
+        "sdot" | "udot" => ProcessorFeature::Dotprod,
         lse if AARCH64_LSE.iter().any(|base| {
             // The 128-bit forms (`ldclrp`, `swpp`) are LSE128's, not LSE's.
             lse.strip_prefix(base)
                 .is_some_and(|rest| *base == "cas" || !rest.starts_with('p'))
         }) =>
         {
-            "lse"
+            ProcessorFeature::Lse
         }
         // Half-precision arithmetic: a floating-point instruction whose result is a
         // half (`h0`) or a vector of halves (`v0.4h`), other than a conversion.
@@ -262,7 +272,7 @@ fn aarch64_mnemonic(mnemonic: &str, operands: &str) -> Vec<&'static str> {
             if !half {
                 return Vec::new();
             }
-            "fullfp16"
+            ProcessorFeature::Fullfp16
         }
         _ => return Vec::new(),
     };

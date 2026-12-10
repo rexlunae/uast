@@ -202,7 +202,7 @@ impl Catalog {
     }
 
     fn build() -> Self {
-        Self {
+        let mut catalog = Self {
             languages: vec![
                 Language {
                     name: "English".to_string(),
@@ -466,7 +466,27 @@ impl Catalog {
                 lexeme("كتاب", "ar", vec![], vec![]),
                 lexeme("猫", "ja", vec![], vec![]),
             ],
+        };
+        for code in crate::LanguageProfile::languages() {
+            if catalog.language(&code).is_none()
+                && let Some(language) = known_language(&code)
+            {
+                catalog.languages.push(language);
+            }
         }
+        // Every language the statistical detector can identify needs a catalog
+        // record, even when it has no built-in realization profile.
+        for code in crate::natural_language_parser::DETECTOR_LANGUAGE_CODES {
+            let code = code
+                .parse::<LanguageTag>()
+                .expect("a detector language tag");
+            if catalog.language(&code).is_none()
+                && let Some(language) = known_language(&code)
+            {
+                catalog.languages.push(language);
+            }
+        }
+        catalog
     }
 
     /// Matches `word` against the lexicon as a headword, spelling, or
@@ -672,14 +692,465 @@ fn base_language(tag: &LanguageTag) -> LanguageTag {
         .unwrap_or_else(|_| tag.clone())
 }
 
-/// The record for a language the built-in catalog does not list but the
-/// profiles do: its name, its code and its family.
+/// A built-in detector record for a profile language or a detection-only
+/// candidate, including the writing system needed to classify its script.
 fn known_language(code: &LanguageTag) -> Option<Language> {
-    let (name, family) = match code.as_str() {
-        "de" => ("German", LanguageFamily::IndoEuropean),
-        "ru" => ("Russian", LanguageFamily::IndoEuropean),
-        "fr" => ("French", LanguageFamily::IndoEuropean),
-        "it" => ("Italian", LanguageFamily::IndoEuropean),
+    let (name, family, system, kind, example) = match code.as_str() {
+        "am" => (
+            "Amharic",
+            LanguageFamily::AfroAsiatic,
+            WritingSystem::Ethiopic,
+            ScriptKind::Abugida,
+            "ሀ",
+        ),
+        "bn" => (
+            "Bengali",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Bengali,
+            ScriptKind::Abugida,
+            "অ",
+        ),
+        "de" => (
+            "German",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "ru" => (
+            "Russian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Cyrillic,
+            ScriptKind::Alphabet,
+            "а",
+        ),
+        "fr" => (
+            "French",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "gu" => (
+            "Gujarati",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Gujarati,
+            ScriptKind::Abugida,
+            "અ",
+        ),
+        "he" => (
+            "Hebrew",
+            LanguageFamily::AfroAsiatic,
+            WritingSystem::Hebrew,
+            ScriptKind::Abjad,
+            "א",
+        ),
+        "it" => (
+            "Italian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "fa" => (
+            "Persian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Arabic,
+            ScriptKind::Abjad,
+            "ب",
+        ),
+        "hi" => (
+            "Hindi",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Devanagari,
+            ScriptKind::Abugida,
+            "अ",
+        ),
+        "kn" => (
+            "Kannada",
+            LanguageFamily::Dravidian,
+            WritingSystem::Kannada,
+            ScriptKind::Abugida,
+            "ಅ",
+        ),
+        "ml" => (
+            "Malayalam",
+            LanguageFamily::Dravidian,
+            WritingSystem::Malayalam,
+            ScriptKind::Abugida,
+            "അ",
+        ),
+        "mr" => (
+            "Marathi",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Devanagari,
+            ScriptKind::Abugida,
+            "अ",
+        ),
+        "my" => (
+            "Burmese",
+            LanguageFamily::SinoTibetan,
+            WritingSystem::Myanmar,
+            ScriptKind::Abugida,
+            "က",
+        ),
+        "ne" => (
+            "Nepali",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Devanagari,
+            ScriptKind::Abugida,
+            "अ",
+        ),
+        "pa" => (
+            "Punjabi",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Gurmukhi,
+            ScriptKind::Abugida,
+            "ਅ",
+        ),
+        "si" => (
+            "Sinhala",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Sinhala,
+            ScriptKind::Abugida,
+            "අ",
+        ),
+        "ta" => (
+            "Tamil",
+            LanguageFamily::Dravidian,
+            WritingSystem::Tamil,
+            ScriptKind::Abugida,
+            "அ",
+        ),
+        "te" => (
+            "Telugu",
+            LanguageFamily::Dravidian,
+            WritingSystem::Telugu,
+            ScriptKind::Abugida,
+            "అ",
+        ),
+        "ur" => (
+            "Urdu",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Arabic,
+            ScriptKind::Abjad,
+            "ب",
+        ),
+        "yi" => (
+            "Yiddish",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Hebrew,
+            ScriptKind::Abjad,
+            "א",
+        ),
+        _ => return detection_only_language(code),
+    };
+    Some(Language {
+        name: name.to_string(),
+        code: code.clone(),
+        family,
+        lineage: Vec::new(),
+        dialects: Vec::new(),
+        scripts: vec![writing_system(system, kind, example)],
+    })
+}
+
+fn detection_only_language(code: &LanguageTag) -> Option<Language> {
+    let (name, family, system, kind, example) = match code.as_str() {
+        "eo" => (
+            "Esperanto",
+            LanguageFamily::Constructed,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "pt" => (
+            "Portuguese",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "uk" => (
+            "Ukrainian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Cyrillic,
+            ScriptKind::Alphabet,
+            "а",
+        ),
+        "ka" => (
+            "Georgian",
+            LanguageFamily::Family("kart1248".parse().ok()?),
+            WritingSystem::Georgian,
+            ScriptKind::Alphabet,
+            "ა",
+        ),
+        "pl" => (
+            "Polish",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "jv" => (
+            "Javanese",
+            LanguageFamily::Austronesian,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "nb" => (
+            "Norwegian Bokmål",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "da" => (
+            "Danish",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "sv" => (
+            "Swedish",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "fi" => (
+            "Finnish",
+            LanguageFamily::Uralic,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "tr" => (
+            "Turkish",
+            LanguageFamily::Turkic,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "nl" => (
+            "Dutch",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "hu" => (
+            "Hungarian",
+            LanguageFamily::Uralic,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "cs" => (
+            "Czech",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "el" => (
+            "Greek",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Greek,
+            ScriptKind::Alphabet,
+            "α",
+        ),
+        "bg" => (
+            "Bulgarian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Cyrillic,
+            ScriptKind::Alphabet,
+            "а",
+        ),
+        "be" => (
+            "Belarusian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Cyrillic,
+            ScriptKind::Alphabet,
+            "а",
+        ),
+        "ro" => (
+            "Romanian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "sl" => (
+            "Slovenian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "hr" => (
+            "Croatian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "sr" => (
+            "Serbian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Cyrillic,
+            ScriptKind::Alphabet,
+            "а",
+        ),
+        "mk" => (
+            "Macedonian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Cyrillic,
+            ScriptKind::Alphabet,
+            "а",
+        ),
+        "lt" => (
+            "Lithuanian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "lv" => (
+            "Latvian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "et" => (
+            "Estonian",
+            LanguageFamily::Uralic,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "vi" => (
+            "Vietnamese",
+            LanguageFamily::Family("aust1305".parse().ok()?),
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "th" => (
+            "Thai",
+            LanguageFamily::Family("taik1256".parse().ok()?),
+            WritingSystem::Thai,
+            ScriptKind::Abugida,
+            "ก",
+        ),
+        "uz" => (
+            "Uzbek",
+            LanguageFamily::Turkic,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "az" => (
+            "Azerbaijani",
+            LanguageFamily::Turkic,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "or" => (
+            "Odia",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Other("Orya".parse().ok()?),
+            ScriptKind::Abugida,
+            "ଅ",
+        ),
+        "km" => (
+            "Khmer",
+            LanguageFamily::Family("aust1305".parse().ok()?),
+            WritingSystem::Khmer,
+            ScriptKind::Abugida,
+            "ក",
+        ),
+        "tk" => (
+            "Turkmen",
+            LanguageFamily::Turkic,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "ak" => (
+            "Akan",
+            LanguageFamily::NigerCongo,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "zu" => (
+            "Zulu",
+            LanguageFamily::NigerCongo,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "sn" => (
+            "Shona",
+            LanguageFamily::NigerCongo,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "af" => (
+            "Afrikaans",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "la" => (
+            "Latin",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "sk" => (
+            "Slovak",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "ca" => (
+            "Catalan",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "tl" => (
+            "Tagalog",
+            LanguageFamily::Austronesian,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
+        "hy" => (
+            "Armenian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Armenian,
+            ScriptKind::Alphabet,
+            "ա",
+        ),
+        "cy" => (
+            "Welsh",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
         _ => return None,
     };
     Some(Language {
@@ -688,8 +1159,21 @@ fn known_language(code: &LanguageTag) -> Option<Language> {
         family,
         lineage: Vec::new(),
         dialects: Vec::new(),
-        scripts: Vec::new(),
+        scripts: vec![writing_system(system, kind, example)],
     })
+}
+
+fn writing_system(system: WritingSystem, kind: ScriptKind, example: &str) -> Script {
+    Script {
+        system,
+        kind,
+        characters: vec![character(
+            example,
+            Some(example),
+            CharacterCategory::Letter,
+            vec![],
+        )],
+    }
 }
 
 fn uncapitalized(text: &str) -> String {
@@ -707,6 +1191,26 @@ mod tests {
         CharacterCategory, Component, ComponentRole, DependencyAnalysis, LanguageFamily,
         LanguageTag, ScriptKind, Valency, WritingSystem,
     };
+
+    #[test]
+    fn detection_only_languages_have_known_families() {
+        let catalog = Catalog::builtin();
+        for (code, family) in [
+            ("ka", "kart1248"),
+            ("vi", "aust1305"),
+            ("th", "taik1256"),
+            ("km", "aust1305"),
+        ] {
+            let language = catalog
+                .language(&code.parse().expect("a language tag"))
+                .expect("a detection record");
+            assert_eq!(
+                language.family,
+                LanguageFamily::Family(family.parse().expect("a family glottocode")),
+                "{code}"
+            );
+        }
+    }
 
     #[test]
     fn a_learned_lexicon_knows_which_verbs_take_an_object() {
@@ -835,6 +1339,12 @@ mod tests {
             .language(&"ja".parse::<LanguageTag>().expect("valid language tag"))
             .expect("expected Japanese");
         assert_eq!(japanese.family, LanguageFamily::Japonic);
+
+        let german = catalog
+            .language(&"de".parse::<LanguageTag>().expect("valid language tag"))
+            .expect("expected the German detection profile");
+        assert_eq!(german.family, LanguageFamily::IndoEuropean);
+        assert!(german.script(&WritingSystem::Latin).is_some());
 
         assert!(catalog.match_word("colour").is_some());
         assert!(catalog.match_word("kitabu").is_some());

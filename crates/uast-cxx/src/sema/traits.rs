@@ -7,7 +7,7 @@ use std::rc::Rc;
 use super::{
     Arg, Builtin, Category, EntityId, EntityKind, Env, EvalError, FunctionKind, Sema, Type, TypeId,
 };
-use crate::syntax::{Access, Definition, RecordKind, TypeName};
+use crate::syntax::{Access, Definition, Operator, RecordKind, RefQualifier, TypeName};
 
 /// A class's special member functions, as it declares them.
 #[derive(Debug, Default, Clone)]
@@ -274,7 +274,9 @@ impl Sema {
                     }
                 }
                 FunctionKind::Destructor => s.destructor = Some(m),
-                _ if &*self.entity(m).name == "operator=" && f.parameters.is_none() => {
+                _ if &*self.entity(m).name == Operator::Assign.function_name()
+                    && f.parameters.is_none() =>
+                {
                     match reference_to_self(self) {
                         Some(true) => {
                             s.copy_assign.get_or_insert(m);
@@ -707,7 +709,7 @@ impl Sema {
             return false;
         };
         let s = self.specials(def);
-        let found = self.lookup_member(def, "operator=");
+        let found = self.lookup_member(def, Operator::Assign.function_name());
         let mut candidates = vec![];
         for f in found {
             for f in self.follow(f) {
@@ -1145,14 +1147,14 @@ impl Sema {
             if constant && !own_const {
                 continue;
             }
-            match ft.reference.as_deref() {
+            match ft.reference {
                 // A `const &` one binds an rvalue too, unless volatile.
-                Some("&")
+                Some(RefQualifier::Lvalue)
                     if category != Category::LValue && (!own_const || ft.qualifiers.volatile) =>
                 {
                     continue;
                 }
-                Some("&&") if category == Category::LValue => continue,
+                Some(RefQualifier::Rvalue) if category == Category::LValue => continue,
                 _ => {}
             }
             let ctx = self.context_of(m);

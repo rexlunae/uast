@@ -1,5 +1,6 @@
 //! Why standard input's text could not be read.
 
+use crate::library::exception_class::ExceptionClass;
 use std::rc::Rc;
 
 /// Why standard input's text could not be read, as the exception a read
@@ -18,11 +19,11 @@ pub(crate) enum InputRefusal {
 
 impl InputRefusal {
     /// The class of the exception a read raises.
-    pub(crate) fn class(&self) -> &'static str {
+    pub(crate) fn class(&self) -> ExceptionClass {
         match self {
-            InputRefusal::Undecodable(_) => "UnicodeDecodeError",
-            InputRefusal::UnknownHandler(_) => "LookupError",
-            InputRefusal::EncodeOnly => "TypeError",
+            InputRefusal::Undecodable(_) => ExceptionClass::UnicodeDecodeError,
+            InputRefusal::UnknownHandler(_) => ExceptionClass::LookupError,
+            InputRefusal::EncodeOnly => ExceptionClass::TypeError,
         }
     }
 

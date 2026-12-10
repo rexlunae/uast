@@ -1,9 +1,10 @@
 //! The cursor `.shp` and `.shx` files are read with.
 
+use crate::shp_role::ShpRole;
 use crate::{LocatedIssue, ShapeType, ShapefileError, Shp, ShpRecord, Shx, ShxEntry};
 use uast_core::{
-    AttributeValue, CoordinateDimension, Envelope, GeoNode, Geometry, GeometryIssue, NodeId,
-    NodeType, Ordinate, Position, RingOrientation, Span, TreeBuilder,
+    AttributeKey, AttributeValue, CoordinateDimension, Envelope, GeoNode, Geometry, GeometryIssue,
+    NodeId, NodeType, Ordinate, Position, RingOrientation, Span, TreeBuilder,
 };
 
 /// The header both files share is 100 bytes.
@@ -83,10 +84,7 @@ impl<'a> Reader<'a> {
             NodeType::GROUP,
             span(0, self.bytes.len()),
             vec![
-                (
-                    "role".to_string(),
-                    AttributeValue::Text("shapefile".to_string()),
-                ),
+                ShpRole::Shapefile.attribute(),
                 (
                     "shape_type".to_string(),
                     AttributeValue::Text(shape_type.name().to_string()),
@@ -124,10 +122,7 @@ impl<'a> Reader<'a> {
             children.push(self.builder.push(
                 NodeType::GROUP,
                 span(start, self.at),
-                vec![(
-                    "role".to_string(),
-                    AttributeValue::Text("entry".to_string()),
-                )],
+                vec![ShpRole::Entry.attribute()],
                 &[offset_node, length_node],
             )?);
             entries.push(ShxEntry {
@@ -139,10 +134,7 @@ impl<'a> Reader<'a> {
             NodeType::GROUP,
             span(0, self.bytes.len()),
             vec![
-                (
-                    "role".to_string(),
-                    AttributeValue::Text("shapefile-index".to_string()),
-                ),
+                ShpRole::ShapefileIndex.attribute(),
                 (
                     "shape_type".to_string(),
                     AttributeValue::Text(shape_type.name().to_string()),
@@ -163,7 +155,7 @@ impl<'a> Reader<'a> {
             NodeType::ROOT,
             span(0, self.bytes.len()),
             vec![(
-                "language".to_string(),
+                AttributeKey::Language.into(),
                 AttributeValue::Text("code:shapefile".to_string()),
             )],
             &[body],
@@ -231,10 +223,7 @@ impl<'a> Reader<'a> {
         let measure_range = shape_type.has_m().then_some((values[6], values[7]));
 
         let attributes = vec![
-            (
-                "role".to_string(),
-                AttributeValue::Text("header".to_string()),
-            ),
+            ShpRole::Header.attribute(),
             (
                 "length_ok".to_string(),
                 AttributeValue::Flag(i64::from(length) * 2 == self.bytes.len() as i64),
@@ -415,10 +404,10 @@ impl<'a> Reader<'a> {
                 let record_box = self.record_box()?;
                 let (parts_count_node, parts_count) = self.count(4)?;
                 let (points_count_node, points_count) = self.count(16)?;
-                let (parts_node, parts) = self.ints("parts", parts_count)?;
+                let (parts_node, parts) = self.ints(ShpRole::Parts, parts_count)?;
                 let mut children = vec![parts_count_node, points_count_node, parts_node];
                 let part_types = if shape_type == ShapeType::MultiPatch {
-                    let (node, types) = self.ints("part_types", parts_count)?;
+                    let (node, types) = self.ints(ShpRole::PartTypes, parts_count)?;
                     children.push(node);
                     Some(types)
                 } else {
@@ -535,7 +524,7 @@ impl<'a> Reader<'a> {
             )?);
             values.push((x, y));
         }
-        let node = self.group("points", start, &nodes)?;
+        let node = self.group(ShpRole::Points, start, &nodes)?;
         Ok((node, values))
     }
 
@@ -549,7 +538,7 @@ impl<'a> Reader<'a> {
     ) -> Result<Vec<Position>, ShapefileError> {
         let count = xy.len();
         let heights = if shape_type.has_z() {
-            let (node, values) = self.range_and_values("z", count)?;
+            let (node, values) = self.range_and_values(ShpRole::Z, count)?;
             children.push(node);
             Some(values)
         } else {
@@ -559,7 +548,7 @@ impl<'a> Reader<'a> {
         let measured =
             shape_type.has_m() && (!shape_type.has_z() || self.limit - self.at >= 16 + 8 * count);
         let measures = if measured {
-            let (node, values) = self.range_and_values("m", count)?;
+            let (node, values) = self.range_and_values(ShpRole::M, count)?;
             children.push(node);
             Some(values)
         } else {
@@ -581,7 +570,7 @@ impl<'a> Reader<'a> {
     /// A range (minimum, maximum) and then one double per point, as a group.
     fn range_and_values(
         &mut self,
-        role: &str,
+        role: ShpRole,
         count: usize,
     ) -> Result<(NodeId, Vec<Ordinate>), ShapefileError> {
         self.room(16 + 8 * count)?;
@@ -604,9 +593,9 @@ impl<'a> Reader<'a> {
         let stated: Vec<f64> = values
             .iter()
             .map(|value| value.value())
-            .filter(|&value| !(role == "m" && value < NO_DATA))
+            .filter(|&value| !(role == ShpRole::M && value < NO_DATA))
             .collect();
-        let mut attributes = vec![("role".to_string(), AttributeValue::Text(role.to_string()))];
+        let mut attributes = vec![role.attribute()];
         if !stated.is_empty() {
             let [low, high] = range;
             attributes.push((
@@ -621,7 +610,7 @@ impl<'a> Reader<'a> {
     }
 
     /// `count` little-endian integers, as a group.
-    fn ints(&mut self, role: &str, count: usize) -> Result<(NodeId, Vec<i32>), ShapefileError> {
+    fn ints(&mut self, role: ShpRole, count: usize) -> Result<(NodeId, Vec<i32>), ShapefileError> {
         self.room(4 * count)?;
         let start = self.at;
         let mut nodes = Vec::with_capacity(count);
@@ -636,14 +625,14 @@ impl<'a> Reader<'a> {
 
     fn group(
         &mut self,
-        role: &str,
+        role: ShpRole,
         start: usize,
         children: &[NodeId],
     ) -> Result<NodeId, ShapefileError> {
         Ok(self.builder.push(
             NodeType::GROUP,
             span(start, self.at),
-            vec![("role".to_string(), AttributeValue::Text(role.to_string()))],
+            vec![role.attribute()],
             children,
         )?)
     }

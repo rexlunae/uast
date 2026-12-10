@@ -1,9 +1,11 @@
 //! The reader for CRS well-known text: a tree first, then the facts from it.
 
+use crate::wkt_axis_direction::WktAxisDirection;
+use crate::wkt_cs_kind::WktCsKind;
 use crate::{WktCrs, WktCrsError, WktCrsVersion};
 use uast_core::{
-    AttributeValue, AxisOrder, CrsAuthority, CrsId, CrsKind, GeoNode, NodeId, NodeType, Ordinate,
-    Span, TokenKind, Tree, TreeBuilder,
+    AttributeKey, AttributeValue, AxisOrder, CrsAuthority, CrsId, CrsKind, GeoNode, NodeId,
+    NodeType, Ordinate, Span, TokenKind, Tree, TreeBuilder,
 };
 
 /// How deep elements may nest before the reader gives up. Real definitions nest
@@ -60,7 +62,7 @@ impl<'a> Reader<'a> {
         // The version is read from the finished elements, then stated on the
         // root, so a reader of the tree alone knows which WKT it holds.
         let language = (
-            "language".to_string(),
+            AttributeKey::Language.into(),
             AttributeValue::Text("code:wkt-crs".to_string()),
         );
         let mut probe = self.builder.clone();
@@ -97,10 +99,7 @@ impl<'a> Reader<'a> {
         Ok(self.builder.push_leaf(
             NodeType::TOKEN,
             span(start, self.at),
-            vec![(
-                "kind".to_string(),
-                AttributeValue::Text(kind.as_str().to_string()),
-            )],
+            vec![AttributeKey::Kind.text(kind.as_str())],
         )?)
     }
 
@@ -433,11 +432,12 @@ fn interpret(tree: Tree, top: NodeId) -> WktCrs {
 
     let cs = children_named(&tree, top, &["CS"]).next().map(|cs| {
         let arguments = arguments(&tree, cs);
-        let kind = arguments
-            .first()
-            .and_then(|&a| text(&tree, a))
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        let kind = WktCsKind::from_name(
+            arguments
+                .first()
+                .and_then(|&a| text(&tree, a))
+                .unwrap_or_default(),
+        );
         let dimension = arguments
             .get(1)
             .and_then(|&a| number(&tree, a))
@@ -452,7 +452,7 @@ fn interpret(tree: Tree, top: NodeId) -> WktCrs {
             CrsKind::Geographic2D
         }),
         "GEOGCRS" | "GEOGRAPHICCRS" | "GEODCRS" | "GEODETICCRS" => match &cs {
-            Some((kind, _)) if kind == "cartesian" => Some(CrsKind::Geocentric),
+            Some((WktCsKind::Cartesian, _)) => Some(CrsKind::Geocentric),
             Some((_, Some(dimension))) if *dimension == 3.0 => Some(CrsKind::Geographic3D),
             _ => Some(CrsKind::Geographic2D),
         },
@@ -523,12 +523,12 @@ fn interpret(tree: Tree, top: NodeId) -> WktCrs {
 
 /// The directions of the outermost system's axes, in order: WKT 2's `ORDER`
 /// when it is given, else the order they are written in.
-fn axes(tree: &Tree, top: NodeId) -> Vec<String> {
-    let mut axes: Vec<(f64, usize, String)> = children_named(tree, top, &["AXIS"])
+fn axes(tree: &Tree, top: NodeId) -> Vec<WktAxisDirection> {
+    let mut axes: Vec<(f64, usize, WktAxisDirection)> = children_named(tree, top, &["AXIS"])
         .enumerate()
         .filter_map(|(index, axis)| {
             let values = arguments(tree, axis);
-            let direction = text(tree, *values.get(1)?)?.to_ascii_lowercase();
+            let direction = WktAxisDirection::from_name(text(tree, *values.get(1)?)?);
             let order = children_named(tree, axis, &["ORDER"])
                 .next()
                 .and_then(|order| number(tree, *arguments(tree, order).first()?))
@@ -543,16 +543,17 @@ fn axes(tree: &Tree, top: NodeId) -> Vec<String> {
 }
 
 /// The order the first axes' directions make.
-fn order_of(axes: &[String]) -> Option<AxisOrder> {
-    let east = |d: &str| matches!(d, "east" | "west");
-    let north = |d: &str| matches!(d, "north" | "south");
-    let geocentric = |d: &str| d.starts_with("geocentric") || d == "other";
+fn order_of(axes: &[WktAxisDirection]) -> Option<AxisOrder> {
     match axes {
         [] => None,
-        [only] if matches!(only.as_str(), "up" | "down") => Some(AxisOrder::Up),
-        [first, second, ..] if east(first) && north(second) => Some(AxisOrder::EastNorth),
-        [first, second, ..] if north(first) && east(second) => Some(AxisOrder::NorthEast),
-        [first, ..] if geocentric(first) => Some(AxisOrder::Geocentric),
+        [only] if only.is_vertical() => Some(AxisOrder::Up),
+        [first, second, ..] if first.is_east_west() && second.is_north_south() => {
+            Some(AxisOrder::EastNorth)
+        }
+        [first, second, ..] if first.is_north_south() && second.is_east_west() => {
+            Some(AxisOrder::NorthEast)
+        }
+        [first, ..] if first.is_geocentric() => Some(AxisOrder::Geocentric),
         _ => None,
     }
 }
