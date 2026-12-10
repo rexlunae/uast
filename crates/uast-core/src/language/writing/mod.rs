@@ -6,6 +6,7 @@ mod component_role;
 mod script;
 mod script_code;
 mod script_kind;
+mod script_record;
 mod writing_system;
 
 pub use character::Character;
@@ -16,4 +17,5 @@ pub use component_role::ComponentRole;
 pub use script::Script;
 pub use script_code::ScriptCode;
 pub use script_kind::ScriptKind;
+pub use script_record::ScriptRecord;
 pub use writing_system::WritingSystem;
