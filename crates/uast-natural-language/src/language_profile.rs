@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use uast_core::{
     Agreement, Feature, FeatureName, Linearization, Rule, Side, SuffixRule, UPos, UniversalRelation,
 };
@@ -19,7 +20,7 @@ use crate::{
 /// second -- not by a different mechanism. Japanese differs in more: dependents
 /// precede their head rather than following it, roles are marked by particles
 /// rather than by position, and its orthography has no spaces and no case.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LanguageProfile {
     pub order: Linearization,
     pub agreement: Agreement,

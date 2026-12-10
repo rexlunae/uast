@@ -393,8 +393,29 @@ impl SentenceAnalysis {
                 // not to the referent: masculine дом becomes feminine casa.
                 let nominal_gender = feature.name == FeatureName::GENDER
                     && matches!(source.upos, UPos::Noun | UPos::Adj | UPos::Det);
+                // Indicative mood (`Mood=Ind`) is unmarked in many lexicons
+                // (e.g. English `is` lists Tense/Person/Number without Mood=Ind,
+                // while UniMorph explicitly tags `IND`). If the target lexeme
+                // does not annotate `Mood=Ind` on any form, keep it unmarked;
+                // marked moods (`Mood=Imp`, `Mood=Sub`) and tenses remain strict.
+                let unmarked_indicative = feature.name == FeatureName::MOOD
+                    && feature.values.len() == 1
+                    && feature.values[0].as_str() == "Ind"
+                    && word.lemma.as_ref().is_some_and(|lemma| {
+                        !target_catalog.lexicon.iter().any(|entry| {
+                            entry.language == target_tag
+                                && entry.headword == *lemma
+                                && entry.inflections.iter().any(|inflection| {
+                                    inflection
+                                        .features
+                                        .iter()
+                                        .any(|own| own.covers(feature))
+                                })
+                        })
+                    });
                 if target_profile.inflects.contains(&feature.name)
                     && !nominal_gender
+                    && !unmarked_indicative
                     && !word.features.iter().any(|kept| kept.name == feature.name)
                 {
                     word.features.push(feature.clone());

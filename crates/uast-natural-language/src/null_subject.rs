@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use uast_core::Feature;
 
 /// When a clause may go without a subject.
@@ -6,7 +7,7 @@ use uast_core::Feature;
 /// and number on the verb and drops it ("Vengo."). Making that a property of
 /// the profile is what lets one reader read both languages without guessing at
 /// a missing word.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NullSubject {
     /// Always stated.
     Never,

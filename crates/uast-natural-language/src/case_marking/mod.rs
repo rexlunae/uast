@@ -2,6 +2,7 @@ mod case_marker;
 
 pub use case_marker::CaseMarker;
 
+use serde::{Deserialize, Serialize};
 use uast_core::{UPos, UniversalRelation};
 
 /// How a clause says which part each phrase plays.
@@ -10,7 +11,7 @@ use uast_core::{UPos, UniversalRelation};
 /// the subject. Japanese says it by a particle after the phrase -- は marks the
 /// topic, が the subject, を the object -- so the order carries almost nothing
 /// and the clause reader has to read the markers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaseMarking {
     /// Place alone, as the relation table gives it.
     None,

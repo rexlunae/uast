@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use uast_core::LanguageError;
 
 /// How a language writes a number: what separates its fraction from its whole
@@ -7,7 +8,7 @@ use uast_core::LanguageError;
 /// spelling is most local, so it is the part a pipeline must not pass through
 /// verbatim. English writes `3,775.56`; Spanish writes `3.775,56`. The value is
 /// the same, and only this record differs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct NumberFormat {
     pub decimal_separator: char,
     /// `None` for a language that writes no grouping separator at all.
