@@ -97,7 +97,10 @@ impl Body<'_, '_> {
         {
             return Ok(op);
         }
-        let nulls: Vec<bool> = args.iter().map(is_null_pointer_constant).collect();
+        let nulls: Vec<bool> = args
+            .iter()
+            .map(|a| is_null_pointer_constant(a, &self.p.sema.tokens))
+            .collect();
         let chosen =
             self.p
                 .sema
@@ -156,14 +159,17 @@ impl Body<'_, '_> {
 }
 
 /// Whether an operand is an integer literal `0` (a C/C++ null pointer constant).
-pub(crate) fn is_null_pointer_constant(op: &Operand) -> bool {
+pub(crate) fn is_null_pointer_constant(op: &Operand, tokens: &[crate::Token]) -> bool {
     matches!(
         op,
         Operand::Value(e, _)
             if matches!(
                 &e.kind,
                 K::Literal(uast_semantic::Literal::Fixed { value, .. }) if value == "0"
-            )
+            ) && e.span.end == e.span.start + 1
+                && tokens
+                    .get(e.span.start as usize)
+                    .is_some_and(|t| t.kind == crate::TokenKind::Number)
     )
 }
 

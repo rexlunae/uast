@@ -263,7 +263,12 @@ fn contains_auto(t: &TypeName) -> bool {
         | TypeName::Pointer(i)
         | TypeName::LvalueReference(i)
         | TypeName::RvalueReference(i)
+        | TypeName::Array(i, _)
+        | TypeName::MemberPointer(_, i)
         | TypeName::Pack(i) => contains_auto(i),
+        TypeName::Function(ft) => {
+            contains_auto(&ft.result) || ft.parameters.iter().any(|p| contains_auto(&p.ty))
+        }
         _ => false,
     }
 }
@@ -276,7 +281,15 @@ fn replace_auto(t: &mut TypeName, replacement: &TypeName) {
         | TypeName::Pointer(i)
         | TypeName::LvalueReference(i)
         | TypeName::RvalueReference(i)
+        | TypeName::Array(i, _)
+        | TypeName::MemberPointer(_, i)
         | TypeName::Pack(i) => replace_auto(i, replacement),
+        TypeName::Function(ft) => {
+            replace_auto(&mut ft.result, replacement);
+            for p in &mut ft.parameters {
+                replace_auto(&mut p.ty, replacement);
+            }
+        }
         _ => {}
     }
 }

@@ -891,7 +891,12 @@ impl Sema {
                     let rank = self.rank(*t, *a).or_else(|| {
                         if nulls.get(i).copied().unwrap_or(false) {
                             let np = self.builtin(Builtin::NullPtr);
+                            // An integer literal `0` converting to a pointer,
+                            // member pointer, or `std::nullptr_t` is always at
+                            // least a conversion (rank 2 -> 8), never an exact
+                            // match as a true `nullptr` prvalue is.
                             self.rank(*t, (np, Category::PRValue))
+                                .map(|r| if r < 8 { r + 8 } else { r })
                         } else {
                             None
                         }

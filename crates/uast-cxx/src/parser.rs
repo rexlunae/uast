@@ -1635,7 +1635,7 @@ impl<'t> Parser<'t> {
                         return Some(i);
                     }
                 }
-                ";" => return None,
+                ";" if parens == 0 => return None,
                 _ => {}
             }
             i += 1;
@@ -3165,7 +3165,52 @@ impl<'t> Parser<'t> {
         let Some(after) = self.skip_angles_ahead(n) else {
             return false;
         };
-        !self.text(after).is_empty()
+        // A template-argument list cannot contain an unparenthesized
+        // assignment (`=`) at top level, e.g. `[](int x = a < b, int y = 1 > 0)`.
+        let mut parens = 0i32;
+        for i in (n + 1)..after {
+            match self.text(i) {
+                "(" | "[" | "{" => parens += 1,
+                ")" | "]" | "}" => parens -= 1,
+                "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+                    if parens == 0 =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        matches!(
+            self.text(after),
+            "::" | ","
+                | ">"
+                | ">>"
+                | ")"
+                | "]"
+                | "}"
+                | ";"
+                | "("
+                | "{"
+                | "&&"
+                | "||"
+                | "=="
+                | "!="
+                | "<="
+                | ">="
+                | "+"
+                | "-"
+                | "*"
+                | "/"
+                | "%"
+                | "&"
+                | "|"
+                | "^"
+                | "?"
+                | ":"
+                | "."
+                | "->"
+                | "..."
+        )
     }
 }
 

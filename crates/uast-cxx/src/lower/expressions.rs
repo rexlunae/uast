@@ -445,61 +445,90 @@ impl Body<'_, '_> {
                 let mut right_out = vec![];
                 let mark = self.temporaries.len();
                 let right = self.binary(p + 1, &mut right_out)?;
-                let function = op.operator();
-                let class = self.is_class_operand(&left) || self.is_class_operand(&right);
-                if class && self.operator_declared(function, &[left.clone(), right.clone()], at)? {
-                    let left_now = self.freeze(left.clone(), out, out.len())?;
-                    let mut call = vec![];
-                    let operands = vec![left_now.clone(), right.clone()];
-                    if let Some(r) = self.try_overloaded(function, operands, &[], at, &mut call)? {
-                        out.append(&mut right_out);
-                        out.append(&mut call);
-                        left = r;
-                        continue;
-                    }
-                    // None takes them: the built-in one.
-                    left = left_now;
-                }
-                left = self.logical(op, left, right, right_out, mark, at, out)?;
+                left = self.combine_logical(op, left, right, right_out, mark, at, out)?;
                 continue;
             }
             let mark = out.len();
             let right = self.binary(p + 1, out)?;
-            // A scalar left operand is read before the right operand's
-            // effects (C++17 sequences `<<` and `>>` so; for the rest
-            // either order is the program's). A built-in operator takes
-            // what was read; an overloaded one takes it for a parameter by
-            // value and the object for one by reference.
-            let mut read = None;
-            if out.len() > mark {
-                let scalar = match &left {
-                    Operand::Object(_, t, _) => {
-                        let bare = self.bare(*t);
-                        self.p.scalar(bare).is_some()
-                    }
-                    _ => false,
-                };
-                if scalar {
-                    let (v, vt) = self.value(left.clone(), at)?;
-                    let value = self.freeze(Operand::Value(v, vt), out, mark)?;
-                    if self.is_class_operand(&right) {
-                        read = Some(value);
-                        left = self.freeze(left, out, mark)?;
-                    } else {
-                        left = value;
-                    }
-                } else {
-                    left = self.freeze(left, out, mark)?;
-                }
-            }
-            if let Some(read) = read {
-                left =
-                    self.overloaded_with(op.operator(), vec![left, right], &[Some(read)], at, out)?;
-                continue;
-            }
-            left = self.apply(op, left, right, at, out)?;
+            left = self.combine_binary(op, left, right, mark, at, out)?;
         }
         Ok(left)
+    }
+
+    /// Combines `left` and `right` (whose effects are in `right_out`, with
+    /// temporaries past `mark`) with `&&` or `||`, calling an overloaded
+    /// operator when one is declared and viable, else short-circuiting.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn combine_logical(
+        &mut self,
+        op: BinaryOperator,
+        mut left: Operand,
+        right: Operand,
+        mut right_out: Vec<Statement>,
+        mark: usize,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        let function = op.operator();
+        let class = self.is_class_operand(&left) || self.is_class_operand(&right);
+        if class && self.operator_declared(function, &[left.clone(), right.clone()], at)? {
+            let left_now = self.freeze(left.clone(), out, out.len())?;
+            let mut call = vec![];
+            let operands = vec![left_now.clone(), right.clone()];
+            if let Some(r) = self.try_overloaded(function, operands, &[], at, &mut call)? {
+                out.append(&mut right_out);
+                out.append(&mut call);
+                return Ok(r);
+            }
+            // None takes them: the built-in one.
+            left = left_now;
+        }
+        self.logical(op, left, right, right_out, mark, at, out)
+    }
+
+    /// Combines `left` and `right` (evaluated after `out` length `mark`) with
+    /// a non-logical binary operator, freezing `left` before `right`'s effects
+    /// so C++17 sequencing (e.g. `<<`, `>>`) and scalar reads are preserved.
+    pub(crate) fn combine_binary(
+        &mut self,
+        op: BinaryOperator,
+        mut left: Operand,
+        right: Operand,
+        mark: usize,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Operand> {
+        // A scalar left operand is read before the right operand's
+        // effects (C++17 sequences `<<` and `>>` so; for the rest
+        // either order is the program's). A built-in operator takes
+        // what was read; an overloaded one takes it for a parameter by
+        // value and the object for one by reference.
+        let mut read = None;
+        if out.len() > mark {
+            let scalar = match &left {
+                Operand::Object(_, t, _) => {
+                    let bare = self.bare(*t);
+                    self.p.scalar(bare).is_some()
+                }
+                _ => false,
+            };
+            if scalar {
+                let (v, vt) = self.value(left.clone(), at)?;
+                let value = self.freeze(Operand::Value(v, vt), out, mark)?;
+                if self.is_class_operand(&right) {
+                    read = Some(value);
+                    left = self.freeze(left, out, mark)?;
+                } else {
+                    left = value;
+                }
+            } else {
+                left = self.freeze(left, out, mark)?;
+            }
+        }
+        if let Some(read) = read {
+            return self.overloaded_with(op.operator(), vec![left, right], &[Some(read)], at, out);
+        }
+        self.apply(op, left, right, at, out)
     }
 
     /// `a && b` or `a || b`: `b` is evaluated only when `a` does not
@@ -519,20 +548,20 @@ impl Body<'_, '_> {
     ) -> Result<Operand> {
         let bool_ = self.builtin(Builtin::Bool);
         let r = self.truth(right, at, &mut right_out)?;
-        // Temporaries created while evaluating the right-hand side exist only
-        // when that side actually runs, so destroy them inside its branch right
-        // after capturing its boolean result.
-        let mut right_dtors = vec![];
-        self.end_temporaries(mark, &mut right_dtors)?;
+        // Temporaries created while evaluating the right-hand side stay alive
+        // until the enclosing full-expression ends, destroyed then only if
+        // that side actually ran (just as `?:` guards branch temporaries).
+        let made: Vec<usize> = (mark..self.temporaries.len()).collect();
         let l = self.truth(left, at, out)?;
         let bop = if op == BinaryOperator::LogicalAnd {
             BinaryOp::And
         } else {
             BinaryOp::Or
         };
-        if right_out.is_empty() && right_dtors.is_empty() {
+        if right_out.is_empty() && made.is_empty() {
             return Ok(Operand::Value(binary(bop, l, r), bool_));
         }
+        self.guard_branch(made, &mut right_out, at, out)?;
         let t = self.temporary();
         out.push(Statement::Let {
             name: t.clone(),
@@ -545,7 +574,6 @@ impl Body<'_, '_> {
             value: r,
             span: Span::EMPTY,
         });
-        right_out.extend(right_dtors);
         let condition = if op == BinaryOperator::LogicalAnd {
             name(&t)
         } else {
@@ -861,7 +889,11 @@ impl Body<'_, '_> {
                 let e = self.convert(e, t, p, at)?;
                 Ok(Operand::Value(
                     match unary {
-                        Operator::Plus => e,
+                        Operator::Plus => {
+                            let mut e = e;
+                            e.span = Span::EMPTY;
+                            e
+                        }
                         Operator::Minus => Expression::new(
                             K::Unary {
                                 op: UnaryOp::Negate,
@@ -2222,7 +2254,11 @@ impl Body<'_, '_> {
         if let Some((value, b)) = crate::sema::number(text) {
             let t = self.builtin(b);
             let vt = self.scalar_of(t, at)?;
-            return Ok(Operand::Value(constant(value, vt, at)?, t));
+            let mut expr = constant(value, vt, at)?;
+            if value == 0 {
+                expr.span = self.span(at);
+            }
+            return Ok(Operand::Value(expr, t));
         }
         let lower = text.to_ascii_lowercase().replace('\'', "");
         if lower.ends_with('l') || lower.starts_with("0x") {

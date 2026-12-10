@@ -321,3 +321,15 @@ fn a_linkage_names_a_language_cxx_knows() {
         unit.errors
     );
 }
+
+#[test]
+fn standalone_type_in_does_not_misread_lambda_default_comparisons() {
+    let lambda_unit = read("[](int x = a < b, int y = 1 > 0) { return x + y; }");
+    let lambda = crate::Parser::lambda_in(&lambda_unit.tokens, 0, lambda_unit.tokens.len())
+        .expect("expected standalone lambda to parse cleanly");
+    assert_eq!(lambda.ty.parameters.len(), 2);
+
+    let type_unit = read("Keep<decltype([](int x = a < b, int y = 1 > 0) { return x + y; })>");
+    let ty = crate::Parser::type_in(&type_unit.tokens, 0..type_unit.tokens.len());
+    assert!(ty.is_some(), "expected standalone type to parse cleanly");
+}

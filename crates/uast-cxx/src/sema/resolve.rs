@@ -991,11 +991,11 @@ impl Sema {
             return vec![];
         };
         let tokens: Vec<Rc<str>> = match arg {
-            TemplateArgument::Expression(t) => self.tokens[t.clone()]
-                .iter()
-                .filter(|t| t.kind == TokenKind::Identifier)
-                .map(|t| t.text.clone())
-                .collect(),
+            TemplateArgument::Expression(t) => {
+                let mut names = vec![];
+                expression_identifiers(&self.tokens[t.clone()], &mut names);
+                names
+            }
             TemplateArgument::Type(t) => {
                 let mut names = vec![];
                 type_identifiers(&self.tokens, t, &mut names);

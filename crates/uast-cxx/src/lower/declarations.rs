@@ -70,6 +70,78 @@ pub(crate) fn starts_type(t: &str) -> bool {
         )
 }
 
+/// Whether a GNU `__attribute__((...))` name (with any surrounding `__`
+/// stripped) is a non-semantic diagnostic, analysis, or optimization hint that
+/// can be skipped without altering defined behavior.
+fn is_ignored_gnu_attribute(name: &str) -> bool {
+    matches!(
+        name,
+        "unused"
+            | "maybe_unused"
+            | "used"
+            | "retain"
+            | "deprecated"
+            | "unavailable"
+            | "availability"
+            | "nonnull"
+            | "returns_nonnull"
+            | "warn_unused_result"
+            | "nodiscard"
+            | "visibility"
+            | "cold"
+            | "hot"
+            | "always_inline"
+            | "noinline"
+            | "gnu_inline"
+            | "flatten"
+            | "artificial"
+            | "pure"
+            | "const"
+            | "noreturn"
+            | "nothrow"
+            | "fallthrough"
+            | "likely"
+            | "unlikely"
+            | "lifetimebound"
+            | "uninitialized"
+            | "reinitializes"
+            | "gsl_suppress"
+            | "no_sanitize"
+            | "no_sanitize_address"
+            | "no_sanitize_memory"
+            | "no_sanitize_thread"
+            | "no_sanitize_undefined"
+            | "disable_sanitizer_instrumentation"
+            | "diagnose_if"
+            | "format"
+            | "format_arg"
+            | "malloc"
+            | "alloc_size"
+            | "assume_aligned"
+            | "nonstring"
+            | "sentinel"
+            | "nodebug"
+            | "optnone"
+            | "minsize"
+            | "no_stack_protector"
+            | "no_profile_instrument_function"
+            | "annotate"
+            | "guarded_by"
+            | "pt_guarded_by"
+            | "acquired_before"
+            | "acquired_after"
+            | "requires_capability"
+            | "exclusive_locks_required"
+            | "shared_locks_required"
+            | "locks_excluded"
+            | "lock_returned"
+            | "no_thread_safety_analysis"
+            | "scoped_lockable"
+            | "lockable"
+            | "capability"
+    )
+}
+
 impl Body<'_, '_> {
     /// Reads a possibly qualified name, with its template arguments.
     pub(crate) fn read_name(&mut self) -> Result<Name> {
@@ -148,6 +220,34 @@ impl Body<'_, '_> {
 
     fn is_declaration_here(&mut self) -> Result<bool> {
         let t = self.peek().to_string();
+        if BUILTIN_KEYWORDS.contains(&t.as_str()) {
+            // A functional cast (`bool(n)`, `int{n}`, `void(x)`) starts with a
+            // builtin type keyword followed directly by `(` (not a pointer or
+            // reference parenthesized declarator like `int (*f)(int)`) or `{`.
+            let mut i = self.pos;
+            while BUILTIN_KEYWORDS.contains(&self.text(i)) {
+                i += 1;
+            }
+            if (self.text(i) == "(" && !matches!(self.text(i + 1), "*" | "&" | "&&"))
+                || self.text(i) == "{"
+            {
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+        if t == "typename" {
+            let saved = self.pos;
+            self.pos += 1;
+            let after = self.read_name().ok().map(|_| self.pos);
+            self.pos = saved;
+            if let Some(after) = after
+                && ((self.text(after) == "(" && !matches!(self.text(after + 1), "*" | "&" | "&&"))
+                    || self.text(after) == "{")
+            {
+                return Ok(false);
+            }
+            return Ok(true);
+        }
         if DECLARATION_KEYWORDS.contains(&t.as_str()) {
             return Ok(true);
         }
@@ -254,8 +354,9 @@ impl Body<'_, '_> {
         Ok((name_at, (t, after)))
     }
 
-    /// Skips C++11 `[[...]]` and GNU `__attribute__((...))` attributes at the
-    /// current position.
+    /// Skips C++11 `[[...]]` and non-semantic GNU `__attribute__((...))`
+    /// attributes at the current position, rejecting GNU attributes that
+    /// carry runtime or layout semantics (such as `cleanup` or `aligned`).
     pub(crate) fn skip_attributes(&mut self) -> Result<()> {
         loop {
             if self.at("[") && self.peek_at(1) == "[" {
@@ -263,11 +364,49 @@ impl Body<'_, '_> {
             } else if matches!(self.peek(), "__attribute__" | "__attribute")
                 && self.peek_at(1) == "("
             {
-                self.pos = self.matching(self.pos + 1)? + 1;
+                let open = self.pos + 1;
+                let close = self.matching(open)?;
+                self.check_gnu_attribute(open, close)?;
+                self.pos = close + 1;
             } else {
                 return Ok(());
             }
         }
+    }
+
+    /// Verifies that every attribute inside `__attribute__((...))` is a
+    /// non-semantic annotation that can be ignored without changing behavior.
+    fn check_gnu_attribute(&self, open: usize, close: usize) -> Result<()> {
+        if open + 1 >= close || self.text(open + 1) != "(" {
+            return Err(self.unsupported(open, "this GNU attribute"));
+        }
+        let inner_close = self.matching(open + 1)?;
+        if inner_close + 1 != close {
+            return Err(self.unsupported(open, "this GNU attribute"));
+        }
+        let mut i = open + 2;
+        while i < inner_close {
+            if self.text(i) == "," {
+                i += 1;
+                continue;
+            }
+            let raw = self.text(i);
+            let name = raw
+                .strip_prefix("__")
+                .and_then(|s| s.strip_suffix("__"))
+                .unwrap_or(raw);
+            if !is_ignored_gnu_attribute(name) {
+                return Err(self.unsupported(i, &format!("GNU attribute `{raw}`")));
+            }
+            i += 1;
+            if i < inner_close && self.text(i) == "(" {
+                i = self.matching(i)? + 1;
+            }
+            if i < inner_close && self.text(i) != "," {
+                return Err(self.unsupported(i, "this GNU attribute"));
+            }
+        }
+        Ok(())
     }
 
     /// Reads declaration specifiers and the base type of a local declaration.
@@ -310,7 +449,10 @@ impl Body<'_, '_> {
                     self.pos = self.matching(self.pos)?;
                 }
                 "__attribute__" | "__attribute" if self.peek_at(1) == "(" => {
-                    self.pos = self.matching(self.pos + 1)?;
+                    let open = self.pos + 1;
+                    let close = self.matching(open)?;
+                    self.check_gnu_attribute(open, close)?;
+                    self.pos = close;
                 }
                 _ => break,
             }

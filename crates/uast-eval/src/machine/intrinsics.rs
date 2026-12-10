@@ -593,11 +593,19 @@ impl Interpreter {
                 let s = address(self, 0)?;
                 let byte = int(self, 1)? as u8;
                 let n = address(self, 2)?;
-                let bytes = self.bytes(s, n)?;
-                let found = bytes
-                    .iter()
-                    .position(|&b| b == byte)
-                    .map_or(0, |i| s + i as u64);
+                let mut found = 0u64;
+                for i in 0..n {
+                    let Some(at) = s.checked_add(i) else {
+                        return Err(self.error(
+                            ErrorKind::Memory,
+                            &format!("reading 1 byte past {s:#x}, address overflow"),
+                        ));
+                    };
+                    if self.bytes(at, 1)?[0] == byte {
+                        found = at;
+                        break;
+                    }
+                }
                 Value::Int(i128::from(found))
             }
             O::Strstr => {
@@ -637,17 +645,34 @@ impl Interpreter {
             O::Strncpy => {
                 let dst = address(self, 0)?;
                 let src = address(self, 1)?;
-                let n = address(self, 2)? as usize;
-                let mut out = Vec::with_capacity(n);
-                for i in 0..n {
-                    let b = self.bytes(src + i as u64, 1)?[0];
-                    out.push(b);
-                    if b == 0 {
-                        out.resize(n, 0);
-                        break;
+                let n = address(self, 2)?;
+                if n > 0 {
+                    // Validate destination capacity up front so an oversized `n`
+                    // produces a memory error instead of allocating `n` bytes.
+                    if self.memory.write(dst, n).is_none() {
+                        return Err(self.error(
+                            ErrorKind::Memory,
+                            &format!("writing {n} bytes at {dst:#x}, outside every live block"),
+                        ));
                     }
+                    let mut copied = Vec::new();
+                    for i in 0..n {
+                        let Some(at) = src.checked_add(i) else {
+                            return Err(self.error(
+                                ErrorKind::Memory,
+                                &format!("reading 1 byte past {src:#x}, address overflow"),
+                            ));
+                        };
+                        let b = self.bytes(at, 1)?[0];
+                        copied.push(b);
+                        if b == 0 {
+                            break;
+                        }
+                    }
+                    let place = self.memory.write(dst, n).expect("validated above");
+                    place[..copied.len()].copy_from_slice(&copied);
+                    place[copied.len()..].fill(0);
                 }
-                self.put(dst, &out)?;
                 Value::Int(i128::from(dst))
             }
             O::Strcat => {
@@ -662,18 +687,30 @@ impl Interpreter {
             O::Strncat => {
                 let dst = address(self, 0)?;
                 let src = address(self, 1)?;
-                let n = address(self, 2)? as usize;
+                let n = address(self, 2)?;
                 let dst_len = self.c_string(dst)?.len() as u64;
-                let mut out = Vec::with_capacity(n + 1);
+                let mut out = Vec::new();
                 for i in 0..n {
-                    let b = self.bytes(src + i as u64, 1)?[0];
+                    let Some(at) = src.checked_add(i) else {
+                        return Err(self.error(
+                            ErrorKind::Memory,
+                            &format!("reading 1 byte past {src:#x}, address overflow"),
+                        ));
+                    };
+                    let b = self.bytes(at, 1)?[0];
                     if b == 0 {
                         break;
                     }
                     out.push(b);
                 }
                 out.push(0);
-                self.put(dst + dst_len, &out)?;
+                let Some(dest_at) = dst.checked_add(dst_len) else {
+                    return Err(self.error(
+                        ErrorKind::Memory,
+                        &format!("writing past {dst:#x}, address overflow"),
+                    ));
+                };
+                self.put(dest_at, &out)?;
                 Value::Int(i128::from(dst))
             }
             O::Strspn => {

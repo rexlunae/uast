@@ -5905,3 +5905,351 @@ int main() {
 "#,
     );
 }
+
+/// Temporaries made on the right-hand side of `&&` / `||` stay alive until the
+/// enclosing full-expression ends, including across nested short-circuiting.
+#[test]
+fn logical_rhs_temporaries_live_until_full_expression_end() {
+    same(
+        "logical_rhs_temporary_lifetime",
+        r#"
+static int dtors = 0;
+struct Box {
+    int v;
+    Box(int x) : v(x) {}
+    ~Box() { dtors += 1; }
+};
+static Box make(int x) { return Box(x); }
+static int check(int a, int b) {
+    int before = dtors;
+    bool r = (a != 0) && ((b != 0) && make(b).v > 0);
+    int after = dtors;
+    return (r ? 10 : 0) + (after - before);
+}
+int main() {
+    int d_mid1 = ((true && make(1).v == 1), dtors);
+    int d_after1 = dtors;
+    bool still_alive = (true && make(2).v == 2) && (dtors == d_after1);
+    int d_after2 = dtors;
+    return d_mid1 * 1000
+        + d_after1 * 100
+        + (still_alive ? 10 : 0)
+        + d_after2
+        + check(0, 1)
+        + check(1, 0)
+        + check(1, 2);
+}
+"#,
+    );
+}
+
+/// Fold expressions follow C++17 evaluation order, freeze scalar operands
+/// before RHS effects, evaluate assignment RHS before LHS, and dispatch
+/// overloaded `,` and `&&` operators.
+#[test]
+fn fold_expressions_preserve_sequencing_and_overloads() {
+    same(
+        "fold_sequencing_and_overloads",
+        r#"
+static int order = 0;
+static int slots[4] = {0, 0, 0, 0};
+static int& slot(int i) {
+    order = order * 10 + i;
+    return slots[i];
+}
+template <int... Is>
+static void right_assign() {
+    (slot(Is) = ... = 7);
+}
+template <int... Is>
+static int right_assign_mutation() {
+    int p[4] = {0, 0, 0, 0};
+    int k = 0;
+    ((p[k++ + Is]) = ... = (10 + k));
+    return p[0] + p[1] * 2 + p[2] * 3 + p[3] * 4 + k;
+}
+template <class... Ts>
+static int shift_left_aliased(Ts&... xs) {
+    return ((++xs) << ...);
+}
+template <class... Ts>
+static int shift_left_fold_aliased(Ts&... xs) {
+    return (... << (++xs));
+}
+template <int... Xs>
+static int shift_right_mutation() {
+    int v = 1;
+    return (v << ... << (v = Xs));
+}
+struct Val {
+    int v;
+};
+static Val operator,(Val a, Val b) { return Val{a.v * 10 + b.v}; }
+static Val operator&&(Val a, Val b) { return Val{a.v * 7 + b.v}; }
+template <class... Ts>
+static int comma_right(Ts... xs) { return (xs , ...).v; }
+template <class... Ts>
+static int comma_left(Ts... xs) { return (... , xs).v; }
+template <class... Ts>
+static int and_right(Ts... xs) { return (xs && ...).v; }
+template <class... Ts>
+static int and_left(Ts... xs) { return (... && xs).v; }
+int main() {
+    right_assign<1, 2, 3>();
+    int a = 0;
+    int s1 = shift_left_aliased(a, a, a);
+    int b = 0;
+    int s1b = shift_left_fold_aliased(b, b, b);
+    int s2 = shift_right_mutation<1, 2>();
+    int r1 = comma_right(Val{1}, Val{2}, Val{3});
+    int r2 = comma_left(Val{1}, Val{2}, Val{3});
+    int r3 = and_right(Val{1}, Val{2}, Val{3});
+    int r4 = and_left(Val{1}, Val{2}, Val{3});
+    return order + slots[1] + slots[2] + slots[3]
+        + right_assign_mutation<0, 1>() + s1 + s1b + s2 + r1 + r2 + r3 + r4;
+}
+"#,
+    );
+}
+
+/// Only integer literal `0` (not `'\0'`, `const int z = 0`, or `+0`) is a null
+/// pointer constant; converting `0` to `std::nullptr_t` ranks as a conversion
+/// rather than an exact match; and virtual-base inherited constructors chosen
+/// with `0` are omitted in derived constructors.
+#[test]
+fn zero_literal_null_pointer_constant_provenance_and_ranking() {
+    same(
+        "zero_literal_provenance_and_ranking",
+        r#"
+static int take_long_or_ptr(long) { return 1; }
+static int take_long_or_ptr(int*) { return 100; }
+
+static int pick_null(decltype(nullptr)) { return 10; }
+template <class T>
+static int pick_null(T) { return 3; }
+
+static int ticks = 0;
+static int tick() {
+    ticks += 1;
+    return 99;
+}
+struct VBase {
+    int v;
+    VBase() : v(5) {}
+    VBase(int*, int x) : v(x) {}
+};
+struct Mid : virtual VBase {
+    using VBase::VBase;
+};
+struct Derived : Mid {
+    Derived() : VBase(), Mid(0, tick()) {}
+};
+
+int main() {
+    const int z = 0;
+    int r = take_long_or_ptr('\0')
+        + take_long_or_ptr(z)
+        + take_long_or_ptr(+0)
+        + pick_null(0)
+        + pick_null(nullptr);
+    Derived d;
+    return r + d.v + ticks * 100;
+}
+"#,
+    );
+}
+
+/// Functional casts (`bool(n)`, `int(n)`, `int{n}`, `void(n)`,
+/// `typename Box<int>::type(n)`) are parsed as expressions rather than
+/// declarations in conditions and statements.
+#[test]
+fn functional_casts_in_conditions_and_statements() {
+    same(
+        "functional_casts_in_conditions",
+        r#"
+template <class T> struct Box { using type = T; };
+int main() {
+    int sum = 0;
+    int n = 4;
+    for (; bool(n); --n) {
+        sum += n;
+    }
+    int m = 3;
+    for (; int{m}; --m) {
+        sum += m * 2;
+    }
+    int k = 2;
+    switch (int(k)) {
+        case 2: sum += 7; break;
+        default: sum += 100; break;
+    }
+    if (typename Box<int>::type(k)) {
+        sum += 5;
+    }
+    void(k + 0);
+    return sum;
+}
+"#,
+    );
+}
+
+/// Non-semantic GNU attributes (`unused`, `__maybe_unused__`) are accepted,
+/// while semantic GNU attributes (`cleanup`, `aligned`) are rejected rather
+/// than silently dropped.
+#[test]
+fn semantic_gnu_attributes_are_rejected_and_non_semantic_allowed() {
+    same(
+        "non_semantic_gnu_attributes",
+        r#"
+int main() {
+    __attribute__((unused)) int a = 3;
+    int b __attribute__((__maybe_unused__)) = 4;
+    return a + b;
+}
+"#,
+    );
+    let cleanup_source = r#"
+static void clean(int* p) { *p = 0; }
+int main() {
+    int x __attribute__((cleanup(clean))) = 5;
+    return x;
+}
+"#;
+    assert!(
+        evaluated(cleanup_source).is_err(),
+        "semantic `__attribute__((cleanup(...)))` must be rejected"
+    );
+    let aligned_source = r#"
+int main() {
+    int x __attribute__((aligned(64))) = 5;
+    return x;
+}
+"#;
+    assert!(
+        evaluated(aligned_source).is_err(),
+        "semantic `__attribute__((aligned(64)))` must be rejected"
+    );
+}
+
+/// Standalone fragment parsing does not mistake comparisons across lambda
+/// default arguments for template-ids, and generic lambdas replace `auto`
+/// inside array references and member pointers.
+#[test]
+fn lambda_default_comparisons_and_generic_array_member_params() {
+    same(
+        "lambda_defaults_and_generic_array_member",
+        r#"
+struct S {
+    int a;
+    int b;
+};
+template <class T> T declval();
+static constexpr auto mem_size = [](auto S::*) { return 9L; };
+static constexpr int mem_ret_sz = int(sizeof(mem_size(declval<int S::*>())));
+static int double_it(int x) { return x * 2; }
+static constexpr int ga = 1;
+static constexpr int gb = 2;
+template <class T> struct Keep { using type = T; };
+using CmpSize = Keep<decltype(sizeof([](int x = ga < gb, int y = 1 > 0) { return x + y; }))>::type;
+int main() {
+    auto cmp = [](int x = ga < gb, int y = 3 > 1) { return x * 10 + y; };
+    auto sum_arr = [](auto (&arr)[3]) { return arr[0] + arr[1] + arr[2]; };
+    auto call_fn = [](auto (*f)(int)) { return f(4); };
+    int arr[3] = {2, 4, 6};
+    return cmp() + int(sizeof(CmpSize)) + sum_arr(arr) + mem_ret_sz + call_fn(&double_it);
+}
+"#,
+    );
+}
+
+/// Default member initializers evaluate in a complete-class context during
+/// constant evaluation, seeing static members declared later in the class.
+#[test]
+fn constexpr_default_member_initializer_sees_later_static_member() {
+    same(
+        "constexpr_default_member_complete_class",
+        r#"
+struct S {
+    int x = k + 1;
+    static constexpr int k = 7;
+};
+constexpr S s{};
+int main() {
+    return s.x;
+}
+"#,
+    );
+}
+
+/// An unsized array bound counts elements from the expanded pack while
+/// ignoring packs consumed inside `sizeof...(Ts)`.
+#[test]
+fn array_bound_pack_expansion_ignores_sizeof_pack() {
+    same(
+        "array_bound_pack_sizeof",
+        r#"
+template <class... Ts>
+struct Outer {
+    template <int... Ns>
+    struct Inner {
+        static constexpr int values[] = { (int(sizeof...(Ts)) + Ns)... };
+        static constexpr int count = sizeof(values) / sizeof(values[0]);
+    };
+};
+int main() {
+    using I = Outer<char, short, int, long>::Inner<1, 2>;
+    return I::count * 10 + I::values[0] + I::values[1];
+}
+"#,
+    );
+}
+
+/// C string builtins convert arguments to their exact C pointer parameter
+/// types, stop `memchr` at the first match without reading past it, and
+/// handle huge `n` in `strncat`/`strncpy` without panicking.
+#[test]
+fn c_string_builtins_pointer_types_and_bounds() {
+    same(
+        "c_string_builtins_bounds",
+        r#"
+struct ConstVoidBuf {
+    const char* ro;
+    operator const void*() const { return ro; }
+};
+struct StrBuf {
+    char* rw;
+    const char* ro;
+    operator char*() { return rw; }
+    operator const char*() const { return ro; }
+};
+int main() {
+    char single[1] = {'x'};
+    bool found_exact = __builtin_memchr(single, 'x', 2) == single;
+
+    const char* ro = "xyz";
+    const ConstVoidBuf vb{ro};
+    bool memchr_uses_const_void = __builtin_memchr(vb, 'y', 3) == ro + 1;
+
+    char dst[16] = "";
+    StrBuf sb{dst, ro};
+    __builtin_strcpy(sb, "hi");
+    __builtin_strncat(dst, "!", ~0UL);
+    bool copied = __builtin_strcmp(dst, "hi!") == 0;
+    return (found_exact ? 1 : 0)
+        + (memchr_uses_const_void ? 2 : 0)
+        + (copied ? 4 : 0);
+}
+"#,
+    );
+    let oversized_strncpy = r#"
+int main() {
+    char dst[4] = {};
+    __builtin_strncpy(dst, "hi", ~0UL);
+    return 0;
+}
+"#;
+    assert!(
+        evaluated(oversized_strncpy).is_err(),
+        "oversized `__builtin_strncpy` must fail with a memory error rather than panic"
+    );
+}
