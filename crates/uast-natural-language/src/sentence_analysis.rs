@@ -6,8 +6,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::company_part::CompanyPart;
 use crate::{
-    Catalog, Chunker, JapaneseMorphology, LanguageProfile, LanguageResources, Morphology,
-    RealizationAssumption, Realizer, Translator,
+    Catalog, Chunker, JapaneseMorphology, KoreanMorphology, LanguageProfile, LanguageResources,
+    Morphology, RealizationAssumption, Realizer, Translator,
 };
 
 /// A seed-backed sentence's dependency representation and terminal punctuation.
@@ -40,6 +40,17 @@ impl SentenceAnalysis {
         let source = base(from);
         if source.as_str() == "ja" {
             let morphology = JapaneseMorphology::new(&catalog, &profile.case_marking);
+            Self::read_with_morphology(
+                text,
+                LanguageResources {
+                    language: &source,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+                &morphology,
+            )
+        } else if source.as_str() == "ko" {
+            let morphology = KoreanMorphology::new(&catalog, &profile.case_marking);
             Self::read_with_morphology(
                 text,
                 LanguageResources {

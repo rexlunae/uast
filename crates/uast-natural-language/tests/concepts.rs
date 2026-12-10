@@ -73,6 +73,7 @@ fn french_profile() -> LanguageProfile {
             .map(|name| name.parse().expect("a UD feature name"))
             .collect(),
         predicate: Predicate::Verbal,
+        ..LanguageProfile::spanish()
     }
 }
 

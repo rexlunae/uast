@@ -1,14 +1,16 @@
 use uast_core::{
-    ConceptId, DependencyAnalysis, Feature, LanguageError, LanguageTag, Loss, Translation, UPos,
-    UniversalRelation,
+    ConceptId, DependencyAnalysis, DependencyRelation, Feature, FeatureName, FeatureValue,
+    LanguageError, LanguageTag, Loss, SyntacticWord, Translation, UPos, UniversalRelation,
 };
 
 mod expression;
 mod phrase;
 
-use crate::{LanguageProfile, Number, Realizer};
+use crate::{ArticleSystem, CaseMarking, LanguageProfile, Number, Realizer};
 use expression::Expression;
 use phrase::Phrase;
+
+type HopOutcome = (DependencyAnalysis, Vec<Option<usize>>, Vec<uast_core::Loss>);
 
 /// Translation as this crate can do it: a tree in one language becomes a tree
 /// in another, and every hop is a tree.
@@ -393,16 +395,16 @@ impl Translator {
         from: &LanguageTag,
         to: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
-        self.hop(source, from, to).map(|(analysis, _)| analysis)
+        self.hop(source, from, to).map(|(analysis, _, _)| analysis)
     }
 
-    /// The hop itself: the tree, and what the target could not say.
+    /// The hop itself: the tree, its word origins, and what the target could not say.
     fn hop(
         &self,
         source: &DependencyAnalysis,
         from: &LanguageTag,
         to: &LanguageTag,
-    ) -> Result<(DependencyAnalysis, Vec<uast_core::Loss>), LanguageError> {
+    ) -> Result<HopOutcome, LanguageError> {
         self.hop_with(source, from, to, &self.lexicon)
     }
 
@@ -417,13 +419,14 @@ impl Translator {
         from: &LanguageTag,
         to: &LanguageTag,
         lexicon: &[uast_core::Lexeme],
-    ) -> Result<(DependencyAnalysis, Vec<uast_core::Loss>), LanguageError> {
+    ) -> Result<HopOutcome, LanguageError> {
         // A hop between compatible tags -- `es` into `es-ES` -- changes
         // nothing, so it needs neither profile. It is still a hop, so what it
         // returns must still be a tree.
         if from.is_compatible_with(to) {
             source.check()?;
-            return Ok((source.clone(), Vec::new()));
+            let origins = (0..source.words.len()).map(Some).collect();
+            return Ok((source.clone(), origins, Vec::new()));
         }
         let target = self.profile(to).ok_or_else(|| {
             LanguageError::new(format!(
@@ -447,14 +450,17 @@ impl Translator {
         // asks for it when it wants the loss, and a later hop would otherwise
         // believe the feature survived.
         let mut losses: Vec<uast_core::Loss> = Vec::new();
-        for at in 0..out.words.len() {
+        let mut drop_mask = vec![false; out.words.len()];
+        for (at, dropped) in drop_mask.iter_mut().enumerate() {
             let lemma = out.words[at]
                 .lemma
                 .clone()
                 .unwrap_or_else(|| out.words[at].form.clone());
             let word_features = out.words[at].features.clone();
             let entry = self.choose(from, to, &lemma, &word_features, lexicon);
+            let mut resolved_lexically = false;
             if let Some((_, _, phrase)) = entry {
+                resolved_lexically = true;
                 if let Some(upos) = phrase.upos {
                     out.words[at].upos = upos;
                 }
@@ -466,7 +472,12 @@ impl Translator {
                 out.words[at].lemma = Some(phrase.to.clone());
             } else {
                 let concept = out.words[at].concept.clone().or_else(|| {
-                    self.source_concept(from, &lemma, out.words[at].upos, out.words[at].relation.relation)
+                    self.source_concept(
+                        from,
+                        &lemma,
+                        out.words[at].upos,
+                        out.words[at].relation.relation,
+                    )
                 });
                 if let Some(concept) = concept {
                     out.words[at].concept = Some(concept.clone());
@@ -478,6 +489,7 @@ impl Translator {
                         &word_features,
                         lexicon,
                     ) {
+                        resolved_lexically = true;
                         if let Some(upos) = target_expr.upos {
                             out.words[at].upos = upos;
                         }
@@ -488,6 +500,37 @@ impl Translator {
                         }
                         out.words[at].lemma = Some(target_expr.lemma);
                     }
+                }
+            }
+            // Structural omission for grammatical function words absent from
+            // the target grammar:
+            // - definite articles in an article-less, non-particle language
+            //   (e.g., Russian);
+            // - present-tense copulas in a bare-predicate language (e.g.,
+            //   Russian *Книга большая*), while keeping past/future copulas.
+            if !resolved_lexically {
+                let is_leaf_in_tree = !(0..out.words.len()).any(|j| out.words[j].head == Some(at));
+                let drop_article = is_leaf_in_tree
+                    && target.articles == ArticleSystem::None
+                    && target.case_marking == CaseMarking::None
+                    && out.words[at].relation.relation == UniversalRelation::Det
+                    && out.words[at].concept.as_ref() == Some(&ConceptId::DEFINITE_ARTICLE);
+                let is_non_present_tense = word_features.iter().any(|feature| {
+                    feature.name == FeatureName::TENSE
+                        && feature
+                            .values
+                            .iter()
+                            .any(|value| value.as_str() != "Pres")
+                });
+                let drop_present_copula = is_leaf_in_tree
+                    && !target.predicate.needs_a_verb()
+                    && out.words[at].relation.relation == UniversalRelation::Cop
+                    && !is_non_present_tense
+                    && (out.words[at].concept.as_ref() == Some(&ConceptId::COPULA)
+                        || out.words[at].upos == UPos::Aux);
+                if drop_article || drop_present_copula {
+                    *dropped = true;
+                    continue;
                 }
             }
             // A feature the target grammaticalises crosses; one it does not is
@@ -568,6 +611,104 @@ impl Translator {
             }
         }
 
+        let mut origins: Vec<Option<usize>> = (0..out.words.len()).map(Some).collect();
+        if drop_mask.iter().any(|&dropped| dropped) {
+            let mut remap: Vec<Option<usize>> = vec![None; out.words.len()];
+            let mut kept_words = Vec::with_capacity(out.words.len());
+            let mut kept_origins = Vec::with_capacity(out.words.len());
+            for (old_idx, word) in out.words.into_iter().enumerate() {
+                if drop_mask[old_idx] {
+                    continue;
+                }
+                remap[old_idx] = Some(kept_words.len());
+                kept_words.push(word);
+                kept_origins.push(Some(old_idx));
+            }
+            for word in &mut kept_words {
+                word.head = word.head.and_then(|old_head| remap[old_head]);
+            }
+            out.words = kept_words;
+            out.multiword_tokens.clear();
+            origins = kept_origins;
+        }
+
+        // Structural insertion: when translating a bare nominal/adjectival
+        // predicate (such as Russian *Книга большая.*) into a verbal-predicate
+        // language (English, Spanish, German), insert the target's present
+        // copula if the target lexicon supplies one.
+        if !source_profile.predicate.needs_a_verb()
+            && target.predicate.needs_a_verb()
+            && let Some(root_idx) = out.words.iter().position(|word| word.head.is_none())
+            && matches!(out.words[root_idx].upos, UPos::Adj | UPos::Noun | UPos::Propn)
+            && let Some(subject_idx) = out.words.iter().position(|word| {
+                word.head == Some(root_idx)
+                    && matches!(
+                        word.relation.relation,
+                        UniversalRelation::Nsubj | UniversalRelation::Csubj
+                    )
+            })
+            && !out.words.iter().any(|word| {
+                word.head == Some(root_idx) && word.relation.relation == UniversalRelation::Cop
+            })
+        {
+            let subject_number = out.words[subject_idx]
+                .features
+                .iter()
+                .find(|feature| feature.name == FeatureName::NUMBER)
+                .cloned()
+                .unwrap_or_else(|| Feature::new(FeatureName::NUMBER, FeatureValue::SING));
+            let cop_features = vec![
+                Feature::new(FeatureName::TENSE, "Pres".parse().expect("Pres")),
+                Feature::new(FeatureName::PERSON, FeatureValue::THIRD),
+                subject_number,
+            ];
+            if let Some(target_expr) = self.choose_concept(
+                to,
+                &ConceptId::COPULA,
+                UPos::Aux,
+                UniversalRelation::Cop,
+                &cop_features,
+                lexicon,
+            ) {
+                let mut features = target_expr.features;
+                for feature in cop_features {
+                    if !features.iter().any(|own| own.name == feature.name) {
+                        features.push(feature);
+                    }
+                }
+                let says = Says {
+                    lexicon,
+                    profile: target,
+                    language: to,
+                    lemma: &target_expr.lemma,
+                    upos: target_expr.upos.or(Some(UPos::Aux)),
+                };
+                let writeable = says.writeable(&features);
+                let kept_features = if writeable.is_empty() {
+                    Vec::new()
+                } else {
+                    writeable
+                };
+                out.words.push(SyntacticWord {
+                    form: target_expr.lemma.clone(),
+                    lemma: Some(target_expr.lemma),
+                    upos: target_expr.upos.unwrap_or(UPos::Aux),
+                    xpos: None,
+                    features: kept_features,
+                    head: Some(root_idx),
+                    relation: DependencyRelation {
+                        relation: UniversalRelation::Cop,
+                        subtype: None,
+                    },
+                    span: None,
+                    misc: None,
+                    concept: Some(ConceptId::COPULA),
+                    morphemes: Vec::new(),
+                });
+                origins.push(None);
+            }
+        }
+
         // The target's order is the target profile's; a listed lemma has to be
         // a form the target writes, or the realizer names the word it cannot.
         let written: Vec<Feature> = target
@@ -590,7 +731,7 @@ impl Translator {
         // The losses belong to the caller that asked for the hop: `translate`
         // returns the tree alone, and `translate_recorded` hands back the tree
         // and what it could not carry, so a chain can report what it spent.
-        Ok((out, losses))
+        Ok((out, origins, losses))
     }
 
     /// `source` translated into `to`, with what the target could not say.
@@ -605,10 +746,7 @@ impl Translator {
         from: &LanguageTag,
         to: &LanguageTag,
     ) -> Result<Translation, LanguageError> {
-        let (analysis, losses) = self.hop(source, from, to)?;
-        let origins: Vec<Option<usize>> = (0..analysis.words.len())
-            .map(|at| (at < source.words.len()).then_some(at))
-            .collect();
+        let (analysis, origins, losses) = self.hop(source, from, to)?;
         Translation::with_losses(source, from, to, analysis, origins, losses)
     }
 
@@ -623,7 +761,7 @@ impl Translator {
         // The catalog is the lexicon the target can write from, so the hop may
         // use it: a form the target lists crosses even where its profile has no
         // rule to make another.
-        let (translated, _) = self.hop_with(analysis, from, to, &catalog.lexicon)?;
+        let (translated, _, _) = self.hop_with(analysis, from, to, &catalog.lexicon)?;
         let profile = self.profile(to).ok_or_else(|| {
             LanguageError::new(format!(
                 "no profile was given for {to}, so it cannot be written"

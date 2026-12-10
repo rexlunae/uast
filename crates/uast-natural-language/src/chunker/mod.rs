@@ -569,7 +569,21 @@ impl<'a> Chunker<'a> {
         // to read before it, and the phrases after it are the subject and then
         // the object.
         if with_subject && self.profile.clause_order == ClauseOrder::VerbInitial {
-            let root = match words.get(*at).map(|word| word.upos) {
+            // Pre-predicate adverbial or negation modifiers (such as Spanish *no*
+        // before *es*, or Russian *не* before *большая* / *видит*).
+        let mut pre_modifiers = Vec::new();
+        while words.get(*at).is_some_and(|word| {
+            word.upos == UPos::Adv
+                || (word.upos == UPos::Part
+                    && word
+                        .features
+                        .iter()
+                        .any(|feature| feature.name == FeatureName::POLARITY))
+        }) {
+            pre_modifiers.push(*at);
+            *at += 1;
+        }
+        let root = match words.get(*at).map(|word| word.upos) {
                 Some(UPos::Verb) => self.verbal(words, nodes, at, None, language)?,
                 Some(UPos::Aux) => self.copular(words, nodes, at, None, language)?,
                 Some(upos) => {
@@ -584,6 +598,9 @@ impl<'a> Chunker<'a> {
                     ));
                 }
             };
+            for modifier in pre_modifiers {
+                self.attach(nodes, modifier, root, UniversalRelation::Advmod);
+            }
             return Ok(root);
         }
         let mut opening = None;
@@ -642,6 +659,20 @@ impl<'a> Chunker<'a> {
         } else {
             None
         };
+        // Pre-predicate adverbial or negation modifiers (such as Spanish *no*
+        // before *es*, or Russian *не* before *большая* / *видит*).
+        let mut pre_modifiers = Vec::new();
+        while words.get(*at).is_some_and(|word| {
+            word.upos == UPos::Adv
+                || (word.upos == UPos::Part
+                    && word
+                        .features
+                        .iter()
+                        .any(|feature| feature.name == FeatureName::POLARITY))
+        }) {
+            pre_modifiers.push(*at);
+            *at += 1;
+        }
         let root = match words.get(*at).map(|word| word.upos) {
             Some(UPos::Aux) => self.copular(words, nodes, at, subject, language)?,
             Some(UPos::Verb) => self.verbal(words, nodes, at, subject, language)?,
@@ -682,6 +713,9 @@ impl<'a> Chunker<'a> {
 
         if let Some((constituent, relation)) = opening {
             self.attach(nodes, constituent, root, relation);
+        }
+        for modifier in pre_modifiers {
+            self.attach(nodes, modifier, root, UniversalRelation::Advmod);
         }
 
         // Coordination: a conjunction joins another clause to this one, and
@@ -728,6 +762,20 @@ impl<'a> Chunker<'a> {
     ) -> Result<usize, LanguageError> {
         let copula = *at;
         *at += 1;
+        // Post-copula adverbial or negation modifiers (such as English *not* in
+        // *is not big*, or German *nicht* in *ist nicht groß*).
+        let mut post_copula_modifiers = Vec::new();
+        while words.get(*at).is_some_and(|word| {
+            word.upos == UPos::Adv
+                || (word.upos == UPos::Part
+                    && word
+                        .features
+                        .iter()
+                        .any(|feature| feature.name == FeatureName::POLARITY))
+        }) {
+            post_copula_modifiers.push(*at);
+            *at += 1;
+        }
         let predicate = match words.get(*at).map(|word| word.upos) {
             Some(UPos::Adj) => {
                 let adjective = *at;
@@ -750,6 +798,9 @@ impl<'a> Chunker<'a> {
             self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
         }
         self.attach(nodes, copula, predicate, UniversalRelation::Cop);
+        for modifier in post_copula_modifiers {
+            self.attach(nodes, modifier, predicate, UniversalRelation::Advmod);
+        }
         Ok(predicate)
     }
 

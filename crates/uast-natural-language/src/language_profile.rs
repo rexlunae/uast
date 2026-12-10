@@ -4,7 +4,8 @@ use uast_core::{
 };
 
 use crate::{
-    CaseMarking, ClauseOrder, Fusion, NullSubject, NumberFormat, Orthography, Predicate, Spacing,
+    ArticleSystem, CaseMarking, ClauseOrder, Fusion, NullSubject, NumberFormat, Orthography,
+    Predicate, Spacing,
 };
 
 /// What realizing a language needs beyond its lexicon: where its words stand
@@ -59,6 +60,10 @@ pub struct LanguageProfile {
     /// stands alone. Russian writes «Книга большая» with no verb in it, and
     /// English's reader is what would reject it.
     pub predicate: Predicate,
+    /// Whether the language uses grammatical articles or omits them (as Russian
+    /// and most Slavic/East-Asian languages do).
+    #[serde(default)]
+    pub articles: ArticleSystem,
 }
 
 impl LanguageProfile {
@@ -143,6 +148,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 6).only(&["Polarity=Neg"]),
         ];
         rules.extend(shared());
         Self {
@@ -224,6 +230,7 @@ impl LanguageProfile {
                 FeatureName::VERB_FORM,
             ],
             predicate: Predicate::Verbal,
+            articles: ArticleSystem::Definite,
         }
     }
 
@@ -234,6 +241,8 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::after(UniversalRelation::Amod, 1),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Cop, 6),
             Rule::after(UniversalRelation::Nsubj, 0).only(&["Prominence=Foc"]),
             Rule::after(UniversalRelation::Iobj, 0).when_head(&["Mood=Imp"]),
             Rule::after(UniversalRelation::Obj, 1).when_head(&["Mood=Imp"]),
@@ -331,6 +340,7 @@ impl LanguageProfile {
                 FeatureName::PERSON,
             ],
             predicate: Predicate::Verbal,
+            articles: ArticleSystem::Definite,
         }
     }
 
@@ -341,6 +351,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 6).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Advmod, 0),
             Rule::after(UniversalRelation::Compound, 9),
         ];
@@ -382,7 +393,8 @@ impl LanguageProfile {
                 FeatureName::MOOD,
                 FeatureName::PERSON,
             ],
-            predicate: Predicate::Bare,
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::Definite,
         }
     }
 
@@ -409,6 +421,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 6).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Advmod, 0),
         ];
         rules.extend(shared());
@@ -420,7 +433,11 @@ impl LanguageProfile {
             agreement: Agreement::new(
                 &[FeatureName::GENDER, FeatureName::NUMBER, FeatureName::CASE],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
-            ),
+            )
+            .taking_from(&[
+                (UniversalRelation::Nsubj, UPos::Adj),
+                (UniversalRelation::Nsubj, UPos::Verb),
+            ]),
             // No suffix rule writes a Russian plural or case: see the doc
             // comment. A form a paradigm does not list is one this language
             // does not write here, and the realizer says so instead of writing
@@ -448,6 +465,7 @@ impl LanguageProfile {
                 FeatureName::PERSON,
             ],
             predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
         }
     }
 
@@ -539,6 +557,7 @@ impl LanguageProfile {
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
             predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
         }
     }
 
@@ -630,6 +649,7 @@ impl LanguageProfile {
             numbers: NumberFormat::ungrouped(),
             inflects: Vec::new(),
             predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
         }
     }
 
@@ -718,6 +738,7 @@ impl LanguageProfile {
             numbers: NumberFormat::spanish(),
             inflects: Vec::new(),
             predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
         }
     }
 
@@ -826,6 +847,7 @@ impl LanguageProfile {
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
             predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
         }
     }
 
@@ -906,6 +928,7 @@ impl LanguageProfile {
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
             predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
         }
     }
 
@@ -1026,6 +1049,7 @@ impl LanguageProfile {
             numbers: NumberFormat::ungrouped(),
             inflects: vec![FeatureName::GENDER, FeatureName::NUMBER],
             predicate: Predicate::Verbal,
+            articles: ArticleSystem::Definite,
         }
     }
 }

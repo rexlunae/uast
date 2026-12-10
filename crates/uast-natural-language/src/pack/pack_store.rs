@@ -6,8 +6,8 @@ use uast_core::{LanguageError, LanguageTag};
 use super::LanguagePack;
 use super::language_pack::merge_lexeme;
 use crate::{
-    Catalog, JapaneseMorphology, LanguageProfile, LanguageResources, NaturalLanguageParser,
-    SentenceAnalysis,
+    Catalog, JapaneseMorphology, KoreanMorphology, LanguageProfile, LanguageResources,
+    NaturalLanguageParser, SentenceAnalysis,
 };
 
 /// A multi-language collection of loaded [`LanguagePack`]s with optional
@@ -236,6 +236,9 @@ impl PackStore {
         if base_tag(from).as_str() == "ja" {
             let morphology = JapaneseMorphology::new(&catalog, &profile.case_marking);
             SentenceAnalysis::read_with_morphology(text, resources, &morphology)
+        } else if base_tag(from).as_str() == "ko" {
+            let morphology = KoreanMorphology::new(&catalog, &profile.case_marking);
+            SentenceAnalysis::read_with_morphology(text, resources, &morphology)
         } else {
             SentenceAnalysis::read_with_language_data(text, resources)
         }
@@ -270,6 +273,10 @@ impl PackStore {
             if base_tag(from).as_str() == "ja" {
                 let morphology =
                     JapaneseMorphology::new(&source_catalog, &source_profile.case_marking);
+                SentenceAnalysis::read_with_morphology(text, source_resources, &morphology)?
+            } else if base_tag(from).as_str() == "ko" {
+                let morphology =
+                    KoreanMorphology::new(&source_catalog, &source_profile.case_marking);
                 SentenceAnalysis::read_with_morphology(text, source_resources, &morphology)?
             } else {
                 SentenceAnalysis::read_with_language_data(text, source_resources)?

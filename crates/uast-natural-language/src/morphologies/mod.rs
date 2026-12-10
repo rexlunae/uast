@@ -1,6 +1,13 @@
 use uast_core::{Feature, LanguageTag, Morpheme, MorphemeKind, Span, UPos};
 
+mod affix;
+mod affix_rule;
 mod entry;
+mod korean;
+
+pub use affix::AffixMorphology;
+pub use affix_rule::AffixRule;
+pub use korean::KoreanMorphology;
 
 use crate::{CaseMarking, Catalog, Morphology, Piece, WordUnits};
 use entry::Entry;

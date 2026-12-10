@@ -1,3 +1,4 @@
+mod article_system;
 mod case_marking;
 mod catalog;
 mod chunker;
@@ -27,6 +28,7 @@ mod translate;
 pub mod translation;
 mod words;
 
+pub use article_system::ArticleSystem;
 pub use case_marking::{CaseMarker, CaseMarking};
 pub use catalog::Catalog;
 pub use chunker::{Chunker, ClauseOrder};
@@ -35,7 +37,7 @@ pub use embedder::Embedder;
 pub use fusion::Fusion;
 pub use language_profile::LanguageProfile;
 pub use language_resources::LanguageResources;
-pub use morphologies::JapaneseMorphology;
+pub use morphologies::{AffixMorphology, AffixRule, JapaneseMorphology, KoreanMorphology};
 pub use morphology::{Morphological, Morphology, Piece, WordUnits};
 pub use natural_language_parser::NaturalLanguageParser;
 pub use null_subject::NullSubject;
