@@ -8,6 +8,7 @@ use uast_semantic::{Expression, ExpressionKind as K, Statement, ValueType};
 
 use super::body::Result;
 use super::conversions::{address_of_binding, constant, name};
+use super::declaration_specifiers::DeclarationSpecifiers;
 use super::{Body, Init, Local, LowerError, Lvalue, Operand, PointerOperator, Storage};
 use crate::TokenKind;
 use crate::sema::{Category, Evaluator, Found, Type, TypeId};
@@ -138,6 +139,14 @@ impl Body<'_, '_> {
 
     /// Whether the statement being read is a declaration.
     pub(crate) fn is_declaration(&mut self) -> Result<bool> {
+        let saved = self.pos;
+        self.skip_attributes()?;
+        let result = self.is_declaration_here();
+        self.pos = saved;
+        result
+    }
+
+    fn is_declaration_here(&mut self) -> Result<bool> {
         let t = self.peek().to_string();
         if DECLARATION_KEYWORDS.contains(&t.as_str()) {
             return Ok(true);
@@ -245,10 +254,24 @@ impl Body<'_, '_> {
         Ok((name_at, (t, after)))
     }
 
-    /// Lowers the declaration being read, through its `;`.
-    pub(crate) fn declaration(&mut self, out: &mut Vec<Statement>) -> Result<()> {
-        let at = self.pos;
-        let ranged = self.injected.is_some();
+    /// Skips C++11 `[[...]]` and GNU `__attribute__((...))` attributes at the
+    /// current position.
+    pub(crate) fn skip_attributes(&mut self) -> Result<()> {
+        loop {
+            if self.at("[") && self.peek_at(1) == "[" {
+                self.pos = self.matching(self.pos)? + 1;
+            } else if matches!(self.peek(), "__attribute__" | "__attribute")
+                && self.peek_at(1) == "("
+            {
+                self.pos = self.matching(self.pos + 1)? + 1;
+            } else {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Reads declaration specifiers and the base type of a local declaration.
+    fn declaration_specifiers(&mut self, at: usize) -> Result<DeclarationSpecifiers> {
         let mut is_static = false;
         let mut constexpr = false;
         loop {
@@ -285,6 +308,9 @@ impl Body<'_, '_> {
                 }
                 "[" if self.peek_at(1) == "[" => {
                     self.pos = self.matching(self.pos)?;
+                }
+                "__attribute__" | "__attribute" if self.peek_at(1) == "(" => {
+                    self.pos = self.matching(self.pos + 1)?;
                 }
                 _ => break,
             }
@@ -337,13 +363,27 @@ impl Body<'_, '_> {
             Some(self.type_in(type_start..type_end)?)
         };
         let constant_auto = auto && (type_start..type_end).any(|i| self.text(i) == "const");
+        Ok(DeclarationSpecifiers {
+            base,
+            written: type_start..type_end,
+            constant_auto,
+            constexpr,
+            is_static,
+        })
+    }
+
+    /// Lowers the declaration being read, through its `;`.
+    pub(crate) fn declaration(&mut self, out: &mut Vec<Statement>) -> Result<()> {
+        let at = self.pos;
+        let ranged = self.injected.is_some();
+        let spec = self.declaration_specifiers(at)?;
         loop {
             self.declarator(
-                base,
-                type_start..type_end,
-                constant_auto,
-                constexpr,
-                is_static,
+                spec.base,
+                spec.written.clone(),
+                spec.constant_auto,
+                spec.constexpr,
+                spec.is_static,
                 out,
             )?;
             if self.eat(",") {
@@ -355,6 +395,29 @@ impl Body<'_, '_> {
             self.expect(";")?;
             return Ok(());
         }
+    }
+
+    /// Lowers a single declaration used as a condition (`if (T x = expr)`,
+    /// `while (T x = expr)`, `for (...; T x = expr; ...)`, `switch (T x = expr)`),
+    /// returning the declared variable as an operand.
+    pub(crate) fn condition_declaration(&mut self, out: &mut Vec<Statement>) -> Result<Operand> {
+        let at = self.pos;
+        let spec = self.declaration_specifiers(at)?;
+        self.declarator(
+            spec.base,
+            spec.written,
+            spec.constant_auto,
+            spec.constexpr,
+            spec.is_static,
+            out,
+        )?;
+        let local = self
+            .scopes
+            .last()
+            .and_then(|s| s.locals.last())
+            .cloned()
+            .ok_or_else(|| self.error("expected a declared condition"))?;
+        Ok(self.local_operand(&local))
     }
 
     /// `declared`, a constant of `value`, in the scope constant
@@ -402,7 +465,8 @@ impl Body<'_, '_> {
                 "volatile" => ops.push(PointerOperator::Volatile),
                 "&" => reference = Some(false),
                 "&&" => reference = Some(true),
-                "__restrict" | "__restrict__" => {}
+                "__restrict" | "__restrict__" | "restrict" | "_Nonnull" | "_Nullable"
+                | "_Null_unspecified" | "_Nullable_result" | "__ptr32" | "__ptr64" => {}
                 _ => break,
             }
             self.pos += 1;
@@ -436,8 +500,9 @@ impl Body<'_, '_> {
             }
             None => base,
         };
+        self.skip_attributes()?;
         let mut dims: Vec<Option<u64>> = vec![];
-        while self.at("[") {
+        while self.at("[") && self.peek_at(1) != "[" {
             let close = self.matching(self.pos)?;
             if close == self.pos + 1 {
                 dims.push(None);
@@ -456,6 +521,7 @@ impl Body<'_, '_> {
             }
             self.pos = close + 1;
         }
+        self.skip_attributes()?;
         let init = self.initializer()?;
         // Where an object's storage is declared: before what `auto`'s
         // initializer makes, which may build the object in it.

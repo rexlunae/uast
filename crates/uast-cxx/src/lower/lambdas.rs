@@ -12,7 +12,7 @@ use super::{Body, Capture, Init, Local, LowerError, Lvalue, Operand};
 use crate::Parser;
 use crate::TokenKind;
 use crate::sema::{Category, EntityKind, Type};
-use crate::syntax::{Lambda, Tokens, TypeName};
+use crate::syntax::{Lambda, Tokens};
 
 impl Body<'_, '_> {
     /// The lambda-expression at `[`: a temporary closure object.
@@ -20,9 +20,6 @@ impl Body<'_, '_> {
         let at = self.pos;
         let lambda = Parser::lambda_in(&self.p.sema.tokens, at, self.end)
             .ok_or_else(|| self.error("a lambda's syntax"))?;
-        if lambda.ty.parameters.iter().any(|p| generic(&p.ty)) {
-            return Err(self.unsupported(at, "a generic lambda"));
-        }
         let (captures, uncaptured) = self.captures(&lambda, out)?;
         self.pos = lambda.body.end;
         let fields: Vec<(Rc<str>, crate::sema::TypeId)> =
@@ -628,18 +625,5 @@ impl Body<'_, '_> {
             init: Init::Operand(op, item.start),
             at: item.start,
         })
-    }
-}
-
-/// Whether a parameter's type is `auto`, as a generic lambda's is.
-fn generic(t: &TypeName) -> bool {
-    match t {
-        TypeName::Auto => true,
-        TypeName::Qualified(_, i)
-        | TypeName::Pointer(i)
-        | TypeName::LvalueReference(i)
-        | TypeName::RvalueReference(i)
-        | TypeName::Pack(i) => generic(i),
-        _ => false,
     }
 }

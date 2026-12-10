@@ -97,10 +97,11 @@ impl Body<'_, '_> {
         {
             return Ok(op);
         }
-        let chosen = self
-            .p
-            .sema
-            .choose_with_env(&candidates, explicit.as_deref(), &typed);
+        let nulls: Vec<bool> = args.iter().map(is_null_pointer_constant).collect();
+        let chosen =
+            self.p
+                .sema
+                .choose_with_nulls(&candidates, explicit.as_deref(), &typed, &nulls);
         let Ok((f, _, env)) = chosen else {
             // The global `operator new` and `operator delete` are declared
             // in every translation unit, whether or not `<new>` is.
@@ -152,7 +153,21 @@ impl Body<'_, '_> {
     fn is_static_function(&self, f: EntityId) -> bool {
         matches!(&self.p.sema.entity(f).kind, EntityKind::Function(func) if func.is_static)
     }
+}
 
+/// Whether an operand is an integer literal `0` (a C/C++ null pointer constant).
+pub(crate) fn is_null_pointer_constant(op: &Operand) -> bool {
+    matches!(
+        op,
+        Operand::Value(e, _)
+            if matches!(
+                &e.kind,
+                K::Literal(uast_semantic::Literal::Fixed { value, .. }) if value == "0"
+            )
+    )
+}
+
+impl Body<'_, '_> {
     /// The address of the object `f`, a member of a class `class` derives
     /// from, runs on.
     pub(crate) fn adjusted_this(

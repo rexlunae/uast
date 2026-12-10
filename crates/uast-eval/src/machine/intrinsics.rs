@@ -543,6 +543,153 @@ impl Interpreter {
                 let right = self.c_string(b)?;
                 Value::Int(left.cmp(&right) as i128)
             }
+            O::Strncmp => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let n = address(self, 2)?;
+                let mut diff = 0i128;
+                for i in 0..n {
+                    let la = self.bytes(a + i, 1)?[0];
+                    let lb = self.bytes(b + i, 1)?[0];
+                    if la != lb {
+                        diff = i128::from(la) - i128::from(lb);
+                        break;
+                    }
+                    if la == 0 {
+                        break;
+                    }
+                }
+                Value::Int(diff)
+            }
+            O::Strchr => {
+                let s = address(self, 0)?;
+                let byte = int(self, 1)? as u8;
+                let bytes = self.c_string(s)?;
+                let found = if byte == 0 {
+                    s + bytes.len() as u64
+                } else {
+                    bytes
+                        .iter()
+                        .position(|&b| b == byte)
+                        .map_or(0, |i| s + i as u64)
+                };
+                Value::Int(i128::from(found))
+            }
+            O::Strrchr => {
+                let s = address(self, 0)?;
+                let byte = int(self, 1)? as u8;
+                let bytes = self.c_string(s)?;
+                let found = if byte == 0 {
+                    s + bytes.len() as u64
+                } else {
+                    bytes
+                        .iter()
+                        .rposition(|&b| b == byte)
+                        .map_or(0, |i| s + i as u64)
+                };
+                Value::Int(i128::from(found))
+            }
+            O::Memchr => {
+                let s = address(self, 0)?;
+                let byte = int(self, 1)? as u8;
+                let n = address(self, 2)?;
+                let bytes = self.bytes(s, n)?;
+                let found = bytes
+                    .iter()
+                    .position(|&b| b == byte)
+                    .map_or(0, |i| s + i as u64);
+                Value::Int(i128::from(found))
+            }
+            O::Strstr => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let haystack = self.c_string(a)?;
+                let needle = self.c_string(b)?;
+                let found = if needle.is_empty() {
+                    a
+                } else {
+                    haystack
+                        .windows(needle.len())
+                        .position(|w| w == needle.as_slice())
+                        .map_or(0, |i| a + i as u64)
+                };
+                Value::Int(i128::from(found))
+            }
+            O::Strpbrk => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let s = self.c_string(a)?;
+                let accept = self.c_string(b)?;
+                let found = s
+                    .iter()
+                    .position(|ch| accept.contains(ch))
+                    .map_or(0, |i| a + i as u64);
+                Value::Int(i128::from(found))
+            }
+            O::Strcpy => {
+                let dst = address(self, 0)?;
+                let src = address(self, 1)?;
+                let mut bytes = self.c_string(src)?;
+                bytes.push(0);
+                self.put(dst, &bytes)?;
+                Value::Int(i128::from(dst))
+            }
+            O::Strncpy => {
+                let dst = address(self, 0)?;
+                let src = address(self, 1)?;
+                let n = address(self, 2)? as usize;
+                let mut out = Vec::with_capacity(n);
+                for i in 0..n {
+                    let b = self.bytes(src + i as u64, 1)?[0];
+                    out.push(b);
+                    if b == 0 {
+                        out.resize(n, 0);
+                        break;
+                    }
+                }
+                self.put(dst, &out)?;
+                Value::Int(i128::from(dst))
+            }
+            O::Strcat => {
+                let dst = address(self, 0)?;
+                let src = address(self, 1)?;
+                let dst_len = self.c_string(dst)?.len() as u64;
+                let mut bytes = self.c_string(src)?;
+                bytes.push(0);
+                self.put(dst + dst_len, &bytes)?;
+                Value::Int(i128::from(dst))
+            }
+            O::Strncat => {
+                let dst = address(self, 0)?;
+                let src = address(self, 1)?;
+                let n = address(self, 2)? as usize;
+                let dst_len = self.c_string(dst)?.len() as u64;
+                let mut out = Vec::with_capacity(n + 1);
+                for i in 0..n {
+                    let b = self.bytes(src + i as u64, 1)?[0];
+                    if b == 0 {
+                        break;
+                    }
+                    out.push(b);
+                }
+                out.push(0);
+                self.put(dst + dst_len, &out)?;
+                Value::Int(i128::from(dst))
+            }
+            O::Strspn => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let s = self.c_string(a)?;
+                let accept = self.c_string(b)?;
+                Value::Int(s.iter().take_while(|ch| accept.contains(ch)).count() as i128)
+            }
+            O::Strcspn => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let s = self.c_string(a)?;
+                let reject = self.c_string(b)?;
+                Value::Int(s.iter().take_while(|ch| !reject.contains(ch)).count() as i128)
+            }
             O::Abort => return Err(self.error(ErrorKind::Runtime, "abort() was called")),
             O::Exit
             | O::Errno

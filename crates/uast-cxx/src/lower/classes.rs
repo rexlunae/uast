@@ -399,7 +399,15 @@ impl Body<'_, '_> {
                 .collect();
             candidates.retain(|c| !excluded.contains(c));
         }
-        match self.p.sema.choose_with_env(&candidates, None, &typed) {
+        let nulls: Vec<bool> = args
+            .iter()
+            .map(super::calls::is_null_pointer_constant)
+            .collect();
+        match self
+            .p
+            .sema
+            .choose_with_nulls(&candidates, None, &typed, &nulls)
+        {
             Ok((f, _, env)) if inherited.iter().any(|(g, _)| *g == f) => {
                 self.call_constructor(def, &inherited, f, env, address, args, at, out)
             }

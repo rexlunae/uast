@@ -171,7 +171,7 @@ impl Sema {
         let mut t = self.resolve_type(&ty, &ctx);
         // `T x[] = {...}`: the bound is the initializer's count.
         if let Some(init) = init
-            && let Some(bounded) = self.bounded_by_initializer(t, init, ctx.scope)
+            && let Some(bounded) = self.bounded_by_initializer(t, init, &ctx)
         {
             t = bounded;
         }
@@ -259,12 +259,7 @@ impl Sema {
     /// An array of unknown bound given its bound by an initializer: the
     /// count of a braced list's items, or a string's characters and its
     /// terminator.
-    fn bounded_by_initializer(
-        &mut self,
-        t: TypeId,
-        init: Tokens,
-        scope: EntityId,
-    ) -> Option<TypeId> {
+    fn bounded_by_initializer(&mut self, t: TypeId, init: Tokens, ctx: &Context) -> Option<TypeId> {
         let c = self.canonical(t);
         let (u, constant, volatile) = match *self.ty(c) {
             Type::Qualified {
@@ -296,11 +291,22 @@ impl Sema {
             // ends the last.
             Some(r) => {
                 let items: Vec<Tokens> = self
-                    .split_items(r, scope)
+                    .split_items(r, ctx.scope)
                     .into_iter()
                     .filter(|item| !item.is_empty())
                     .collect();
-                let widths = vec![1; items.len()];
+                let widths: Vec<u64> = items
+                    .iter()
+                    .map(|item| {
+                        if item.len() > 1 && self.tokens[item.end - 1].is("...") {
+                            let arg = TemplateArgument::Expression(item.start..item.end - 1);
+                            let packs = self.packs_in_argument(&arg, ctx);
+                            packs.first().map(|(_, n)| *n as u64).unwrap_or(1)
+                        } else {
+                            1
+                        }
+                    })
+                    .collect();
                 self.elided_count(element, &items, &widths)?
             }
             None if init
@@ -536,6 +542,19 @@ impl Sema {
         explicit: Option<&[Arg]>,
         args: &[Typed],
     ) -> Result<(EntityId, TypeId, Option<Rc<Env>>)> {
+        self.choose_with_nulls(candidates, explicit, args, &[])
+    }
+
+    /// Like [`choose_with_env`](Self::choose_with_env), with `nulls[i]`
+    /// marking arguments that are integer zero literals (null pointer
+    /// constants, convertible to any pointer or member-pointer parameter).
+    pub(crate) fn choose_with_nulls(
+        &mut self,
+        candidates: &[EntityId],
+        explicit: Option<&[Arg]>,
+        args: &[Typed],
+        nulls: &[bool],
+    ) -> Result<(EntityId, TypeId, Option<Rc<Env>>)> {
         for (t, _) in args {
             if self.is_dependent(*t) {
                 return Err(EvalError::Dependent);
@@ -544,7 +563,7 @@ impl Sema {
         let mut viable: Vec<(EntityId, Vec<u8>, TypeId)> = vec![];
         let mut envs: Vec<Option<Rc<Env>>> = vec![];
         for &f in candidates {
-            if let Some((ranks, result, env)) = self.viable(f, explicit, args) {
+            if let Some((ranks, result, env)) = self.viable_with_nulls(f, explicit, args, nulls) {
                 viable.push((f, ranks, result));
                 envs.push(env);
             }
@@ -696,11 +715,21 @@ impl Sema {
         explicit: Option<&[Arg]>,
         args: &[Typed],
     ) -> Option<(Vec<u8>, TypeId, Option<Rc<Env>>)> {
+        self.viable_with_nulls(f, explicit, args, &[])
+    }
+
+    pub(crate) fn viable_with_nulls(
+        &mut self,
+        f: EntityId,
+        explicit: Option<&[Arg]>,
+        args: &[Typed],
+        nulls: &[bool],
+    ) -> Option<(Vec<u8>, TypeId, Option<Rc<Env>>)> {
         // The candidate's types are read where it is declared: the
         // caller's requires-expression parameters and locals are not
         // in scope there, and its own parameters may share their names.
         let outer = std::mem::take(&mut self.named_types);
-        let r = self.viable_inner(f, explicit, args);
+        let r = self.viable_inner(f, explicit, args, nulls);
         self.named_types = outer;
         r
     }
@@ -710,6 +739,7 @@ impl Sema {
         f: EntityId,
         explicit: Option<&[Arg]>,
         args: &[Typed],
+        nulls: &[bool],
     ) -> Option<(Vec<u8>, TypeId, Option<Rc<Env>>)> {
         let EntityKind::Function(func) = self.entity(f).kind.clone() else {
             return None;
@@ -858,7 +888,15 @@ impl Sema {
                     if self.type_failed(*t) {
                         return None;
                     }
-                    ranks.push(self.rank(*t, *a)?);
+                    let rank = self.rank(*t, *a).or_else(|| {
+                        if nulls.get(i).copied().unwrap_or(false) {
+                            let np = self.builtin(Builtin::NullPtr);
+                            self.rank(*t, (np, Category::PRValue))
+                        } else {
+                            None
+                        }
+                    })?;
+                    ranks.push(rank);
                 }
                 // A braced list cannot be passed to an ellipsis.
                 None if matches!(self.ty(a.0), Type::InitList(_)) => return None,

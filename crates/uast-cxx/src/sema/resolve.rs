@@ -3,10 +3,12 @@
 use std::rc::Rc;
 
 use super::{
-    Arg, Builtin, Context, EntityId, EntityKind, Env, EvalError, Found, ParameterKind, Sema, Type,
-    TypeId, Value,
+    Arg, Builtin, Context, Entity, EntityId, EntityKind, Env, EvalError, Found, ParameterKind,
+    Record, Sema, Type, TypeId, Value,
 };
-use crate::syntax::{Name, NamePart, TemplateArgument, Tokens, TypeName, UnqualifiedName};
+use crate::syntax::{
+    Name, NamePart, RecordKind, TemplateArgument, Tokens, TypeName, UnqualifiedName,
+};
 use crate::{Parser, TokenKind};
 
 impl Sema {
@@ -40,9 +42,8 @@ impl Sema {
                     self.intern(Type::Unknown(Rc::from(text.join(" "))))
                 }
             },
-            TypeName::Named(name) | TypeName::Elaborated(_, name) => {
-                self.resolve_type_name(name, ctx)
-            }
+            TypeName::Named(name) => self.resolve_type_name(name, ctx),
+            TypeName::Elaborated(key, name) => self.resolve_elaborated_type(key, name, ctx),
             TypeName::Decltype(tokens) => self.decltype_type(tokens.clone(), ctx),
             TypeName::Auto => self.intern(Type::Unknown(Rc::from("auto"))),
             TypeName::Defined(d) => match self.defined_at.get(&d.at).copied() {
@@ -354,6 +355,105 @@ impl Sema {
                 self.intern(Type::Unknown(Rc::from(text)))
             }
         }
+    }
+
+    /// An elaborated type specifier (`struct Foo`, `class Bar`, `union Baz`):
+    /// resolves an already-declared type, or when unqualified without template
+    /// arguments and naming no existing type, declares an incomplete record in
+    /// the nearest enclosing namespace scope (as C and C++ do for
+    /// `typedef struct Foo Bar;` and `void f(struct Foo*);`).
+    fn resolve_elaborated_type(&mut self, key: &str, name: &Name, ctx: &Context) -> TypeId {
+        if let Some((found, qualifier)) = self.resolve_name(name, ctx) {
+            let is_type = match found {
+                Found::Type(_) => true,
+                Found::Entity(e) => matches!(
+                    self.entity(e).kind,
+                    EntityKind::Record(_)
+                        | EntityKind::Enumeration(_)
+                        | EntityKind::Alias(_)
+                        | EntityKind::TemplateParameter(_)
+                ),
+            };
+            if is_type {
+                return self.type_of_found(found, qualifier);
+            }
+        }
+        let kind = match key {
+            "class" => Some(RecordKind::Class),
+            "struct" => Some(RecordKind::Struct),
+            "union" => Some(RecordKind::Union),
+            _ => None,
+        };
+        if let Some(kind) = kind
+            && !name.is_qualified()
+            && name.last().arguments.is_none()
+            && let UnqualifiedName::Identifier(ident) = &name.last().name
+        {
+            // A non-type of the same name (`int stat(...)`) may hide a tag in
+            // ordinary lookup; check type/namespace lookup before declaring one.
+            let found = self.lookup_prefix(ident, ctx.scope);
+            for candidate in found {
+                for g in self.follow(candidate) {
+                    if matches!(
+                        self.entity(g).kind,
+                        EntityKind::Record(_)
+                            | EntityKind::Enumeration(_)
+                            | EntityKind::Alias(_)
+                            | EntityKind::TemplateParameter(_)
+                    ) {
+                        return self.type_of_found(Found::Entity(g), Rc::from(""));
+                    }
+                }
+            }
+            let ns = self.enclosing_namespace_scope(ctx.scope);
+            let id = EntityId(self.entities.len() as u32);
+            let record = Record {
+                kind,
+                bases: Rc::from([]),
+                defined: false,
+                pack: None,
+                parameters: None,
+                written_arguments: None,
+                template: None,
+                arguments: None,
+                instance_of: None,
+                env: None,
+                instantiated: true,
+                first: id,
+                final_: false,
+            };
+            let pushed = self.push(Entity {
+                kind: EntityKind::Record(Box::new(record)),
+                name: ident.clone(),
+                parent: Some(ns),
+                at: Some(name.last().at),
+                attributes: Rc::from([]),
+                children: vec![],
+                pattern: None,
+            });
+            debug_assert_eq!(pushed, id);
+            self.scopes.entry(ns).or_default().add(ident, id);
+            let named = self.intern(Type::Record(id));
+            return self.intern(Type::Elaborated {
+                qualifier: Rc::from(""),
+                named,
+            });
+        }
+        let text = self.name_text(name, ctx);
+        self.intern(Type::Unknown(Rc::from(text)))
+    }
+
+    /// The nearest enclosing namespace's first declaration, or the unit.
+    fn enclosing_namespace_scope(&self, from: EntityId) -> EntityId {
+        let mut current = Some(from);
+        while let Some(e) = current {
+            match self.entity(e).kind {
+                EntityKind::Namespace { first, .. } => return first,
+                EntityKind::Unit => return EntityId::UNIT,
+                _ => current = self.entity(e).parent,
+            }
+        }
+        EntityId::UNIT
     }
 
     /// The type found for a name, with the qualifier it was written with.

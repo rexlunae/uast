@@ -507,7 +507,7 @@ impl Body<'_, '_> {
     /// `right` was lowered after `mark` temporaries, its statements in
     /// `right_out`.
     #[allow(clippy::too_many_arguments)]
-    fn logical(
+    pub(crate) fn logical(
         &mut self,
         op: BinaryOperator,
         left: Operand,
@@ -518,20 +518,19 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
         let bool_ = self.builtin(Builtin::Bool);
-        if self.temporaries.len() > mark {
-            return Err(self.unsupported(
-                at,
-                "a temporary with a destructor made on one side of `&&` or `||`",
-            ));
-        }
-        let l = self.truth(left, at, out)?;
         let r = self.truth(right, at, &mut right_out)?;
+        // Temporaries created while evaluating the right-hand side exist only
+        // when that side actually runs, so destroy them inside its branch right
+        // after capturing its boolean result.
+        let mut right_dtors = vec![];
+        self.end_temporaries(mark, &mut right_dtors)?;
+        let l = self.truth(left, at, out)?;
         let bop = if op == BinaryOperator::LogicalAnd {
             BinaryOp::And
         } else {
             BinaryOp::Or
         };
-        if right_out.is_empty() {
+        if right_out.is_empty() && right_dtors.is_empty() {
             return Ok(Operand::Value(binary(bop, l, r), bool_));
         }
         let t = self.temporary();
@@ -546,6 +545,7 @@ impl Body<'_, '_> {
             value: r,
             span: Span::EMPTY,
         });
+        right_out.extend(right_dtors);
         let condition = if op == BinaryOperator::LogicalAnd {
             name(&t)
         } else {
@@ -2178,6 +2178,10 @@ impl Body<'_, '_> {
             "(" if self.text(at + 1) == "{" => self.statement_expression(at, out),
             "(" => {
                 let close = self.matching(at)?;
+                if let Some(op) = self.fold_expression(at + 1..close, at, out)? {
+                    self.pos = close + 1;
+                    return Ok(op);
+                }
                 let end = self.end;
                 self.pos = at + 1;
                 self.end = close;
@@ -2445,10 +2449,8 @@ impl Body<'_, '_> {
                                     &format!("a variable template's specialization ({err:?})"),
                                 )
                             })?;
-                        let ty = self.p.sema.declared_type_in(
-                            pattern,
-                            &crate::sema::Context::new(pattern, Some(env.clone())),
-                        );
+                        let vctx = crate::sema::Context::new(pattern, Some(env.clone()));
+                        let ty = self.p.variable_type(pattern, &vctx, at)?;
                         let global = self.p.specialization_global(e, &args, pattern, env, at)?;
                         Ok(Operand::Object(
                             Lvalue::Memory(address_of_binding(&global)),
@@ -2523,7 +2525,8 @@ impl Body<'_, '_> {
                 self.constant_operand(v, at)
             }
             EntityKind::Variable(v) => {
-                let ty = self.p.sema.declared_type(e);
+                let vctx = self.p.sema.context_of(e);
+                let ty = self.p.variable_type(e, &vctx, at)?;
                 let constant_scalar = v.constexpr
                     || (self.p.scalar(ty).is_some() && {
                         let c = self.p.sema.canonical(ty);

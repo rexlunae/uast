@@ -1234,11 +1234,15 @@ impl<'t> Parser<'t> {
             };
             let is_template = template_keyword
                 || meaning.is_some_and(|m| m.template.is_some())
-                || self.type_context
+                || (self.type_context || self.alone)
                     && meaning.is_none()
                     && matches!(&part_name, UnqualifiedName::Identifier(_))
                     && self.at("<")
-                    && self.skip_angles_ahead(0).is_some()
+                    && if self.type_context {
+                        self.skip_angles_ahead(0).is_some()
+                    } else {
+                        self.alone_template_follows(0)
+                    }
                 || matches!(
                     &part_name,
                     UnqualifiedName::Operator(_) | UnqualifiedName::Literal(_)
@@ -3109,7 +3113,11 @@ impl<'t> Parser<'t> {
                 {
                     // A name, with its template arguments when it names a
                     // template.
-                    if self.is_identifier(0) && self.text(1) == "<" && !self.name_is_template(0) {
+                    if self.is_identifier(0)
+                        && self.text(1) == "<"
+                        && !self.name_is_template(0)
+                        && !(self.alone && self.alone_template_follows(1))
+                    {
                         self.bump();
                         continue;
                     }
@@ -3147,6 +3155,17 @@ impl<'t> Parser<'t> {
         self.scopes
             .lookup(self.text(n))
             .is_some_and(|(_, m)| m.template.is_some())
+    }
+
+    /// When parsing a standalone fragment (`self.alone`, with no prior scopes),
+    /// whether a `<` at offset `n` opens template arguments rather than a
+    /// comparison: its matching `>` must not consume the outer template's final
+    /// closing token.
+    fn alone_template_follows(&self, n: usize) -> bool {
+        let Some(after) = self.skip_angles_ahead(n) else {
+            return false;
+        };
+        !self.text(after).is_empty()
     }
 }
 

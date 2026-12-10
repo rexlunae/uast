@@ -10,7 +10,8 @@ use super::{
     TypeId,
 };
 use crate::syntax::{
-    Attribute, Definition, Lambda, Operator, RecordKind, TemplateParameter, TypeName,
+    Attribute, Definition, Lambda, Name, NamePart, Operator, RecordKind, TemplateParameter,
+    TypeName, UnqualifiedName,
 };
 
 impl Sema {
@@ -85,10 +86,44 @@ impl Sema {
             children.push(field);
         }
         let call: Rc<str> = Rc::from(Operator::Call.function_name());
+        let mut fn_ty = lambda.ty.clone();
+        let mut written: Vec<TemplateParameter> = lambda
+            .template_parameters
+            .clone()
+            .and_then(|range| self.lambda_template_parameters(range, ctx))
+            .unwrap_or_default();
+        // Generic lambda `auto` parameters (`auto x`, `const auto& x`,
+        // `auto&&... xs`) introduce invented type template parameters on
+        // the closure's `operator()`.
+        let mut auto_index = 0usize;
+        for param in &mut fn_ty.parameters {
+            let is_pack = matches!(param.ty, TypeName::Pack(_));
+            if contains_auto(&param.ty) {
+                let param_name: Rc<str> = Rc::from(format!("__lambda_auto_{auto_index}"));
+                auto_index += 1;
+                let replacement = TypeName::Named(Name {
+                    global: false,
+                    parts: vec![NamePart {
+                        name: UnqualifiedName::Identifier(param_name.clone()),
+                        arguments: None,
+                        template_keyword: false,
+                        at,
+                    }],
+                });
+                replace_auto(&mut param.ty, &replacement);
+                written.push(TemplateParameter::Type {
+                    name: Some(param_name),
+                    at,
+                    pack: is_pack,
+                    default: None,
+                    constraint: None,
+                });
+            }
+        }
         let function = self.push(Entity {
             kind: EntityKind::Function(Box::new(Function {
                 kind: FunctionKind::Method,
-                ty: Rc::new(TypeName::Function(Box::new(lambda.ty.clone()))),
+                ty: Rc::new(TypeName::Function(Box::new(fn_ty))),
                 definition: Definition::Body(lambda.body.clone()),
                 is_static: lambda.is_static,
                 is_virtual: false,
@@ -103,9 +138,7 @@ impl Sema {
             pattern: None,
         });
         // A generic lambda's template parameters are its call operator's.
-        if let Some(range) = lambda.template_parameters.clone()
-            && let Some(written) = self.lambda_template_parameters(range, ctx)
-        {
+        if !written.is_empty() {
             let params = super::builder::template_parameter_entities(self, written, function);
             if let EntityKind::Function(f) = &mut self.entity_mut(function).kind {
                 f.parameters = Some(params);
@@ -219,5 +252,31 @@ impl Sema {
             out.push(start..range.end);
         }
         out
+    }
+}
+
+/// Whether a parameter's type contains an `auto` placeholder.
+fn contains_auto(t: &TypeName) -> bool {
+    match t {
+        TypeName::Auto => true,
+        TypeName::Qualified(_, i)
+        | TypeName::Pointer(i)
+        | TypeName::LvalueReference(i)
+        | TypeName::RvalueReference(i)
+        | TypeName::Pack(i) => contains_auto(i),
+        _ => false,
+    }
+}
+
+/// Replaces every `TypeName::Auto` inside `t` with `replacement`.
+fn replace_auto(t: &mut TypeName, replacement: &TypeName) {
+    match t {
+        TypeName::Auto => *t = replacement.clone(),
+        TypeName::Qualified(_, i)
+        | TypeName::Pointer(i)
+        | TypeName::LvalueReference(i)
+        | TypeName::RvalueReference(i)
+        | TypeName::Pack(i) => replace_auto(i, replacement),
+        _ => {}
     }
 }
