@@ -345,7 +345,11 @@ impl SentenceAnalysis {
                     ConceptId::COMPANY_NAME,
                     CompanyPart::Name.lemma(),
                 )
-                .express(&target_tag, ConceptId::LIMITED_LIABILITY_COMPANY, &legal_form)
+                .express(
+                    &target_tag,
+                    ConceptId::LIMITED_LIABILITY_COMPANY,
+                    &legal_form,
+                )
                 .express(&target_tag, ConceptId::COMPANY_NAME, &name);
         }
         let mut translated = translator
