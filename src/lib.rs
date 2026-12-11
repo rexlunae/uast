@@ -2,13 +2,13 @@ pub use uast_core::{
     AclAccess, AclEntry, AclRight, AclSubject, Agreement, Archive, ArchiveEntry, Arity,
     AssemblySyntax, AttributeKey, AttributeName, AttributeValue, AxisOrder, BaseDimension,
     BinaryOperator, ByteOrder, CfbNode, Character, CharacterCategory, CharacterOccurrence,
-    Component, ComponentRole, CoordinateDimension, CrsAuthority, CrsId, CrsInfo, CrsKind, Decimal,
-    DecodeError, DecodeFailure, DependencyAnalysis, DependencyRelation, Dialect, DialectId,
-    Dimension, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata, Envelope, Ext4Node,
-    ExtendedAttribute, Factor, FatNode, Feature, FeatureName, FeatureValue, FileAttribute,
-    FileContent, FileEntry, FileFormat, FileSystemKind, FormatBearing, FormatFamily, Fragment,
-    GeoNode, Geohash, Geometry, GeometryIssue, GeometryKind, GgufNode, Glottocode, GptNode,
-    Grammar, GrammarName, GrammarVersion, GrammaticalCategory, GroupRole, H3Index,
+    Component, ComponentRole, ConceptId, CoordinateDimension, CrsAuthority, CrsId, CrsInfo,
+    CrsKind, Decimal, DecodeError, DecodeFailure, DependencyAnalysis, DependencyRelation, Dialect,
+    DialectId, Dimension, Directory, Document, Emitted, Encoded, Encoding, EntryMetadata, Envelope,
+    Ext4Node, ExtendedAttribute, Factor, FatNode, Feature, FeatureName, FeatureValue,
+    FileAttribute, FileContent, FileEntry, FileFormat, FileSystemKind, FormatBearing, FormatFamily,
+    Fragment, GeoNode, Geohash, Geometry, GeometryIssue, GeometryKind, GgufNode, Glottocode,
+    GptNode, Grammar, GrammarName, GrammarVersion, GrammaticalCategory, GroupRole, H3Index,
     HypothesisRationale, Inflection, InstructionSet, InstructionWidth, IsaKind, IsaRecord,
     Iso9660Node, Language, LanguageBearing, LanguageError, LanguageFamily, LanguagePath,
     LanguageRecord, LanguageRegistry, LanguageScope, LanguageTag, Lexeme, LexemeMatch, Line,
@@ -102,10 +102,10 @@ pub use uast_model::{
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{
     CaseMarker, CaseMarking, Catalog, Chunker, ClauseOrder, DiscourseParser, Embedder, Fusion,
-    JapaneseMorphology, LanguageProfile, Morphological, Morphology, NaturalLanguageParser,
-    NullSubject, Number, NumberFormat, Orthography, Piece, RealizationAssumption, Realized,
-    Realizer, SentenceAnalysis, Spacing, TextForm, Translator, UnknownTextForm, Value, WordUnits,
-    translation,
+    JapaneseMorphology, LanguageProfile, LanguageResources, Morphological, Morphology,
+    NaturalLanguageParser, NullSubject, Number, NumberFormat, Orthography, Piece,
+    RealizationAssumption, Realized, Realizer, SentenceAnalysis, Spacing, TextForm, Translator,
+    UnknownTextForm, Value, WordUnits, translation,
 };
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
 #[cfg(feature = "net")]

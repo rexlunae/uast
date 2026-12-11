@@ -382,10 +382,10 @@ impl<'p, 's> Body<'p, 's> {
         // A variable template's specialization, made for its arguments.
         let (ty, global) = match (&v.parameters, &pending.env) {
             (Some(_), Some(env)) => (
-                p.sema.declared_type_in(def, &ctx),
+                p.variable_type(def, &ctx, at)?,
                 p.specialization_global_made(def, env, at)?,
             ),
-            _ => (p.sema.declared_type(def), p.global(def, at)?),
+            _ => (p.variable_type(def, &ctx, at)?, p.global(def, at)?),
         };
         let mut body = Body::new(p, ctx, None, Returns::Nothing);
         // `x{...}` and `x(...)` hold what is inside their brackets; `= e`

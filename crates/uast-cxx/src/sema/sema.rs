@@ -110,6 +110,15 @@ pub struct Sema {
     /// Lambdas' closure classes, by the lambda's `[`, the scope it is read
     /// in and its template arguments spelled.
     pub(crate) closures: HashMap<(usize, EntityId, String), EntityId>,
+    /// Block scopes opened while lowering function bodies, memoized by
+    /// `(parent, open_token, env_spelling)` so return-type deduction and full
+    /// lowering of the same specialization share block-local tag identities
+    /// while distinct specializations get distinct block scopes.
+    pub(crate) block_scopes: HashMap<(EntityId, usize, String), EntityId>,
+    /// Stable record entities for block-local elaborated tags, keyed by
+    /// `(block_scope, tag_name)`, so reopening a block resets lookup visibility
+    /// while preserving the tag's identity once its declaration is reached.
+    pub(crate) block_tags: HashMap<(EntityId, Rc<str>), EntityId>,
     /// Functions defined out of an explicit specialization of a class
     /// template (`template <> int A<int>::f()`, or a member of `template <>
     /// struct A<int>`): each with the class it names and where it is
@@ -187,6 +196,8 @@ impl Sema {
             named_types: vec![],
             hidden_friends: std::collections::HashSet::new(),
             closures: HashMap::new(),
+            block_scopes: HashMap::new(),
+            block_tags: HashMap::new(),
             specialized_members: vec![],
             enumerating: vec![],
             objects: vec![],

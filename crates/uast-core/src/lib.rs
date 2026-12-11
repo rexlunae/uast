@@ -45,11 +45,11 @@ pub use geo::{
 };
 pub use language::{
     Agreement, ByteOrderRule, Character, CharacterCategory, CharacterOccurrence, Component,
-    ComponentRole, DependencyAnalysis, DependencyRelation, Dialect, Feature, FeatureName,
-    FeatureValue, Glottocode, Grammar, GrammarName, GrammarVersion, GrammaticalCategory,
-    HypothesisRationale, Inflection, Language, LanguageError, LanguageFamily, LanguageHypothesis,
-    LanguagePath, LanguageRecord, LanguageRegistry, LanguageScope, LanguageTag, Lexeme,
-    LexemeMatch, Linearization, Loss, Morpheme, MorphemeKind, MultiwordToken,
+    ComponentRole, ConceptId, DependencyAnalysis, DependencyRelation, Dialect, Feature,
+    FeatureName, FeatureValue, Glottocode, Grammar, GrammarName, GrammarVersion,
+    GrammaticalCategory, HypothesisRationale, Inflection, Language, LanguageError, LanguageFamily,
+    LanguageHypothesis, LanguagePath, LanguageRecord, LanguageRegistry, LanguageScope, LanguageTag,
+    Lexeme, LexemeMatch, Linearization, Loss, Morpheme, MorphemeKind, MultiwordToken,
     NaturalLanguageAnalysis, Protocol, ProtocolLayer, ProtocolRevision, ProtocolStatus,
     RelationSubtype, Rule, Script, ScriptCode, ScriptKind, ScriptRecord, Side, SourceLanguage,
     Spelling, SuffixRule, SyntacticWord, Translation, UPos, UniversalRelation, Valency,

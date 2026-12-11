@@ -132,6 +132,7 @@ fn full_stop(head: usize) -> SyntacticWord {
         relation: "punct".parse().expect("a relation"),
         span: None,
         misc: None,
+        concept: None,
         morphemes: Vec::new(),
     }
 }

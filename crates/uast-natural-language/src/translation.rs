@@ -20,9 +20,10 @@ pub type Builtin = (
 
 /// Demonstration lemma mappings, not a general translation dictionary.
 ///
-/// The English/Spanish/German entries cover the demonstrated clauses. Other
-/// directions currently supply isolated vocabulary, not complete clauses;
-/// missing articles and copulas are not replaced with approximate meanings.
+/// The English/Spanish/German entries cover the demonstrated clauses, and
+/// French covers one copular clause with agreement. Other directions currently
+/// supply isolated vocabulary, not complete clauses; missing articles and
+/// copulas are not replaced with approximate meanings.
 pub const BUILTIN_PHRASES: &[Builtin] = &[
     (
         "en",
@@ -42,6 +43,46 @@ pub const BUILTIN_PHRASES: &[Builtin] = &[
             ("casa", "house"),
             ("grande", "big"),
             ("ser", "be"),
+        ],
+    ),
+    (
+        "en",
+        "fr",
+        &[
+            ("the", "le"),
+            ("house", "maison"),
+            ("big", "grand"),
+            ("be", "être"),
+        ],
+    ),
+    (
+        "fr",
+        "en",
+        &[
+            ("le", "the"),
+            ("maison", "house"),
+            ("grand", "big"),
+            ("être", "be"),
+        ],
+    ),
+    (
+        "es",
+        "fr",
+        &[
+            ("el", "le"),
+            ("casa", "maison"),
+            ("grande", "grand"),
+            ("ser", "être"),
+        ],
+    ),
+    (
+        "fr",
+        "es",
+        &[
+            ("le", "el"),
+            ("maison", "casa"),
+            ("grand", "grande"),
+            ("être", "ser"),
         ],
     ),
     (
@@ -164,11 +205,15 @@ pub fn translate_sentence(
         .ok()
 }
 
-/// Whether the seed data includes a Russian company-form direction.
+/// Whether both languages have built-in profiles and distinct base tags, so
+/// shared semantic concepts can cross between them without pairwise tables.
 ///
-/// This advertises the supported construction, not arbitrary Russian prose.
+/// This advertises pipeline support for the profiled pair, not comprehensive
+/// dictionary coverage of either language.
 pub fn supports_pair(from: &LanguageTag, into: &LanguageTag) -> bool {
-    from.as_str().split('-').next() == Some("ru")
-        && into.as_str().split('-').next() != Some("ru")
+    let source = from.as_str().split('-').next();
+    let target = into.as_str().split('-').next();
+    source != target
+        && LanguageProfile::for_language(from).is_some()
         && LanguageProfile::for_language(into).is_some()
 }

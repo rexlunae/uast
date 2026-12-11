@@ -24,6 +24,10 @@ impl FeatureValue {
     pub const PLUR: Self = Self::known("Plur");
     /// `Number=Dual`: dual.
     pub const DUAL: Self = Self::known("Dual");
+    /// `Case=Nom`: nominative.
+    pub const NOM: Self = Self::known("Nom");
+    /// `Case=Ins`: instrumental.
+    pub const INS: Self = Self::known("Ins");
     /// `Person=1`: first person.
     pub const FIRST: Self = Self::known("1");
     /// `Person=2`: second person.
@@ -56,6 +60,8 @@ impl FeatureValue {
         Self::SING,
         Self::PLUR,
         Self::DUAL,
+        Self::NOM,
+        Self::INS,
         Self::FIRST,
         Self::SECOND,
         Self::THIRD,

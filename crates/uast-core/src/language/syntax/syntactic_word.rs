@@ -1,5 +1,5 @@
 use super::{DependencyRelation, Feature, Morpheme, UPos};
-use crate::Span;
+use crate::{ConceptId, Span};
 use serde::{Deserialize, Serialize};
 
 /// A syntactic word in the Universal Dependencies sense: the unit that takes a
@@ -24,6 +24,10 @@ pub struct SyntacticWord {
     pub span: Option<Span>,
     /// The CoNLL-U MISC column, kept verbatim.
     pub misc: Option<String>,
+    /// The language-neutral semantic concept this word expresses, when source
+    /// analysis or a caller resolved one unambiguously.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concept: Option<ConceptId>,
     /// The word's morphemes, when segmented. Their segments index `form`.
     #[serde(default)]
     pub morphemes: Vec<Morpheme>,

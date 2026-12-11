@@ -86,6 +86,7 @@ impl DependencyAnalysis {
                 relation: deprel.parse()?,
                 span: None,
                 misc: optional(misc),
+                concept: None,
                 morphemes: Vec::new(),
             });
         }

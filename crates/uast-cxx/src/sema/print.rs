@@ -242,6 +242,7 @@ impl Sema {
                         _ => parts.push(entity.name.to_string()),
                     }
                 }
+                EntityKind::Block => parts.push(format!("(block {})", c.0)),
                 _ => parts.push(entity.name.to_string()),
             }
             current = parent;

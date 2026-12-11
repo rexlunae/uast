@@ -31,6 +31,7 @@ mod capture;
 mod classes;
 mod cleanup;
 mod conversions;
+mod declaration_specifiers;
 mod declarations;
 mod deduction;
 mod destructors;

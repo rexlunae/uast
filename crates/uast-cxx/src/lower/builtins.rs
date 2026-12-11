@@ -188,6 +188,150 @@ impl Body<'_, '_> {
                 );
                 Operand::Value(self.kept(call, address_integer(), out), size_t)
             }
+            ("__builtin_strchr" | "__builtin_strrchr", 2) => {
+                let char_t = self.builtin(Builtin::Char);
+                let char_ptr = self.p.sema.intern(Type::Pointer(char_t));
+                let const_char = self.p.sema.qualify(char_t, true, false);
+                let const_char_ptr = self.p.sema.intern(Type::Pointer(const_char));
+                let mut a = args.into_iter();
+                let s = self.value_as(a.next().expect("two"), const_char_ptr, at, out)?;
+                let c = self.value_as(a.next().expect("two"), int, at, out)?;
+                let int_vt = self.scalar_of(int, at)?;
+                let function = name.trim_start_matches("__builtin_");
+                let call = self.c_library(
+                    function,
+                    &[ValueType::Pointer, int_vt],
+                    ValueType::Pointer,
+                    vec![s, c],
+                    at,
+                );
+                Operand::Value(self.kept(call, ValueType::Pointer, out), char_ptr)
+            }
+            ("__builtin_memchr", 3) => {
+                let void = self.builtin(Builtin::Void);
+                let const_void = self.p.sema.qualify(void, true, false);
+                let const_void_ptr = self.p.sema.intern(Type::Pointer(const_void));
+                let mut a = args.into_iter();
+                let s = self.value_as(a.next().expect("three"), const_void_ptr, at, out)?;
+                let c = self.value_as(a.next().expect("three"), int, at, out)?;
+                let n = self.value_as(a.next().expect("three"), size_t, at, out)?;
+                let int_vt = self.scalar_of(int, at)?;
+                let call = self.c_library(
+                    "memchr",
+                    &[ValueType::Pointer, int_vt, address_integer()],
+                    ValueType::Pointer,
+                    vec![s, c, n],
+                    at,
+                );
+                Operand::Value(self.kept(call, ValueType::Pointer, out), void_pointer)
+            }
+            ("__builtin_strcmp", 2) => {
+                let char_t = self.builtin(Builtin::Char);
+                let const_char = self.p.sema.qualify(char_t, true, false);
+                let const_char_ptr = self.p.sema.intern(Type::Pointer(const_char));
+                let mut a = args.into_iter();
+                let x = self.value_as(a.next().expect("two"), const_char_ptr, at, out)?;
+                let y = self.value_as(a.next().expect("two"), const_char_ptr, at, out)?;
+                let int_vt = self.scalar_of(int, at)?;
+                let call = self.c_library(
+                    "strcmp",
+                    &[ValueType::Pointer, ValueType::Pointer],
+                    int_vt,
+                    vec![x, y],
+                    at,
+                );
+                Operand::Value(self.kept(call, int_vt, out), int)
+            }
+            ("__builtin_strncmp", 3) => {
+                let char_t = self.builtin(Builtin::Char);
+                let const_char = self.p.sema.qualify(char_t, true, false);
+                let const_char_ptr = self.p.sema.intern(Type::Pointer(const_char));
+                let mut a = args.into_iter();
+                let x = self.value_as(a.next().expect("three"), const_char_ptr, at, out)?;
+                let y = self.value_as(a.next().expect("three"), const_char_ptr, at, out)?;
+                let n = self.value_as(a.next().expect("three"), size_t, at, out)?;
+                let int_vt = self.scalar_of(int, at)?;
+                let call = self.c_library(
+                    "strncmp",
+                    &[ValueType::Pointer, ValueType::Pointer, address_integer()],
+                    int_vt,
+                    vec![x, y, n],
+                    at,
+                );
+                Operand::Value(self.kept(call, int_vt, out), int)
+            }
+            ("__builtin_strstr" | "__builtin_strpbrk", 2) => {
+                let char_t = self.builtin(Builtin::Char);
+                let char_ptr = self.p.sema.intern(Type::Pointer(char_t));
+                let const_char = self.p.sema.qualify(char_t, true, false);
+                let const_char_ptr = self.p.sema.intern(Type::Pointer(const_char));
+                let mut a = args.into_iter();
+                let x = self.value_as(a.next().expect("two"), const_char_ptr, at, out)?;
+                let y = self.value_as(a.next().expect("two"), const_char_ptr, at, out)?;
+                let function = name.trim_start_matches("__builtin_");
+                let call = self.c_library(
+                    function,
+                    &[ValueType::Pointer, ValueType::Pointer],
+                    ValueType::Pointer,
+                    vec![x, y],
+                    at,
+                );
+                Operand::Value(self.kept(call, ValueType::Pointer, out), char_ptr)
+            }
+            ("__builtin_strcpy" | "__builtin_strcat", 2) => {
+                let char_t = self.builtin(Builtin::Char);
+                let char_ptr = self.p.sema.intern(Type::Pointer(char_t));
+                let const_char = self.p.sema.qualify(char_t, true, false);
+                let const_char_ptr = self.p.sema.intern(Type::Pointer(const_char));
+                let mut a = args.into_iter();
+                let x = self.value_as(a.next().expect("two"), char_ptr, at, out)?;
+                let y = self.value_as(a.next().expect("two"), const_char_ptr, at, out)?;
+                let function = name.trim_start_matches("__builtin_");
+                let call = self.c_library(
+                    function,
+                    &[ValueType::Pointer, ValueType::Pointer],
+                    ValueType::Pointer,
+                    vec![x, y],
+                    at,
+                );
+                Operand::Value(self.kept(call, ValueType::Pointer, out), char_ptr)
+            }
+            ("__builtin_strncpy" | "__builtin_strncat", 3) => {
+                let char_t = self.builtin(Builtin::Char);
+                let char_ptr = self.p.sema.intern(Type::Pointer(char_t));
+                let const_char = self.p.sema.qualify(char_t, true, false);
+                let const_char_ptr = self.p.sema.intern(Type::Pointer(const_char));
+                let mut a = args.into_iter();
+                let x = self.value_as(a.next().expect("three"), char_ptr, at, out)?;
+                let y = self.value_as(a.next().expect("three"), const_char_ptr, at, out)?;
+                let n = self.value_as(a.next().expect("three"), size_t, at, out)?;
+                let function = name.trim_start_matches("__builtin_");
+                let call = self.c_library(
+                    function,
+                    &[ValueType::Pointer, ValueType::Pointer, address_integer()],
+                    ValueType::Pointer,
+                    vec![x, y, n],
+                    at,
+                );
+                Operand::Value(self.kept(call, ValueType::Pointer, out), char_ptr)
+            }
+            ("__builtin_strspn" | "__builtin_strcspn", 2) => {
+                let char_t = self.builtin(Builtin::Char);
+                let const_char = self.p.sema.qualify(char_t, true, false);
+                let const_char_ptr = self.p.sema.intern(Type::Pointer(const_char));
+                let mut a = args.into_iter();
+                let x = self.value_as(a.next().expect("two"), const_char_ptr, at, out)?;
+                let y = self.value_as(a.next().expect("two"), const_char_ptr, at, out)?;
+                let function = name.trim_start_matches("__builtin_");
+                let call = self.c_library(
+                    function,
+                    &[ValueType::Pointer, ValueType::Pointer],
+                    address_integer(),
+                    vec![x, y],
+                    at,
+                );
+                Operand::Value(self.kept(call, address_integer(), out), size_t)
+            }
             // Integer addition and subtraction that stop at the type's
             // bounds rather than wrap.
             ("__builtin_elementwise_add_sat" | "__builtin_elementwise_sub_sat", 2) => {

@@ -1,4 +1,4 @@
-use crate::language::{Feature, Inflection, LanguageTag, LexemeMatch, Spelling, UPos};
+use crate::language::{ConceptId, Feature, Inflection, LanguageTag, LexemeMatch, Spelling, UPos};
 use serde::{Deserialize, Serialize};
 
 /// Whether a word takes a direct object.
@@ -59,6 +59,12 @@ pub struct Lexeme {
     /// entries, and never guessed from a single sentence.
     #[serde(default)]
     pub valency: Valency,
+    /// Language-neutral concepts this lexeme can express.
+    ///
+    /// A monosemous entry lists one concept; a polysemous entry lists several
+    /// so source analysis does not silently guess between senses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub concepts: Vec<ConceptId>,
     pub spellings: Vec<Spelling>,
     pub inflections: Vec<Inflection>,
 }
@@ -75,8 +81,25 @@ impl Default for Lexeme {
             upos: None,
             frequency: 0,
             valency: Valency::Unknown,
+            concepts: Vec::new(),
             spellings: Vec::new(),
             inflections: Vec::new(),
+        }
+    }
+}
+
+impl Lexeme {
+    /// Whether this lexeme is linked to `concept`.
+    pub fn expresses(&self, concept: &ConceptId) -> bool {
+        self.concepts.contains(concept)
+    }
+
+    /// The sole concept this lexeme expresses, or `None` when it has none or
+    /// several (polysemy must not be collapsed by guessing).
+    pub fn unique_concept(&self) -> Option<&ConceptId> {
+        match self.concepts.as_slice() {
+            [concept] => Some(concept),
+            _ => None,
         }
     }
 }
@@ -310,6 +333,37 @@ mod tests {
             ..lexeme
         };
         assert!(english.match_word("ISTANBUL").is_some());
+    }
+
+    #[test]
+    fn lexeme_unique_concept_preserves_polysemy() {
+        let bank_river: crate::ConceptId = "uast:river_bank".parse().unwrap();
+        let bank_finance: crate::ConceptId = "uast:financial_bank".parse().unwrap();
+        let monosemous = Lexeme {
+            headword: "house".to_string(),
+            language: "en".parse().unwrap(),
+            concepts: vec!["uast:house".parse().unwrap()],
+            ..Lexeme::default()
+        };
+        assert_eq!(
+            monosemous.unique_concept(),
+            Some(&"uast:house".parse().unwrap())
+        );
+        assert!(monosemous.expresses(&"uast:house".parse().unwrap()));
+
+        let polysemous = Lexeme {
+            headword: "bank".to_string(),
+            language: "en".parse().unwrap(),
+            concepts: vec![bank_river.clone(), bank_finance.clone()],
+            ..Lexeme::default()
+        };
+        assert!(polysemous.expresses(&bank_river));
+        assert!(polysemous.expresses(&bank_finance));
+        assert_eq!(
+            polysemous.unique_concept(),
+            None,
+            "polysemous entries must not collapse to one concept"
+        );
     }
 
     #[test]
