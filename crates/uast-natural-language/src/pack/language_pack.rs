@@ -423,33 +423,38 @@ pub(super) fn merge_lower_tier_lexemes(
             higher.push(entry);
             continue;
         }
-        let exact_upos: Vec<usize> = compatible
-            .iter()
-            .copied()
-            .filter(|&slot| higher[slot].upos == entry.upos)
-            .collect();
-        let candidates = if !exact_upos.is_empty() {
-            exact_upos
-        } else {
-            compatible
-        };
-        let target_slot = candidates
-            .iter()
-            .copied()
-            .find(|&slot| {
-                !entry.concepts.is_empty()
-                    && higher[slot]
+        let concept_match = (!entry.concepts.is_empty())
+            .then(|| {
+                let matches_concept = |slot: &usize| {
+                    higher[*slot]
                         .concepts
                         .iter()
                         .any(|concept| entry.concepts.contains(concept))
-            })
-            .or_else(|| {
-                candidates
+                };
+                compatible
                     .iter()
                     .copied()
-                    .find(|&slot| higher[slot].concepts.is_empty())
+                    .find(|slot| higher[*slot].upos == entry.upos && matches_concept(slot))
+                    .or_else(|| compatible.iter().copied().find(matches_concept))
             })
-            .or_else(|| (candidates.len() == 1).then_some(candidates[0]));
+            .flatten();
+        let target_slot = concept_match.or_else(|| {
+            let exact_upos: Vec<usize> = compatible
+                .iter()
+                .copied()
+                .filter(|&slot| higher[slot].upos == entry.upos)
+                .collect();
+            let candidates = if !exact_upos.is_empty() {
+                exact_upos
+            } else {
+                compatible
+            };
+            candidates
+                .iter()
+                .copied()
+                .find(|&slot| higher[slot].concepts.is_empty())
+                .or_else(|| (candidates.len() == 1).then_some(candidates[0]))
+        });
         if let Some(slot) = target_slot {
             merge_into_lexeme(&mut higher[slot], entry, true);
         }
@@ -482,7 +487,18 @@ fn merge_into_lexeme(existing: &mut Lexeme, incoming: Lexeme, prefer_existing_co
             .iter()
             .any(|seen| seen.form == inflection.form && seen.features == inflection.features)
         {
-            existing.inflections.push(inflection);
+            // Keep feature-bearing inflections ahead of featureless bare copies
+            // for the same surface form regardless of which row carried the concept.
+            if !inflection.features.is_empty()
+                && let Some(bare_pos) = existing
+                    .inflections
+                    .iter()
+                    .position(|seen| seen.form == inflection.form && seen.features.is_empty())
+            {
+                existing.inflections.insert(bare_pos, inflection);
+            } else {
+                existing.inflections.push(inflection);
+            }
         }
     }
 }

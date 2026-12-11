@@ -1228,4 +1228,106 @@ fn bare_unlinked_form_before_imperative_and_untyped_row_before_noun_preserve_rea
         .read_sentence("Run.", &tag("en"))
         .expect("untyped row must not block typed noun fallback");
     assert_eq!(label.analysis.words[0].upos, UPos::Noun);
+
+    // 3. When an unlinked row provides grammatical features (`Number=Plur`) and
+    // the concept-linked row repeats the same surface form without features,
+    // feature-bearing inflections must still win over bare copies.
+    let skiff: ConceptId = "uast:skiff_boat".parse().expect("concept");
+    let mut bare_annotated = LanguagePack::new(PackMetadata {
+        name: "English Bare Annotated Skiff".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    bare_annotated.catalog.lexicon.push(Lexeme {
+        headword: "skiff".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        inflections: vec![Inflection {
+            form: "skiffs".to_string(),
+            features: vec!["Number=Plur".parse().expect("feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    bare_annotated.catalog.lexicon.push(Lexeme {
+        headword: "skiff".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        concepts: vec![skiff.clone()],
+        inflections: vec![Inflection {
+            form: "skiffs".to_string(),
+            features: Vec::new(),
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    let bare_annotated =
+        LanguagePack::from_json(&bare_annotated.to_json().expect("to json")).expect("from json");
+    let mut skiff_store = PackStore::with_builtins();
+    skiff_store.add(bare_annotated);
+    let skiffs = skiff_store
+        .read_sentence("Skiffs.", &tag("en"))
+        .expect("skiffs reads with plural feature");
+    assert_eq!(skiffs.analysis.words[0].concept.as_ref(), Some(&skiff));
+    assert!(
+        skiffs.analysis.words[0]
+            .features
+            .contains(&"Number=Plur".parse().expect("feature")),
+        "expected Number=Plur to survive bare annotated duplicate: {:?}",
+        skiffs.analysis.words[0].features
+    );
+
+    // 4. In cross-tier dialect merging, a shared-concept untyped dialect row
+    // must inherit base inflections ahead of a disjoint-concept typed homograph.
+    let city: ConceptId = "uast:capital_city".parse().expect("concept");
+    let finance: ConceptId = "uast:financial_assets".parse().expect("concept");
+    let mut en_gb = LanguagePack::new(PackMetadata {
+        name: "GB Capital Homographs".to_string(),
+        language: tag("en-GB"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_gb.catalog.lexicon.push(Lexeme {
+        headword: "capital".to_string(),
+        language: tag("en-GB"),
+        upos: None,
+        concepts: vec![city.clone()],
+        ..Lexeme::default()
+    });
+    en_gb.catalog.lexicon.push(Lexeme {
+        headword: "capital".to_string(),
+        language: tag("en-GB"),
+        upos: Some(UPos::Noun),
+        concepts: vec![finance],
+        ..Lexeme::default()
+    });
+    let mut en_base = LanguagePack::new(PackMetadata {
+        name: "Base Capital City".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_base.catalog.lexicon.push(Lexeme {
+        headword: "capital".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        concepts: vec![city.clone()],
+        inflections: vec![Inflection {
+            form: "capitals".to_string(),
+            features: vec!["Number=Plur".parse().expect("feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    let mut gb_store = PackStore::with_builtins();
+    gb_store.add(en_gb);
+    gb_store.add(en_base);
+    let gb_capitals = gb_store
+        .read_sentence("Capitals.", &tag("en-GB"))
+        .expect("en-GB inherits capitals onto matching city sense");
+    assert_eq!(gb_capitals.analysis.words[0].concept.as_ref(), Some(&city));
 }
