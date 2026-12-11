@@ -6483,13 +6483,84 @@ static auto deferred_helper() {
     return x;
 }
 
+struct CastField {
+    char field;
+};
+struct GlobalLeaf {
+    int x;
+};
+struct GlobalOuter {
+    GlobalLeaf leaf;
+};
+struct LocalLeaf {
+    char x;
+};
+struct LocalOuter {
+    LocalLeaf leaf;
+};
+template <class T>
+struct Box {
+    int v;
+};
+template <class A, class B>
+static constexpr int var_tpl = int(sizeof(A)) + int(sizeof(B));
+static GlobalOuter outer_chain{};
+static CastField* global_cast_ptr = nullptr;
+static int LambdaBodyTag = 9;
+static long shadowed_global = 0;
 static int lazy_alias_noexcept_and_deferred_array() {
+    int shadowed_global = 0;
+    using ShadowA = decltype(shadowed_global);
+    typedef decltype(shadowed_global) ShadowB;
+    LocalOuter outer_chain{};
+    using ChainA = decltype(outer_chain.leaf.x);
+    typedef decltype(outer_chain.leaf.x) ChainB;
+    using CastPtrA = decltype((CastField*) global_cast_ptr->field);
+    typedef decltype((CastField*) global_cast_ptr->field) CastPtrB;
+    using CastAlias = decltype(static_cast<struct CastTag*>(nullptr));
+    CastTag* ct = nullptr;
+    using LambdaBodyUnused = decltype([] { return static_cast<struct LambdaBodyTag*>(nullptr); });
+    using CapInitUnused = decltype([p = static_cast<struct CapTag*>(nullptr), q = SameArgs<struct CapTplA*, int>::value] { return static_cast<struct LambdaBodyTag*>(nullptr); });
+    using CapVarTplUnused = decltype([v = var_tpl<int, char>] { return static_cast<struct LambdaBodyTag*>(nullptr); });
+    CapTag* cap_t = nullptr;
+    CapTplA* cap_tpl = nullptr;
+    int arr_cmp[1] = {0};
+    using BracketCmpUnused = decltype(arr_cmp[0] < sizeof(struct BracketTag*));
+    BracketTag* bt = nullptr;
+    using NewArrUnused = decltype(new int[1]{int(sizeof(struct NewArrTag*))});
+    NewArrTag* nat = nullptr;
+    int arr_len = 1;
+    using CapBitandUnused = decltype([bitand arr_len] { return static_cast<struct LambdaBodyTag*>(nullptr); });
+    using NewPtrArrUnused = decltype(new int*[arr_len]{reinterpret_cast<int*>(sizeof(struct NewPtrArrTag*))});
+    NewPtrArrTag* npat = nullptr;
+    using NewBoxArrUnused = decltype(new Box<int>[arr_len]{Box<int>{int(sizeof(struct BoxArrTag*))}});
+    BoxArrTag* bat = nullptr;
+    Box<int>* box_ptr = nullptr;
+    using NewCmpLambdaUnused = decltype(new Box<int>() < box_ptr > [] { return static_cast<struct LambdaBodyTag*>(nullptr) != nullptr; }());
+    using ExtLambdaUnused = decltype(__extension__ [] { return static_cast<struct LambdaBodyTag*>(nullptr); });
     int x = 0;
     using NoexceptA = decltype(noexcept(x));
     typedef decltype(noexcept(x)) NoexceptB;
     using Arr = decltype(deferred_helper())[2];
     auto n = deferred_helper();
-    return int(sizeof(NoexceptA)) + int(sizeof(NoexceptB)) + int(sizeof(Arr)) + n;
+    return int(sizeof(ShadowA))
+        + int(sizeof(ShadowB))
+        + int(sizeof(ChainA))
+        + int(sizeof(ChainB))
+        + int(sizeof(CastPtrA))
+        + int(sizeof(CastPtrB))
+        + (ct == nullptr ? 1 : 0)
+        + LambdaBodyTag
+        + (cap_t == nullptr ? 1 : 0)
+        + (cap_tpl == nullptr ? 1 : 0)
+        + (bt == nullptr ? 1 : 0)
+        + (nat == nullptr ? 1 : 0)
+        + (npat == nullptr ? 1 : 0)
+        + (bat == nullptr ? 1 : 0)
+        + int(sizeof(NoexceptA))
+        + int(sizeof(NoexceptB))
+        + int(sizeof(Arr))
+        + n;
 }
 
 int main() {
