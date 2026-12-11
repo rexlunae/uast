@@ -6458,6 +6458,14 @@ static auto typedef_tag_unused() {
     return q == nullptr ? 5 : 0;
 }
 
+static int Value = 11;
+static int earlier_alias_before_later_tag() {
+    using Before = decltype(Value);
+    using After = struct Value*;
+    (void)sizeof(After);
+    return int(sizeof(Before));
+}
+
 int main() {
     int c1 = count_for(ptr_for<1>());
     int c2 = count_for(ptr_for<2>());
@@ -6469,7 +6477,8 @@ int main() {
         + *p
         + read_before_tag()
         + alias_tag_through_lambda()
-        + typedef_tag_unused();
+        + typedef_tag_unused()
+        + earlier_alias_before_later_tag();
 }
 "#,
     );

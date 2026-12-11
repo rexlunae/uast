@@ -442,7 +442,14 @@ impl Sema {
                 }
                 id
             };
-            self.scopes.entry(scope).or_default().add(ident, id);
+            let table = self.scopes.entry(scope).or_default();
+            if !table
+                .names
+                .get(ident.as_ref())
+                .is_some_and(|ids| ids.contains(&id))
+            {
+                table.add(ident, id);
+            }
             let named = self.intern(Type::Record(id));
             return self.intern(Type::Elaborated {
                 qualifier: Rc::from(""),
@@ -772,9 +779,11 @@ impl Sema {
             // it is used.
             EntityKind::Alias(a) if self.is_local_alias(e) => {
                 let ty = a.ty.clone();
-                let declared_in = self.entity(e).parent.expect("a local alias's scope");
-                let local = Context::new(declared_in, ctx.env.clone());
-                Some(Found::Type(self.resolve_type(&ty, &local)))
+                let local = Context::new(e, ctx.env.clone());
+                self.declaring_aliases.push(e);
+                let resolved = self.resolve_type(&ty, &local);
+                self.declaring_aliases.pop();
+                Some(Found::Type(resolved))
             }
             EntityKind::Alias(_) => {
                 let t = self.type_of_entity(e);
