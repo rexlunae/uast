@@ -3,6 +3,8 @@ use uast_core::{ConceptId, Feature, Morpheme, Span, UPos};
 /// One word of the sentence, as the lexicon describes it.
 #[derive(Clone)]
 pub(super) struct Word {
+    /// Index of the catalog [`Lexeme`](uast_core::Lexeme) that produced this reading.
+    pub(super) lexeme_index: usize,
     pub(super) form: String,
     pub(super) lemma: String,
     pub(super) upos: UPos,
