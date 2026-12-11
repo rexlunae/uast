@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use uast_core::{Dialect, LanguageError, LanguageTag, Spelling};
 
 use super::LanguagePack;
-use super::language_pack::{merge_lexemes, merge_lexemes_with_precedence};
+use super::language_pack::{merge_lexemes, merge_lower_tier_lexemes};
 use crate::{
     Catalog, JapaneseMorphology, KoreanMorphology, LanguageProfile, LanguageResources,
     NaturalLanguageParser, SentenceAnalysis,
@@ -199,33 +199,31 @@ impl PackStore {
             })?;
 
         let mut catalog = Catalog::default();
-        let mut incoming = Vec::new();
-        if let Some(pack) = exact_pack {
-            for entry in &pack.catalog.lexicon {
-                let mut entry = entry.clone();
+        let tiers: Vec<Vec<uast_core::Lexeme>> = [
+            exact_pack.map(|pack| pack.catalog.lexicon.clone()),
+            base_pack.map(|pack| pack.catalog.lexicon.clone()),
+            self.use_builtins
+                .then(|| Catalog::seed_for(language).map(|seed| seed.lexicon))
+                .flatten(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let mut has_any_tier = false;
+        for mut tier in tiers {
+            for entry in &mut tier {
                 entry.language = language.clone();
-                incoming.push(entry);
+            }
+            if !has_any_tier {
+                catalog.lexicon = tier;
+                has_any_tier = true;
+            } else {
+                merge_lower_tier_lexemes(&mut catalog.lexicon, tier);
             }
         }
-        if let Some(pack) = base_pack {
-            for entry in &pack.catalog.lexicon {
-                let mut entry = entry.clone();
-                entry.language = language.clone();
-                incoming.push(entry);
-            }
-        }
-        if self.use_builtins
-            && let Some(seed) = Catalog::seed_for(language)
-        {
-            for mut entry in seed.lexicon {
-                entry.language = language.clone();
-                incoming.push(entry);
-            }
-        }
-        if incoming.is_empty() && exact_pack.is_none() && base_pack.is_none() {
+        if catalog.lexicon.is_empty() && exact_pack.is_none() && base_pack.is_none() {
             return None;
         }
-        merge_lexemes_with_precedence(&mut catalog.lexicon, incoming, true);
         Some((catalog.with_languages(), profile))
     }
 
@@ -326,6 +324,11 @@ impl PackStore {
                                 owners.len() == 1 && owners.contains(&dialect_tag)
                             })
                     };
+                    for spelling in &mut entry.spellings {
+                        if spelling.dialect.is_none() && is_unique(&spelling.form) {
+                            spelling.dialect = Some(dialect_tag.clone());
+                        }
+                    }
                     if is_unique(&entry.headword)
                         && !entry.spellings.iter().any(|s| {
                             s.form == entry.headword && s.dialect.as_ref() == Some(&dialect_tag)
