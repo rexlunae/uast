@@ -523,38 +523,26 @@ impl Sema {
 
     /// Scans an unevaluated expression token range (such as a `decltype(...)`
     /// operand) for unqualified elaborated record tags (`struct Tag`,
-    /// `class Tag`, `union Tag`) and registers them at their declaration point.
+    /// `class Tag`, `union Tag`) that are declared in the enclosing scope,
+    /// skipping lambda bodies (whose tags belong to the lambda's own block).
     fn register_elaborated_tags_in_tokens(&mut self, tokens: &Tokens, ctx: &Context) {
         let mut i = tokens.start;
         while i < tokens.end {
-            // Skip lambda capture + template parameter lists (`[...]<class T>`).
-            if self.tokens[i].text.as_ref() == "]"
-                && i + 1 < tokens.end
-                && self.tokens[i + 1].text.as_ref() == "<"
+            // Recognize lambda expressions via the parser: only init-captures
+            // (`[...]`) are in the enclosing block scope; template parameters,
+            // parameters, trailing return type, and body belong to the closure
+            // class / lambda scope and do not introduce tags into the enclosing
+            // block. Using the parser also avoids mistaking `a[0] < ...` for a
+            // lambda template parameter list.
+            if self.tokens[i].text.as_ref() == "["
+                && self.lambda_starts_at(i, tokens.start)
+                && let Some(lambda) = crate::Parser::lambda_in(&self.tokens, i, tokens.end)
             {
-                let mut depth = 0usize;
-                i += 1;
-                while i < tokens.end {
-                    match self.tokens[i].text.as_ref() {
-                        "<" => depth += 1,
-                        ">" => {
-                            depth = depth.saturating_sub(1);
-                            if depth == 0 {
-                                i += 1;
-                                break;
-                            }
-                        }
-                        ">>" => {
-                            depth = depth.saturating_sub(2);
-                            if depth == 0 {
-                                i += 1;
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                    i += 1;
+                if lambda.captures.start + 1 < lambda.captures.end {
+                    let cap_inner = lambda.captures.start + 1..lambda.captures.end - 1;
+                    self.register_elaborated_tags_in_tokens(&cap_inner, ctx);
                 }
+                i = lambda.body.end;
                 continue;
             }
             let key = self.tokens[i].text.clone();
@@ -582,6 +570,30 @@ impl Sema {
                 continue;
             }
             i += 1;
+        }
+    }
+
+    /// Whether `[` at `i` within an expression starting at `start` is in a
+    /// lambda-expression position (as opposed to subscripting `a[0]` or `[[`).
+    fn lambda_starts_at(&self, i: usize, start: usize) -> bool {
+        if self
+            .tokens
+            .get(i + 1)
+            .is_some_and(|t| t.text.as_ref() == "[")
+        {
+            return false;
+        }
+        if i <= start {
+            return true;
+        }
+        let prev = &self.tokens[i - 1];
+        match prev.kind {
+            TokenKind::Identifier => {
+                crate::is_keyword(&prev.text)
+                    && !matches!(&*prev.text, "this" | "true" | "false" | "nullptr")
+            }
+            TokenKind::Number | TokenKind::Character | TokenKind::String => false,
+            _ => !matches!(&*prev.text, ")" | "]" | "}"),
         }
     }
 

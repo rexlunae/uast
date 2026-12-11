@@ -7,11 +7,22 @@ use crate::Parser;
 use crate::syntax::TypeName;
 
 impl Body<'_, '_> {
-    /// Resolves a standalone `decltype(local)` / `decltype(local.field)` alias
-    /// right at its declaration using the body's locals (so a local shadowing a
-    /// global keeps its own type) while leaving other aliases lazy.
+    /// Resolves a standalone `decltype(local)` or `decltype(local.field)` /
+    /// `decltype(local->field)` alias right at its declaration using the
+    /// body's locals (so a local shadowing a global keeps its own type),
+    /// while leaving casts (e.g. `decltype((S*) ptr->field)`) and all other
+    /// aliases lazy.
     fn resolve_local_decltype(&mut self, ty: TypeName) -> Result<TypeName> {
-        if let TypeName::Decltype(ref tokens) = ty
+        let TypeName::Decltype(ref tokens) = ty else {
+            return Ok(ty);
+        };
+        let is_local_id = tokens.len() == 1 && self.local(self.text(tokens.start)).is_some();
+        let is_local_member = tokens.len() >= 3
+            && self.local(self.text(tokens.start)).is_some()
+            && matches!(self.text(tokens.start + 1), "." | "->")
+            && (tokens.start + 2..tokens.end)
+                .all(|i| self.p.sema.tokens[i].is_identifier() || self.text(i) == "::");
+        if (is_local_id || is_local_member)
             && let Some(declared) = self.declared_type_of(tokens.clone())?
         {
             return Ok(TypeName::Resolved(declared));

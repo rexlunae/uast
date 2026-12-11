@@ -6483,13 +6483,27 @@ static auto deferred_helper() {
     return x;
 }
 
+struct CastField {
+    char field;
+};
+static CastField* global_cast_ptr = nullptr;
+static int LambdaBodyTag = 9;
 static long shadowed_global = 0;
 static int lazy_alias_noexcept_and_deferred_array() {
     int shadowed_global = 0;
     using ShadowA = decltype(shadowed_global);
     typedef decltype(shadowed_global) ShadowB;
+    using CastPtrA = decltype((CastField*) global_cast_ptr->field);
+    typedef decltype((CastField*) global_cast_ptr->field) CastPtrB;
     using CastAlias = decltype(static_cast<struct CastTag*>(nullptr));
     CastTag* ct = nullptr;
+    using LambdaBodyUnused = decltype([] { return static_cast<struct LambdaBodyTag*>(nullptr); });
+    using LambdaTplUnused = decltype([]<class T = struct LambdaBodyTag*>() {});
+    using CapInitUnused = decltype([p = static_cast<struct CapTag*>(nullptr)]() {});
+    CapTag* cap_t = nullptr;
+    int arr_cmp[1] = {0};
+    using BracketCmpUnused = decltype(arr_cmp[0] < sizeof(struct BracketTag*));
+    BracketTag* bt = nullptr;
     int x = 0;
     using NoexceptA = decltype(noexcept(x));
     typedef decltype(noexcept(x)) NoexceptB;
@@ -6497,7 +6511,12 @@ static int lazy_alias_noexcept_and_deferred_array() {
     auto n = deferred_helper();
     return int(sizeof(ShadowA))
         + int(sizeof(ShadowB))
+        + int(sizeof(CastPtrA))
+        + int(sizeof(CastPtrB))
         + (ct == nullptr ? 1 : 0)
+        + LambdaBodyTag
+        + (cap_t == nullptr ? 1 : 0)
+        + (bt == nullptr ? 1 : 0)
         + int(sizeof(NoexceptA))
         + int(sizeof(NoexceptB))
         + int(sizeof(Arr))
