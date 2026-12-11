@@ -101,7 +101,11 @@ impl LanguageProfile {
 /// exceptions first -- the table is read top to bottom -- and then these.
 fn shared() -> Vec<Rule> {
     vec![
-        Rule::before(UniversalRelation::Case, 0),
+        Rule::before(UniversalRelation::Punct, 0).only(&["PunctSide=Ini"]),
+        Rule::after(UniversalRelation::Punct, 8).only(&["PunctSide=Fin"]),
+        Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
+        Rule::before(UniversalRelation::Advmod, 2).when_head_upos(&[UPos::Adj, UPos::Adv]),
+        Rule::before(UniversalRelation::Case, 1),
         Rule::before(UniversalRelation::Det, 1),
         Rule::before(UniversalRelation::Clf, 1),
         Rule::before(UniversalRelation::Nummod, 2),
@@ -117,6 +121,8 @@ fn shared() -> Vec<Rule> {
         Rule::before(UniversalRelation::Discourse, 1),
         Rule::after(UniversalRelation::Iobj, 0),
         Rule::after(UniversalRelation::Obj, 1),
+        Rule::after(UniversalRelation::Ccomp, 1)
+            .when_dependent(UniversalRelation::Punct, &["PunctSide=Ini"]),
         Rule::after(UniversalRelation::Obl, 2),
         Rule::after(UniversalRelation::Advmod, 3),
         Rule::after(UniversalRelation::Acl, 4),
@@ -150,6 +156,8 @@ impl LanguageProfile {
     pub fn english() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
+            Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
         ];
@@ -407,9 +415,11 @@ impl LanguageProfile {
     pub fn german() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
+            Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
-            Rule::before(UniversalRelation::Advmod, 0),
+            Rule::before(UniversalRelation::Advmod, 1),
             Rule::after(UniversalRelation::Compound, 9),
         ];
         rules.extend(shared());
@@ -560,38 +570,45 @@ impl LanguageProfile {
         // the realizer, which is the one place that can say "right after this
         // very word".
         let rules = vec![
-            // Sentence-final discourse particles (`よ`, `ね`, `の`) attach to
-            // the predicate after its own auxiliaries/copulas, and terminal
-            // punctuation (`。`, `！`, `？`) comes at the very end after them.
+            // Opening quotation marks (`「`, `『`) stand before their quoted
+            // clause; sentence-final discourse particles (`よ`, `ね`, `の`, `か`)
+            // follow the predicate, punctuation (`。`, `！`, `？`) follows them,
+            // closing quotes (`」`, `』`) wrap inner punctuation, and quotative
+            // `Mark` (`と`) follows the closing quote.
+            Rule::before(UniversalRelation::Punct, 0).only(&["PunctSide=Ini"]),
             Rule::after(UniversalRelation::Discourse, 1),
+            Rule::after(UniversalRelation::Punct, 3).only(&["PunctSide=Fin"]),
             Rule::after(UniversalRelation::Punct, 2),
-            Rule::before(UniversalRelation::Nsubj, 0)
+            Rule::after(UniversalRelation::Mark, 4),
+            Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Nsubj, 2)
                 .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
-            Rule::before(UniversalRelation::Obj, 0)
+            Rule::before(UniversalRelation::Obj, 2)
                 .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
-            Rule::before(UniversalRelation::Iobj, 0)
+            Rule::before(UniversalRelation::Iobj, 2)
                 .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
-            Rule::before(UniversalRelation::Obl, 0)
+            Rule::before(UniversalRelation::Obl, 2)
                 .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
-            Rule::before(UniversalRelation::Nsubj, 1),
-            Rule::before(UniversalRelation::Nummod, 1),
-            Rule::before(UniversalRelation::Obj, 2),
-            Rule::before(UniversalRelation::Iobj, 3),
-            Rule::before(UniversalRelation::Amod, 4),
-            Rule::before(UniversalRelation::Nmod, 5).only(&["Case=Dat"]),
-            Rule::before(UniversalRelation::Nmod, 6),
-            Rule::before(UniversalRelation::Advmod, 7),
-            Rule::before(UniversalRelation::Obl, 7),
-            Rule::before(UniversalRelation::Advcl, 8),
+            Rule::before(UniversalRelation::Nsubj, 3),
+            Rule::before(UniversalRelation::Nummod, 3),
+            Rule::before(UniversalRelation::Obj, 4),
+            Rule::before(UniversalRelation::Iobj, 5),
+            Rule::before(UniversalRelation::Amod, 6),
+            Rule::before(UniversalRelation::Nmod, 7).only(&["Case=Dat"]),
+            Rule::before(UniversalRelation::Nmod, 8),
+            Rule::before(UniversalRelation::Advmod, 9),
+            Rule::before(UniversalRelation::Obl, 9),
+            Rule::before(UniversalRelation::Ccomp, 9),
+            Rule::before(UniversalRelation::Advcl, 10),
             // What a predicate carries on -- である's で -- and what a copula
             // says of the subject -- 活火山 -- come last of all the root's
             // parts, with the auxiliary that closes them after: 活火山 + で +
             // ある. A tensed copula dependent (`だ` on a nominal predicate `家`)
             // follows its nominal head (`家だ`).
-            Rule::before(UniversalRelation::Aux, 9),
-            Rule::before(UniversalRelation::Compound, 8),
+            Rule::before(UniversalRelation::Aux, 11),
+            Rule::before(UniversalRelation::Compound, 10),
             Rule::after(UniversalRelation::Cop, 0).only(&["Tense=Pres"]),
-            Rule::before(UniversalRelation::Cop, 8),
+            Rule::before(UniversalRelation::Cop, 10),
             // The linkers a phrase is marked with stand after it, and a
             // relation the table does not name stands before its head -- which
             // is why these three are named here and nowhere else.
@@ -608,6 +625,7 @@ impl LanguageProfile {
             // table says so: every phrase's relation stands before it.
             order: Linearization::new(rules, Side::After).phrase_final(&[
                 UniversalRelation::Case,
+                UniversalRelation::Mark,
                 UniversalRelation::Discourse,
                 UniversalRelation::Punct,
             ]),

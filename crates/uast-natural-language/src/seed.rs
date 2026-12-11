@@ -335,6 +335,26 @@ impl Catalog {
                     entry(UPos::Noun, "volcano", &[("volcano", &["Number=Sing"])]),
                     seed_concept("volcano"),
                 ),
+                concept(
+                    entry(UPos::Adv, "why", &[("why", &["PronType=Int"])]),
+                    seed_concept("why"),
+                ),
+                concept(
+                    entry(UPos::Adv, "where", &[("where", &["PronType=Int"])]),
+                    seed_concept("where"),
+                ),
+                concept(
+                    entry(UPos::Adv, "when", &[("when", &["PronType=Int"])]),
+                    seed_concept("when"),
+                ),
+                concept(
+                    entry(UPos::Adv, "how", &[("how", &["PronType=Int"])]),
+                    seed_concept("how"),
+                ),
+                concept(
+                    entry(UPos::Adv, "more", &[("more", &["Degree=Cmp"])]),
+                    seed_concept("more"),
+                ),
             ],
         }
     }
@@ -571,6 +591,30 @@ impl Catalog {
                 concept(
                     entry_in(ja, UPos::Verb, "読む", &[("読む", &["Tense=Pres"])]),
                     seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adv, "なぜ", &[("なぜ", &["PronType=Int"])]),
+                    seed_concept("why"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adv, "どこ", &[("どこ", &["PronType=Int"])]),
+                    seed_concept("where"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adv, "いつ", &[("いつ", &["PronType=Int"])]),
+                    seed_concept("when"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adv, "どう", &[("どう", &["PronType=Int"])]),
+                    seed_concept("how"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adv, "もっと", &[("もっと", &["Degree=Cmp"])]),
+                    seed_concept("more"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Part, "か", &[("か", &["PronType=Int"])]),
+                    seed_concept("q_particle"),
                 ),
             ],
         }
@@ -826,6 +870,22 @@ impl Catalog {
                 concept(
                     entry_in(es, UPos::Part, "no", &[("no", &["Polarity=Neg"])]),
                     seed_concept("not"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adv, "dónde", &[("dónde", &["PronType=Int"])]),
+                    seed_concept("where"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adv, "cuándo", &[("cuándo", &["PronType=Int"])]),
+                    seed_concept("when"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adv, "cómo", &[("cómo", &["PronType=Int"])]),
+                    seed_concept("how"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adv, "más", &[("más", &["Degree=Cmp"])]),
+                    seed_concept("more"),
                 ),
             ],
         }
@@ -1138,6 +1198,26 @@ impl Catalog {
                 concept(
                     entry_in(de, UPos::Part, "nicht", &[("nicht", &["Polarity=Neg"])]),
                     seed_concept("not"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adv, "warum", &[("warum", &["PronType=Int"])]),
+                    seed_concept("why"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adv, "wo", &[("wo", &["PronType=Int"])]),
+                    seed_concept("where"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adv, "wann", &[("wann", &["PronType=Int"])]),
+                    seed_concept("when"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adv, "wie", &[("wie", &["PronType=Int"])]),
+                    seed_concept("how"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adv, "mehr", &[("mehr", &["Degree=Cmp"])]),
+                    seed_concept("more"),
                 ),
             ],
         }
@@ -1487,6 +1567,26 @@ impl Catalog {
                         ],
                     )),
                     seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adv, "почему", &[("почему", &["PronType=Int"])]),
+                    seed_concept("why"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adv, "где", &[("где", &["PronType=Int"])]),
+                    seed_concept("where"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adv, "когда", &[("когда", &["PronType=Int"])]),
+                    seed_concept("when"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adv, "как", &[("как", &["PronType=Int"])]),
+                    seed_concept("how"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adv, "более", &[("более", &["Degree=Cmp"])]),
+                    seed_concept("more"),
                 ),
             ],
         }

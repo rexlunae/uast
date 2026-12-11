@@ -44,6 +44,11 @@ pub struct Rule {
     /// and fuses after an imperative.
     #[serde(default)]
     pub when_head: Vec<Feature>,
+    /// Parts of speech the word's *head* must belong to; empty for any head.
+    /// Degree adverbs (`more quietly`, `very big`) stand before adjectives and
+    /// adverbs even in languages where manner adverbs follow verbs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when_head_upos: Vec<UPos>,
     /// A dependent relation and the features that dependent must carry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when_dependent: Option<(UniversalRelation, Vec<Feature>)>,
@@ -58,6 +63,7 @@ impl Rule {
             relation,
             when: Vec::new(),
             when_head: Vec::new(),
+            when_head_upos: Vec::new(),
             when_dependent: None,
             side: Side::Before,
             rank,
@@ -70,6 +76,7 @@ impl Rule {
             relation,
             when: Vec::new(),
             when_head: Vec::new(),
+            when_head_upos: Vec::new(),
             when_dependent: None,
             side: Side::After,
             rank,
@@ -109,6 +116,13 @@ impl Rule {
             .iter()
             .map(|feature| feature.parse().expect("a UD feature"))
             .collect();
+        self
+    }
+
+    /// The rule applies only when the word's *head* has one of these parts of
+    /// speech (for example, degree adverbs standing before `Adj` or `Adv`).
+    pub fn when_head_upos(mut self, upos: &[UPos]) -> Self {
+        self.when_head_upos = upos.to_vec();
         self
     }
 
@@ -202,20 +216,21 @@ impl Linearization {
                     && rule
                         .when
                         .iter()
-                        .all(|wanted| word.features.contains(wanted))
-                    && rule
-                        .when_head
-                        .iter()
-                        .all(|wanted| head.is_some_and(|head| head.features.contains(wanted)))
+                        .all(|wanted| word.features.iter().any(|own| own.covers(wanted)))
+                    && rule.when_head.iter().all(|wanted| {
+                        head.is_some_and(|head| head.features.iter().any(|own| own.covers(wanted)))
+                    })
+                    && (rule.when_head_upos.is_empty()
+                        || head.is_some_and(|head| rule.when_head_upos.contains(&head.upos)))
                     && rule
                         .when_dependent
                         .as_ref()
                         .is_none_or(|(relation, features)| {
                             dependents.iter().any(|dependent| {
                                 dependent.relation.relation == *relation
-                                    && features
-                                        .iter()
-                                        .all(|feature| dependent.features.contains(feature))
+                                    && features.iter().all(|wanted| {
+                                        dependent.features.iter().any(|own| own.covers(wanted))
+                                    })
                             })
                         })
             })
@@ -410,6 +425,7 @@ impl Linearization {
                     relation,
                     when,
                     when_head,
+                    when_head_upos: Vec::new(),
                     when_dependent: None,
                     side,
                     rank: rank.get(&(relation, fit.majority)).copied().unwrap_or(0),
@@ -419,6 +435,7 @@ impl Linearization {
                 relation,
                 when: Vec::new(),
                 when_head: Vec::new(),
+                when_head_upos: Vec::new(),
                 when_dependent: None,
                 side: fit.majority,
                 rank: rank.get(&(relation, fit.majority)).copied().unwrap_or(0),
@@ -485,7 +502,13 @@ impl Linearization {
                     word.head.map(|head| &analysis.words[head]),
                     &dependents,
                 );
-                let phrase_final = self.phrase_final.contains(&word.relation.relation);
+                let is_opening_punct = word.relation.relation == UniversalRelation::Punct
+                    && word.features.iter().any(|feature| {
+                        feature.name.as_str() == "PunctSide"
+                            && feature.values.iter().any(|value| value.as_str() == "Ini")
+                    });
+                let phrase_final =
+                    self.phrase_final.contains(&word.relation.relation) && !is_opening_punct;
                 (
                     if phrase_final { Side::After } else { side },
                     rank,
