@@ -4,25 +4,64 @@
 use super::Body;
 use super::body::Result;
 use crate::Parser;
-use crate::syntax::TypeName;
+use crate::syntax::{Tokens, TypeName};
 
 impl Body<'_, '_> {
-    /// Resolves a standalone `decltype(local)` or `decltype(local.field)` /
-    /// `decltype(local->field)` alias right at its declaration using the
-    /// body's locals (so a local shadowing a global keeps its own type),
-    /// while leaving casts (e.g. `decltype((S*) ptr->field)`) and all other
-    /// aliases lazy.
+    /// Whether `tokens` is an unparenthesized local identifier or a
+    /// locally-rooted postfix member-access chain (`local`, `local.a.b`,
+    /// `local->a.b`, `local[0].a`, `local.Base::a`) that `declared_type_of`
+    /// can resolve without mistaking a top-level cast `(S*) ptr->field` or
+    /// binary expression for a receiver.
+    fn is_local_member_chain(&self, tokens: &Tokens) -> bool {
+        if tokens.is_empty() || self.local(self.text(tokens.start)).is_none() {
+            return false;
+        }
+        if tokens.len() == 1 {
+            return true;
+        }
+        let mut i = tokens.start + 1;
+        let mut ended_with_member = false;
+        while i < tokens.end {
+            match self.text(i) {
+                "." | "->" => {
+                    i += 1;
+                    if i >= tokens.end || !self.p.sema.tokens[i].is_identifier() {
+                        return false;
+                    }
+                    i += 1;
+                    while i + 1 < tokens.end
+                        && self.text(i) == "::"
+                        && self.p.sema.tokens[i + 1].is_identifier()
+                    {
+                        i += 2;
+                    }
+                    ended_with_member = true;
+                }
+                "[" | "(" => {
+                    let Ok(close) = self.matching(i) else {
+                        return false;
+                    };
+                    if close >= tokens.end {
+                        return false;
+                    }
+                    i = close + 1;
+                    ended_with_member = false;
+                }
+                _ => return false,
+            }
+        }
+        ended_with_member
+    }
+
+    /// Resolves a standalone `decltype(local)` or locally-rooted member-access
+    /// chain alias right at its declaration using the body's locals (so a
+    /// local shadowing a global keeps its own type), while leaving casts
+    /// (e.g. `decltype((S*) ptr->field)`) and all other aliases lazy.
     fn resolve_local_decltype(&mut self, ty: TypeName) -> Result<TypeName> {
         let TypeName::Decltype(ref tokens) = ty else {
             return Ok(ty);
         };
-        let is_local_id = tokens.len() == 1 && self.local(self.text(tokens.start)).is_some();
-        let is_local_member = tokens.len() >= 3
-            && self.local(self.text(tokens.start)).is_some()
-            && matches!(self.text(tokens.start + 1), "." | "->")
-            && (tokens.start + 2..tokens.end)
-                .all(|i| self.p.sema.tokens[i].is_identifier() || self.text(i) == "::");
-        if (is_local_id || is_local_member)
+        if self.is_local_member_chain(tokens)
             && let Some(declared) = self.declared_type_of(tokens.clone())?
         {
             return Ok(TypeName::Resolved(declared));

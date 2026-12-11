@@ -6486,6 +6486,19 @@ static auto deferred_helper() {
 struct CastField {
     char field;
 };
+struct GlobalLeaf {
+    int x;
+};
+struct GlobalOuter {
+    GlobalLeaf leaf;
+};
+struct LocalLeaf {
+    char x;
+};
+struct LocalOuter {
+    LocalLeaf leaf;
+};
+static GlobalOuter outer_chain{};
 static CastField* global_cast_ptr = nullptr;
 static int LambdaBodyTag = 9;
 static long shadowed_global = 0;
@@ -6493,17 +6506,25 @@ static int lazy_alias_noexcept_and_deferred_array() {
     int shadowed_global = 0;
     using ShadowA = decltype(shadowed_global);
     typedef decltype(shadowed_global) ShadowB;
+    LocalOuter outer_chain{};
+    using ChainA = decltype(outer_chain.leaf.x);
+    typedef decltype(outer_chain.leaf.x) ChainB;
     using CastPtrA = decltype((CastField*) global_cast_ptr->field);
     typedef decltype((CastField*) global_cast_ptr->field) CastPtrB;
     using CastAlias = decltype(static_cast<struct CastTag*>(nullptr));
     CastTag* ct = nullptr;
     using LambdaBodyUnused = decltype([] { return static_cast<struct LambdaBodyTag*>(nullptr); });
-    using LambdaTplUnused = decltype([]<class T = struct LambdaBodyTag*>() {});
-    using CapInitUnused = decltype([p = static_cast<struct CapTag*>(nullptr)]() {});
+    using CapInitUnused = decltype([p = static_cast<struct CapTag*>(nullptr), q = SameArgs<struct CapTplA*, int>::value] { return static_cast<struct LambdaBodyTag*>(nullptr); });
     CapTag* cap_t = nullptr;
+    CapTplA* cap_tpl = nullptr;
     int arr_cmp[1] = {0};
     using BracketCmpUnused = decltype(arr_cmp[0] < sizeof(struct BracketTag*));
     BracketTag* bt = nullptr;
+    using NewArrUnused = decltype(new int[1]{int(sizeof(struct NewArrTag*))});
+    NewArrTag* nat = nullptr;
+    int arr_len = 1;
+    using NewPtrArrUnused = decltype(new int*[arr_len]{reinterpret_cast<int*>(sizeof(struct NewPtrArrTag*))});
+    NewPtrArrTag* npat = nullptr;
     int x = 0;
     using NoexceptA = decltype(noexcept(x));
     typedef decltype(noexcept(x)) NoexceptB;
@@ -6511,12 +6532,17 @@ static int lazy_alias_noexcept_and_deferred_array() {
     auto n = deferred_helper();
     return int(sizeof(ShadowA))
         + int(sizeof(ShadowB))
+        + int(sizeof(ChainA))
+        + int(sizeof(ChainB))
         + int(sizeof(CastPtrA))
         + int(sizeof(CastPtrB))
         + (ct == nullptr ? 1 : 0)
         + LambdaBodyTag
         + (cap_t == nullptr ? 1 : 0)
+        + (cap_tpl == nullptr ? 1 : 0)
         + (bt == nullptr ? 1 : 0)
+        + (nat == nullptr ? 1 : 0)
+        + (npat == nullptr ? 1 : 0)
         + int(sizeof(NoexceptA))
         + int(sizeof(NoexceptB))
         + int(sizeof(Arr))

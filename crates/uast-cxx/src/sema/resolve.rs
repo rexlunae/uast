@@ -537,10 +537,10 @@ impl Sema {
             if self.tokens[i].text.as_ref() == "["
                 && self.lambda_starts_at(i, tokens.start)
                 && let Some(lambda) = crate::Parser::lambda_in(&self.tokens, i, tokens.end)
+                && self.is_valid_lambda_captures(&lambda.captures)
             {
-                if lambda.captures.start + 1 < lambda.captures.end {
-                    let cap_inner = lambda.captures.start + 1..lambda.captures.end - 1;
-                    self.register_elaborated_tags_in_tokens(&cap_inner, ctx);
+                if !lambda.captures.is_empty() {
+                    self.register_elaborated_tags_in_tokens(&lambda.captures, ctx);
                 }
                 i = lambda.body.end;
                 continue;
@@ -574,7 +574,9 @@ impl Sema {
     }
 
     /// Whether `[` at `i` within an expression starting at `start` is in a
-    /// lambda-expression position (as opposed to subscripting `a[0]` or `[[`).
+    /// lambda-expression position (as opposed to subscripting `a[0]`, `[[`,
+    /// or a `new`-expression array bound such as `new int[1]{...}` or
+    /// `new int*[n]{...}`).
     fn lambda_starts_at(&self, i: usize, start: usize) -> bool {
         if self
             .tokens
@@ -588,12 +590,225 @@ impl Sema {
         }
         let prev = &self.tokens[i - 1];
         match prev.kind {
-            TokenKind::Identifier => {
-                crate::is_keyword(&prev.text)
-                    && !matches!(&*prev.text, "this" | "true" | "false" | "nullptr")
-            }
+            TokenKind::Identifier => matches!(
+                &*prev.text,
+                "return"
+                    | "co_return"
+                    | "co_yield"
+                    | "co_await"
+                    | "throw"
+                    | "sizeof"
+                    | "delete"
+                    | "else"
+                    | "case"
+                    | "and"
+                    | "or"
+                    | "not"
+                    | "bitand"
+                    | "bitor"
+                    | "xor"
+                    | "compl"
+                    | "and_eq"
+                    | "or_eq"
+                    | "xor_eq"
+                    | "not_eq"
+            ),
             TokenKind::Number | TokenKind::Character | TokenKind::String => false,
-            _ => !matches!(&*prev.text, ")" | "]" | "}"),
+            _ => match &*prev.text {
+                ")" | "]" | "}" => false,
+                "*" | ">" => !self.is_new_array_declarator(i, start),
+                _ => true,
+            },
+        }
+    }
+
+    /// Whether `[` at `i` immediately follows the type / pointer declarator of
+    /// a `new`-expression (e.g. `new int*[n]{...}` or `new Foo<int>[n]{...}`).
+    fn is_new_array_declarator(&self, i: usize, start: usize) -> bool {
+        let mut j = i;
+        while j > start
+            && matches!(
+                self.tokens[j - 1].text.as_ref(),
+                "*" | "const" | "volatile" | "restrict" | "__restrict" | "__restrict__"
+            )
+        {
+            j -= 1;
+        }
+        let mut saw_type = false;
+        while j > start {
+            let t = &self.tokens[j - 1];
+            if t.text.as_ref() == "new" {
+                return saw_type;
+            }
+            if t.text.as_ref() == ">" {
+                let mut depth = 1usize;
+                let mut k = j - 1;
+                while k > start && depth > 0 {
+                    k -= 1;
+                    match self.tokens[k].text.as_ref() {
+                        ">" => depth += 1,
+                        "<" => depth -= 1,
+                        ";" | "{" | "}" => return false,
+                        _ => {}
+                    }
+                }
+                if depth != 0 {
+                    return false;
+                }
+                j = k;
+                saw_type = true;
+                continue;
+            }
+            if t.text.as_ref() == ")" && saw_type {
+                // Placement arguments: `new (buf) T*[n]{...}`.
+                let mut depth = 1usize;
+                let mut k = j - 1;
+                while k > start && depth > 0 {
+                    k -= 1;
+                    match self.tokens[k].text.as_ref() {
+                        ")" => depth += 1,
+                        "(" => depth -= 1,
+                        _ => {}
+                    }
+                }
+                return depth == 0 && k > start && self.tokens[k - 1].text.as_ref() == "new";
+            }
+            if t.kind == TokenKind::Identifier || t.text.as_ref() == "::" {
+                saw_type = true;
+                j -= 1;
+                continue;
+            }
+            return false;
+        }
+        false
+    }
+
+    /// Whether `captures` (the inner token range of `[...]`) has valid C++
+    /// lambda capture-list syntax, rejecting array bounds such as `[1]` or
+    /// `[n + 1]` in `new`-expressions.
+    fn is_valid_lambda_captures(&self, captures: &Tokens) -> bool {
+        if captures.is_empty() {
+            return true;
+        }
+        let mut item_start = captures.start;
+        let mut first = true;
+        let mut depth = 0usize;
+        let mut i = captures.start;
+        while i <= captures.end {
+            let at_sep = i == captures.end || (depth == 0 && self.tokens[i].text.as_ref() == ",");
+            if at_sep {
+                if !self.is_valid_lambda_capture_item(item_start..i, first) {
+                    return false;
+                }
+                first = false;
+                item_start = i + 1;
+                i += 1;
+                continue;
+            }
+            match self.tokens[i].text.as_ref() {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                "<" if depth == 0 => {
+                    if let Some(after) = self.skip_capture_template_args(i, captures.end) {
+                        i = after;
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// Skips a balanced `<...>` template argument list inside a lambda
+    /// init-capture (such as `p = Foo<int, char>(0)`) so its inner commas do
+    /// not split the capture list.
+    fn skip_capture_template_args(&self, start: usize, end: usize) -> Option<usize> {
+        let mut angle_depth = 1usize;
+        let mut paren_depth = 0usize;
+        let mut k = start + 1;
+        while k < end && angle_depth > 0 {
+            match self.tokens[k].text.as_ref() {
+                "(" | "[" | "{" => paren_depth += 1,
+                ")" | "]" | "}" => {
+                    if paren_depth == 0 {
+                        return None;
+                    }
+                    paren_depth -= 1;
+                }
+                "<" if paren_depth == 0 => angle_depth += 1,
+                ">" if paren_depth == 0 => angle_depth -= 1,
+                ">>" if paren_depth == 0 => {
+                    angle_depth = angle_depth.saturating_sub(2);
+                }
+                ";" => return None,
+                _ => {}
+            }
+            k += 1;
+        }
+        if angle_depth != 0 || paren_depth != 0 {
+            return None;
+        }
+        let after = self.tokens.get(k).map(|t| t.text.as_ref());
+        matches!(after, Some("(" | "{" | "::")).then_some(k)
+    }
+
+    fn is_valid_lambda_capture_item(&self, item: Tokens, first: bool) -> bool {
+        if item.is_empty() {
+            return false;
+        }
+        if first && item.len() == 1 && matches!(self.tokens[item.start].text.as_ref(), "=" | "&") {
+            return true;
+        }
+        if item.len() == 1 && self.tokens[item.start].text.as_ref() == "this" {
+            return true;
+        }
+        if item.len() == 2
+            && self.tokens[item.start].text.as_ref() == "*"
+            && self.tokens[item.start + 1].text.as_ref() == "this"
+        {
+            return true;
+        }
+        let mut cur = item.start;
+        if self.tokens[cur].text.as_ref() == "&" {
+            cur += 1;
+        }
+        let had_leading_pack = cur < item.end && self.tokens[cur].text.as_ref() == "...";
+        if had_leading_pack {
+            cur += 1;
+        }
+        if cur >= item.end
+            || self.tokens[cur].kind != TokenKind::Identifier
+            || crate::is_keyword(&self.tokens[cur].text)
+        {
+            return false;
+        }
+        cur += 1;
+        if cur == item.end {
+            return !had_leading_pack;
+        }
+        match self.tokens[cur].text.as_ref() {
+            "..." => !had_leading_pack && cur + 1 == item.end,
+            "=" => cur + 1 < item.end,
+            "(" | "{" => {
+                let open = self.tokens[cur].text.as_ref();
+                let close = if open == "(" { ")" } else { "}" };
+                let mut depth = 0usize;
+                for k in cur..item.end {
+                    let t = self.tokens[k].text.as_ref();
+                    if t == open {
+                        depth += 1;
+                    } else if t == close {
+                        depth -= 1;
+                        if depth == 0 {
+                            return k + 1 == item.end;
+                        }
+                    }
+                }
+                false
+            }
+            _ => false,
         }
     }
 
