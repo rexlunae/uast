@@ -368,11 +368,14 @@ pub(super) fn coalesce_tier_lexemes(tier: Vec<Lexeme>) -> Vec<Lexeme> {
                 .collect();
             if let [target] = compatible_annotated.as_slice() {
                 let keep = idx.min(*target);
-                let drop = idx.max(*target);
-                if let Some(incoming) = entries[drop].take()
-                    && let Some(existing) = entries[keep].as_mut()
+                if let Some(unlinked) = entries[idx].take()
+                    && let Some(mut annotated) = entries[*target].take()
                 {
-                    merge_into_lexeme(existing, incoming, false);
+                    // Merge the unlinked payload into the concept-bearing row so
+                    // explicit annotated inflections (e.g. `Mood=Imp`) keep first-match
+                    // precedence, while keeping the merged entry at the earlier slot.
+                    merge_into_lexeme(&mut annotated, unlinked, false);
+                    entries[keep] = Some(annotated);
                 }
             }
         }
@@ -420,7 +423,17 @@ pub(super) fn merge_lower_tier_lexemes(
             higher.push(entry);
             continue;
         }
-        let target_slot = compatible
+        let exact_upos: Vec<usize> = compatible
+            .iter()
+            .copied()
+            .filter(|&slot| higher[slot].upos == entry.upos)
+            .collect();
+        let candidates = if !exact_upos.is_empty() {
+            exact_upos
+        } else {
+            compatible
+        };
+        let target_slot = candidates
             .iter()
             .copied()
             .find(|&slot| {
@@ -431,12 +444,12 @@ pub(super) fn merge_lower_tier_lexemes(
                         .any(|concept| entry.concepts.contains(concept))
             })
             .or_else(|| {
-                compatible
+                candidates
                     .iter()
                     .copied()
                     .find(|&slot| higher[slot].concepts.is_empty())
             })
-            .or_else(|| (compatible.len() == 1).then_some(compatible[0]));
+            .or_else(|| (candidates.len() == 1).then_some(candidates[0]));
         if let Some(slot) = target_slot {
             merge_into_lexeme(&mut higher[slot], entry, true);
         }

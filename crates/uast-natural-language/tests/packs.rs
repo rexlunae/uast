@@ -1125,3 +1125,107 @@ fn split_pack_rows_keep_earlier_slot_priority_over_intervening_verb() {
         "Song."
     );
 }
+
+#[test]
+fn bare_unlinked_form_before_imperative_and_untyped_row_before_noun_preserve_readings() {
+    use uast_core::{ConceptId, Inflection, Lexeme};
+
+    // 1. An unlinked bare inflection before a concept-linked imperative row must
+    // not mask `Mood=Imp` when coalesced.
+    let sprint: ConceptId = "uast:sprint".parse().expect("concept");
+    let mut bare_then_imp = LanguagePack::new(PackMetadata {
+        name: "English Bare Before Imperative".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    bare_then_imp.catalog.lexicon.push(Lexeme {
+        headword: "sprint".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Verb),
+        inflections: vec![Inflection {
+            form: "sprint".to_string(),
+            features: Vec::new(),
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    bare_then_imp.catalog.lexicon.push(Lexeme {
+        headword: "sprint".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Verb),
+        concepts: vec![sprint],
+        inflections: vec![Inflection {
+            form: "sprint".to_string(),
+            features: vec!["Mood=Imp".parse().expect("feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    let bare_then_imp =
+        LanguagePack::from_json(&bare_then_imp.to_json().expect("to json")).expect("from json");
+    let mut store = PackStore::with_builtins();
+    store.add(bare_then_imp);
+    let command = store
+        .read_sentence("Sprint!", &tag("en"))
+        .expect("explicit imperative mood survives coalescing with earlier bare form");
+    assert_eq!(command.analysis.words[0].upos, UPos::Verb);
+    assert!(
+        command.analysis.words[0]
+            .features
+            .contains(&"Mood=Imp".parse().expect("feature")),
+        "expected Mood=Imp: {:?}",
+        command.analysis.words[0].features
+    );
+
+    // 2. An untyped row before both typed noun and imperative verb senses must
+    // not block `read_sentence("Run.", ...)` from selecting the typed noun.
+    let run_noun: ConceptId = "uast:run_event".parse().expect("concept");
+    let run_verb: ConceptId = "uast:run_action".parse().expect("concept");
+    let mut untyped_first = LanguagePack::new(PackMetadata {
+        name: "English Untyped Before Typed".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    untyped_first.catalog.lexicon.push(Lexeme {
+        headword: "run".to_string(),
+        language: tag("en"),
+        upos: None,
+        ..Lexeme::default()
+    });
+    untyped_first.catalog.lexicon.push(Lexeme {
+        headword: "run".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        concepts: vec![run_noun],
+        inflections: vec![Inflection {
+            form: "run".to_string(),
+            features: vec!["Number=Sing".parse().expect("feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    untyped_first.catalog.lexicon.push(Lexeme {
+        headword: "run".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Verb),
+        concepts: vec![run_verb],
+        inflections: vec![Inflection {
+            form: "run".to_string(),
+            features: vec!["Mood=Imp".parse().expect("feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    let untyped_first =
+        LanguagePack::from_json(&untyped_first.to_json().expect("to json")).expect("from json");
+    let mut untyped_store = PackStore::with_builtins();
+    untyped_store.add(untyped_first);
+    let label = untyped_store
+        .read_sentence("Run.", &tag("en"))
+        .expect("untyped row must not block typed noun fallback");
+    assert_eq!(label.analysis.words[0].upos, UPos::Noun);
+}

@@ -691,6 +691,7 @@ fn single_word_analysis(text: &str, catalog: &Catalog) -> Option<DependencyAnaly
     let (entry, matched) = catalog
         .lexicon
         .iter()
+        .filter(|entry| entry.upos.is_some())
         .find_map(|entry| entry.match_word(word).map(|matched| (entry, matched)))?;
     let concept = crate::translate::unique_concept_for_forms(&catalog.lexicon, None, &[word], None);
     let analysis = DependencyAnalysis {
