@@ -151,7 +151,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
-            Rule::before(UniversalRelation::Advmod, 6).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
         ];
         rules.extend(shared());
         Self {
@@ -408,7 +408,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
-            Rule::before(UniversalRelation::Advmod, 6).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Advmod, 0),
             Rule::after(UniversalRelation::Compound, 9),
         ];
@@ -478,7 +478,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
-            Rule::before(UniversalRelation::Advmod, 6).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Advmod, 0),
         ];
         rules.extend(shared());
@@ -617,7 +617,12 @@ impl LanguageProfile {
                 cased: false,
             },
             numbers: NumberFormat::english(),
-            inflects: Vec::new(),
+            inflects: [
+                "Tense", "Polarity", "Polite", "Mood", "Aspect", "Voice", "VerbForm",
+            ]
+            .into_iter()
+            .map(|name| name.parse().expect("a UD feature name"))
+            .collect(),
             predicate: Predicate::Verbal,
             articles: ArticleSystem::None,
         }

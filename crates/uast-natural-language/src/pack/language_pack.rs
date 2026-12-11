@@ -233,6 +233,66 @@ impl LanguagePack {
         self.catalog = std::mem::take(&mut self.catalog).with_languages();
         Ok(count)
     }
+
+    /// Ingests an Open Multilingual Wordnet (OMW) tab-separated lexicon
+    /// (`synset_id\trelation\tvalue`), linking lemmas in this pack to shared
+    /// WordNet [`ConceptId`]s (`wn:<synset_id>`) and inferring `UPos` from the
+    /// synset suffix (`-n` -> `Noun`, `-v` -> `Verb`, `-a`/`-s` -> `Adj`,
+    /// `-r` -> `Adv`).
+    ///
+    /// Blank lines, `#` comments, and non-lemma metadata rows (such as `:def`
+    /// or `:exe`) are skipped. Returns the number of lemma-concept links
+    /// imported.
+    pub fn import_omw_tab(&mut self, tab: &str) -> Result<usize, LanguageError> {
+        let mut incoming = Vec::new();
+        for (line_no, raw) in tab.lines().enumerate() {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let line = raw.trim_end_matches(['\r', '\n']);
+            let parts: Vec<&str> = line.split('\t').collect();
+            let [synset_raw, relation_raw, value_raw] = parts.as_slice() else {
+                return Err(LanguageError::new(format!(
+                    "OMW line {} does not have 3 tab-separated columns: {line:?}",
+                    line_no + 1
+                )));
+            };
+            let relation = relation_raw.trim();
+            if !relation.ends_with(":lemma") && relation != "lemma" {
+                continue;
+            }
+            let synset = synset_raw.trim();
+            let upos = match synset.rsplit_once('-').map(|(_, pos)| pos) {
+                Some("n") => UPos::Noun,
+                Some("v") => UPos::Verb,
+                Some("a" | "s") => UPos::Adj,
+                Some("r") => UPos::Adv,
+                _ => {
+                    return Err(LanguageError::new(format!(
+                        "OMW line {} has unrecognized synset POS suffix: {synset:?}",
+                        line_no + 1
+                    )));
+                }
+            };
+            let lemma = value_raw.trim();
+            if lemma.is_empty() {
+                continue;
+            }
+            let concept: ConceptId = format!("wn:{synset}").parse()?;
+            incoming.push(Lexeme {
+                headword: lemma.to_string(),
+                language: self.metadata.language.clone(),
+                upos: Some(upos),
+                concepts: vec![concept],
+                ..Lexeme::default()
+            });
+        }
+        let count = incoming.len();
+        merge_lexemes(&mut self.catalog.lexicon, incoming);
+        self.catalog = std::mem::take(&mut self.catalog).with_languages();
+        Ok(count)
+    }
 }
 
 /// Merges a batch of `incoming` lexemes into `lexicon` in amortized linear

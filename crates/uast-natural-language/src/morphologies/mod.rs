@@ -1,16 +1,21 @@
+use std::collections::{HashMap, HashSet};
+
 use uast_core::{Feature, LanguageTag, Morpheme, MorphemeKind, Span, UPos};
 
 mod affix;
 mod affix_rule;
 mod entry;
+mod japanese_conjugate;
 mod korean;
 
 pub use affix::AffixMorphology;
 pub use affix_rule::AffixRule;
+pub(crate) use japanese_conjugate::inflect as japanese_inflect;
 pub use korean::KoreanMorphology;
 
 use crate::{CaseMarking, Catalog, Morphology, Piece, WordUnits};
 use entry::Entry;
+use japanese_conjugate::{Deinflected, deinflect as japanese_deinflect};
 
 /// Japanese read through a lexicon: a lattice over the segmenter's pieces, so
 /// that a word the lexicon lists is one word however the segmenter cut it.
@@ -43,9 +48,18 @@ pub struct JapaneseMorphology {
     languages: Vec<LanguageTag>,
     /// The lexicon's Japanese words, longest first, with what they are.
     entries: Vec<Entry>,
+    /// O(1) lookup from surface form to its first index in `entries`.
+    entry_index: HashMap<String, usize>,
+    /// Known `(lemma, UPos)` pairs from the catalog for O(1) reverse
+    /// de-inflection verification of conjugated verbs and adjectives.
+    known_lemmas: HashSet<(String, UPos)>,
     /// The particles that end a word, and what they say: は, が, を, に, の,
     /// と, へ.
     particles: Vec<Entry>,
+    /// O(1) lookup from particle surface form to its index in `particles`.
+    particle_index: HashMap<String, usize>,
+    /// Maximum character length considered for a single lattice edge.
+    max_word_chars: usize,
 }
 
 impl JapaneseMorphology {
@@ -55,6 +69,7 @@ impl JapaneseMorphology {
     pub fn new(catalog: &Catalog, case: &CaseMarking) -> Self {
         let language = "ja".parse::<LanguageTag>().expect("a language tag");
         let mut entries: Vec<Entry> = Vec::new();
+        let mut known_lemmas: HashSet<(String, UPos)> = HashSet::new();
         for lexeme in catalog
             .lexicon
             .iter()
@@ -63,6 +78,7 @@ impl JapaneseMorphology {
             let Some(upos) = lexeme.upos else {
                 continue;
             };
+            known_lemmas.insert((lexeme.headword.clone(), upos));
             let forms = std::iter::once((&lexeme.headword, Vec::new())).chain(
                 lexeme
                     .inflections
@@ -83,7 +99,11 @@ impl JapaneseMorphology {
         // Longest first, so a run a longer word covers is tried before the
         // pieces that word is cut into.
         entries.sort_by_key(|entry| std::cmp::Reverse(entry.form.len()));
-        let particles = match case {
+        let mut entry_index = HashMap::with_capacity(entries.len());
+        for (idx, entry) in entries.iter().enumerate() {
+            entry_index.entry(entry.form.clone()).or_insert(idx);
+        }
+        let particles: Vec<Entry> = match case {
             CaseMarking::None => Vec::new(),
             CaseMarking::Particles(markers) => markers
                 .iter()
@@ -95,86 +115,232 @@ impl JapaneseMorphology {
                 })
                 .collect(),
         };
+        let mut particle_index = HashMap::with_capacity(particles.len());
+        for (idx, particle) in particles.iter().enumerate() {
+            particle_index.entry(particle.form.clone()).or_insert(idx);
+        }
+        let max_word_chars = entries
+            .iter()
+            .chain(particles.iter())
+            .map(|entry| entry.form.chars().count())
+            .max()
+            .unwrap_or(0)
+            .max(16);
         Self {
             languages: vec![language],
             entries,
+            entry_index,
+            known_lemmas,
             particles,
+            particle_index,
+            max_word_chars,
         }
     }
 
-    /// Whether the lexicon lists `form` as a word of its own class.
+    /// Whether the lexicon lists `form` directly, marks it as a particle, or
+    /// recognizes it as a deterministically conjugated form of a listed
+    /// Japanese verb or adjective.
     pub fn knows(&self, form: &str) -> bool {
-        self.entries.iter().any(|entry| entry.form == form)
+        self.entry(form).is_some()
+            || self.particle(form).is_some()
+            || self.deinflect_known(form).is_some()
     }
 
-    /// The words of `sentence`, in order, each covering the pieces it was made
-    /// of: the longest run of pieces at each place that the lexicon lists as a
-    /// word.
+    fn particle(&self, form: &str) -> Option<&Entry> {
+        self.particle_index
+            .get(form)
+            .and_then(|&idx| self.particles.get(idx))
+    }
+
+    /// Reverse-deinflects `form` against the catalog's known Japanese lemmas.
+    fn deinflect_known(&self, form: &str) -> Option<Deinflected> {
+        japanese_deinflect(form).into_iter().find(|candidate| {
+            self.known_lemmas
+                .contains(&(candidate.lemma.clone(), candidate.upos))
+        })
+    }
+
+    /// The words of `sentence`, in order, chosen by shortest-path dynamic
+    /// programming over the character lattice of each contiguous run of pieces:
     ///
-    /// A listed run is taken whole, so 山体 is one word where the segmenter
-    /// gave 山 and 体, and a run the lexicon does not list is read piece by
-    /// piece -- an unknown word the reader refuses by name rather than a guess.
-    /// A word the lattice settles on is then looked at for the particles that
-    /// follow it, because a particle ends more words than the lexicon lists as
-    /// one: 富士山は is the noun 富士山 and the topic は.
+    /// - A listed word or conjugated verb/adjective spanning multiple ICU
+    ///   pieces (`山` + `体` -> `山体`, `読ま` + `なかっ` + `た` -> `読まなかった`,
+    ///   `大きく` + `ない` -> `大きくない`) is joined into one word.
+    /// - A hiragana run that ICU glued together across a word + particle
+    ///   boundary (`言` + `えないよ` -> `言えない` + `よ`, `静` + `かに` ->
+    ///   `静か` + `に`) is split cleanly at the lexical/morphological boundary.
+    /// - Minimizes unknown characters first, then word count, so known words
+    ///   and inflected forms beat fragmented or unknown splits while unknown
+    ///   ICU pieces stay whole as `X` to be refused cleanly by the reader.
     pub fn read(&self, sentence: &[Piece]) -> Vec<WordUnits> {
-        let texts: Vec<&str> = sentence.iter().map(|piece| piece.text.as_str()).collect();
-        let mut words = Vec::new();
-        let mut at = 0;
-        while at < texts.len() {
-            let mut form = String::new();
-            let mut taken = 1;
-            for (width, piece) in texts[at..].iter().enumerate() {
-                form.push_str(piece);
-                if self.knows(&form) {
-                    taken = width + 1;
+        if sentence.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut run_start = 0;
+        while run_start < sentence.len() {
+            let mut run_end = run_start + 1;
+            while run_end < sentence.len()
+                && sentence[run_end - 1].span.end == sentence[run_end].span.start
+            {
+                run_end += 1;
+            }
+            self.read_contiguous_run(&sentence[run_start..run_end], &mut out);
+            run_start = run_end;
+        }
+        out
+    }
+
+    fn read_contiguous_run(&self, run: &[Piece], out: &mut Vec<WordUnits>) {
+        let base_offset = run[0].span.start;
+        let text: String = run.iter().map(|piece| piece.text.as_str()).collect();
+        let mut char_bytes: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+        char_bytes.push(text.len());
+        let m = char_bytes.len() - 1;
+        if m == 0 {
+            return;
+        }
+
+        // Map each original ICU piece to its (start_char, end_char) range so
+        // unknown spans preserve the segmenter's original word boundaries.
+        let mut piece_end_from: Vec<Option<usize>> = vec![None; m];
+        let mut char_cursor = 0usize;
+        for piece in run {
+            let count = piece.text.chars().count();
+            if count > 0 && char_cursor + count <= m {
+                piece_end_from[char_cursor] = Some(char_cursor + count);
+            }
+            char_cursor += count;
+        }
+
+        // Cost tuple: (unknown_chars, word_count, penalty).
+        let inf = (usize::MAX, usize::MAX, usize::MAX);
+        let mut best: Vec<(usize, usize, usize)> = vec![inf; m + 1];
+        let mut prev: Vec<usize> = vec![0; m + 1];
+        best[0] = (0, 0, 0);
+
+        for start in 0..m {
+            let base = best[start];
+            if base == inf {
+                continue;
+            }
+            let max_end = (start + self.max_word_chars).min(m);
+            for end in (start + 1)..=max_end {
+                let sub = &text[char_bytes[start]..char_bytes[end]];
+                if self.knows(sub) {
+                    let candidate = (base.0, base.1.saturating_add(1), base.2);
+                    if candidate < best[end] {
+                        best[end] = candidate;
+                        prev[end] = start;
+                    }
                 }
             }
-            let form: String = texts[at..at + taken].concat();
-            words.push(self.word(sentence, at, at + taken, form));
-            at += taken;
+            // Fallback 1: keep an untouched unknown ICU piece whole.
+            if let Some(piece_end) = piece_end_from[start] {
+                let unknown = piece_end - start;
+                let candidate = (
+                    base.0.saturating_add(unknown),
+                    base.1.saturating_add(1),
+                    base.2,
+                );
+                if candidate < best[piece_end] {
+                    best[piece_end] = candidate;
+                    prev[piece_end] = start;
+                }
+            }
+            // Fallback 2: single-character unknown advance, only used when an
+            // ICU piece mixes a known word with unknown characters.
+            let candidate = (
+                base.0.saturating_add(1),
+                base.1.saturating_add(1),
+                base.2.saturating_add(1),
+            );
+            if candidate < best[start + 1] {
+                best[start + 1] = candidate;
+                prev[start + 1] = start;
+            }
         }
-        words
+
+        let mut spans = Vec::new();
+        let mut cursor = m;
+        while cursor > 0 {
+            let start = prev[cursor];
+            spans.push((start, cursor));
+            cursor = start;
+        }
+        spans.reverse();
+
+        for (start, end) in spans {
+            let byte_start = char_bytes[start];
+            let byte_end = char_bytes[end];
+            let span = Span::new(
+                base_offset + byte_start as u64,
+                base_offset + byte_end as u64,
+            )
+            .expect("a word ends after it starts");
+            let pieces = run
+                .iter()
+                .filter(|piece| piece.span.start >= span.start && piece.span.start < span.end)
+                .count();
+            let form = text[byte_start..byte_end].to_string();
+            out.push(self.word_for_span(span, pieces, form));
+        }
     }
 
-    /// The word covering `sentence[start..end]`, whose form is `form`, read as
-    /// its stem and the particles that follow it.
-    ///
-    /// The stem is the longest run of characters from the word's start that the
-    /// lexicon lists; the rest must be particles. 富士山は is 富士山 + は, and
-    /// 活火山である is 活火山 + で + ある when the lexicon lists で and ある. A
-    /// word that is no such split is one morpheme of its own class, or --
-    /// unlisted -- one `X` per piece, which is what a reader refuses by name.
-    fn word(&self, sentence: &[Piece], start: usize, end: usize, form: String) -> WordUnits {
-        let first = sentence[start].span.start;
-        let last = sentence[end - 1].span.end;
-        let span = Span::new(first, last).expect("a word ends after it starts");
-        let morphemes = self
-            .split(&form)
-            .unwrap_or_else(|| match self.entry(&form) {
-                Some(entry) => vec![self.morpheme(entry, 0, form.len())],
-                None => {
-                    let mut offset = 0;
-                    sentence[start..end]
-                        .iter()
-                        .map(|piece| {
-                            let segment = offset..offset + piece.text.len();
-                            offset = segment.end;
-                            Morpheme {
-                                form: piece.text.clone(),
-                                kind: MorphemeKind::Root,
-                                segments: vec![segment],
-                                gloss: Some(UPos::X.to_string()),
-                            }
-                        })
-                        .collect()
-                }
-            });
+    /// The word covering `span`, whose form is `form`, read as its stem and
+    /// any particles or inflectional suffixes that follow it.
+    fn word_for_span(&self, span: Span, pieces: usize, form: String) -> WordUnits {
+        let morphemes = if let Some(entry) = self.entry(&form) {
+            vec![self.morpheme(entry, 0, form.len())]
+        } else if let Some(particle) = self.particle(&form) {
+            vec![self.morpheme(particle, 0, form.len())]
+        } else if let Some(deinflected) = self.deinflect_known(&form) {
+            self.deinflected_morphemes(&form, &deinflected)
+        } else if let Some(parts) = self.split(&form) {
+            parts
+        } else {
+            vec![Morpheme {
+                form: form.clone(),
+                kind: MorphemeKind::Root,
+                segments: std::iter::once(0..form.len()).collect(),
+                gloss: Some(UPos::X.to_string()),
+            }]
+        };
         WordUnits {
             form,
             span,
-            pieces: end - start,
+            pieces,
             morphemes,
+        }
+    }
+
+    fn deinflected_morphemes(&self, form: &str, deinflected: &Deinflected) -> Vec<Morpheme> {
+        let gloss = Some(deinflected.upos.to_string());
+        if deinflected.stem_bytes > 0
+            && deinflected.stem_bytes < form.len()
+            && form.is_char_boundary(deinflected.stem_bytes)
+        {
+            vec![
+                Morpheme {
+                    form: deinflected.lemma.clone(),
+                    kind: MorphemeKind::Root,
+                    segments: std::iter::once(0..deinflected.stem_bytes).collect(),
+                    gloss: gloss.clone(),
+                },
+                Morpheme {
+                    form: form[deinflected.stem_bytes..].to_string(),
+                    kind: MorphemeKind::Suffix,
+                    segments: std::iter::once(deinflected.stem_bytes..form.len()).collect(),
+                    gloss,
+                },
+            ]
+        } else {
+            vec![Morpheme {
+                form: deinflected.lemma.clone(),
+                kind: MorphemeKind::Root,
+                segments: std::iter::once(0..form.len()).collect(),
+                gloss,
+            }]
         }
     }
 
@@ -237,7 +403,9 @@ impl JapaneseMorphology {
 
     /// The lexicon's entry for `form`, as a word or as a form of one.
     fn entry(&self, form: &str) -> Option<&Entry> {
-        self.entries.iter().find(|entry| entry.form == form)
+        self.entry_index
+            .get(form)
+            .and_then(|&idx| self.entries.get(idx))
     }
 
     /// One morpheme of `entry`, written at `start..end` of its word.
@@ -276,6 +444,15 @@ impl JapaneseMorphology {
     /// である is *ある* written finitely, so `Tense=Pres`; に is the dative,
     /// so `Case=Dat`.
     pub fn features_of(&self, word: &WordUnits) -> Vec<Feature> {
+        if self.entry(&word.form).is_none()
+            && self.particle(&word.form).is_none()
+            && let Some(deinflected) = self.deinflect_known(&word.form)
+        {
+            let mut features = deinflected.features;
+            features.sort_by_key(Feature::to_string);
+            features.dedup();
+            return features;
+        }
         let mut features: Vec<Feature> = word
             .morphemes
             .iter()

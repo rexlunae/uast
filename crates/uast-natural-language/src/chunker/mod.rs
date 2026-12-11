@@ -898,6 +898,16 @@ impl<'a> Chunker<'a> {
             *at += 1;
         }
         let predicate = match words.get(*at).map(|word| word.upos) {
+            Some(UPos::Verb) => {
+                // Auxiliary/modal + optional negation/adverbial + lexical verb:
+                // *does not see*, *can read*, *can not read*.
+                let verb = self.verbal(words, nodes, at, subject, language)?;
+                self.attach(nodes, copula, verb, UniversalRelation::Aux);
+                for modifier in post_copula_modifiers {
+                    self.attach(nodes, modifier, verb, UniversalRelation::Advmod);
+                }
+                return Ok(verb);
+            }
             Some(UPos::Adj) => {
                 let adjective = *at;
                 *at += 1;
@@ -1594,13 +1604,29 @@ impl<'a> Chunker<'a> {
             })
             .collect();
 
-        // The predicate is the last verb or copula; what follows it is a
-        // particle that continued it -- である is で + ある -- and what
-        // precedes it is the predicate's nominal when the predicate is a
-        // copula.
+        // The predicate is the last verb or copula, or — in Japanese — a
+        // trailing i-adjective predicate (`家は大きい`, `家は大きくない`,
+        // `家は大きかった`). Trailing sentence-final particles (`よ`, `ね`, `か`,
+        // `の`) after the predicate attach as `discourse`, while trailing
+        // auxiliaries attach as `aux`.
         let predicate = words
             .iter()
             .rposition(|word| matches!(word.upos, UPos::Verb | UPos::Aux))
+            .or_else(|| {
+                let mut end = words.len();
+                while end > 0 && matches!(words[end - 1].upos, UPos::Part | UPos::Adp) {
+                    end -= 1;
+                }
+                if end > 0
+                    && words[end - 1].upos == UPos::Adj
+                    && (language.as_str().split('-').next() == Some("ja")
+                        && crate::translate::is_japanese_i_adjective(&words[end - 1].lemma))
+                {
+                    Some(end - 1)
+                } else {
+                    None
+                }
+            })
             .ok_or_else(|| {
                 LanguageError::new(format!(
                     "the clause ends at {:?} without a verb or a copula",
@@ -1649,6 +1675,27 @@ impl<'a> Chunker<'a> {
         let mut phrases: Vec<Phrase> = Vec::new();
         let mut at = 0;
         while at < content_end {
+            // Standalone adverbs (`なぜ`, `もっと`, `ゆっくり`) modify the
+            // predicate directly as `advmod`.
+            if words[at].upos == UPos::Adv {
+                self.attach(&mut nodes, at, predicate, UniversalRelation::Advmod);
+                at += 1;
+                continue;
+            }
+            // Japanese na-adjective + adverbial `に` (`静かに`) before a verbal
+            // predicate modifies the predicate as `advmod`.
+            if language.as_str().split('-').next() == Some("ja")
+                && words[at].upos == UPos::Adj
+                && !crate::translate::is_japanese_i_adjective(&words[at].lemma)
+                && at + 1 < content_end
+                && words[at + 1].form == "に"
+                && words[predicate].upos == UPos::Verb
+            {
+                self.attach(&mut nodes, at + 1, at, UniversalRelation::Case);
+                self.attach(&mut nodes, at, predicate, UniversalRelation::Advmod);
+                at += 2;
+                continue;
+            }
             if !self.starts_noun_phrase(&words, at) {
                 let found = format!("{:?} is a {:?}", words[at].form, words[at].upos);
                 return Err(LanguageError::new(format!(
@@ -1718,11 +1765,16 @@ impl<'a> Chunker<'a> {
         }
 
         self.assign_phrases(&mut nodes, &phrases, predicate, &words, language);
-        // A particle after the predicate carried it on -- である is で + ある --
-        // so it hangs from the predicate as `aux`, on its right.
+        // Trailing words after the predicate: sentence-final particles (`よ`,
+        // `ね`, `か`, `の`) attach as `discourse`, while auxiliaries attach as `aux`.
         for node in &mut nodes[predicate + 1..] {
             node.head = Some(predicate);
-            node.relation = "aux".parse().expect("a relation");
+            let rel = if matches!(node.upos, UPos::Part | UPos::Adp) {
+                "discourse"
+            } else {
+                "aux"
+            };
+            node.relation = rel.parse().expect("a relation");
         }
         nodes[predicate].head = None;
         nodes[predicate].relation = "root".parse().expect("a relation");
