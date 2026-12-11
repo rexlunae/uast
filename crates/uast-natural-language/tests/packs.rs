@@ -190,3 +190,142 @@ fn malformed_unimorph_and_concept_tsv_are_rejected_with_errors() {
     assert!(pack.import_concept_tsv("only_one_column").is_err());
     assert!(pack.import_concept_tsv("maison\tnot_a_concept").is_err());
 }
+
+#[test]
+fn merged_packs_preserve_licenses_and_reject_empty_fusions() {
+    let mut first = LanguagePack::new(PackMetadata {
+        name: "French UniMorph".to_string(),
+        language: tag("fr"),
+        version: "0.1.0".to_string(),
+        license: "CC-BY-SA-3.0".to_string(),
+        source: Some("https://unimorph.github.io/".to_string()),
+    });
+    first
+        .import_unimorph("maison\tmaison\tN;FEM;SG\n")
+        .expect("imports first");
+
+    let mut second = LanguagePack::new(PackMetadata {
+        name: "French OMW".to_string(),
+        language: tag("fr"),
+        version: "0.2.0".to_string(),
+        license: "MIT".to_string(),
+        source: Some("https://omwn.org/".to_string()),
+    });
+    second
+        .import_concept_tsv("maison\tuast:house\tNOUN\n")
+        .expect("imports second");
+
+    first.merge(second.clone());
+    assert_eq!(first.contributors.len(), 1);
+    assert_eq!(first.contributors[0].license, "MIT");
+    assert_eq!(
+        first.contributors[0].source.as_deref(),
+        Some("https://omwn.org/")
+    );
+    let roundtrip = LanguagePack::from_json(&first.to_json().expect("json")).expect("roundtrip");
+    assert_eq!(roundtrip.contributors, first.contributors);
+
+    // A profile containing a fusion with empty component forms must be rejected on load.
+    let mut bad_profile = french_profile();
+    bad_profile.fusions.push(uast_natural_language::Fusion {
+        token: "du".to_string(),
+        forms: Vec::new(),
+    });
+    let bad_pack = LanguagePack::new(PackMetadata {
+        name: "Bad".to_string(),
+        language: tag("fr"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    })
+    .with_profile(bad_profile);
+    let bad_json = bad_pack.to_json().expect("serializes");
+    assert!(
+        LanguagePack::from_json(&bad_json).is_err(),
+        "empty fusion must be rejected by from_json"
+    );
+}
+
+#[test]
+fn conllu_homographs_dialect_detection_dialect_concepts_and_russian_company_work() {
+    // 1. CoNLL-U homograph (`run` as NOUN and VERB) preserves both word classes.
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "Homographs".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_pack
+        .import_conllu(
+            "1\trun\trun\tNOUN\t_\tNumber=Sing\t0\troot\t_\t_\n\n\
+             1\truns\trun\tVERB\t_\tNumber=Sing|Person=3|Tense=Pres\t0\troot\t_\t_\n",
+        )
+        .expect("imports both POS");
+    let run_classes: Vec<_> = en_pack
+        .catalog
+        .lexicon
+        .iter()
+        .filter(|e| e.headword == "run")
+        .filter_map(|e| e.upos)
+        .collect();
+    assert!(run_classes.contains(&uast_core::UPos::Noun));
+    assert!(run_classes.contains(&uast_core::UPos::Verb));
+
+    // 2. Dialect pack (`es-MX`) is detected from its regional vocabulary AND
+    // dialect concept-only links keep base `es` inflections & UPos.
+    let mut mx_pack = LanguagePack::new(PackMetadata {
+        name: "Mexican Spanish".to_string(),
+        language: tag("es-MX"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    mx_pack
+        .import_unimorph("chavo\tchavo\tN;MASC;SG\n")
+        .expect("regional noun");
+    mx_pack
+        .import_concept_tsv("casa\tuast:dwelling\n")
+        .expect("dialect concept link without inflections");
+
+    let mut store = PackStore::with_builtins();
+    store.add(mx_pack);
+    assert_eq!(store.detect_language("chavo"), Some(tag("es-MX")));
+
+    let (mx_catalog, _) = store
+        .language_resources(&tag("es-MX"))
+        .expect("es-MX resources");
+    let casa = mx_catalog
+        .lexicon
+        .iter()
+        .find(|entry| entry.headword == "casa")
+        .expect("merged casa entry");
+    assert_eq!(casa.upos, Some(uast_core::UPos::Noun));
+    assert!(
+        !casa.inflections.is_empty(),
+        "dialect concept link must keep base Spanish inflections"
+    );
+
+    // 3. Loading a Russian vocabulary pack must not disable built-in Russian
+    // LLC company-form analysis.
+    let mut ru_pack = LanguagePack::new(PackMetadata {
+        name: "Russian Extra".to_string(),
+        language: tag("ru"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    ru_pack
+        .import_unimorph("дом\tдома\tN;MASC;NOM;PL\n")
+        .expect("russian form");
+    store.add(ru_pack);
+    let translated = store
+        .translate_sentence(
+            "Общество с ограниченной ответственностью «ИБС Экспертиза»",
+            &tag("ru"),
+            &tag("en"),
+            &[],
+        )
+        .expect("Russian LLC phrase still translates with Russian pack loaded");
+    assert_eq!(translated, "Company with limited liability «IBS Expertise»");
+}

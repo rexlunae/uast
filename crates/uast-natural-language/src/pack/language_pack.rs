@@ -1,7 +1,10 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use uast_core::{ConceptId, DependencyAnalysis, Inflection, LanguageError, Lexeme, UPos};
+use uast_core::{
+    ConceptId, DependencyAnalysis, Inflection, LanguageError, LanguageTag, Lexeme, UPos,
+};
 
 use super::PackMetadata;
 use super::unimorph::parse_unimorph_tags;
@@ -18,6 +21,10 @@ use crate::{Catalog, LanguageProfile};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LanguagePack {
     pub metadata: PackMetadata,
+    /// Additional pack metadata preserved when multiple packs are merged, so
+    /// exporting a merged pack retains every contributor's license and source.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contributors: Vec<PackMetadata>,
     pub catalog: Catalog,
     /// Optional grammatical profile. When `None`, built-in profiles are
     /// consulted via [`LanguageProfile::for_language`].
@@ -30,6 +37,7 @@ impl LanguagePack {
     pub fn new(metadata: PackMetadata) -> Self {
         Self {
             metadata,
+            contributors: Vec::new(),
             catalog: Catalog::default(),
             profile: None,
         }
@@ -55,10 +63,21 @@ impl LanguagePack {
             .map_err(|error| LanguageError::new(format!("cannot serialize language pack: {error}")))
     }
 
-    /// Parses a pack from JSON and ensures its language metadata is populated.
+    /// Parses a pack from JSON, validates profile invariants, and ensures its
+    /// language metadata is populated.
     pub fn from_json(text: &str) -> Result<Self, LanguageError> {
         let mut pack: Self = serde_json::from_str(text)
             .map_err(|error| LanguageError::new(format!("cannot parse language pack: {error}")))?;
+        if let Some(profile) = &pack.profile {
+            for fusion in &profile.fusions {
+                if fusion.token.trim().is_empty() || fusion.forms.is_empty() {
+                    return Err(LanguageError::new(format!(
+                        "language pack profile has an invalid fusion {:?}",
+                        fusion.token
+                    )));
+                }
+            }
+        }
         pack.catalog = pack.catalog.with_languages();
         Ok(pack)
     }
@@ -87,11 +106,16 @@ impl LanguagePack {
         })
     }
 
-    /// Merges `other`'s lexicon, language records, and profile (if this pack has
-    /// none) into `self`.
+    /// Merges `other`'s lexicon, language records, contributor metadata, and
+    /// profile (if this pack has none) into `self`.
     pub fn merge(&mut self, other: LanguagePack) {
         if self.profile.is_none() {
             self.profile = other.profile;
+        }
+        for meta in std::iter::once(other.metadata).chain(other.contributors) {
+            if meta != self.metadata && !self.contributors.contains(&meta) {
+                self.contributors.push(meta);
+            }
         }
         for language in other.catalog.languages {
             if !self
@@ -103,9 +127,7 @@ impl LanguagePack {
                 self.catalog.languages.push(language);
             }
         }
-        for entry in other.catalog.lexicon {
-            merge_lexeme(&mut self.catalog.lexicon, entry);
-        }
+        merge_lexemes(&mut self.catalog.lexicon, other.catalog.lexicon);
         self.catalog = std::mem::take(&mut self.catalog).with_languages();
     }
 
@@ -131,9 +153,7 @@ impl LanguagePack {
             analyses.push(DependencyAnalysis::from_conllu(&block)?);
         }
         let learned = Catalog::learned(&analyses, &self.metadata.language);
-        for entry in learned.lexicon {
-            merge_lexeme(&mut self.catalog.lexicon, entry);
-        }
+        merge_lexemes(&mut self.catalog.lexicon, learned.lexicon);
         self.catalog = std::mem::take(&mut self.catalog).with_languages();
         Ok(analyses.len())
     }
@@ -144,7 +164,7 @@ impl LanguagePack {
     /// Blank lines and `#` comments are skipped. Returns the number of
     /// inflection rows imported.
     pub fn import_unimorph(&mut self, tsv: &str) -> Result<usize, LanguageError> {
-        let mut count = 0usize;
+        let mut incoming = Vec::new();
         for (line_no, raw) in tsv.lines().enumerate() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -158,7 +178,7 @@ impl LanguagePack {
                 )));
             };
             let (upos, features) = parse_unimorph_tags(tags)?;
-            let lexeme = Lexeme {
+            incoming.push(Lexeme {
                 headword: lemma.trim().to_string(),
                 language: self.metadata.language.clone(),
                 upos: Some(upos),
@@ -168,10 +188,10 @@ impl LanguagePack {
                     dialect: None,
                 }],
                 ..Lexeme::default()
-            };
-            merge_lexeme(&mut self.catalog.lexicon, lexeme);
-            count += 1;
+            });
         }
+        let count = incoming.len();
+        merge_lexemes(&mut self.catalog.lexicon, incoming);
         self.catalog = std::mem::take(&mut self.catalog).with_languages();
         Ok(count)
     }
@@ -182,7 +202,7 @@ impl LanguagePack {
     /// Blank lines and `#` comments are skipped. Returns the number of links
     /// imported.
     pub fn import_concept_tsv(&mut self, tsv: &str) -> Result<usize, LanguageError> {
-        let mut count = 0usize;
+        let mut incoming = Vec::new();
         for (line_no, raw) in tsv.lines().enumerate() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -200,56 +220,74 @@ impl LanguagePack {
                 }
             };
             let concept: ConceptId = concept_str.trim().parse()?;
-            let lexeme = Lexeme {
+            incoming.push(Lexeme {
                 headword: lemma.trim().to_string(),
                 language: self.metadata.language.clone(),
                 upos,
                 concepts: vec![concept],
                 ..Lexeme::default()
-            };
-            merge_lexeme(&mut self.catalog.lexicon, lexeme);
-            count += 1;
+            });
         }
+        let count = incoming.len();
+        merge_lexemes(&mut self.catalog.lexicon, incoming);
         self.catalog = std::mem::take(&mut self.catalog).with_languages();
         Ok(count)
     }
 }
 
-/// Merges `incoming` into `lexicon` when an entry with the same language,
-/// headword, and compatible part of speech already exists; otherwise appends.
-pub(super) fn merge_lexeme(lexicon: &mut Vec<Lexeme>, incoming: Lexeme) {
-    if let Some(existing) = lexicon.iter_mut().find(|entry| {
-        entry.language == incoming.language
-            && entry.headword == incoming.headword
-            && (entry.upos == incoming.upos || entry.upos.is_none() || incoming.upos.is_none())
-    }) {
-        if existing.upos.is_none() {
-            existing.upos = incoming.upos;
+/// Merges a batch of `incoming` lexemes into `lexicon` in amortized linear
+/// time using a `(language, headword)` bucket index.
+pub(super) fn merge_lexemes(lexicon: &mut Vec<Lexeme>, incoming: impl IntoIterator<Item = Lexeme>) {
+    let mut index: HashMap<(LanguageTag, String), Vec<usize>> = HashMap::new();
+    for (at, entry) in lexicon.iter().enumerate() {
+        index
+            .entry((entry.language.clone(), entry.headword.clone()))
+            .or_default()
+            .push(at);
+    }
+    for entry in incoming {
+        let key = (entry.language.clone(), entry.headword.clone());
+        let existing_pos = index.get(&key).and_then(|slots| {
+            slots.iter().copied().find(|&slot| {
+                let current = &lexicon[slot];
+                current.upos == entry.upos || current.upos.is_none() || entry.upos.is_none()
+            })
+        });
+        if let Some(slot) = existing_pos {
+            merge_into_lexeme(&mut lexicon[slot], entry);
+        } else {
+            let slot = lexicon.len();
+            lexicon.push(entry);
+            index.entry(key).or_default().push(slot);
         }
-        existing.frequency = existing.frequency.saturating_add(incoming.frequency);
-        if existing.valency == uast_core::Valency::Unknown {
-            existing.valency = incoming.valency;
+    }
+}
+
+fn merge_into_lexeme(existing: &mut Lexeme, incoming: Lexeme) {
+    if existing.upos.is_none() {
+        existing.upos = incoming.upos;
+    }
+    existing.frequency = existing.frequency.saturating_add(incoming.frequency);
+    if existing.valency == uast_core::Valency::Unknown {
+        existing.valency = incoming.valency;
+    }
+    for concept in incoming.concepts {
+        if !existing.concepts.contains(&concept) {
+            existing.concepts.push(concept);
         }
-        for concept in incoming.concepts {
-            if !existing.concepts.contains(&concept) {
-                existing.concepts.push(concept);
-            }
+    }
+    for spelling in incoming.spellings {
+        if !existing.spellings.contains(&spelling) {
+            existing.spellings.push(spelling);
         }
-        for spelling in incoming.spellings {
-            if !existing.spellings.contains(&spelling) {
-                existing.spellings.push(spelling);
-            }
+    }
+    for inflection in incoming.inflections {
+        if !existing
+            .inflections
+            .iter()
+            .any(|seen| seen.form == inflection.form && seen.features == inflection.features)
+        {
+            existing.inflections.push(inflection);
         }
-        for inflection in incoming.inflections {
-            if !existing
-                .inflections
-                .iter()
-                .any(|seen| seen.form == inflection.form && seen.features == inflection.features)
-            {
-                existing.inflections.push(inflection);
-            }
-        }
-    } else {
-        lexicon.push(incoming);
     }
 }

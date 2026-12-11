@@ -1024,7 +1024,10 @@ impl Catalog {
                         de,
                         UPos::Noun,
                         "Haus",
-                        &[("Haus", &["Gender=Neut", "Number=Sing"])],
+                        &[
+                            ("Haus", &["Gender=Neut", "Number=Sing"]),
+                            ("Häuser", &["Gender=Neut", "Number=Plur"]),
+                        ],
                     ),
                     seed_concept("house"),
                 ),
@@ -1104,7 +1107,18 @@ impl Catalog {
                     seed_concept("book"),
                 ),
                 entry_in(ko, UPos::Adp, "가", &[("가", &[])]),
+                entry_in(ko, UPos::Adp, "이", &[("이", &[])]),
                 entry_in(ko, UPos::Adp, "을", &[("을", &[])]),
+                entry_in(ko, UPos::Adp, "를", &[("를", &[])]),
+                entry_in(ko, UPos::Adp, "은", &[("은", &[])]),
+                entry_in(ko, UPos::Adp, "는", &[("는", &[])]),
+                entry_in(ko, UPos::Adp, "에", &[("에", &[])]),
+                entry_in(ko, UPos::Adp, "에서", &[("에서", &[])]),
+                entry_in(ko, UPos::Adp, "의", &[("의", &[])]),
+                entry_in(ko, UPos::Adp, "와", &[("와", &[])]),
+                entry_in(ko, UPos::Adp, "과", &[("과", &[])]),
+                entry_in(ko, UPos::Adp, "로", &[("로", &[])]),
+                entry_in(ko, UPos::Adp, "으로", &[("으로", &[])]),
                 // 읽는다 is the plain present, so the form says what it is: a
                 // form with no features would be the citation form, and the
                 // realizer would write 읽다 for a sentence that says 읽는다.

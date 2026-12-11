@@ -58,7 +58,7 @@ impl JapaneseMorphology {
         for lexeme in catalog
             .lexicon
             .iter()
-            .filter(|lexeme| lexeme.language == language)
+            .filter(|lexeme| lexeme.language.is_compatible_with(&language))
         {
             let Some(upos) = lexeme.upos else {
                 continue;

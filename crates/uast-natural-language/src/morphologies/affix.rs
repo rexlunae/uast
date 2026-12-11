@@ -94,18 +94,20 @@ impl AffixMorphology {
                 && rule.applies_to(upos)
             {
                 let split = rule.prefix.len();
+                // Emit morphemes in strict surface order (`Prefix` then `Root`)
+                // so `WordUnits::check` accepts isolated prefixed words.
                 let morphemes = vec![
-                    Morpheme {
-                        form: headword.clone(),
-                        kind: MorphemeKind::Root,
-                        segments: std::iter::once(split..form.len()).collect(),
-                        gloss: upos.map(|tag| tag.to_string()),
-                    },
                     Morpheme {
                         form: rule.prefix.clone(),
                         kind: MorphemeKind::Prefix,
                         segments: std::iter::once(0..split).collect(),
                         gloss: None,
+                    },
+                    Morpheme {
+                        form: headword.clone(),
+                        kind: MorphemeKind::Root,
+                        segments: std::iter::once(split..form.len()).collect(),
+                        gloss: upos.map(|tag| tag.to_string()),
                     },
                 ];
                 return Some((headword, upos, morphemes, rule.features.clone()));
@@ -183,6 +185,15 @@ impl Morphology for AffixMorphology {
             pieces: 1,
             morphemes,
         })
+    }
+
+    fn lemma(&self, word: &WordUnits) -> String {
+        word.morphemes
+            .iter()
+            .find(|morpheme| morpheme.kind == MorphemeKind::Root)
+            .or_else(|| word.morphemes.first())
+            .map(|morpheme| morpheme.form.clone())
+            .unwrap_or_else(|| word.form.clone())
     }
 
     fn features(&self, word: &WordUnits) -> Vec<Feature> {

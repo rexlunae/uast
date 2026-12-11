@@ -14,15 +14,34 @@ pub struct LanguageRegistry;
 
 impl LanguageRegistry {
     /// Looks up a language record by BCP 47 tag or primary language subtag
-    /// (`"ru"`, `"ru-RU"`, `"zh-Hans-CN"`, `"tok"`, `"nv"`), case-insensitively.
+    /// (`"ru"`, `"ru-RU"`, `"zh-Hans-CN"`, `"zh-yue"`, `"tok"`, `"nv"`),
+    /// case-insensitively.
+    ///
+    /// When a tag carries a BCP 47 extended language subtag whose registered
+    /// macrolanguage matches the primary subtag (such as `"zh-yue"` for
+    /// Cantonese or `"zh-cmn-Hans-CN"` for Mandarin), the extlang's record is
+    /// returned rather than the enclosing macrolanguage.
     pub fn lookup(tag_or_code: &str) -> Option<&'static LanguageRecord> {
-        let primary = tag_or_code.split('-').next()?.trim();
+        let mut parts = tag_or_code.trim().split('-');
+        let primary = parts.next()?.trim();
         if primary.is_empty() {
             return None;
         }
-        let lower = primary.to_ascii_lowercase();
+        let primary_lower = primary.to_ascii_lowercase();
+        if let Some(second) = parts.next().map(str::trim)
+            && second.len() == 3
+            && second.bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            let extlang = second.to_ascii_lowercase();
+            if let Ok(index) =
+                LANGUAGES.binary_search_by_key(&extlang.as_str(), |record| record.code)
+                && LANGUAGES[index].macrolanguage == Some(primary_lower.as_str())
+            {
+                return Some(&LANGUAGES[index]);
+            }
+        }
         LANGUAGES
-            .binary_search_by_key(&lower.as_str(), |record| record.code)
+            .binary_search_by_key(&primary_lower.as_str(), |record| record.code)
             .ok()
             .map(|index| &LANGUAGES[index])
     }
@@ -170,5 +189,14 @@ mod tests {
             LanguageRegistry::search_by_name("cherokee").any(|r| r.code == "chr"),
             "name search finds Cherokee"
         );
+
+        // BCP 47 extlang tags resolve to the enclosed individual language.
+        let yue = LanguageRegistry::lookup("zh-yue").expect("Cantonese via extlang");
+        assert_eq!(yue.code, "yue");
+        assert_eq!(yue.macrolanguage, Some("zh"));
+        let cmn = LanguageRegistry::lookup("zh-cmn-Hans-CN").expect("Mandarin via extlang");
+        assert_eq!(cmn.code, "cmn");
+        let zh = LanguageRegistry::lookup("zh-Hans-CN").expect("Chinese script+region");
+        assert_eq!(zh.code, "zh");
     }
 }

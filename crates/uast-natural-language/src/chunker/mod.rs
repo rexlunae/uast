@@ -415,6 +415,11 @@ impl<'a> Chunker<'a> {
                 .iter()
                 .find(|fusion| fusion.token.eq_ignore_ascii_case(form))
             {
+                if fusion.forms.is_empty() {
+                    return Err(LanguageError::new(format!(
+                        "fusion {form:?} has no component forms"
+                    )));
+                }
                 let first = words.len();
                 for part in &fusion.forms {
                     words.push(self.word(part, language, None)?);
@@ -456,6 +461,12 @@ impl<'a> Chunker<'a> {
                 "the lexicon does not say what part of speech {form:?} is"
             ))
         })?;
+        let concept = crate::translate::unique_concept_for_forms(
+            &self.catalog.lexicon,
+            Some(language),
+            &[form],
+            Some(upos),
+        );
         Ok(Word {
             form: form.to_string(),
             lemma: matched.headword,
@@ -463,7 +474,7 @@ impl<'a> Chunker<'a> {
             features: matched.features,
             morphology_features: Vec::new(),
             span,
-            concept: lexeme.unique_concept().cloned(),
+            concept,
             morphemes: Vec::new(),
         })
     }
@@ -543,6 +554,26 @@ impl<'a> Chunker<'a> {
                 first
             }
         };
+        let has_surface_entry = self.catalog.lexicon.iter().any(|entry| {
+            entry.language == *language
+                && (entry.upos.is_none() || entry.upos == Some(upos))
+                && entry.match_word(&units.form).is_some()
+        });
+        let concept = if has_surface_entry {
+            crate::translate::unique_concept_for_forms(
+                &self.catalog.lexicon,
+                Some(language),
+                &[&units.form],
+                Some(upos),
+            )
+        } else {
+            crate::translate::unique_concept_for_forms(
+                &self.catalog.lexicon,
+                Some(language),
+                &[&lemma],
+                Some(upos),
+            )
+        };
         Ok(Word {
             form: units.form.clone(),
             lemma,
@@ -550,7 +581,7 @@ impl<'a> Chunker<'a> {
             features,
             morphology_features,
             span: Some(units.span),
-            concept: lexeme.unique_concept().cloned(),
+            concept,
             morphemes: units.morphemes.clone(),
         })
     }
@@ -642,7 +673,21 @@ impl<'a> Chunker<'a> {
         } else if with_subject {
             // No subject to read. A language that marks it on the verb allows
             // that; one that does not requires the subject it did not find.
-            let allowed = words.get(*at).is_some_and(|word| {
+            // Skip any leading pre-predicate negation/adverbial modifiers (for
+            // example, Spanish *No vengo.* or *No es grande.*) before checking
+            // the finite verb or copula.
+            let mut lookahead = *at;
+            while words.get(lookahead).is_some_and(|word| {
+                word.upos == UPos::Adv
+                    || (word.upos == UPos::Part
+                        && word
+                            .features
+                            .iter()
+                            .any(|feature| feature.name == FeatureName::POLARITY))
+            }) {
+                lookahead += 1;
+            }
+            let allowed = words.get(lookahead).is_some_and(|word| {
                 matches!(word.upos, UPos::Verb | UPos::Aux)
                     && self.profile.null_subject.allows(&word.features)
             });
