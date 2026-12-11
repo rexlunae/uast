@@ -270,6 +270,11 @@ impl Sema {
     ) -> EntityId {
         let key = (parent, at, self.env_spelling(env));
         if let Some(&id) = self.block_scopes.get(&key) {
+            // Reset lookup visibility when re-entering a block (e.g. full
+            // lowering after return-type deduction) so tags declared later in
+            // the block do not hide earlier same-named variables; their stable
+            // `EntityId`s are restored from `block_tags` at their declaration.
+            self.scopes.remove(&id);
             return id;
         }
         let id = self.push(super::Entity {

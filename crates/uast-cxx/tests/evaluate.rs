@@ -6430,12 +6430,20 @@ struct RvalConv {
     template <class T> operator T() const && { return &conv_b; }
 };
 
+static int item = 7;
+static auto read_before_tag() {
+    int a = item;
+    struct item* p = nullptr;
+    (void)p;
+    return a;
+}
+
 int main() {
     int c1 = count_for(ptr_for<1>());
     int c2 = count_for(ptr_for<2>());
     int comma_sz = int(sizeof(decltype((CommaRank{}, 1))));
     const int* p = RvalConv{};
-    return c1 * 10 + c2 + comma_sz * 100 + *p;
+    return c1 * 10 + c2 + comma_sz * 100 + *p + read_before_tag();
 }
 "#,
     );

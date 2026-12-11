@@ -406,32 +406,42 @@ impl Sema {
                 }
             }
             let scope = self.enclosing_tag_scope(ctx.scope);
-            let id = EntityId(self.entities.len() as u32);
-            let record = Record {
-                kind,
-                bases: Rc::from([]),
-                defined: false,
-                pack: None,
-                parameters: None,
-                written_arguments: None,
-                template: None,
-                arguments: None,
-                instance_of: None,
-                env: None,
-                instantiated: true,
-                first: id,
-                final_: false,
+            let id = if matches!(self.entity(scope).kind, EntityKind::Block)
+                && let Some(&existing) = self.block_tags.get(&(scope, ident.clone()))
+            {
+                existing
+            } else {
+                let id = EntityId(self.entities.len() as u32);
+                let record = Record {
+                    kind,
+                    bases: Rc::from([]),
+                    defined: false,
+                    pack: None,
+                    parameters: None,
+                    written_arguments: None,
+                    template: None,
+                    arguments: None,
+                    instance_of: None,
+                    env: None,
+                    instantiated: true,
+                    first: id,
+                    final_: false,
+                };
+                let pushed = self.push(Entity {
+                    kind: EntityKind::Record(Box::new(record)),
+                    name: ident.clone(),
+                    parent: Some(scope),
+                    at: Some(name.last().at),
+                    attributes: Rc::from([]),
+                    children: vec![],
+                    pattern: None,
+                });
+                debug_assert_eq!(pushed, id);
+                if matches!(self.entity(scope).kind, EntityKind::Block) {
+                    self.block_tags.insert((scope, ident.clone()), id);
+                }
+                id
             };
-            let pushed = self.push(Entity {
-                kind: EntityKind::Record(Box::new(record)),
-                name: ident.clone(),
-                parent: Some(scope),
-                at: Some(name.last().at),
-                attributes: Rc::from([]),
-                children: vec![],
-                pattern: None,
-            });
-            debug_assert_eq!(pushed, id);
             self.scopes.entry(scope).or_default().add(ident, id);
             let named = self.intern(Type::Record(id));
             return self.intern(Type::Elaborated {
