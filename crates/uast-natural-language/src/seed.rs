@@ -1009,7 +1009,10 @@ impl Catalog {
                         de,
                         UPos::Noun,
                         "Haus",
-                        &[("Haus", &["Gender=Neut", "Number=Sing"])],
+                        &[
+                            ("Haus", &["Gender=Neut", "Number=Sing"]),
+                            ("Häuser", &["Gender=Neut", "Number=Plur"]),
+                        ],
                     ),
                     seed_concept("house"),
                 ),

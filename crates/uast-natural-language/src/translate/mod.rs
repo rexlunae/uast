@@ -387,7 +387,8 @@ impl Translator {
                                     && matches!(source_upos, UPos::Noun | UPos::Adj | UPos::Det);
                                 !nominal_gender
                                     && (profile.inflects.contains(&feature.name)
-                                        || order_uses(profile, feature))
+                                        || order_uses(profile, feature)
+                                        || feature.name == FeatureName::NUM_TYPE)
                             })
                             .cloned()
                             .collect();
@@ -508,6 +509,7 @@ impl Translator {
             ))
         })?;
         let source_numbers = source_profile.numbers;
+        source.check()?;
 
         let mut out = source.clone();
         // What a chain through this language cannot carry out of it. A caller
@@ -531,6 +533,10 @@ impl Translator {
                     }
                 }
                 out.words[at].lemma = Some(phrase.to.clone());
+                // An explicit phrase override replaces the source sense; clear
+                // any carried concept so target lookup and chained hops follow
+                // the overridden lemma rather than a stale source concept.
+                out.words[at].concept = None;
             } else {
                 let concept = out.words[at].concept.clone().or_else(|| {
                     self.source_concept(
@@ -547,7 +553,8 @@ impl Translator {
                     // an adjectival predicate rather than emitting ungrammatical `だ`.
                     let head_is_adj = out.words[at]
                         .head
-                        .is_some_and(|head| out.words[head].upos == UPos::Adj);
+                        .and_then(|head| out.words.get(head))
+                        .is_some_and(|head| head.upos == UPos::Adj);
                     let unsupported_japanese_adj_copula = concept == ConceptId::COPULA
                         && out.words[at].relation.relation == UniversalRelation::Cop
                         && to.as_str().split('-').next() == Some("ja")

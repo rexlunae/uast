@@ -355,6 +355,56 @@ impl SentenceAnalysis {
         let mut translated = translator
             .with_lexicon(&target_catalog)
             .translate_recorded(&self.analysis, &source_tag, &target_tag)?;
+        if !source_tag.is_compatible_with(&target_tag) {
+            // A bare nominal/adjectival clause (subject + non-verb root without
+            // a copula) cannot be realized as a complete clause in a target that
+            // requires a verbal predicate unless a copula is present.
+            if target_profile.predicate.needs_a_verb()
+                && let Some(root) = translated
+                    .analysis
+                    .words
+                    .iter()
+                    .position(|word| word.head.is_none())
+                && !matches!(translated.analysis.words[root].upos, UPos::Verb | UPos::Aux)
+            {
+                let has_subject = translated.analysis.words.iter().any(|word| {
+                    word.head == Some(root)
+                        && matches!(
+                            word.relation.relation,
+                            UniversalRelation::Nsubj | UniversalRelation::Csubj
+                        )
+                });
+                let has_copula = translated.analysis.words.iter().any(|word| {
+                    word.head == Some(root) && word.relation.relation == UniversalRelation::Cop
+                });
+                if has_subject && !has_copula {
+                    return Err(LanguageError::new(
+                        "the target language requires a copula for a nominal or adjectival predicate",
+                    ));
+                }
+            }
+            // Refuse unmapped concepts so a source spelling cannot accidentally
+            // match an unannotated false friend in the target catalog.
+            for word in &translated.analysis.words {
+                let Some(concept) = &word.concept else {
+                    continue;
+                };
+                if *concept == ConceptId::LIMITED_LIABILITY_COMPANY
+                    || *concept == ConceptId::COMPANY_NAME
+                {
+                    continue;
+                }
+                let mapped_in_target = target_catalog
+                    .lexicon
+                    .iter()
+                    .any(|entry| entry.language == target_tag && entry.expresses(concept));
+                if !mapped_in_target {
+                    return Err(LanguageError::new(format!(
+                        "the target catalog has no expression for concept {concept}"
+                    )));
+                }
+            }
+        }
         for (word, origin) in translated
             .analysis
             .words

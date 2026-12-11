@@ -710,3 +710,94 @@ fn writable_synonym_outranks_higher_frequency_non_writable_synonym() {
         .expect("selects plural-capable synonym over singular-only high-frequency synonym");
     assert_eq!(realized, "Bâtiments");
 }
+
+#[test]
+fn invalid_heads_explicit_overrides_false_friends_and_bare_predicates_behave_safely() {
+    let en = tag("en");
+    let es = tag("es");
+    let de = tag("de");
+    let ru = tag("ru");
+
+    // 1. An out-of-range head must return Err rather than panicking.
+    let mut bad = DependencyAnalysis::from_conllu(
+        "1\tis\tbe\tAUX\t_\tNumber=Sing|Person=3|Tense=Pres\t0\troot\t_\t_\n",
+    )
+    .expect("parses conllu");
+    bad.words[0].head = Some(99);
+    bad.words[0].relation = "cop".parse().expect("cop relation");
+    bad.words[0].concept = Some(ConceptId::COPULA);
+    let err = Translator::new()
+        .in_profile(&en, LanguageProfile::english())
+        .in_profile(&tag("ja"), LanguageProfile::japanese())
+        .translate(&bad, &en, &tag("ja"));
+    assert!(err.is_err(), "out-of-range head must return Err, not panic");
+
+    // 2. An explicit `say` override clears any stale source concept so target
+    // realization and chained hops follow the overridden lemma.
+    let house = SentenceAnalysis::read("The house is big.", &en).expect("reads English");
+    let overridden = house
+        .realize(&en, &es, &[("house".to_string(), "gato".to_string())])
+        .expect("explicit override to a different concept-tagged target entry succeeds");
+    assert_eq!(overridden, "El gato es grande.");
+
+    // 3. Unmapped concepts must not turn into unannotated false friends.
+    let mut en_cat = Catalog::seed_english();
+    en_cat.lexicon.push(lexeme(
+        "en",
+        UPos::Noun,
+        "pie",
+        &[("pie", &["Number=Sing"])],
+        &["uast:pastry"],
+    ));
+    let mut es_cat = Catalog::seed_spanish();
+    es_cat.lexicon.push(lexeme(
+        "es",
+        UPos::Noun,
+        "pie",
+        &[("pie", &["Gender=Masc", "Number=Sing"])],
+        &[],
+    ));
+    let en_prof = LanguageProfile::english();
+    let es_prof = LanguageProfile::spanish();
+    let pie = SentenceAnalysis::read_with_language_data(
+        "pie",
+        LanguageResources {
+            language: &en,
+            catalog: &en_cat,
+            profile: &en_prof,
+        },
+    )
+    .expect("reads English pie");
+    assert!(
+        pie.realize_with_language_data(
+            LanguageResources {
+                language: &en,
+                catalog: &en_cat,
+                profile: &en_prof,
+            },
+            LanguageResources {
+                language: &es,
+                catalog: &es_cat,
+                profile: &es_prof,
+            },
+            &[],
+        )
+        .is_err(),
+        "unmapped concept must not silently match a false friend"
+    );
+
+    // 4. Bare Russian predicate without copula insertion must refuse into a
+    // verbal-predicate target rather than emitting "Book big.".
+    let ru_bare = SentenceAnalysis::read("Книга большая.", &ru).expect("reads Russian");
+    assert!(
+        ru_bare.realize(&ru, &en, &[]).is_err(),
+        "must not emit verbless 'Book big.' into English"
+    );
+
+    // 5. German plural of Haus is Häuser, not regular-suffix Hause.
+    let casas = SentenceAnalysis::read("Casas.", &es).expect("reads Spanish plural");
+    assert_eq!(
+        casas.realize(&es, &de, &[]).expect("es -> de plural"),
+        "Häuser."
+    );
+}

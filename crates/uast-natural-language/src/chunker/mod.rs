@@ -549,12 +549,26 @@ impl<'a> Chunker<'a> {
                 first
             }
         };
-        let concept = crate::translate::unique_concept_for_forms(
-            &self.catalog.lexicon,
-            Some(language),
-            &[&lemma, &units.form],
-            Some(upos),
-        );
+        let has_surface_entry = self.catalog.lexicon.iter().any(|entry| {
+            entry.language == *language
+                && (entry.upos.is_none() || entry.upos == Some(upos))
+                && entry.match_word(&units.form).is_some()
+        });
+        let concept = if has_surface_entry {
+            crate::translate::unique_concept_for_forms(
+                &self.catalog.lexicon,
+                Some(language),
+                &[&units.form],
+                Some(upos),
+            )
+        } else {
+            crate::translate::unique_concept_for_forms(
+                &self.catalog.lexicon,
+                Some(language),
+                &[&lemma],
+                Some(upos),
+            )
+        };
         Ok(Word {
             form: units.form.clone(),
             lemma,
