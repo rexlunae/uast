@@ -74,4 +74,13 @@ pub trait Morphology: std::fmt::Debug {
     /// The features the morphemes of `word` give it: である is finite and
     /// present, so `Tense=Pres`.
     fn features(&self, word: &WordUnits) -> Vec<Feature>;
+
+    /// When a morphological layer detects competing analyses that differ in
+    /// meaning (such as Japanese Ichidan `食べられる`, which is both potential
+    /// and passive) and cannot resolve them locally, returns a human-readable
+    /// explanation so the reader refuses rather than silently discarding a
+    /// reading.
+    fn ambiguity(&self, _word: &WordUnits) -> Option<String> {
+        None
+    }
 }

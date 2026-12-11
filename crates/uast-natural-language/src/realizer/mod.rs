@@ -619,17 +619,19 @@ impl<'a> Realizer<'a> {
         // so, and a determiner that agrees with it needs the gender its entry
         // records. It is asked last, so every value the tree gave -- from the
         // head, or from a dependent a predicate agrees with -- is kept.
-        for name in &profile.agreement.marked {
-            if features.iter().any(|own| &own.name == name) {
-                continue;
-            }
-            if let Some(feature) = lexeme
-                .inflections
-                .iter()
-                .flat_map(|inflection| inflection.features.iter())
-                .find(|feature| &feature.name == name)
-            {
-                features.push(feature.clone());
+        if finite {
+            for name in &profile.agreement.marked {
+                if features.iter().any(|own| &own.name == name) {
+                    continue;
+                }
+                if let Some(feature) = lexeme
+                    .inflections
+                    .iter()
+                    .flat_map(|inflection| inflection.features.iter())
+                    .find(|feature| &feature.name == name)
+                {
+                    features.push(feature.clone());
+                }
             }
         }
 
@@ -1155,6 +1157,20 @@ pub(crate) fn select_form(
         if features_match && endings_match {
             return Some(rule.form(lemma));
         }
+    }
+    if lexeme.language.as_str().split('-').next() == Some("ja")
+        && let Some(class) = upos.or(lexeme.upos)
+        && let Some(form) = crate::morphologies::japanese_inflect(lemma, class, features)
+    {
+        return Some(form);
+    }
+    if lexeme.language.as_str().split('-').next() == Some("en")
+        && upos.or(lexeme.upos) == Some(UPos::Verb)
+        && features.iter().any(|feature| {
+            feature.name == FeatureName::VERB_FORM && feature.values.contains(&FeatureValue::INF)
+        })
+    {
+        return Some(lemma.to_string());
     }
     // No rule writes it either, so a form that leaves a feature open still
     // serves the word: Spanish's *me* is a clitic with no case of its own,

@@ -373,6 +373,7 @@ fn a_hop_produces_a_tree_its_target_can_write() {
         ("de", "en"),
         ("ar", "en"),
         ("ru", "en"),
+        ("ja", "en"),
         ("zh", "ja"),
         ("id", "es"),
         ("sw", "en"),
@@ -748,33 +749,29 @@ fn a_hop_that_loses_nothing_records_nothing() {
 
 #[test]
 fn the_hops_that_cannot_be_written_yet() {
-    // Two directions read and translate, and their translations cannot yet be
-    // written: Japanese topic particle は (`Discourse`) has no target omission
-    // rule yet, and Chinese seed lemmas are not yet mapped into English here.
-    // Korean core case particles (`가`/`을`) are now omitted when lowering into
-    // a non-particle target, so `ko -> en` has left this list.
+    // One direction still reads and translates without being writable yet:
+    // Chinese seed lemmas are not yet mapped into English here. Korean core
+    // case particles (`가`/`을`) and Japanese topic/discourse particles (`は`)
+    // are now omitted when lowering into a non-particle target, so `ko -> en`
+    // and `ja -> en` have left this list.
     //
     // The test fails the moment one of them becomes writable, so the list
     // cannot quietly go stale.
-    for (from, to) in [("ja", "en"), ("zh", "en")] {
-        let source = language(from);
-        let target = language(to);
-        let translation = hop(&source, &target);
-        // The reading and the hop are right: a tree, every word carried.
-        translation
-            .keeps(&tree(&source))
-            .unwrap_or_else(|error| panic!("{from} into {to}: {error}"));
-        let written = Realizer::new(&target.catalog).realize(
-            &translation.analysis,
-            &target.tag,
-            &target.profile,
-        );
-        assert!(
-            written.is_err(),
-            "{from} into {to} can now be written as {:?}; drop it from this list",
-            written.map(|realized| realized.text)
-        );
-    }
+    let (from, to) = ("zh", "en");
+    let source = language(from);
+    let target = language(to);
+    let translation = hop(&source, &target);
+    // The reading and the hop are right: a tree, every word carried.
+    translation
+        .keeps(&tree(&source))
+        .unwrap_or_else(|error| panic!("{from} into {to}: {error}"));
+    let written =
+        Realizer::new(&target.catalog).realize(&translation.analysis, &target.tag, &target.profile);
+    assert!(
+        written.is_err(),
+        "{from} into {to} can now be written as {:?}; drop it from this list",
+        written.map(|realized| realized.text)
+    );
 }
 
 #[test]

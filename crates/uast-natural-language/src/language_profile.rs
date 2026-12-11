@@ -151,7 +151,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
-            Rule::before(UniversalRelation::Advmod, 6).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
         ];
         rules.extend(shared());
         Self {
@@ -408,7 +408,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
-            Rule::before(UniversalRelation::Advmod, 6).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Advmod, 0),
             Rule::after(UniversalRelation::Compound, 9),
         ];
@@ -478,7 +478,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
-            Rule::before(UniversalRelation::Advmod, 6).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Advmod, 0),
         ];
         rules.extend(shared());
@@ -560,7 +560,11 @@ impl LanguageProfile {
         // the realizer, which is the one place that can say "right after this
         // very word".
         let rules = vec![
-            Rule::after(UniversalRelation::Punct, 1),
+            // Sentence-final discourse particles (`よ`, `ね`, `の`) attach to
+            // the predicate after its own auxiliaries/copulas, and terminal
+            // punctuation (`。`, `！`, `？`) comes at the very end after them.
+            Rule::after(UniversalRelation::Discourse, 1),
+            Rule::after(UniversalRelation::Punct, 2),
             Rule::before(UniversalRelation::Nsubj, 0)
                 .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
             Rule::before(UniversalRelation::Obj, 0)
@@ -602,8 +606,11 @@ impl LanguageProfile {
             // A word the table does not name stands after its head, as the
             // particle that marks it does. The predicate is last because the
             // table says so: every phrase's relation stands before it.
-            order: Linearization::new(rules, Side::After)
-                .phrase_final(&[UniversalRelation::Case, UniversalRelation::Discourse]),
+            order: Linearization::new(rules, Side::After).phrase_final(&[
+                UniversalRelation::Case,
+                UniversalRelation::Discourse,
+                UniversalRelation::Punct,
+            ]),
             agreement: Agreement::new(&[], &[]),
             suffixes: Vec::new(),
             fusions: Vec::new(),
@@ -617,7 +624,12 @@ impl LanguageProfile {
                 cased: false,
             },
             numbers: NumberFormat::english(),
-            inflects: Vec::new(),
+            inflects: [
+                "Tense", "Polarity", "Polite", "Mood", "Aspect", "Voice", "VerbForm",
+            ]
+            .into_iter()
+            .map(|name| name.parse().expect("a UD feature name"))
+            .collect(),
             predicate: Predicate::Verbal,
             articles: ArticleSystem::None,
         }
@@ -866,7 +878,11 @@ impl LanguageProfile {
         // the phrase it marks -- the table is read top to bottom and names the
         // phrases that go before the predicate.
         let rules = vec![
-            Rule::after(UniversalRelation::Punct, 1),
+            // Sentence-final discourse particles (`よ`, `ね`, `の`) attach to
+            // the predicate after its own auxiliaries/copulas, and terminal
+            // punctuation (`。`, `！`, `？`) comes at the very end after them.
+            Rule::after(UniversalRelation::Discourse, 1),
+            Rule::after(UniversalRelation::Punct, 2),
             Rule::before(UniversalRelation::Nsubj, 1),
             Rule::before(UniversalRelation::Nummod, 1),
             Rule::before(UniversalRelation::Obj, 2),
