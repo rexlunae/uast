@@ -5,7 +5,7 @@ use uast_core::{
 
 mod edge;
 
-use crate::{Catalog, LanguageProfile, Orthography, Realized, translate::lexicon_entry_for_upos};
+use crate::{Catalog, LanguageProfile, Orthography, Realized, translate::lexicon_entry_for_word};
 use edge::Edge;
 
 /// Writes a dependency tree out as text: the analysis-to-text direction of
@@ -190,13 +190,18 @@ impl<'a> Realizer<'a> {
             return Ok(word.form.clone());
         };
 
-        let lexeme =
-            lexicon_entry_for_upos(&self.catalog.lexicon, language, lemma, Some(word.upos))
-                .ok_or_else(|| {
-                    LanguageError::new(format!(
-                        "the lexicon has no {lemma:?} in {language}, so it cannot be written"
-                    ))
-                })?;
+        let lexeme = lexicon_entry_for_word(
+            &self.catalog.lexicon,
+            language,
+            lemma,
+            Some(word.upos),
+            word.concept.as_ref(),
+        )
+        .ok_or_else(|| {
+            LanguageError::new(format!(
+                "the lexicon has no {lemma:?} in {language}, so it cannot be written"
+            ))
+        })?;
 
         let mut features = word.features.clone();
         if let Some(head) = word
@@ -209,11 +214,12 @@ impl<'a> Realizer<'a> {
             // not nothing. The tree's own word comes first, the lexicon's after.
             let mut head_features = analysis.words[head].features.clone();
             if let Some(head_lemma) = &analysis.words[head].lemma
-                && let Some(head_lexeme) = lexicon_entry_for_upos(
+                && let Some(head_lexeme) = lexicon_entry_for_word(
                     &self.catalog.lexicon,
                     language,
                     head_lemma,
                     Some(analysis.words[head].upos),
+                    analysis.words[head].concept.as_ref(),
                 )
             {
                 for name in &profile.agreement.marked {
@@ -451,6 +457,59 @@ impl<'a> Realizer<'a> {
             for feature in agreement {
                 if !features.iter().any(|own| own.name == feature.name) {
                     features.push(feature);
+                }
+            }
+            // Inherent lexical features of an agreeing dependent (such as a
+            // target noun's grammatical gender, which a source language like
+            // English does not carry) also govern predicate agreement: *The
+            // house is white* into French/Spanish needs `maison`/`casa`'s
+            // feminine gender on `grande`/`blanca`. Only features invariant
+            // across the dependent's paradigm are copied, so unmarked number or
+            // case is never guessed.
+            for dependent in analysis.dependents(at) {
+                let dep = &analysis.words[dependent];
+                if !profile
+                    .agreement
+                    .from_dependent
+                    .iter()
+                    .any(|(relation, upos)| {
+                        *relation == dep.relation.relation && *upos == word.upos
+                    })
+                {
+                    continue;
+                }
+                let Some(dep_lemma) = &dep.lemma else {
+                    continue;
+                };
+                let Some(dep_lexeme) = lexicon_entry_for_word(
+                    &self.catalog.lexicon,
+                    language,
+                    dep_lemma,
+                    Some(dep.upos),
+                    dep.concept.as_ref(),
+                ) else {
+                    continue;
+                };
+                for name in &profile.agreement.marked {
+                    if features.iter().any(|own| &own.name == name)
+                        || dep.features.iter().any(|own| &own.name == name)
+                    {
+                        continue;
+                    }
+                    let mut values = dep_lexeme.inflections.iter().filter_map(|inflection| {
+                        inflection
+                            .features
+                            .iter()
+                            .find(|feature| &feature.name == name)
+                    });
+                    if let Some(first) = values.next()
+                        && !dep_lexeme.inflections.is_empty()
+                        && dep_lexeme.inflections.iter().all(|inflection| {
+                            inflection.features.iter().any(|feature| feature == first)
+                        })
+                    {
+                        features.push(first.clone());
+                    }
                 }
             }
             // A copula's subject is not its dependent. In a UD copular clause
@@ -1509,6 +1568,7 @@ mod tests {
             relation: "punct".parse().expect("a relation"),
             span: None,
             misc: None,
+            concept: None,
             morphemes: Vec::new(),
         }
     }

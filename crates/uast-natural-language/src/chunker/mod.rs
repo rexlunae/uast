@@ -296,6 +296,7 @@ impl<'a> Chunker<'a> {
                 relation: "dep".parse().expect("a relation"),
                 span: word.span,
                 misc: None,
+                concept: word.concept.clone(),
                 morphemes: word.morphemes.clone(),
             })
             .collect();
@@ -381,6 +382,7 @@ impl<'a> Chunker<'a> {
                 relation: "root".parse::<DependencyRelation>()?,
                 span: word.span,
                 misc: None,
+                concept: word.concept,
                 morphemes: word.morphemes,
             }],
             multiword_tokens: Vec::new(),
@@ -454,6 +456,12 @@ impl<'a> Chunker<'a> {
                 "the lexicon does not say what part of speech {form:?} is"
             ))
         })?;
+        let concept = crate::translate::unique_concept_for_forms(
+            &self.catalog.lexicon,
+            Some(language),
+            &[form],
+            Some(upos),
+        );
         Ok(Word {
             form: form.to_string(),
             lemma: matched.headword,
@@ -461,6 +469,7 @@ impl<'a> Chunker<'a> {
             features: matched.features,
             morphology_features: Vec::new(),
             span,
+            concept,
             morphemes: Vec::new(),
         })
     }
@@ -540,6 +549,26 @@ impl<'a> Chunker<'a> {
                 first
             }
         };
+        let has_surface_entry = self.catalog.lexicon.iter().any(|entry| {
+            entry.language == *language
+                && (entry.upos.is_none() || entry.upos == Some(upos))
+                && entry.match_word(&units.form).is_some()
+        });
+        let concept = if has_surface_entry {
+            crate::translate::unique_concept_for_forms(
+                &self.catalog.lexicon,
+                Some(language),
+                &[&units.form],
+                Some(upos),
+            )
+        } else {
+            crate::translate::unique_concept_for_forms(
+                &self.catalog.lexicon,
+                Some(language),
+                &[&lemma],
+                Some(upos),
+            )
+        };
         Ok(Word {
             form: units.form.clone(),
             lemma,
@@ -547,6 +576,7 @@ impl<'a> Chunker<'a> {
             features,
             morphology_features,
             span: Some(units.span),
+            concept,
             morphemes: units.morphemes.clone(),
         })
     }
@@ -1159,6 +1189,7 @@ impl<'a> Chunker<'a> {
                 relation: "dep".parse().expect("a relation"),
                 span: word.span,
                 misc: None,
+                concept: word.concept.clone(),
                 morphemes: word.morphemes.clone(),
             })
             .collect();
@@ -1391,6 +1422,7 @@ impl<'a> Chunker<'a> {
                 relation: "dep".parse().expect("a relation"),
                 span: word.span,
                 misc: None,
+                concept: word.concept.clone(),
                 morphemes: word.morphemes.clone(),
             })
             .collect();
@@ -1697,6 +1729,7 @@ impl<'a> Chunker<'a> {
                 relation: "punct".parse().expect("a relation"),
                 span: Some(span),
                 misc: None,
+                concept: None,
                 morphemes: Vec::new(),
             });
         }
@@ -1726,6 +1759,7 @@ impl<'a> Chunker<'a> {
             },
             span: None,
             misc: None,
+            concept: None,
             morphemes: Vec::new(),
         };
         self.profile.order.key(&word, None).0 == Side::After

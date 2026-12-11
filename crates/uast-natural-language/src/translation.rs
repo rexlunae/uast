@@ -205,11 +205,15 @@ pub fn translate_sentence(
         .ok()
 }
 
-/// Whether the seed data includes a Russian company-form direction.
+/// Whether both languages have built-in profiles and distinct base tags, so
+/// shared semantic concepts can cross between them without pairwise tables.
 ///
-/// This advertises the supported construction, not arbitrary Russian prose.
+/// This advertises pipeline support for the profiled pair, not comprehensive
+/// dictionary coverage of either language.
 pub fn supports_pair(from: &LanguageTag, into: &LanguageTag) -> bool {
-    from.as_str().split('-').next() == Some("ru")
-        && into.as_str().split('-').next() != Some("ru")
+    let source = from.as_str().split('-').next();
+    let target = into.as_str().split('-').next();
+    source != target
+        && LanguageProfile::for_language(from).is_some()
         && LanguageProfile::for_language(into).is_some()
 }

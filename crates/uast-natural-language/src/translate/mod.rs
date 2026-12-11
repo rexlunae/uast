@@ -1,8 +1,13 @@
-use uast_core::{DependencyAnalysis, Feature, LanguageError, LanguageTag, Loss, Translation, UPos};
+use uast_core::{
+    ConceptId, DependencyAnalysis, Feature, FeatureName, LanguageError, LanguageTag, Loss,
+    Translation, UPos, UniversalRelation,
+};
 
+mod expression;
 mod phrase;
 
 use crate::{LanguageProfile, Number, Realizer};
+use expression::Expression;
 use phrase::Phrase;
 
 /// Translation as this crate can do it: a tree in one language becomes a tree
@@ -26,11 +31,17 @@ use phrase::Phrase;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Translator {
     phrases: Vec<(LanguageTag, LanguageTag, Phrase)>,
+    /// One-sided language-to-concept bindings so each language maps once to
+    /// the shared semantic layer (`O(N)`) rather than pairwise (`O(N^2)`).
+    expressions: Vec<(LanguageTag, Expression)>,
     profiles: Vec<(LanguageTag, LanguageProfile)>,
     /// The lexicon the target can draw on, when a caller gave one. It says
     /// which forms exist, as the profile says which forms can be made: a
     /// language with no productive rule for a plural may still list one.
     lexicon: Vec<uast_core::Lexeme>,
+    /// Optional source lexicon used to lift source lemmas without an attached
+    /// [`ConceptId`] to their unambiguous concept.
+    source_lexicon: Vec<uast_core::Lexeme>,
 }
 
 impl Translator {
@@ -38,8 +49,10 @@ impl Translator {
     pub fn new() -> Self {
         Self {
             phrases: Vec::new(),
+            expressions: Vec::new(),
             profiles: Vec::new(),
             lexicon: Vec::new(),
+            source_lexicon: Vec::new(),
         }
     }
 
@@ -53,6 +66,55 @@ impl Translator {
     pub fn with_lexicon(mut self, catalog: &crate::Catalog) -> Self {
         self.lexicon = catalog.lexicon.clone();
         self
+    }
+
+    /// The source lexicon used to lift source words lacking an attached
+    /// [`ConceptId`] (such as trees read from CoNLL-U) to their unambiguous
+    /// semantic concept.
+    pub fn with_source_lexicon(mut self, catalog: &crate::Catalog) -> Self {
+        self.source_lexicon = catalog.lexicon.clone();
+        self
+    }
+
+    /// Registers `lemma` as `language`'s lexical expression of `concept`.
+    ///
+    /// Because each language binds to shared [`ConceptId`] values independently,
+    /// adding a language does not require pairwise tables against every other
+    /// language.
+    pub fn express(mut self, language: &LanguageTag, concept: ConceptId, lemma: &str) -> Self {
+        self.expressions.push((
+            language.clone(),
+            Expression {
+                concept,
+                lemma: lemma.to_string(),
+                upos: None,
+                features: Vec::new(),
+            },
+        ));
+        self
+    }
+
+    /// The same, specifying the target part of speech and grammatical features
+    /// when realizing `concept` in `language` changes word class (such as a
+    /// copula that is an auxiliary in one language and a verb in another).
+    pub fn express_with(
+        self,
+        language: &LanguageTag,
+        concept: ConceptId,
+        lemma: &str,
+        upos: UPos,
+        features: &[&str],
+    ) -> Self {
+        let mut expressed = self.express(language, concept, lemma);
+        if let Some((_, expression)) = expressed.expressions.last_mut() {
+            expression.upos = Some(upos);
+            expression.features.extend(
+                features
+                    .iter()
+                    .map(|feature| feature.parse().expect("a UD feature")),
+            );
+        }
+        expressed
     }
 
     /// The phrase table says `from` is `to` when crossing from `source` into
@@ -168,6 +230,8 @@ impl Translator {
                         language: to,
                         lemma: &phrase.to,
                         upos: phrase.upos,
+                        concept: None,
+                        entry: None,
                     };
                     // Every feature the source word carries must survive. A
                     // mapping that drops one -- a past tense it has no form for
@@ -182,6 +246,180 @@ impl Translator {
                 )
             })
             .map(|(_, entry)| entry)
+    }
+
+    /// Lifts a source lemma without an attached concept to its unambiguous
+    /// [`ConceptId`], using source expressions and `source_lexicon`.
+    ///
+    /// Multiple distinct concepts mean polysemy and return `None` rather than
+    /// guessing a sense.
+    fn source_concept(
+        &self,
+        from: &LanguageTag,
+        lemma: &str,
+        upos: UPos,
+        relation: UniversalRelation,
+    ) -> Option<ConceptId> {
+        let mut exact: Vec<ConceptId> = Vec::new();
+        let mut compatible: Vec<ConceptId> = Vec::new();
+        let mut exact_unannotated = false;
+        let mut compatible_unannotated = false;
+        let mut record = |concept: &ConceptId, entry_upos: Option<UPos>| {
+            if !upos_compatible(upos, relation, concept, entry_upos) {
+                return;
+            }
+            if entry_upos == Some(upos) {
+                if !exact.contains(concept) {
+                    exact.push(concept.clone());
+                }
+            } else if !compatible.contains(concept) {
+                compatible.push(concept.clone());
+            }
+        };
+        for (language, expression) in &self.expressions {
+            if language.is_compatible_with(from) && expression.lemma == lemma {
+                record(&expression.concept, expression.upos);
+            }
+        }
+        for entry in &self.source_lexicon {
+            if entry.language.is_compatible_with(from) && entry.headword == lemma {
+                if entry.concepts.is_empty() {
+                    if entry.upos == Some(upos) {
+                        exact_unannotated = true;
+                    } else if entry.upos.is_none() {
+                        compatible_unannotated = true;
+                    }
+                    continue;
+                }
+                for concept in &entry.concepts {
+                    record(concept, entry.upos);
+                }
+            }
+        }
+        if !exact.is_empty() {
+            if exact_unannotated {
+                return None;
+            }
+            return match exact.as_slice() {
+                [only] => Some(only.clone()),
+                _ => None,
+            };
+        }
+        if compatible_unannotated {
+            return None;
+        }
+        match compatible.as_slice() {
+            [only] => Some(only.clone()),
+            _ => None,
+        }
+    }
+
+    /// Resolves `concept` into the best target lexical expression in `to`,
+    /// consulting explicit [`Self::express`] bindings and target `lexicon`
+    /// entries tagged with `concept`.
+    fn choose_concept(
+        &self,
+        to: &LanguageTag,
+        concept: &ConceptId,
+        source_upos: UPos,
+        relation: UniversalRelation,
+        features: &[Feature],
+        lexicon: &[uast_core::Lexeme],
+    ) -> Option<Expression> {
+        let mut candidates: Vec<(bool, usize, Option<&uast_core::Lexeme>, Expression)> = Vec::new();
+        for (index, (language, expression)) in self.expressions.iter().enumerate() {
+            if language.is_compatible_with(to)
+                && expression.concept == *concept
+                && upos_compatible(source_upos, relation, concept, expression.upos)
+            {
+                let entry = lexicon_entry_for_word(
+                    lexicon,
+                    to,
+                    &expression.lemma,
+                    expression.upos.or(Some(source_upos)),
+                    Some(concept),
+                );
+                candidates.push((true, index, entry, expression.clone()));
+            }
+        }
+        for (index, entry) in lexicon.iter().enumerate() {
+            if entry.language.is_compatible_with(to)
+                && entry.expresses(concept)
+                && upos_compatible(source_upos, relation, concept, entry.upos)
+            {
+                candidates.push((
+                    false,
+                    index,
+                    Some(entry),
+                    Expression {
+                        concept: concept.clone(),
+                        lemma: entry.headword.clone(),
+                        upos: entry.upos,
+                        features: Vec::new(),
+                    },
+                ));
+            }
+        }
+        candidates
+            .into_iter()
+            .max_by_key(|(is_explicit, index, candidate_entry, expression)| {
+                let exact_upos = expression.upos == Some(source_upos);
+                let (satisfies_required, matched_required, exact_all) = match self.profile(to) {
+                    None => (true, features.len(), true),
+                    Some(profile) => {
+                        let says = Says {
+                            lexicon,
+                            profile,
+                            language: to,
+                            lemma: &expression.lemma,
+                            upos: expression.upos.or(Some(source_upos)),
+                            concept: Some(concept),
+                            entry: *candidate_entry,
+                        };
+                        // Rank against features the target actually requires:
+                        // skip features the target never grammaticalises and
+                        // exclude source-specific nominal gender (target nouns
+                        // carry their own lexical gender).
+                        let mut required: Vec<Feature> = features
+                            .iter()
+                            .filter(|feature| {
+                                let nominal_gender = feature.name == FeatureName::GENDER
+                                    && matches!(source_upos, UPos::Noun | UPos::Adj | UPos::Det);
+                                !nominal_gender
+                                    && (profile.inflects.contains(&feature.name)
+                                        || order_uses(profile, feature)
+                                        || feature.name == FeatureName::NUM_TYPE)
+                            })
+                            .cloned()
+                            .collect();
+                        for extra in &expression.features {
+                            if !required.iter().any(|own| own.name == extra.name) {
+                                required.push(extra.clone());
+                            }
+                        }
+                        let matched_required = says.writeable(&required).len();
+                        let satisfies_required =
+                            required.is_empty() || matched_required == required.len();
+                        let exact_all =
+                            features.is_empty() || says.writeable(features).len() == features.len();
+                        (satisfies_required, matched_required, exact_all)
+                    }
+                };
+                let freq = candidate_entry.map_or_else(
+                    || frequent(lexicon, to, &expression.lemma),
+                    |entry| entry.frequency,
+                );
+                (
+                    satisfies_required,
+                    matched_required,
+                    *is_explicit,
+                    exact_upos,
+                    exact_all,
+                    freq,
+                    std::cmp::Reverse(*index),
+                )
+            })
+            .map(|(_, _, _, expression)| expression)
     }
 }
 
@@ -271,6 +509,7 @@ impl Translator {
             ))
         })?;
         let source_numbers = source_profile.numbers;
+        source.check()?;
 
         let mut out = source.clone();
         // What a chain through this language cannot carry out of it. A caller
@@ -282,7 +521,8 @@ impl Translator {
                 .lemma
                 .clone()
                 .unwrap_or_else(|| out.words[at].form.clone());
-            let entry = self.choose(from, to, &lemma, &out.words[at].features.clone(), lexicon);
+            let word_features = out.words[at].features.clone();
+            let entry = self.choose(from, to, &lemma, &word_features, lexicon);
             if let Some((_, _, phrase)) = entry {
                 if let Some(upos) = phrase.upos {
                     out.words[at].upos = upos;
@@ -293,6 +533,53 @@ impl Translator {
                     }
                 }
                 out.words[at].lemma = Some(phrase.to.clone());
+                // An explicit phrase override replaces the source sense; clear
+                // any carried concept so target lookup and chained hops follow
+                // the overridden lemma rather than a stale source concept.
+                out.words[at].concept = None;
+            } else {
+                let concept = out.words[at].concept.clone().or_else(|| {
+                    self.source_concept(
+                        from,
+                        &lemma,
+                        out.words[at].upos,
+                        out.words[at].relation.relation,
+                    )
+                });
+                if let Some(concept) = concept {
+                    out.words[at].concept = Some(concept.clone());
+                    // Japanese plain i-adjectives (e.g. `大きい`) do not take the
+                    // copula `だ`, so refuse concept-mediated copula insertion onto
+                    // an adjectival predicate rather than emitting ungrammatical `だ`.
+                    let head_is_adj = out.words[at]
+                        .head
+                        .and_then(|head| out.words.get(head))
+                        .is_some_and(|head| head.upos == UPos::Adj);
+                    let unsupported_japanese_adj_copula = concept == ConceptId::COPULA
+                        && out.words[at].relation.relation == UniversalRelation::Cop
+                        && to.as_str().split('-').next() == Some("ja")
+                        && head_is_adj;
+                    if !unsupported_japanese_adj_copula
+                        && let Some(target_expr) = self.choose_concept(
+                            to,
+                            &concept,
+                            out.words[at].upos,
+                            out.words[at].relation.relation,
+                            &word_features,
+                            lexicon,
+                        )
+                    {
+                        if let Some(upos) = target_expr.upos {
+                            out.words[at].upos = upos;
+                        }
+                        for feature in target_expr.features {
+                            if !out.words[at].features.contains(&feature) {
+                                out.words[at].features.push(feature);
+                            }
+                        }
+                        out.words[at].lemma = Some(target_expr.lemma);
+                    }
+                }
             }
             // A feature the target grammaticalises crosses; one it does not is
             // lost, and the loss is recorded. Japanese marks no `Number` and no
@@ -326,6 +613,8 @@ impl Translator {
                 language: to,
                 lemma: &target_lemma,
                 upos: out.words[at].upos.into(),
+                concept: out.words[at].concept.as_ref(),
+                entry: None,
             };
             let carried = out.words[at].features.clone();
             let writeable = says.writeable(&carried);
@@ -485,6 +774,10 @@ struct Says<'a> {
     lemma: &'a str,
     /// The word's class, which decides which suffix rules may write it.
     upos: Option<uast_core::UPos>,
+    /// The resolved concept, used to disambiguate target homographs.
+    concept: Option<&'a ConceptId>,
+    /// Direct candidate entry when evaluating a known `Lexeme`.
+    entry: Option<&'a uast_core::Lexeme>,
 }
 
 /// A candidate set of features, with the rank it was given.
@@ -496,6 +789,18 @@ struct Candidate {
 }
 
 impl<'a> Says<'a> {
+    fn entry(&self) -> Option<&'a uast_core::Lexeme> {
+        self.entry.or_else(|| {
+            lexicon_entry_for_word(
+                self.lexicon,
+                self.language,
+                self.lemma,
+                self.upos,
+                self.concept,
+            )
+        })
+    }
+
     /// The features of `bundle` that cross, as the best candidate the target can
     /// state.
     ///
@@ -509,7 +814,7 @@ impl<'a> Says<'a> {
         // the grammar decides: whatever it names is kept, and the writer falls
         // back on the headword for the rest. A language that names nothing --
         // Japanese marks no gender and no number on any word -- keeps nothing.
-        let entry = lexicon_entry_for_upos(self.lexicon, self.language, self.lemma, self.upos);
+        let entry = self.entry();
         // One request per category. A word can carry both `Case=Acc,Nom` and
         // `Case=Nom` -- the combined case from an annotation, the explicit one
         // from the subject relation -- and keeping both asks the writer for two
@@ -588,14 +893,13 @@ impl<'a> Says<'a> {
     /// from the noun plural rule, which says nothing of the gender recorded on
     /// `actress`.
     fn states(&self, features: &[uast_core::Feature]) -> bool {
-        let listed = lexicon_entry_for_upos(self.lexicon, self.language, self.lemma, self.upos)
-            .is_some_and(|entry| {
-                entry.inflections.iter().any(|inflection| {
-                    features
-                        .iter()
-                        .all(|wanted| inflection.features.iter().any(|own| own.covers(wanted)))
-                })
-            });
+        let listed = self.entry().is_some_and(|entry| {
+            entry.inflections.iter().any(|inflection| {
+                features
+                    .iter()
+                    .all(|wanted| inflection.features.iter().any(|own| own.covers(wanted)))
+            })
+        });
         listed || self.written_by_a_rule_all(features)
     }
 
@@ -615,9 +919,7 @@ impl<'a> Says<'a> {
 
     /// How many of this word's listed forms state `feature`.
     fn forms_stating(&self, feature: &uast_core::Feature) -> usize {
-        let Some(entry) =
-            lexicon_entry_for_upos(self.lexicon, self.language, self.lemma, self.upos)
-        else {
+        let Some(entry) = self.entry() else {
             return 0;
         };
         entry
@@ -626,6 +928,29 @@ impl<'a> Says<'a> {
             .filter(|inflection| inflection.features.iter().any(|own| own.covers(feature)))
             .count()
     }
+}
+
+/// Whether `candidate_upos` can realize a source word of `source_upos` for
+/// `concept` and `relation`.
+///
+/// Most words keep their part of speech across languages; copulas cross between
+/// `Aux` (`be`, `ser`, `sein`) and `Verb` (`だ`, `是`, `이다`, `adalah`, `ni`,
+/// `كان`), and an untyped expression (`None`) defers to the source class.
+fn upos_compatible(
+    source_upos: UPos,
+    relation: UniversalRelation,
+    concept: &ConceptId,
+    candidate_upos: Option<UPos>,
+) -> bool {
+    let Some(candidate_upos) = candidate_upos else {
+        return true;
+    };
+    if candidate_upos == source_upos {
+        return true;
+    }
+    (relation == UniversalRelation::Cop || *concept == ConceptId::COPULA)
+        && matches!(source_upos, UPos::Aux | UPos::Verb)
+        && matches!(candidate_upos, UPos::Aux | UPos::Verb)
 }
 
 /// At most one request per category, keeping the narrower value: `Case=Nom`
@@ -695,6 +1020,87 @@ pub(crate) fn lexicon_entry_for_upos<'a>(
             .find(|entry| entry.upos.is_none())
     })
     .or_else(|| lexicon.iter().find(matching))
+}
+
+/// Concept-aware target lexicon lookup.
+///
+/// When `concept` is present, prefers an entry expressing `concept` (matching
+/// `upos` first) so target homographs with identical lemma and part of speech
+/// (for example Spanish masculine `capital` vs. feminine `capital`) realize
+/// with the resolved sense's inflections and agreement. Falls back only to
+/// legacy entries with no concept annotation, never to an entry explicitly
+/// tagged with a different concept.
+pub(crate) fn lexicon_entry_for_word<'a>(
+    lexicon: &'a [uast_core::Lexeme],
+    language: &LanguageTag,
+    lemma: &str,
+    upos: Option<uast_core::UPos>,
+    concept: Option<&ConceptId>,
+) -> Option<&'a uast_core::Lexeme> {
+    let Some(concept) = concept else {
+        return lexicon_entry_for_upos(lexicon, language, lemma, upos);
+    };
+    let find_matching = |predicate: &dyn Fn(&uast_core::Lexeme) -> bool| {
+        let base = |entry: &&uast_core::Lexeme| {
+            &entry.language == language && entry.headword == lemma && predicate(entry)
+        };
+        upos.and_then(|upos| {
+            lexicon
+                .iter()
+                .filter(base)
+                .find(|entry| entry.upos == Some(upos))
+        })
+        .or_else(|| {
+            lexicon
+                .iter()
+                .filter(base)
+                .find(|entry| entry.upos.is_none())
+        })
+        .or_else(|| lexicon.iter().find(base))
+    };
+    find_matching(&|entry| entry.expresses(concept))
+        .or_else(|| find_matching(&|entry| entry.concepts.is_empty()))
+}
+
+/// Resolves a unique [`ConceptId`] across all viable lexicon entries matching
+/// `forms` in `language` (and compatible with `upos` when provided).
+///
+/// Returns `Some(concept)` only when at least one entry matches and every
+/// matching entry unambiguously agrees on that exact single concept. Separate
+/// entries with different concepts or unannotated competing senses return
+/// `None` so dictionary order never picks a sense silently.
+pub(crate) fn unique_concept_for_forms(
+    lexicon: &[uast_core::Lexeme],
+    language: Option<&LanguageTag>,
+    forms: &[&str],
+    upos: Option<uast_core::UPos>,
+) -> Option<ConceptId> {
+    let mut resolved: Option<&ConceptId> = None;
+    let mut matched_any = false;
+    for entry in lexicon {
+        if let Some(language) = language
+            && entry.language != *language
+        {
+            continue;
+        }
+        if let Some(upos) = upos
+            && entry.upos.is_some()
+            && entry.upos != Some(upos)
+        {
+            continue;
+        }
+        if !forms.iter().any(|form| entry.match_word(form).is_some()) {
+            continue;
+        }
+        matched_any = true;
+        let only = entry.unique_concept()?;
+        match resolved {
+            None => resolved = Some(only),
+            Some(prev) if prev == only => {}
+            Some(_) => return None,
+        }
+    }
+    matched_any.then_some(resolved).flatten().cloned()
 }
 
 /// How often `language`'s lexicon has seen `lemma`: the count its entry carries,

@@ -1,4 +1,4 @@
-use uast_core::{Feature, Morpheme, Span, UPos};
+use uast_core::{ConceptId, Feature, Morpheme, Span, UPos};
 
 /// One word of the sentence, as the lexicon describes it.
 pub(super) struct Word {
@@ -9,6 +9,8 @@ pub(super) struct Word {
     pub(super) morphology_features: Vec<Feature>,
     /// The bytes it covers, when it is a whole token.
     pub(super) span: Option<Span>,
+    /// The unambiguous semantic concept carried by the matched lexeme, if any.
+    pub(super) concept: Option<ConceptId>,
     /// The morphemes a morphological layer read it as, when there was one.
     pub(super) morphemes: Vec<Morpheme>,
 }

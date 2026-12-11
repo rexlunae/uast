@@ -562,9 +562,11 @@ impl LanguageProfile {
             // What a predicate carries on -- である's で -- and what a copula
             // says of the subject -- 活火山 -- come last of all the root's
             // parts, with the auxiliary that closes them after: 活火山 + で +
-            // ある.
+            // ある. A tensed copula dependent (`だ` on a nominal predicate `家`)
+            // follows its nominal head (`家だ`).
             Rule::before(UniversalRelation::Aux, 9),
             Rule::before(UniversalRelation::Compound, 8),
+            Rule::after(UniversalRelation::Cop, 0).only(&["Tense=Pres"]),
             Rule::before(UniversalRelation::Cop, 8),
             // The linkers a phrase is marked with stand after it, and a
             // relation the table does not name stands before its head -- which
@@ -1107,6 +1109,7 @@ mod tests {
             relation: relation.parse().expect("a relation"),
             span: None,
             misc: None,
+            concept: None,
             morphemes: Vec::new(),
         }
     }
