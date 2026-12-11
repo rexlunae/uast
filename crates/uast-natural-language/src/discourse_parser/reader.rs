@@ -26,14 +26,20 @@ impl Reader<'_> {
         let source = self.source;
         let text = &source[start..end];
         let mut children = Vec::new();
-        // Sentence boundaries, with any that falls inside an embedded part
-        // dropped, so the part stays in one sentence.
+        // Sentence boundaries, with any that falls inside an embedded part or
+        // inside a Japanese corner-bracket quotation (`「...」と...`) dropped so
+        // the quoted clause stays inside its enclosing sentence.
         let mut segments: Vec<(usize, usize)> = Vec::new();
         for (offset, segment) in text.split_sentence_bound_indices() {
             let segment_start = start + offset;
             let segment_end = segment_start + segment.len();
+            let continues_quote = segments.last().is_some_and(|last| {
+                let prior = &source[last.0..last.1];
+                has_unclosed_cjk_quote(prior)
+                    || (prior.ends_with(['」', '』']) && segment.starts_with('と'))
+            });
             match segments.last_mut() {
-                Some(last) if self.inside_part(last.1) => last.1 = segment_end,
+                Some(last) if self.inside_part(last.1) || continues_quote => last.1 = segment_end,
                 _ => segments.push((segment_start, segment_end)),
             }
         }
@@ -298,4 +304,21 @@ fn clause_spans(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
         push_visible(source, start, end, &mut spans);
     }
     spans
+}
+
+/// Whether `text` currently has an unclosed Japanese corner-bracket quotation
+/// (`「` without a matching `」`, or `『` without a matching `』`).
+fn has_unclosed_cjk_quote(text: &str) -> bool {
+    let mut single_depth = 0usize;
+    let mut double_depth = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '「' => single_depth += 1,
+            '」' => single_depth = single_depth.saturating_sub(1),
+            '『' => double_depth += 1,
+            '』' => double_depth = double_depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    single_depth > 0 || double_depth > 0
 }

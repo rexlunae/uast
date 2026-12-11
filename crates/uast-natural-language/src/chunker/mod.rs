@@ -179,7 +179,7 @@ impl<'a> Chunker<'a> {
         let tree = DiscourseParser::parse(text, language)
             .map_err(|error| LanguageError::new(format!("the text cannot be read: {error}")))?;
         let sentence = single_sentence(&tree)?;
-        let mut tokens: Vec<Span> = tree
+        let tokens: Vec<Span> = tree
             .subtree_ids(sentence)
             .into_iter()
             .filter(|&id| tree.node(id).node_type == NodeType::TOKEN)
@@ -189,7 +189,16 @@ impl<'a> Chunker<'a> {
                     != TokenKind::Whitespace
             })
             .collect();
+        self.analyse_with_tokens(tokens, text, language, morphology)
+    }
 
+    fn analyse_with_tokens(
+        &self,
+        mut tokens: Vec<Span>,
+        text: &str,
+        language: &LanguageTag,
+        morphology: &dyn Morphology,
+    ) -> Result<DependencyAnalysis, LanguageError> {
         // Punctuation goes after the clause and hangs from its root.
         let mut punctuation = Vec::new();
         while let Some(span) = tokens.last() {
@@ -201,6 +210,92 @@ impl<'a> Chunker<'a> {
             tokens.pop();
         }
         punctuation.reverse();
+
+        // In Japanese verb-final clauses, extract balanced quoted clauses
+        // (`「...」と` / `『...』と`), analyze each inner clause recursively with
+        // the same chunker and morphology, and attach them as `ccomp`
+        // dependents of the outer matrix verb.
+        struct QuotedComplement {
+            analysis: DependencyAnalysis,
+            open: (String, Span),
+            close: (String, Span),
+            mark: Option<(String, Span)>,
+        }
+        let mut quoted_ccomps: Vec<QuotedComplement> = Vec::new();
+        if ClauseOrder::of(self.profile) == ClauseOrder::VerbLast
+            && language.as_str().split('-').next() == Some("ja")
+        {
+            let mut outer_tokens = Vec::with_capacity(tokens.len());
+            let mut idx = 0;
+            while idx < tokens.len() {
+                let piece = &text[tokens[idx].start as usize..tokens[idx].end as usize];
+                let closer = match piece {
+                    "「" => Some("」"),
+                    "『" => Some("』"),
+                    _ => None,
+                };
+                if let Some(close_mark) = closer {
+                    let open_span = tokens[idx];
+                    let mut depth = 1usize;
+                    let mut j = idx + 1;
+                    let mut found_close = None;
+                    while j < tokens.len() {
+                        let tok = &text[tokens[j].start as usize..tokens[j].end as usize];
+                        if tok == piece {
+                            depth += 1;
+                        } else if tok == close_mark {
+                            depth -= 1;
+                            if depth == 0 {
+                                found_close = Some(j);
+                                break;
+                            }
+                        }
+                        j += 1;
+                    }
+                    if let Some(close_idx) = found_close
+                        && close_idx > idx + 1
+                    {
+                        let inner_tokens = tokens[idx + 1..close_idx].to_vec();
+                        let close_span = tokens[close_idx];
+                        let mut next_idx = close_idx + 1;
+                        let mut mark: Option<(String, Span)> = None;
+                        if let Some(&after_span) = tokens.get(next_idx) {
+                            let after_text =
+                                &text[after_span.start as usize..after_span.end as usize];
+                            if after_text == "と" {
+                                mark = Some(("と".to_string(), after_span));
+                                next_idx += 1;
+                            } else if after_text.starts_with('と') {
+                                let to_len = 'と'.len_utf8() as u64;
+                                mark = Some((
+                                    "と".to_string(),
+                                    Span::new(after_span.start, after_span.start + to_len)
+                                        .expect("valid と span"),
+                                ));
+                                tokens[next_idx] =
+                                    Span::new(after_span.start + to_len, after_span.end)
+                                        .expect("valid remainder span");
+                            }
+                        }
+                        if mark.is_some() {
+                            let inner_analysis =
+                                self.analyse_with_tokens(inner_tokens, text, language, morphology)?;
+                            quoted_ccomps.push(QuotedComplement {
+                                analysis: inner_analysis,
+                                open: (piece.to_string(), open_span),
+                                close: (close_mark.to_string(), close_span),
+                                mark,
+                            });
+                            idx = next_idx;
+                            continue;
+                        }
+                    }
+                }
+                outer_tokens.push(tokens[idx]);
+                idx += 1;
+            }
+            tokens = outer_tokens;
+        }
 
         let pieces: Vec<Piece> = tokens
             .iter()
@@ -214,12 +309,94 @@ impl<'a> Chunker<'a> {
             words.push(self.morphemic_word(&units, morphology, language)?);
         }
 
-        match ClauseOrder::of(self.profile) {
-            ClauseOrder::VerbLast => self.particle_clause(words, punctuation, language),
+        let mut analysis = match ClauseOrder::of(self.profile) {
+            ClauseOrder::VerbLast => self.particle_clause(words, punctuation, language)?,
             ClauseOrder::SubjectFirst | ClauseOrder::VerbInitial => {
-                self.read(words, Vec::new(), punctuation, language)
+                self.read(words, Vec::new(), punctuation, language)?
             }
+        };
+
+        if !quoted_ccomps.is_empty() {
+            let outer_root = analysis.root().ok_or_else(|| {
+                LanguageError::new("quoted complement requires a matrix clause root")
+            })?;
+            if analysis.words[outer_root].upos != UPos::Verb {
+                return Err(LanguageError::new(
+                    "quoted complement requires a verbal matrix predicate",
+                ));
+            }
+            let ini_feat: Feature = "PunctSide=Ini".parse().expect("PunctSide=Ini");
+            let fin_feat: Feature = "PunctSide=Fin".parse().expect("PunctSide=Fin");
+            for QuotedComplement {
+                analysis: inner,
+                open: (open_form, open_span),
+                close: (close_form, close_span),
+                mark,
+            } in quoted_ccomps
+            {
+                let Some(inner_root_rel) = inner.root() else {
+                    return Err(LanguageError::new("quoted clause has no root"));
+                };
+                let offset = analysis.words.len();
+                let inner_root = offset + inner_root_rel;
+                for mut word in inner.words {
+                    word.head = match word.head {
+                        Some(head) => Some(offset + head),
+                        None => Some(outer_root),
+                    };
+                    if word.relation.relation == UniversalRelation::Root {
+                        word.relation = DependencyRelation {
+                            relation: UniversalRelation::Ccomp,
+                            subtype: None,
+                        };
+                    }
+                    analysis.words.push(word);
+                }
+                analysis.words.push(SyntacticWord {
+                    form: open_form.clone(),
+                    lemma: Some(open_form),
+                    upos: UPos::Punct,
+                    xpos: None,
+                    features: vec![ini_feat.clone()],
+                    head: Some(inner_root),
+                    relation: "punct".parse().expect("punct"),
+                    span: Some(open_span),
+                    misc: None,
+                    concept: None,
+                    morphemes: Vec::new(),
+                });
+                analysis.words.push(SyntacticWord {
+                    form: close_form.clone(),
+                    lemma: Some(close_form),
+                    upos: UPos::Punct,
+                    xpos: None,
+                    features: vec![fin_feat.clone()],
+                    head: Some(inner_root),
+                    relation: "punct".parse().expect("punct"),
+                    span: Some(close_span),
+                    misc: None,
+                    concept: None,
+                    morphemes: Vec::new(),
+                });
+                if let Some((mark_form, mark_span)) = mark {
+                    analysis.words.push(SyntacticWord {
+                        form: mark_form.clone(),
+                        lemma: Some(mark_form),
+                        upos: UPos::Sconj,
+                        xpos: None,
+                        features: Vec::new(),
+                        head: Some(inner_root),
+                        relation: "mark".parse().expect("mark"),
+                        span: Some(mark_span),
+                        misc: None,
+                        concept: None,
+                        morphemes: Vec::new(),
+                    });
+                }
+            }
+            analysis.check()?;
         }
+        Ok(analysis)
     }
 
     /// Reads a nominal fragment using a morphological layer. A Japanese
@@ -729,6 +906,111 @@ impl<'a> Chunker<'a> {
             }
             return Ok(root);
         }
+        let mut leading_int_advs = Vec::new();
+        if with_subject && !self.profile.order.verb_second {
+            while words.get(*at).is_some_and(|word| {
+                word.upos == UPos::Adv
+                    && word.features.iter().any(|feature| {
+                        feature.name == FeatureName::PRON_TYPE
+                            && feature.values.iter().any(|value| value.as_str() == "Int")
+                    })
+            }) {
+                leading_int_advs.push(*at);
+                *at += 1;
+            }
+        }
+        // Subject-auxiliary inversion for yes/no and wh-questions in
+        // non-null-subject, non-V2 languages (such as English):
+        // *Is the house big?*, *Why is the house not big?*, *Does the child read
+        // the book?*, *Why can the child not say the word more quietly?*.
+        // Null-subject languages (such as Spanish *Es grande.* / *Es la casa.*)
+        // keep their normal null-subject copular reading.
+        if with_subject
+            && !self.profile.order.verb_second
+            && words.get(*at).is_some_and(|word| {
+                word.upos == UPos::Aux && !self.profile.null_subject.allows(&word.features)
+            })
+            && self.starts_noun_phrase(words, *at + 1)
+        {
+            let aux = *at;
+            *at += 1;
+            // Only a copular auxiliary (*is/are/was/were*) can introduce a
+            // predicative adjective directly after the subject; modal and `do`
+            // auxiliaries (*can/could/do/does/did*) require a following verb,
+            // so postpositive adjectives on the subject (*Can the child present
+            // read the book?*) remain part of the subject NP.
+            let is_copular_aux = words[aux].concept.as_ref() == Some(&uast_core::ConceptId::COPULA)
+                || !matches!(
+                    words[aux].lemma.as_str(),
+                    "do" | "can"
+                        | "could"
+                        | "will"
+                        | "would"
+                        | "shall"
+                        | "should"
+                        | "may"
+                        | "might"
+                        | "must"
+                );
+            let subject = self.noun_phrase_inner(words, nodes, at, language, is_copular_aux)?;
+            let mut post_subject_modifiers = Vec::new();
+            while words.get(*at).is_some_and(|word| {
+                word.upos == UPos::Adv
+                    || (word.upos == UPos::Part
+                        && word
+                            .features
+                            .iter()
+                            .any(|feature| feature.name == FeatureName::POLARITY))
+            }) {
+                post_subject_modifiers.push(*at);
+                *at += 1;
+            }
+            let root = match words.get(*at).map(|word| word.upos) {
+                Some(UPos::Verb) => {
+                    let verb = self.verbal(words, nodes, at, Some(subject), language)?;
+                    self.license_bare_infinitive(words, nodes, aux, verb, language)?;
+                    self.attach(nodes, aux, verb, UniversalRelation::Aux);
+                    for modifier in post_subject_modifiers {
+                        self.attach(nodes, modifier, verb, UniversalRelation::Advmod);
+                    }
+                    verb
+                }
+                Some(UPos::Adj) => {
+                    let adj = *at;
+                    *at += 1;
+                    nodes[adj].head = None;
+                    nodes[adj].relation = "root".parse().expect("a relation");
+                    self.attach(nodes, subject, adj, UniversalRelation::Nsubj);
+                    self.attach(nodes, aux, adj, UniversalRelation::Cop);
+                    for modifier in post_subject_modifiers {
+                        self.attach(nodes, modifier, adj, UniversalRelation::Advmod);
+                    }
+                    adj
+                }
+                Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
+                    let pred = self.noun_phrase(words, nodes, at, language)?;
+                    nodes[pred].head = None;
+                    nodes[pred].relation = "root".parse().expect("a relation");
+                    self.attach(nodes, subject, pred, UniversalRelation::Nsubj);
+                    self.attach(nodes, aux, pred, UniversalRelation::Cop);
+                    for modifier in post_subject_modifiers {
+                        self.attach(nodes, modifier, pred, UniversalRelation::Advmod);
+                    }
+                    pred
+                }
+                _ => {
+                    return Err(LanguageError::new(format!(
+                        "{:?} is followed by nothing that can be said of the subject",
+                        words[aux].form
+                    )));
+                }
+            };
+            add_mood_int(&mut nodes[root].features);
+            for adv in leading_int_advs {
+                self.attach(nodes, adv, root, UniversalRelation::Advmod);
+            }
+            return Ok(root);
+        }
         let mut opening = None;
         let subject = if with_subject && self.starts_noun_phrase(words, *at) {
             let start = *at;
@@ -854,6 +1136,10 @@ impl<'a> Chunker<'a> {
         if let Some((constituent, relation)) = opening {
             self.attach(nodes, constituent, root, relation);
         }
+        for adv in leading_int_advs {
+            self.attach(nodes, adv, root, UniversalRelation::Advmod);
+            add_mood_int(&mut nodes[root].features);
+        }
         for modifier in pre_modifiers {
             self.attach(nodes, modifier, root, UniversalRelation::Advmod);
         }
@@ -920,47 +1206,7 @@ impl<'a> Chunker<'a> {
                 // Auxiliary/modal + optional negation/adverbial + lexical verb:
                 // *does not see*, *did not read*, *can read*, *can not read*.
                 let verb = self.verbal(words, nodes, at, subject, language)?;
-                // In English, dummy `do` and modals license a bare infinitive
-                // (not a finite verb), whereas `be` and `have` take participles.
-                let licenses_bare_infinitive = language.as_str().split('-').next() == Some("en")
-                    && matches!(
-                        words[copula].lemma.as_str(),
-                        "do" | "can" | "will" | "shall" | "may" | "must"
-                    );
-                if licenses_bare_infinitive {
-                    let entry = self.catalog.lexicon.get(words[verb].lexeme_index);
-                    let has_explicit_inf = entry.is_some_and(|lexeme| {
-                        lexeme.matching_inflections(&words[verb].form).any(|inf| {
-                            inf.features.iter().any(|feature| {
-                                feature.name == FeatureName::VERB_FORM
-                                    && feature.values.contains(&FeatureValue::INF)
-                            })
-                        })
-                    });
-                    let matches_citation_or_spelling =
-                        words[verb].form.eq_ignore_ascii_case(&words[verb].lemma)
-                            || entry.is_some_and(|lexeme| {
-                                lexeme
-                                    .spellings
-                                    .iter()
-                                    .any(|s| s.form.eq_ignore_ascii_case(&words[verb].form))
-                            });
-                    if !has_explicit_inf && !matches_citation_or_spelling {
-                        return Err(LanguageError::new(format!(
-                            "{:?} requires a bare infinitive, not inflected {:?}",
-                            words[copula].form, words[verb].form
-                        )));
-                    }
-                    nodes[verb].features.retain(|feature| {
-                        !matches!(
-                            feature.name.as_str(),
-                            "Tense" | "Person" | "Number" | "Mood" | "VerbForm"
-                        )
-                    });
-                    nodes[verb]
-                        .features
-                        .push(Feature::new(FeatureName::VERB_FORM, FeatureValue::INF));
-                }
+                self.license_bare_infinitive(words, nodes, copula, verb, language)?;
                 self.attach(nodes, copula, verb, UniversalRelation::Aux);
                 for modifier in post_copula_modifiers {
                     self.attach(nodes, modifier, verb, UniversalRelation::Advmod);
@@ -1130,10 +1376,77 @@ impl<'a> Chunker<'a> {
                         object = Some(nominal);
                     }
                 }
+                // Post-verbal adverbs and degree+manner adverbials (`slowly`,
+                // `more quietly`).
+                Some(UPos::Adv) => {
+                    let first = *at;
+                    *at += 1;
+                    if words.get(*at).is_some_and(|next| next.upos == UPos::Adv) {
+                        let head_adv = *at;
+                        *at += 1;
+                        self.attach(nodes, first, head_adv, UniversalRelation::Advmod);
+                        self.attach(nodes, head_adv, verb, UniversalRelation::Advmod);
+                    } else {
+                        self.attach(nodes, first, verb, UniversalRelation::Advmod);
+                    }
+                }
                 _ => break,
             }
         }
         Ok(verb)
+    }
+
+    /// Validates and assigns `VerbForm=Inf` when an English auxiliary (`do` or
+    /// a modal) licenses a bare infinitive complement.
+    fn license_bare_infinitive(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        aux: usize,
+        verb: usize,
+        language: &LanguageTag,
+    ) -> Result<(), LanguageError> {
+        let licenses = language.as_str().split('-').next() == Some("en")
+            && matches!(
+                words[aux].lemma.as_str(),
+                "do" | "can" | "will" | "shall" | "may" | "must"
+            );
+        if !licenses {
+            return Ok(());
+        }
+        let entry = self.catalog.lexicon.get(words[verb].lexeme_index);
+        let has_explicit_inf = entry.is_some_and(|lexeme| {
+            lexeme.matching_inflections(&words[verb].form).any(|inf| {
+                inf.features.iter().any(|feature| {
+                    feature.name == FeatureName::VERB_FORM
+                        && feature.values.contains(&FeatureValue::INF)
+                })
+            })
+        });
+        let matches_citation_or_spelling =
+            words[verb].form.eq_ignore_ascii_case(&words[verb].lemma)
+                || entry.is_some_and(|lexeme| {
+                    lexeme
+                        .spellings
+                        .iter()
+                        .any(|s| s.form.eq_ignore_ascii_case(&words[verb].form))
+                });
+        if !has_explicit_inf && !matches_citation_or_spelling {
+            return Err(LanguageError::new(format!(
+                "{:?} requires a bare infinitive, not inflected {:?}",
+                words[aux].form, words[verb].form
+            )));
+        }
+        nodes[verb].features.retain(|feature| {
+            !matches!(
+                feature.name.as_str(),
+                "Tense" | "Person" | "Number" | "Mood" | "VerbForm"
+            )
+        });
+        nodes[verb]
+            .features
+            .push(Feature::new(FeatureName::VERB_FORM, FeatureValue::INF));
+        Ok(())
     }
 
     /// Whether a phrase's case-marked words admit this role together with the
@@ -1233,6 +1546,17 @@ impl<'a> Chunker<'a> {
         at: &mut usize,
         language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
+        self.noun_phrase_inner(words, nodes, at, language, false)
+    }
+
+    fn noun_phrase_inner(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        at: &mut usize,
+        language: &LanguageTag,
+        stop_before_predicative_adj: bool,
+    ) -> Result<usize, LanguageError> {
         let mut before = Vec::new();
         while let Some(word) = words.get(*at) {
             match word.upos {
@@ -1275,15 +1599,33 @@ impl<'a> Chunker<'a> {
             // A language with a bare predicate puts an adjective after its noun
             // as the predicate, not as a modifier: Russian's «Книга большая»
             // says what the book is, and an adjective with nothing after it
-            // closes the phrase so the clause can make it the root.
-            let ends_the_clause = !self.profile.predicate.needs_a_verb()
-                && matches!(word.upos, UPos::Adj)
-                && !words.get(*at + 1).is_some_and(|next| {
-                    matches!(
-                        next.upos,
-                        UPos::Noun | UPos::Propn | UPos::Num | UPos::Det | UPos::Pron
-                    )
-                });
+            // closes the phrase so the clause can make it the root. Likewise,
+            // in an inverted copular question (*Is the house big?*), stop
+            // before a predicative adjective so the clause can take it as root.
+            let ends_the_clause = matches!(word.upos, UPos::Adj)
+                && ((!self.profile.predicate.needs_a_verb()
+                    && !words.get(*at + 1).is_some_and(|next| {
+                        matches!(
+                            next.upos,
+                            UPos::Noun | UPos::Propn | UPos::Num | UPos::Det | UPos::Pron
+                        )
+                    }))
+                    || (stop_before_predicative_adj
+                        && (!self.follows_its_head(UniversalRelation::Amod)
+                            || !words.get(*at + 1).is_some_and(|next| {
+                                matches!(
+                                    next.upos,
+                                    UPos::Verb
+                                        | UPos::Adj
+                                        | UPos::Noun
+                                        | UPos::Propn
+                                        | UPos::Num
+                                        | UPos::Det
+                                        | UPos::Pron
+                                        | UPos::Adv
+                                        | UPos::Part
+                                )
+                            }))));
             if ends_the_clause {
                 break;
             }
@@ -1358,7 +1700,13 @@ impl<'a> Chunker<'a> {
             if words.get(*at).is_some_and(|word| word.upos == UPos::Cconj) {
                 let conjunction = *at;
                 *at += 1;
-                let other = self.noun_phrase(words, nodes, at, language)?;
+                let other = self.noun_phrase_inner(
+                    words,
+                    nodes,
+                    at,
+                    language,
+                    stop_before_predicative_adj,
+                )?;
                 self.attach(nodes, conjunction, other, UniversalRelation::Cc);
                 // 静岡県に: in a language that marks its phrases with
                 // particles, the particle right after the second noun marks
@@ -1741,9 +2089,35 @@ impl<'a> Chunker<'a> {
         let mut phrases: Vec<Phrase> = Vec::new();
         let mut at = 0;
         while at < content_end {
-            // Standalone adverbs (`なぜ`, `もっと`, `ゆっくり`) modify the
-            // predicate directly as `advmod`.
+            // Standalone adverbs (`なぜ`, `もっと`, `ゆっくり`): a degree adverb
+            // (`もっと`, `Degree=Cmp`) immediately before another adverb or a
+            // Japanese na-adjective + `に` (`もっと静かに`, `もっとゆっくり`)
+            // modifies that adverbial head rather than the predicate directly.
             if words[at].upos == UPos::Adv {
+                let is_degree = words[at]
+                    .features
+                    .iter()
+                    .any(|feature| feature.name.as_str() == "Degree");
+                if is_degree && at + 1 < content_end && words[at + 1].upos == UPos::Adv {
+                    self.attach(&mut nodes, at, at + 1, UniversalRelation::Advmod);
+                    self.attach(&mut nodes, at + 1, predicate, UniversalRelation::Advmod);
+                    at += 2;
+                    continue;
+                }
+                if is_degree
+                    && language.as_str().split('-').next() == Some("ja")
+                    && at + 2 < content_end
+                    && words[at + 1].upos == UPos::Adj
+                    && !crate::translate::is_japanese_i_adjective(&words[at + 1].lemma)
+                    && words[at + 2].form == "に"
+                    && words[predicate].upos == UPos::Verb
+                {
+                    self.attach(&mut nodes, at, at + 1, UniversalRelation::Advmod);
+                    self.attach(&mut nodes, at + 2, at + 1, UniversalRelation::Case);
+                    self.attach(&mut nodes, at + 1, predicate, UniversalRelation::Advmod);
+                    at += 3;
+                    continue;
+                }
                 self.attach(&mut nodes, at, predicate, UniversalRelation::Advmod);
                 at += 1;
                 continue;
@@ -2003,6 +2377,19 @@ impl<'a> Chunker<'a> {
                 forms[at]
             )));
         }
+        let is_interrogative = punctuation
+            .iter()
+            .any(|(symbol, _)| matches!(symbol.as_str(), "?" | "？"))
+            || nodes.iter().any(|node| {
+                node.head == Some(root)
+                    && node.features.iter().any(|feature| {
+                        feature.name == FeatureName::PRON_TYPE
+                            && feature.values.iter().any(|value| value.as_str() == "Int")
+                    })
+            });
+        if is_interrogative {
+            add_mood_int(&mut nodes[root].features);
+        }
         for (symbol, span) in punctuation {
             nodes.push(SyntacticWord {
                 form: symbol,
@@ -2075,6 +2462,21 @@ impl<'a> Chunker<'a> {
     ) {
         nodes[word].head = Some(head);
         nodes[word].relation = relation.to_string().parse().expect("a relation");
+    }
+}
+
+fn add_mood_int(features: &mut Vec<Feature>) {
+    let int_value: FeatureValue = "Int".parse().expect("Int");
+    if let Some(mood) = features
+        .iter_mut()
+        .find(|feature| feature.name == FeatureName::MOOD)
+    {
+        if !mood.values.contains(&int_value) {
+            mood.values.push(int_value);
+            mood.values.sort();
+        }
+    } else {
+        features.push(Feature::new(FeatureName::MOOD, int_value));
     }
 }
 
