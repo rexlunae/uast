@@ -1644,14 +1644,24 @@ fn subject_agreement(
     lang: &LanguageTag,
     lexicon: &[uast_core::Lexeme],
 ) -> (Option<Feature>, Option<Feature>) {
-    let conjuncts: Vec<usize> = words
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, word)| {
-            (word.head == Some(subject_idx) && word.relation.relation == UniversalRelation::Conj)
-                .then_some(idx)
-        })
-        .collect();
+    // Traverse the full `Conj` subtree so chained coordinations
+    // (`the man and the dog and you`) visit every conjunct and its `Cc`.
+    let mut conjuncts: Vec<usize> = Vec::new();
+    let mut visited = vec![false; words.len()];
+    visited[subject_idx] = true;
+    let mut stack = vec![subject_idx];
+    while let Some(curr) = stack.pop() {
+        for (idx, word) in words.iter().enumerate() {
+            if !visited[idx]
+                && word.head == Some(curr)
+                && word.relation.relation == UniversalRelation::Conj
+            {
+                visited[idx] = true;
+                conjuncts.push(idx);
+                stack.push(idx);
+            }
+        }
+    }
     if conjuncts.is_empty() {
         return subject_person_and_number(&words[subject_idx], lang, lexicon);
     }

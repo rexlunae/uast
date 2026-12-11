@@ -280,7 +280,7 @@ impl LanguageProfile {
             null_subject: NullSubject::Never,
             clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
-            orthography: Orthography::spaced(),
+            orthography: Orthography::spaced().absorbing_period_after_quoted_terminal(),
             numbers: NumberFormat {
                 decimal_separator: ',',
                 grouping_separator: Some('\u{202f}'),
@@ -523,7 +523,7 @@ impl LanguageProfile {
             null_subject: NullSubject::when(&["Mood=Imp"]),
             clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
-            orthography: Orthography::spaced(),
+            orthography: Orthography::spaced().absorbing_period_after_quoted_terminal(),
             // Russian writes a comma for the fraction, as German does.
             numbers: NumberFormat::german(),
             inflects: vec![

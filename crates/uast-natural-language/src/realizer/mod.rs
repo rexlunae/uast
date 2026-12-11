@@ -88,7 +88,7 @@ impl<'a> Realizer<'a> {
         assign_case(&mut analysis, profile);
         let analysis = &analysis;
 
-        let mut order = profile.order.order(analysis)?;
+        let order = profile.order.order(analysis)?;
 
         // Every word's form first: whether two of them fuse is decided on the
         // forms written, not on their lemmas ("de el" is "del", "de la" is not).
@@ -99,10 +99,10 @@ impl<'a> Realizer<'a> {
 
         // When the target orthography explicitly absorbs a trailing matrix
         // period immediately after a direct quotation ending in `?` or `!`
-        // (English/German `"is house big?"` vs Spanish `«¿Vienes?».`), elide
-        // it before emitting tokens so `Realized::words()` never yields an
-        // empty token.
-        if profile.orthography.absorbs_period_after_quoted_terminal
+        // (English/German/Russian/French `"is house big?"` vs Spanish
+        // `«¿Vienes?».`), omit the period from the output text while keeping a
+        // zero-width alignment span in `spans` (filtered out by `Realized::words`).
+        let absorb_final_period = profile.orthography.absorbs_period_after_quoted_terminal
             && forms.len() >= 3
             && forms[forms.len() - 1] == "."
             && analysis.words[order[forms.len() - 1]].upos == UPos::Punct
@@ -118,20 +118,21 @@ impl<'a> Realizer<'a> {
                     f.name.as_str() == "PunctSide" && f.values.iter().any(|v| v.as_str() == "Fin")
                 })
             && analysis.words[order[forms.len() - 3]].upos == UPos::Punct
-            && matches!(forms[forms.len() - 3].as_str(), "?" | "!")
-        {
-            forms.pop();
-            order.pop();
-        }
+            && matches!(forms[forms.len() - 3].as_str(), "?" | "!");
 
         let mut text = String::new();
         let mut spans = vec![Span::EMPTY; forms.len()];
         let mut multiword_tokens: Vec<MultiwordToken> = Vec::new();
         let mut previous = Edge::Start;
         let mut at = 0;
-        while at < forms.len() {
+        let emit_len = if absorb_final_period {
+            forms.len() - 1
+        } else {
+            forms.len()
+        };
+        while at < emit_len {
             // The longest run the language fuses wins; anything else is one word.
-            let width = (1..=forms.len() - at)
+            let width = (1..=emit_len - at)
                 .rev()
                 .find(|&width| {
                     profile
@@ -188,6 +189,10 @@ impl<'a> Realizer<'a> {
                 });
             }
             at += width;
+        }
+        if absorb_final_period {
+            let end = text.len() as u64;
+            spans[emit_len] = Span::new(end, end).expect("empty span at end");
         }
 
         Ok(Realized {

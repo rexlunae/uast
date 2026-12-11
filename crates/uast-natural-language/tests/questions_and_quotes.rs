@@ -675,15 +675,57 @@ fn coordinated_subjects_elided_period_tokens_and_spanish_quote_periods() {
     let en = tag("en");
     let de = tag("de");
     let es = tag("es");
+    let ru = tag("ru");
+    let you_concept: uast_core::ConceptId = "uast:you".parse().unwrap();
 
-    // 1. Coordinated subject `Do the man and the dog see the house?` -> German
-    // selects plural `Sehen`, not singular `Sieht`.
+    // 1. Coordinated subjects (`Do the man and the dog see the house?` and
+    // 3-part chained `Do the man and the dog and you see the house?`) traverse
+    // the full `Conj` subtree and choose plural 3rd (`Sehen`) vs plural 2nd (`Seht`).
+    let mut en_coord = LanguagePack::new(PackMetadata {
+        name: "English Coord Pron Test".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_coord.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "you".to_string(),
+        language: en.clone(),
+        upos: Some(UPos::Pron),
+        concepts: vec![you_concept.clone()],
+        inflections: vec![uast_core::Inflection {
+            form: "you".to_string(),
+            features: vec![
+                "Case=Nom".parse().unwrap(),
+                "Number=Sing".parse().unwrap(),
+                "Person=2".parse().unwrap(),
+            ],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
     let mut de_coord = LanguagePack::new(PackMetadata {
         name: "German Coord Test".to_string(),
         language: de.clone(),
         version: "0.1.0".to_string(),
         license: "MIT".to_string(),
         source: None,
+    });
+    de_coord.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "du".to_string(),
+        language: de.clone(),
+        upos: Some(UPos::Pron),
+        concepts: vec![you_concept],
+        inflections: vec![uast_core::Inflection {
+            form: "du".to_string(),
+            features: vec![
+                "Case=Nom".parse().unwrap(),
+                "Number=Sing".parse().unwrap(),
+                "Person=2".parse().unwrap(),
+            ],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
     });
     de_coord.catalog.lexicon.push(uast_core::Lexeme {
         headword: "und".to_string(),
@@ -713,6 +755,15 @@ fn coordinated_subjects_elided_period_tokens_and_spanish_quote_periods() {
                 dialect: None,
             },
             uast_core::Inflection {
+                form: "seht".to_string(),
+                features: vec![
+                    "Number=Plur".parse().unwrap(),
+                    "Person=2".parse().unwrap(),
+                    "Tense=Pres".parse().unwrap(),
+                ],
+                dialect: None,
+            },
+            uast_core::Inflection {
                 form: "sehen".to_string(),
                 features: vec![
                     "Number=Plur".parse().unwrap(),
@@ -725,12 +776,26 @@ fn coordinated_subjects_elided_period_tokens_and_spanish_quote_periods() {
         ..uast_core::Lexeme::default()
     });
     let mut store = PackStore::with_builtins();
+    store.add(en_coord);
     store.add(de_coord);
     assert_eq!(
         store
             .translate_sentence("Do the man and the dog see the house?", &en, &de, &[])
             .expect("translates coordinated subject question to German"),
         "Sehen der Mann und der Hund das Haus?"
+    );
+    assert_eq!(
+        store
+            .translate_sentence(
+                "Do the man and the dog and you see the house?",
+                &en,
+                &de,
+                &[]
+            )
+            .expect(
+                "translates 3-part coordinated subject question with 2nd-person final conjunct"
+            ),
+        "Seht der Mann und der Hund und du das Haus?"
     );
 
     // 2. When English absorbs the trailing matrix period after a quoted `?`,
@@ -767,6 +832,11 @@ fn coordinated_subjects_elided_period_tokens_and_spanish_quote_periods() {
         .realize(&en_quote_tree, &en, &LanguageProfile::english())
         .expect("realizes English quoted question");
     assert_eq!(realized_en.text, "Child says \"is house big?\"");
+    assert_eq!(
+        realized_en.spans.len(),
+        en_quote_tree.words.len(),
+        "alignment spans must preserve 1-to-1 length with input analysis words"
+    );
     let en_tokens: Vec<&str> = realized_en.words().collect();
     assert!(
         en_tokens.iter().all(|tok| !tok.is_empty()),
@@ -774,8 +844,51 @@ fn coordinated_subjects_elided_period_tokens_and_spanish_quote_periods() {
     );
     assert_eq!(en_tokens.last().copied(), Some("\""));
 
-    // 3. Spanish preserves the outer matrix period after a quoted question
-    // (`«... ?».`), unlike English.
+    // 3. Russian absorbs the outer period after a quoted question (`«Ты придёшь?»`),
+    // while preserving 1-to-1 span alignment.
+    let ru_quote_tree = DependencyAnalysis::from_conllu(
+        "1\tОна\tона\tPRON\t_\t_\t2\tnsubj\t_\t_\n\
+         2\tспросила\tспросить\tVERB\t_\tTense=Past\t0\troot\t_\t_\n\
+         3\t«\t«\tPUNCT\t_\tPunctSide=Ini\t5\tpunct\t_\t_\n\
+         4\tТы\tты\tPRON\t_\t_\t5\tnsubj\t_\t_\n\
+         5\tпридёшь\tприйти\tVERB\t_\tMood=Int|Tense=Pres\t2\tccomp\t_\t_\n\
+         6\t?\t?\tPUNCT\t_\t_\t5\tpunct\t_\t_\n\
+         7\t»\t»\tPUNCT\t_\tPunctSide=Fin\t5\tpunct\t_\t_\n\
+         8\t.\t.\tPUNCT\t_\t_\t2\tpunct\t_\t_\n",
+    )
+    .expect("valid Russian quote tree");
+    let mut ru_cat = Catalog::seed_russian();
+    for (hw, upos, form, feats) in [
+        ("она", UPos::Pron, "она", vec![]),
+        ("спросить", UPos::Verb, "спросила", vec!["Tense=Past"]),
+        ("ты", UPos::Pron, "ты", vec![]),
+        ("прийти", UPos::Verb, "придёшь", vec!["Tense=Pres"]),
+    ] {
+        ru_cat.lexicon.push(uast_core::Lexeme {
+            headword: hw.to_string(),
+            language: ru.clone(),
+            upos: Some(upos),
+            inflections: vec![uast_core::Inflection {
+                form: form.to_string(),
+                features: feats.into_iter().map(|f| f.parse().unwrap()).collect(),
+                dialect: None,
+            }],
+            ..uast_core::Lexeme::default()
+        });
+    }
+    let realized_ru = Realizer::new(&ru_cat)
+        .realize(&ru_quote_tree, &ru, &LanguageProfile::russian())
+        .expect("realizes Russian quoted question");
+    assert!(
+        realized_ru.text.ends_with("?»"),
+        "Russian must absorb outer period after quoted question, got {:?}",
+        realized_ru.text
+    );
+    assert_eq!(realized_ru.spans.len(), ru_quote_tree.words.len());
+    assert!(realized_ru.words().all(|tok| !tok.is_empty()));
+
+    // 4. Spanish preserves the outer matrix period after a quoted question
+    // (`«... ?».`), unlike English and Russian.
     let es_quote_tree = DependencyAnalysis::from_conllu(
         "1\tElla\tella\tPRON\t_\t_\t2\tnsubj\t_\t_\n\
          2\tpreguntó\tpreguntar\tVERB\t_\tTense=Past\t0\troot\t_\t_\n\
