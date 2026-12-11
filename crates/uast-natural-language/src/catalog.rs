@@ -111,9 +111,23 @@ impl Catalog {
                 Valency::Unknown
             };
         }
+        // Keep every word class for a lemma, ordering entries with the same
+        // headword by descending observed frequency so a rare homograph class
+        // does not shadow the dominant class during single-token lookup.
+        let mut entries: Vec<Lexeme> = lexicon.into_values().collect();
+        entries.sort_by(|a, b| {
+            a.headword
+                .cmp(&b.headword)
+                .then_with(|| b.frequency.cmp(&a.frequency))
+                .then_with(|| {
+                    a.upos
+                        .map(|u| u.to_string())
+                        .cmp(&b.upos.map(|u| u.to_string()))
+                })
+        });
         Self {
             languages: Vec::new(),
-            lexicon: lexicon.into_values().collect(),
+            lexicon: entries,
         }
     }
 
@@ -554,17 +568,11 @@ impl Catalog {
         Some(count)
     }
 
-    /// Finds the language recorded under `code` (exact language code or
-    /// registered dialect tag).
+    /// Finds the language recorded under `code`.
     pub fn language(&self, code: &LanguageTag) -> Option<&Language> {
         self.languages
             .iter()
             .find(|language| &language.code == code)
-            .or_else(|| {
-                self.languages
-                    .iter()
-                    .find(|language| language.dialects.iter().any(|dialect| &dialect.tag == code))
-            })
     }
 }
 

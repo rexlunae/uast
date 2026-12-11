@@ -47,10 +47,10 @@ fn french_profile() -> LanguageProfile {
 
 #[test]
 fn pack_built_from_unimorph_and_concepts_roundtrips_through_disk_and_translates() {
-    let fr = tag("fr");
+    let it = tag("it");
     let mut pack = LanguagePack::new(PackMetadata {
-        name: "French Test Pack".to_string(),
-        language: fr.clone(),
+        name: "Italian Test Pack".to_string(),
+        language: it.clone(),
         version: "0.1.0".to_string(),
         license: "CC-BY-SA-4.0".to_string(),
         source: Some("https://unimorph.github.io/".to_string()),
@@ -59,19 +59,19 @@ fn pack_built_from_unimorph_and_concepts_roundtrips_through_disk_and_translates(
 
     let imported_forms = pack
         .import_unimorph(
-            "# French paradigms\n\
-             le\tle\tDET;MASC;SG\n\
-             le\tla\tDET;FEM;SG\n\
-             le\tles\tDET;MASC;PL\n\
-             le\tles\tDET;FEM;PL\n\
-             maison\tmaison\tN;FEM;SG\n\
-             maison\tmaisons\tN;FEM;PL\n\
-             être\test\tAUX;IND;PRS;3;SG\n\
-             être\tsont\tAUX;IND;PRS;3;PL\n\
-             grand\tgrand\tADJ;MASC;SG\n\
-             grand\tgrande\tADJ;FEM;SG\n\
-             grand\tgrands\tADJ;MASC;PL\n\
-             grand\tgrandes\tADJ;FEM;PL\n",
+            "# Italian paradigms\n\
+             il\til\tDET;MASC;SG\n\
+             il\tla\tDET;FEM;SG\n\
+             il\ti\tDET;MASC;PL\n\
+             il\tle\tDET;FEM;PL\n\
+             dimora\tdimora\tN;FEM;SG\n\
+             dimora\tdimore\tN;FEM;PL\n\
+             essere\tè\tAUX;IND;PRS;3;SG\n\
+             essere\tsono\tAUX;IND;PRS;3;PL\n\
+             vasto\tvasto\tADJ;MASC;SG\n\
+             vasto\tvasta\tADJ;FEM;SG\n\
+             vasto\tvasti\tADJ;MASC;PL\n\
+             vasto\tvaste\tADJ;FEM;PL\n",
         )
         .expect("imports UniMorph");
     assert_eq!(imported_forms, 12);
@@ -79,10 +79,10 @@ fn pack_built_from_unimorph_and_concepts_roundtrips_through_disk_and_translates(
     let imported_concepts = pack
         .import_concept_tsv(
             "# Concept links\n\
-             le\tuast:definite_article\tDET\n\
-             maison\tuast:house\tNOUN\n\
-             être\tuast:copula\tAUX\n\
-             grand\tuast:big\tADJ\n",
+             il\tuast:definite_article\tDET\n\
+             dimora\tuast:house\tNOUN\n\
+             essere\tuast:copula\tAUX\n\
+             vasto\tuast:big\tADJ\n",
         )
         .expect("imports concepts");
     assert_eq!(imported_concepts, 4);
@@ -96,45 +96,45 @@ fn pack_built_from_unimorph_and_concepts_roundtrips_through_disk_and_translates(
             .as_nanos()
     ));
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    let path = dir.join("fr.json");
+    let path = dir.join("it.json");
     pack.write_file(&path).expect("writes pack JSON");
 
     let mut store = PackStore::with_builtins();
-    assert!(!store.supports_pair(&tag("en"), &fr));
+    assert!(!store.supports_pair(&tag("en"), &it));
     assert_eq!(store.load_dir(&dir).expect("loads dir"), 1);
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(store.supports_pair(&tag("en"), &fr));
-    assert!(store.supports_pair(&fr, &tag("de")));
+    assert!(store.supports_pair(&tag("en"), &it));
+    assert!(store.supports_pair(&it, &tag("de")));
 
-    // Detection now identifies French from the loaded pack.
+    // Detection now identifies Italian from the loaded pack.
     assert_eq!(
-        store.detect_language("La maison est grande."),
-        Some(fr.clone())
+        store.detect_language("La dimora è vasta."),
+        Some(it.clone())
     );
 
     // Bidirectional concept-mediated translation with zero pairwise tables.
     assert_eq!(
         store
-            .translate_sentence("The house is big.", &tag("en"), &fr, &[])
-            .expect("en -> fr"),
-        "La maison est grande."
+            .translate_sentence("The house is big.", &tag("en"), &it, &[])
+            .expect("en -> it"),
+        "La dimora è vasta."
     );
     assert_eq!(
         store
-            .translate_sentence("La maison est grande.", &fr, &tag("en"), &[])
-            .expect("fr -> en"),
+            .translate_sentence("La dimora è vasta.", &it, &tag("en"), &[])
+            .expect("it -> en"),
         "The house is big."
     );
     assert_eq!(
         store
-            .translate_sentence("La maison est grande.", &fr, &tag("es"), &[])
-            .expect("fr -> es"),
+            .translate_sentence("La dimora è vasta.", &it, &tag("es"), &[])
+            .expect("it -> es"),
         "La casa es grande."
     );
     assert_eq!(
         store
-            .translate_sentence("La maison est grande.", &fr, &tag("de"), &[])
-            .expect("fr -> de"),
+            .translate_sentence("La dimora è vasta.", &it, &tag("de"), &[])
+            .expect("it -> de"),
         "Das Haus ist groß."
     );
 }
@@ -303,6 +303,45 @@ fn conllu_homographs_dialect_detection_dialect_concepts_and_russian_company_work
     assert!(
         !casa.inflections.is_empty(),
         "dialect concept link must keep base Spanish inflections"
+    );
+    // Regional concept override must NOT be merged with base `uast:house` into
+    // an ambiguous multi-concept entry.
+    assert_eq!(
+        casa.concepts
+            .iter()
+            .map(uast_core::ConceptId::as_str)
+            .collect::<Vec<_>>(),
+        vec!["uast:dwelling"]
+    );
+
+    // 2b. A word shared across TWO regional packs (`es-MX` and `es-AR`) must
+    // vote for base `es`, not falsely identify whichever region was loaded first.
+    let mut mx_shared = LanguagePack::new(PackMetadata {
+        name: "MX Shared".to_string(),
+        language: tag("es-MX"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    mx_shared
+        .import_unimorph("panamericano\tpanamericano\tN;MASC;SG\n")
+        .expect("mx shared");
+    let mut ar_shared = LanguagePack::new(PackMetadata {
+        name: "AR Shared".to_string(),
+        language: tag("es-AR"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    ar_shared
+        .import_unimorph("panamericano\tpanamericano\tN;MASC;SG\n")
+        .expect("ar shared");
+    store.add(mx_shared);
+    store.add(ar_shared);
+    assert_eq!(
+        store.detect_language("panamericano"),
+        Some(tag("es")),
+        "shared word across es-MX and es-AR must detect base es, not one region"
     );
 
     // 3. Loading a Russian vocabulary pack must not disable built-in Russian

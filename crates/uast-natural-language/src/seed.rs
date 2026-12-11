@@ -313,45 +313,57 @@ impl Catalog {
         Self {
             languages: vec![language_record(fr).expect("a recorded language")],
             lexicon: vec![
-                entry_in(
-                    fr,
-                    UPos::Det,
-                    "le",
-                    &[
-                        ("le", &["Gender=Masc", "Number=Sing"]),
-                        ("la", &["Gender=Fem", "Number=Sing"]),
-                        ("les", &["Gender=Masc", "Number=Plur"]),
-                        ("les", &["Gender=Fem", "Number=Plur"]),
-                    ],
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Det,
+                        "le",
+                        &[
+                            ("le", &["Gender=Masc", "Number=Sing"]),
+                            ("la", &["Gender=Fem", "Number=Sing"]),
+                            ("les", &["Gender=Masc", "Number=Plur"]),
+                            ("les", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    ConceptId::DEFINITE_ARTICLE,
                 ),
-                entry_in(
-                    fr,
-                    UPos::Noun,
-                    "maison",
-                    &[
-                        ("maison", &["Gender=Fem", "Number=Sing"]),
-                        ("maisons", &["Gender=Fem", "Number=Plur"]),
-                    ],
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "maison",
+                        &[
+                            ("maison", &["Gender=Fem", "Number=Sing"]),
+                            ("maisons", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("house"),
                 ),
-                entry_in(
-                    fr,
-                    UPos::Adj,
-                    "grand",
-                    &[
-                        ("grand", &["Gender=Masc", "Number=Sing"]),
-                        ("grande", &["Gender=Fem", "Number=Sing"]),
-                        ("grands", &["Gender=Masc", "Number=Plur"]),
-                        ("grandes", &["Gender=Fem", "Number=Plur"]),
-                    ],
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "grand",
+                        &[
+                            ("grand", &["Gender=Masc", "Number=Sing"]),
+                            ("grande", &["Gender=Fem", "Number=Sing"]),
+                            ("grands", &["Gender=Masc", "Number=Plur"]),
+                            ("grandes", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("big"),
                 ),
-                entry_in(
-                    fr,
-                    UPos::Aux,
-                    "être",
-                    &[
-                        ("est", &["Number=Sing", "Person=3", "Tense=Pres"]),
-                        ("sont", &["Number=Plur", "Person=3", "Tense=Pres"]),
-                    ],
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Aux,
+                        "être",
+                        &[
+                            ("est", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("sont", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                        ],
+                    ),
+                    ConceptId::COPULA,
                 ),
             ],
         }
