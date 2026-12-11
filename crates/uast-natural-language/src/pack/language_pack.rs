@@ -491,10 +491,11 @@ fn merge_into_lexeme(existing: &mut Lexeme, incoming: Lexeme, prefer_existing_co
                 // Append the incoming marked form so existing marked forms keep
                 // their precedence, then move any bare copies of the same
                 // spelling behind it so `match_word` sees the features first.
+                let incoming_lower = inflection.form.to_lowercase();
                 let mut bare_copies = Vec::new();
                 let mut kept = Vec::with_capacity(existing.inflections.len());
                 for seen in existing.inflections.drain(..) {
-                    if seen.form == inflection.form && seen.features.is_empty() {
+                    if seen.features.is_empty() && seen.form.to_lowercase() == incoming_lower {
                         bare_copies.push(seen);
                     } else {
                         kept.push(seen);
