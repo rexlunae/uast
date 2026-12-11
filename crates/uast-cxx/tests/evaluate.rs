@@ -6478,6 +6478,20 @@ static int earlier_alias_before_later_tag() {
     return int(sizeof(Before)) + Reused::value * 10 + Mix::value * 100;
 }
 
+static auto deferred_helper() {
+    int x = 3;
+    return x;
+}
+
+static int lazy_alias_noexcept_and_deferred_array() {
+    int x = 0;
+    using NoexceptA = decltype(noexcept(x));
+    typedef decltype(noexcept(x)) NoexceptB;
+    using Arr = decltype(deferred_helper())[2];
+    auto n = deferred_helper();
+    return int(sizeof(NoexceptA)) + int(sizeof(NoexceptB)) + int(sizeof(Arr)) + n;
+}
+
 int main() {
     int c1 = count_for(ptr_for<1>());
     int c2 = count_for(ptr_for<2>());
@@ -6490,7 +6504,8 @@ int main() {
         + read_before_tag()
         + alias_tag_through_lambda()
         + typedef_tag_unused()
-        + earlier_alias_before_later_tag();
+        + earlier_alias_before_later_tag()
+        + lazy_alias_noexcept_and_deferred_array();
 }
 "#,
     );

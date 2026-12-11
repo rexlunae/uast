@@ -136,12 +136,22 @@ impl Sema {
                 .into_iter()
                 .collect(),
             EntityKind::Concept => self.find_parameter(e, name).into_iter().collect(),
-            EntityKind::Block => self
-                .scopes
-                .get(&e)
-                .and_then(|t| t.names.get(name))
-                .cloned()
-                .unwrap_or_default(),
+            EntityKind::Block => {
+                let limit = self.block_lookup_pos;
+                self.scopes
+                    .get(&e)
+                    .and_then(|t| t.names.get(name))
+                    .map(|ids| {
+                        ids.iter()
+                            .copied()
+                            .filter(|&id| match (limit, self.entity(id).at) {
+                                (Some(at), Some(decl_at)) => decl_at < at,
+                                _ => true,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
             EntityKind::Alias(_) | EntityKind::Variable(_) => {
                 // A local alias is the scope of what follows it.
                 if let Some(ids) = self.scopes.get(&e).and_then(|t| t.names.get(name)) {
