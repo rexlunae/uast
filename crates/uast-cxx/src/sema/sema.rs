@@ -119,6 +119,9 @@ pub struct Sema {
     /// `(block_scope, tag_name)`, so reopening a block resets lookup visibility
     /// while preserving the tag's identity once its declaration is reached.
     pub(crate) block_tags: HashMap<(EntityId, Rc<str>), EntityId>,
+    /// When resolving a lazy local alias, the reference's token index so block
+    /// lookup only sees block-local tags declared before that reference.
+    pub(crate) block_lookup_pos: Option<usize>,
     /// Functions defined out of an explicit specialization of a class
     /// template (`template <> int A<int>::f()`, or a member of `template <>
     /// struct A<int>`): each with the class it names and where it is
@@ -198,6 +201,7 @@ impl Sema {
             closures: HashMap::new(),
             block_scopes: HashMap::new(),
             block_tags: HashMap::new(),
+            block_lookup_pos: None,
             specialized_members: vec![],
             enumerating: vec![],
             objects: vec![],

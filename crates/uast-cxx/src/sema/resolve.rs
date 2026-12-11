@@ -391,7 +391,12 @@ impl Sema {
         {
             // A non-type of the same name (`int stat(...)`) may hide a tag in
             // ordinary lookup; check type/namespace lookup before declaring one.
+            let prev = self.block_lookup_pos;
+            if self.declaring_aliases.contains(&ctx.scope) {
+                self.block_lookup_pos = Some(name.last().at);
+            }
             let found = self.lookup_prefix(ident, ctx.scope);
+            self.block_lookup_pos = prev;
             for candidate in found {
                 for g in self.follow(candidate) {
                     if matches!(
@@ -442,7 +447,14 @@ impl Sema {
                 }
                 id
             };
-            self.scopes.entry(scope).or_default().add(ident, id);
+            let table = self.scopes.entry(scope).or_default();
+            if !table
+                .names
+                .get(ident.as_ref())
+                .is_some_and(|ids| ids.contains(&id))
+            {
+                table.add(ident, id);
+            }
             let named = self.intern(Type::Record(id));
             return self.intern(Type::Elaborated {
                 qualifier: Rc::from(""),
@@ -451,6 +463,59 @@ impl Sema {
         }
         let text = self.name_text(name, ctx);
         self.intern(Type::Unknown(Rc::from(text)))
+    }
+
+    /// Registers any unqualified elaborated record tags (`struct Tag`,
+    /// `class Tag`, `union Tag`) appearing inside `ty` in the current scope
+    /// without eagerly resolving unrelated sub-types. Used at block-local
+    /// alias declarations (`using A = struct Tag*;`, `typedef struct Tag* A;`)
+    /// so tag lookup visibility stays tied to the declaration on every pass.
+    pub(crate) fn register_elaborated_tags(&mut self, ty: &TypeName, ctx: &Context) {
+        match ty {
+            TypeName::Elaborated(key, name) => {
+                for part in &name.parts {
+                    if let Some(args) = &part.arguments {
+                        for arg in args {
+                            self.register_elaborated_tags_in_arg(arg, ctx);
+                        }
+                    }
+                }
+                if matches!(key.as_ref(), "class" | "struct" | "union") {
+                    let _ = self.resolve_elaborated_type(key, name, ctx);
+                }
+            }
+            TypeName::Qualified(_, i)
+            | TypeName::Pointer(i)
+            | TypeName::LvalueReference(i)
+            | TypeName::RvalueReference(i)
+            | TypeName::MemberPointer(_, i)
+            | TypeName::Array(i, _)
+            | TypeName::Pack(i) => self.register_elaborated_tags(i, ctx),
+            TypeName::Function(ft) => {
+                self.register_elaborated_tags(&ft.result, ctx);
+                for p in &ft.parameters {
+                    self.register_elaborated_tags(&p.ty, ctx);
+                }
+            }
+            TypeName::Named(name) => {
+                for part in &name.parts {
+                    if let Some(args) = &part.arguments {
+                        for arg in args {
+                            self.register_elaborated_tags_in_arg(arg, ctx);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn register_elaborated_tags_in_arg(&mut self, arg: &TemplateArgument, ctx: &Context) {
+        match arg {
+            TemplateArgument::Type(t) => self.register_elaborated_tags(t, ctx),
+            TemplateArgument::Pack(inner) => self.register_elaborated_tags_in_arg(inner, ctx),
+            TemplateArgument::Expression(_) => {}
+        }
     }
 
     /// The nearest enclosing block scope, namespace's first declaration, or
@@ -595,8 +660,19 @@ impl Sema {
         }
         let candidates = match scope {
             // Before `::` only namespaces, types and templates count.
-            None if prefix => self.lookup_prefix(&identifier, ctx.scope),
-            None => self.lookup(&identifier, ctx.scope),
+            None => {
+                let prev = self.block_lookup_pos;
+                if self.declaring_aliases.contains(&ctx.scope) {
+                    self.block_lookup_pos = Some(part.at);
+                }
+                let found = if prefix {
+                    self.lookup_prefix(&identifier, ctx.scope)
+                } else {
+                    self.lookup(&identifier, ctx.scope)
+                };
+                self.block_lookup_pos = prev;
+                found
+            }
             Some(Found::Entity(s)) => self.lookup_in(s, &identifier),
             Some(Found::Type(t)) => {
                 if self.is_dependent(t) {
@@ -719,9 +795,11 @@ impl Sema {
             // it is used.
             EntityKind::Alias(a) if self.is_local_alias(e) => {
                 let ty = a.ty.clone();
-                let declared_in = self.entity(e).parent.expect("a local alias's scope");
-                let local = Context::new(declared_in, ctx.env.clone());
-                Some(Found::Type(self.resolve_type(&ty, &local)))
+                let local = Context::new(e, ctx.env.clone());
+                self.declaring_aliases.push(e);
+                let resolved = self.resolve_type(&ty, &local);
+                self.declaring_aliases.pop();
+                Some(Found::Type(resolved))
             }
             EntityKind::Alias(_) => {
                 let t = self.type_of_entity(e);

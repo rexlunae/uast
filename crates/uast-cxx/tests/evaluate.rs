@@ -6438,12 +6438,74 @@ static auto read_before_tag() {
     return a;
 }
 
+static int AliasTag = 3;
+static auto alias_tag_through_lambda() {
+    int before = AliasTag;
+    using A = struct AliasTag*;
+    auto g = [] {
+        A p = nullptr;
+        return p;
+    };
+    auto p = g();
+    AliasTag* q = p;
+    return q == nullptr ? before + 4 : 0;
+}
+
+static auto typedef_tag_unused() {
+    typedef struct TypedefTag* B;
+    (void)sizeof(B);
+    TypedefTag* q = nullptr;
+    return q == nullptr ? 5 : 0;
+}
+
+template <class T, class U>
+struct SameArgs {
+    static constexpr int value = 0;
+};
+template <class T>
+struct SameArgs<T, T> {
+    static constexpr int value = 1;
+};
+
+static int Value = 11;
+static int MixVal = 13;
+static int earlier_alias_before_later_tag() {
+    using Before = decltype(Value);
+    using After = struct Value*;
+    (void)sizeof(After);
+    using Reused = SameArgs<struct ReuseTag*, ReuseTag*>;
+    using Mix = SameArgs<decltype(MixVal), struct MixVal*>;
+    return int(sizeof(Before)) + Reused::value * 10 + Mix::value * 100;
+}
+
+static auto deferred_helper() {
+    int x = 3;
+    return x;
+}
+
+static int lazy_alias_noexcept_and_deferred_array() {
+    int x = 0;
+    using NoexceptA = decltype(noexcept(x));
+    typedef decltype(noexcept(x)) NoexceptB;
+    using Arr = decltype(deferred_helper())[2];
+    auto n = deferred_helper();
+    return int(sizeof(NoexceptA)) + int(sizeof(NoexceptB)) + int(sizeof(Arr)) + n;
+}
+
 int main() {
     int c1 = count_for(ptr_for<1>());
     int c2 = count_for(ptr_for<2>());
     int comma_sz = int(sizeof(decltype((CommaRank{}, 1))));
     const int* p = RvalConv{};
-    return c1 * 10 + c2 + comma_sz * 100 + *p + read_before_tag();
+    return c1 * 10
+        + c2
+        + comma_sz * 100
+        + *p
+        + read_before_tag()
+        + alias_tag_through_lambda()
+        + typedef_tag_unused()
+        + earlier_alias_before_later_tag()
+        + lazy_alias_noexcept_and_deferred_array();
 }
 "#,
     );
