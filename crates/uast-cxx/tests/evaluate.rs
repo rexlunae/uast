@@ -5538,3 +5538,913 @@ int main() { return apply(S::f<int>); }
 "#,
     );
 }
+
+/// An unqualified elaborated type specifier (`typedef struct OpaqueStruct Opaque;`,
+/// `typedef struct Same Same;`, `int f(struct NeverDefined*);`) declares an
+/// incomplete record in the enclosing namespace scope when no type of that
+/// name exists yet, so pointers to it match across declarations and calls.
+#[test]
+fn opaque_elaborated_struct_types_match_in_calls() {
+    same(
+        "opaque_elaborated_struct",
+        r#"
+typedef struct PreparedDictStruct PreparedDict;
+typedef struct SameName SameName;
+struct Holder { PreparedDict* dict; SameName* same; };
+int destroy_dict(PreparedDict* d) { return d ? 7 : 3; }
+int inspect_same(const SameName* s) { return s ? 11 : 5; }
+int accept_raw(struct RawOpaque* r) { return r ? 13 : 2; }
+int main() {
+    int dummy = 0;
+    Holder h{reinterpret_cast<PreparedDict*>(&dummy), nullptr};
+    return destroy_dict(h.dict) + inspect_same(h.same) + accept_raw(nullptr);
+}
+"#,
+    );
+}
+
+/// Inside a non-complete-class member declaration (such as a static data
+/// member's type and in-class initializer), unqualified lookup sees only
+/// members of the enclosing class declared before it, so an inherited
+/// `enum class Kind` is found before a nested `enum class Kind` declared
+/// later in the derived class.
+#[test]
+fn member_declaration_lookup_respects_declaration_order() {
+    same(
+        "member_declaration_order",
+        r#"
+struct Base {
+    enum class Kind { kFirst = 3, kDerived = 7 };
+    const Kind kind;
+    Base(Kind k) : kind(k) {}
+};
+struct Derived : Base {
+    static const Kind kKind = Kind::kDerived;
+    static bool matches(const Base* b) { return b->kind == kKind; }
+    enum class Kind { kOne = 10, kTwo = 20 };
+    Derived(Kind k) : Base(kKind), inner(k) {}
+    Kind inner;
+};
+int main() {
+    Derived d(Derived::Kind::kTwo);
+    return (Derived::matches(&d) ? 1 : 0) + static_cast<int>(d.kind) + static_cast<int>(d.inner);
+}
+"#,
+    );
+}
+
+/// A `static constexpr auto` member initialized by calling a function whose
+/// `auto` return type is deduced from a local variable in its body deduces
+/// the callee's return type before laying out or using the member.
+#[test]
+fn auto_static_member_deduces_pending_callee_return_type() {
+    same(
+        "auto_static_member_pending_return",
+        r#"
+template <int N>
+struct Arr {
+    int elems[N];
+    constexpr const int* data() const { return elems; }
+};
+template <int... Xs>
+struct Traits {
+    template <int Scale>
+    static constexpr auto calc() {
+        Arr<sizeof...(Xs) + 1> result{};
+        int off = 1;
+        int i = 0;
+        (((result.elems[i++] = off), (off += Xs * Scale)), ...);
+        result.elems[i] = off;
+        return result;
+    }
+    static constexpr auto kOffsets = calc<2>();
+};
+const int* const table[] = {
+    Traits<1, 3>::kOffsets.data(),
+    Traits<2>::kOffsets.data(),
+};
+int main() {
+    return table[0][0] + table[0][1] + table[0][2] + table[1][0] + table[1][1];
+}
+"#,
+    );
+}
+
+/// Declarations as conditions in `if`, `while`, `for`, and `switch`,
+/// including pointer nullability qualifiers (`_Nullable`), post-declarator
+/// attributes (`[[maybe_unused]]`), and per-iteration destruction of
+/// objects declared in loop conditions across normal exit, `continue`, and
+/// `break`.
+#[test]
+fn declarations_as_conditions_in_control_flow() {
+    same(
+        "declaration_conditions",
+        r#"
+static int dtors = 0;
+struct Guard {
+    int v;
+    explicit operator bool() const { return v > 0; }
+    ~Guard() { dtors += 1; }
+};
+static const char* next_msg(int* n) {
+    if (*n <= 0) return nullptr;
+    *n -= 1;
+    return "x";
+}
+static int next_val(int* n) {
+    int v = *n;
+    *n -= 1;
+    return v;
+}
+int main() {
+    int sum = 0;
+    if (int a = 5) {
+        sum += a;
+    } else {
+        sum += 100;
+    }
+    if (int b = 0) {
+        sum += 100;
+    } else {
+        sum += b + 2;
+    }
+    int count = 3;
+    while (const char* msg [[maybe_unused]] = next_msg(&count)) {
+        sum += 4;
+    }
+    int g = 4;
+    while (Guard x = Guard{next_val(&g)}) {
+        if (x.v == 3) continue;
+        sum += x.v;
+        if (x.v == 2) break;
+    }
+    int f = 3;
+    for (int step = 1; Guard y = Guard{next_val(&f)}; step += 1) {
+        sum += y.v * step;
+    }
+    switch (int s = 2) {
+        case 2: sum += s * 10; break;
+        default: sum += 100; break;
+    }
+    return sum + dtors;
+}
+"#,
+    );
+    // Clang's `_Nullable` qualifier on a pointer declared in a `while` condition
+    // with a trailing `[[maybe_unused]]` attribute (as Abseil's `ABSL_DCHECK_GE`
+    // expands to).
+    let nullable_source = r#"
+static const char* next_msg(int* n) {
+    if (*n <= 0) return nullptr;
+    *n -= 1;
+    return "x";
+}
+int main() {
+    int n = 3;
+    int sum = 0;
+    while (const char* _Nullable msg [[maybe_unused]] = next_msg(&n)) {
+        sum += 5;
+    }
+    return sum;
+}
+"#;
+    assert_eq!(evaluated(nullable_source), Ok(15));
+}
+
+/// Standalone type parsing (`Parser::type_in`) inside a constant template
+/// argument expression recognizes nested template-ids like
+/// `!std::is_reference_v<To>` inside `std::enable_if_t<..., std::remove_cv_t<To>>`,
+/// as `absl::implicit_cast` writes them.
+#[test]
+fn template_id_inside_standalone_type_expression() {
+    same(
+        "standalone_type_template_id",
+        r#"
+namespace std {
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T, T v> struct integral_constant { static constexpr T value = v; };
+template <bool B> using bool_constant = integral_constant<bool, B>;
+using true_type = bool_constant<true>;
+using false_type = bool_constant<false>;
+template <class T> struct is_reference : false_type {};
+template <class T> struct is_reference<T&> : true_type {};
+template <class T> struct is_reference<T&&> : true_type {};
+template <class T> inline constexpr bool is_reference_v = is_reference<T>::value;
+template <class T> struct remove_cv { using type = T; };
+template <class T> struct remove_cv<const T> { using type = T; };
+template <class T> struct remove_cv<volatile T> { using type = T; };
+template <class T> struct remove_cv<const volatile T> { using type = T; };
+template <class T> using remove_cv_t = typename remove_cv<T>::type;
+template <class T> struct is_pointer : false_type {};
+template <class T> struct is_pointer<T*> : true_type {};
+template <class T> struct is_pointer<T* const> : true_type {};
+template <class T> inline constexpr bool is_pointer_v = is_pointer<T>::value;
+template <class T> inline constexpr bool is_class_v = __is_class(T);
+}
+namespace absl {
+template <class T> struct type_identity { using type = T; };
+template <class T> using type_identity_t = typename type_identity<T>::type;
+namespace type_traits_internal {
+template <typename T, typename = void>
+struct IsViewImpl : std::false_type {};
+template <typename T>
+struct IsViewImpl<T, std::enable_if_t<std::is_class_v<typename T::absl_internal_is_view>>>
+    : T::absl_internal_is_view {};
+template <typename T>
+struct IsView : std::bool_constant<std::is_pointer_v<T> || IsViewImpl<T>::value> {};
+}
+template <typename To>
+constexpr std::enable_if_t<
+    !type_traits_internal::IsView<std::enable_if_t<
+        !std::is_reference_v<To>, std::remove_cv_t<To>>>::value,
+    To>
+implicit_cast(absl::type_identity_t<To> to) {
+    return to;
+}
+template <typename To>
+constexpr std::enable_if_t<
+    type_traits_internal::IsView<std::enable_if_t<!std::is_reference_v<To>,
+                                                  std::remove_cv_t<To>>>::value,
+    To>
+implicit_cast(absl::type_identity_t<To> to) {
+    return to;
+}
+}
+int main() {
+    const char* s = "hi";
+    const char* p = absl::implicit_cast<const char*>(s);
+    int x = absl::implicit_cast<int>(7);
+    return (p == s ? 1 : 0) + x;
+}
+"#,
+    );
+}
+
+/// An unsized array initialized by a pack expansion (`T a[] = { pack... }`)
+/// takes its bound from the expanded pack length rather than counting the
+/// expansion as a single element.
+#[test]
+fn array_bound_counts_pack_expansion_elements() {
+    same(
+        "array_bound_pack_expansion",
+        r#"
+template <int... Ns>
+struct Table {
+    static constexpr int values[] = { (Ns * 2)... };
+    static constexpr int count = sizeof(values) / sizeof(values[0]);
+};
+int main() {
+    return Table<1, 3, 5>::count * 10 + Table<1, 3, 5>::values[0]
+        + Table<1, 3, 5>::values[1] + Table<1, 3, 5>::values[2];
+}
+"#,
+    );
+}
+
+/// Temporaries with destructors made on the right-hand side of `&&` or `||`
+/// are constructed and destroyed only when that side actually runs.
+#[test]
+fn logical_rhs_temporaries_are_destroyed_only_when_evaluated() {
+    same(
+        "logical_rhs_temporaries",
+        r#"
+static int ctors = 0;
+static int dtors = 0;
+struct Box {
+    int v;
+    Box(int x) : v(x) { ctors += 1; }
+    ~Box() { dtors += 1; }
+};
+static Box make(int x) { return Box(x); }
+int main() {
+    int score = 0;
+    if (false && make(1).v == 1) score += 100;
+    if (true || make(2).v == 2) score += 1;
+    if (true && make(3).v == 3) score += 2;
+    if (false || make(4).v == 4) score += 4;
+    if (true && make(5).v == 99) score += 100;
+    return score + ctors * 10 + dtors * 10;
+}
+"#,
+    );
+}
+
+/// C string builtins (`__builtin_strrchr`, `__builtin_strchr`,
+/// `__builtin_strcmp`, `__builtin_strncmp`, `__builtin_strstr`,
+/// `__builtin_memchr`) lower to the matching C library calls.
+#[test]
+fn c_string_builtins_lower_to_libc() {
+    same(
+        "c_string_builtins",
+        r#"
+int main() {
+    const char* path = "a/b/file.txt";
+    const char* last = __builtin_strrchr(path, '/');
+    const char* first = __builtin_strchr(path, '/');
+    const char* sub = __builtin_strstr(path, "file");
+    int eq = __builtin_strcmp(last + 1, "file.txt") == 0;
+    int neq = __builtin_strncmp(first + 1, "b/", 2) == 0;
+    int found = __builtin_memchr(path, '.', 12) != nullptr;
+    return int(last - path) + int(first - path) + int(sub - path) + eq + neq + found;
+}
+"#,
+    );
+}
+
+/// An integer literal `0` converts to a pointer parameter in calls and
+/// constructors while still preferring an exact integer overload over a
+/// pointer overload.
+#[test]
+fn zero_literal_converts_to_pointer_parameter() {
+    same(
+        "zero_literal_null_pointer",
+        r#"
+static int take_ptr(unsigned long* p) { return p ? 1 : 7; }
+static int pick(int) { return 3; }
+static int pick(int*) { return 100; }
+struct Box {
+    int* p;
+    Box(int* ptr) : p(ptr) {}
+};
+int main() {
+    Box b(0);
+    return take_ptr(0) + pick(0) + (b.p == nullptr ? 5 : 0);
+}
+"#,
+    );
+}
+
+/// Generic lambdas with `auto` parameters (`[&](auto x)`, `[](const auto& x)`,
+/// `decltype(tag)::type`) synthesize template parameters on the closure's
+/// `operator()` and lower for each instantiation.
+#[test]
+fn generic_lambda_with_auto_parameters() {
+    same(
+        "generic_lambda_auto",
+        r#"
+template <class T> struct Tag { using type = T; };
+template <class F> int dispatch(bool wide, F f) {
+    if (wide) return f(Tag<long>{});
+    return f(Tag<int>{});
+}
+int main() {
+    int base = 3;
+    auto add = [&](const auto& x) { return base + int(x); };
+    int a = dispatch(false, [&](auto tag) {
+        using T = typename decltype(tag)::type;
+        return add(T(4));
+    });
+    int b = dispatch(true, [&](auto tag) {
+        using T = typename decltype(tag)::type;
+        return add(T(sizeof(T)));
+    });
+    return a + b;
+}
+"#,
+    );
+}
+
+/// Temporaries made on the right-hand side of `&&` / `||` stay alive until the
+/// enclosing full-expression ends, including across nested short-circuiting.
+#[test]
+fn logical_rhs_temporaries_live_until_full_expression_end() {
+    same(
+        "logical_rhs_temporary_lifetime",
+        r#"
+static int dtors = 0;
+struct Box {
+    int v;
+    Box(int x) : v(x) {}
+    ~Box() { dtors += 1; }
+};
+static Box make(int x) { return Box(x); }
+static int check(int a, int b) {
+    int before = dtors;
+    bool r = (a != 0) && ((b != 0) && make(b).v > 0);
+    int after = dtors;
+    return (r ? 10 : 0) + (after - before);
+}
+int main() {
+    int d_mid1 = ((true && make(1).v == 1), dtors);
+    int d_after1 = dtors;
+    bool still_alive = (true && make(2).v == 2) && (dtors == d_after1);
+    int d_after2 = dtors;
+    return d_mid1 * 1000
+        + d_after1 * 100
+        + (still_alive ? 10 : 0)
+        + d_after2
+        + check(0, 1)
+        + check(1, 0)
+        + check(1, 2);
+}
+"#,
+    );
+}
+
+/// Fold expressions follow C++17 evaluation order, freeze scalar operands
+/// before RHS effects, evaluate assignment RHS before LHS, and dispatch
+/// overloaded `,` and `&&` operators.
+#[test]
+fn fold_expressions_preserve_sequencing_and_overloads() {
+    same(
+        "fold_sequencing_and_overloads",
+        r#"
+static int order = 0;
+static int slots[4] = {0, 0, 0, 0};
+static int& slot(int i) {
+    order = order * 10 + i;
+    return slots[i];
+}
+template <int... Is>
+static void right_assign() {
+    (slot(Is) = ... = 7);
+}
+template <int... Is>
+static int right_assign_mutation() {
+    int p[4] = {0, 0, 0, 0};
+    int k = 0;
+    ((p[k++ + Is]) = ... = (10 + k));
+    return p[0] + p[1] * 2 + p[2] * 3 + p[3] * 4 + k;
+}
+template <class... Ts>
+static int shift_left_aliased(Ts&... xs) {
+    return ((++xs) << ...);
+}
+template <class... Ts>
+static int shift_left_fold_aliased(Ts&... xs) {
+    return (... << (++xs));
+}
+template <int... Xs>
+static int shift_right_mutation() {
+    int v = 1;
+    return (v << ... << (v = Xs));
+}
+struct Val {
+    int v;
+};
+static Val operator,(Val a, Val b) { return Val{a.v * 10 + b.v}; }
+static Val operator&&(Val a, Val b) { return Val{a.v * 7 + b.v}; }
+template <class... Ts>
+static int comma_right(Ts... xs) { return (xs , ...).v; }
+template <class... Ts>
+static int comma_left(Ts... xs) { return (... , xs).v; }
+template <class... Ts>
+static int and_right(Ts... xs) { return (xs && ...).v; }
+template <class... Ts>
+static int and_left(Ts... xs) { return (... && xs).v; }
+int main() {
+    right_assign<1, 2, 3>();
+    int a = 0;
+    int s1 = shift_left_aliased(a, a, a);
+    int b = 0;
+    int s1b = shift_left_fold_aliased(b, b, b);
+    int s2 = shift_right_mutation<1, 2>();
+    int r1 = comma_right(Val{1}, Val{2}, Val{3});
+    int r2 = comma_left(Val{1}, Val{2}, Val{3});
+    int r3 = and_right(Val{1}, Val{2}, Val{3});
+    int r4 = and_left(Val{1}, Val{2}, Val{3});
+    return order + slots[1] + slots[2] + slots[3]
+        + right_assign_mutation<0, 1>() + s1 + s1b + s2 + r1 + r2 + r3 + r4;
+}
+"#,
+    );
+}
+
+/// Only integer literal `0` (not `'\0'`, `const int z = 0`, or `+0`) is a null
+/// pointer constant; converting `0` to `std::nullptr_t` ranks as a conversion
+/// rather than an exact match; and virtual-base inherited constructors chosen
+/// with `0` are omitted in derived constructors.
+#[test]
+fn zero_literal_null_pointer_constant_provenance_and_ranking() {
+    same(
+        "zero_literal_provenance_and_ranking",
+        r#"
+static int take_long_or_ptr(long) { return 1; }
+static int take_long_or_ptr(int*) { return 100; }
+
+static int pick_null(decltype(nullptr)) { return 10; }
+template <class T>
+static int pick_null(T) { return 3; }
+
+static int ticks = 0;
+static int tick() {
+    ticks += 1;
+    return 99;
+}
+struct VBase {
+    int v;
+    VBase() : v(5) {}
+    VBase(int*, int x) : v(x) {}
+};
+struct Mid : virtual VBase {
+    using VBase::VBase;
+};
+struct Derived : Mid {
+    Derived() : VBase(), Mid(0, tick()) {}
+};
+
+int main() {
+    const int z = 0;
+    int r = take_long_or_ptr('\0')
+        + take_long_or_ptr(z)
+        + take_long_or_ptr(+0)
+        + pick_null(0)
+        + pick_null(nullptr);
+    Derived d;
+    return r + d.v + ticks * 100;
+}
+"#,
+    );
+}
+
+/// Functional casts (`bool(n)`, `int(n)`, `int{n}`, `void(n)`,
+/// `typename Box<int>::type(n)`) are parsed as expressions rather than
+/// declarations in conditions and statements.
+#[test]
+fn functional_casts_in_conditions_and_statements() {
+    same(
+        "functional_casts_in_conditions",
+        r#"
+template <class T> struct Box { using type = T; };
+int main() {
+    int sum = 0;
+    int n = 4;
+    for (; bool(n); --n) {
+        sum += n;
+    }
+    int m = 3;
+    for (; int{m}; --m) {
+        sum += m * 2;
+    }
+    int k = 2;
+    switch (int(k)) {
+        case 2: sum += 7; break;
+        default: sum += 100; break;
+    }
+    if (typename Box<int>::type(k)) {
+        sum += 5;
+    }
+    void(k + 0);
+    return sum;
+}
+"#,
+    );
+}
+
+/// Non-semantic GNU attributes (`unused`, `__maybe_unused__`) are accepted,
+/// while semantic GNU attributes (`cleanup`, `aligned`) are rejected rather
+/// than silently dropped.
+#[test]
+fn semantic_gnu_attributes_are_rejected_and_non_semantic_allowed() {
+    same(
+        "non_semantic_gnu_attributes",
+        r#"
+int main() {
+    __attribute__((unused)) int a = 3;
+    int b __attribute__((__maybe_unused__)) = 4;
+    return a + b;
+}
+"#,
+    );
+    let cleanup_source = r#"
+static void clean(int* p) { *p = 0; }
+int main() {
+    int x __attribute__((cleanup(clean))) = 5;
+    return x;
+}
+"#;
+    assert!(
+        evaluated(cleanup_source).is_err(),
+        "semantic `__attribute__((cleanup(...)))` must be rejected"
+    );
+    let aligned_source = r#"
+int main() {
+    int x __attribute__((aligned(64))) = 5;
+    return x;
+}
+"#;
+    assert!(
+        evaluated(aligned_source).is_err(),
+        "semantic `__attribute__((aligned(64)))` must be rejected"
+    );
+}
+
+/// Standalone fragment parsing does not mistake comparisons across lambda
+/// default arguments for template-ids, and generic lambdas replace `auto`
+/// inside array references and member pointers.
+#[test]
+fn lambda_default_comparisons_and_generic_array_member_params() {
+    same(
+        "lambda_defaults_and_generic_array_member",
+        r#"
+struct S {
+    int a;
+    int b;
+};
+template <class T> T declval();
+static constexpr auto mem_size = [](auto S::*) { return 9L; };
+static constexpr int mem_ret_sz = int(sizeof(mem_size(declval<int S::*>())));
+static int double_it(int x) { return x * 2; }
+static constexpr int ga = 1;
+static constexpr int gb = 2;
+template <class T> struct Keep { using type = T; };
+using CmpSize = Keep<decltype(sizeof([](int x = ga < gb, int y = 1 > 0) { return x + y; }))>::type;
+int main() {
+    auto cmp = [](int x = ga < gb, int y = 3 > 1) { return x * 10 + y; };
+    auto sum_arr = [](auto (&arr)[3]) { return arr[0] + arr[1] + arr[2]; };
+    auto call_fn = [](auto (*f)(int)) { return f(4); };
+    int arr[3] = {2, 4, 6};
+    return cmp() + int(sizeof(CmpSize)) + sum_arr(arr) + mem_ret_sz + call_fn(&double_it);
+}
+"#,
+    );
+}
+
+/// Default member initializers evaluate in a complete-class context during
+/// constant evaluation, seeing static members declared later in the class.
+#[test]
+fn constexpr_default_member_initializer_sees_later_static_member() {
+    same(
+        "constexpr_default_member_complete_class",
+        r#"
+struct S {
+    int x = k + 1;
+    static constexpr int k = 7;
+};
+constexpr S s{};
+int main() {
+    return s.x;
+}
+"#,
+    );
+}
+
+/// An unsized array bound counts elements from the expanded pack while
+/// ignoring packs consumed inside `sizeof...(Ts)`.
+#[test]
+fn array_bound_pack_expansion_ignores_sizeof_pack() {
+    same(
+        "array_bound_pack_sizeof",
+        r#"
+template <class... Ts>
+struct Outer {
+    template <int... Ns>
+    struct Inner {
+        static constexpr int values[] = { (int(sizeof...(Ts)) + Ns)... };
+        static constexpr int count = sizeof(values) / sizeof(values[0]);
+    };
+};
+int main() {
+    using I = Outer<char, short, int, long>::Inner<1, 2>;
+    return I::count * 10 + I::values[0] + I::values[1];
+}
+"#,
+    );
+}
+
+/// C string builtins convert arguments to their exact C pointer parameter
+/// types, stop `memchr` at the first match without reading past it, and
+/// handle huge `n` in `strncat`/`strncpy` without panicking.
+#[test]
+fn c_string_builtins_pointer_types_and_bounds() {
+    same(
+        "c_string_builtins_bounds",
+        r#"
+struct ConstVoidBuf {
+    const char* ro;
+    operator const void*() const { return ro; }
+};
+struct StrBuf {
+    char* rw;
+    const char* ro;
+    operator char*() { return rw; }
+    operator const char*() const { return ro; }
+};
+int main() {
+    char single[1] = {'x'};
+    bool found_exact = __builtin_memchr(single, 'x', 2) == single;
+
+    const char* ro = "xyz";
+    const ConstVoidBuf vb{ro};
+    bool memchr_uses_const_void = __builtin_memchr(vb, 'y', 3) == ro + 1;
+
+    char dst[16] = "";
+    StrBuf sb{dst, ro};
+    __builtin_strcpy(sb, "hi");
+    __builtin_strncat(dst, "!", ~0UL);
+    bool copied = __builtin_strcmp(dst, "hi!") == 0;
+    return (found_exact ? 1 : 0)
+        + (memchr_uses_const_void ? 2 : 0)
+        + (copied ? 4 : 0);
+}
+"#,
+    );
+    let oversized_strncpy = r#"
+int main() {
+    char dst[4] = {};
+    __builtin_strncpy(dst, "hi", ~0UL);
+    return 0;
+}
+"#;
+    assert!(
+        evaluated(oversized_strncpy).is_err(),
+        "oversized `__builtin_strncpy` must fail with a memory error rather than panic"
+    );
+}
+
+/// Follow-up regressions: member assignment RHS snapshot, overloaded logical
+/// scalar snapshot, enum comma folds + comma `decltype`, parenthesized
+/// statement declarations shadowing outer bindings, multi-`auto` function
+/// pointer lambdas, `operator void*()` conversion to `const void*` in
+/// `__builtin_memchr`, and block-scoped elaborated struct tags.
+#[test]
+fn follow_up_review_regressions() {
+    same(
+        "follow_up_fold_and_lambda_regressions",
+        r#"
+static int g_val = 1;
+struct Cell {
+    int stored = 0;
+    Cell& operator=(int x) {
+        stored = x;
+        return *this;
+    }
+};
+static Cell cells[2];
+static Cell& mutate_and_cell(int i) {
+    g_val = 9;
+    return cells[i];
+}
+template <int... Is>
+static int test_member_assign_fold() {
+    g_val = 1;
+    (mutate_and_cell(Is) = ... = g_val);
+    return cells[0].stored * 10 + cells[1].stored;
+}
+
+struct TagY {
+    int v;
+};
+static int l_val = 1;
+static TagY mutate_and_y(int i) {
+    l_val = 9;
+    return TagY{i};
+}
+static int operator&&(int a, TagY b) { return a * 10 + b.v; }
+template <int... Is>
+static int test_logical_scalar_snapshot() {
+    l_val = 1;
+    return (l_val && ... && mutate_and_y(Is));
+}
+
+struct PairX {
+    int a;
+};
+static long long operator,(PairX x, PairX y) { return (long long)(x.a + y.a); }
+enum EnumComma { EC_A = 2, EC_B = 3 };
+static int operator,(EnumComma a, EnumComma b) { return int(a) * 10 + int(b); }
+template <int... Is>
+static int test_comma_decltype() {
+    using R = decltype((PairX{Is}, ...));
+    return int(sizeof(R));
+}
+template <EnumComma... Es>
+static int test_enum_comma_fold() {
+    return (Es, ...);
+}
+
+static long widen_inc(int x) { return long(x) + 10L; }
+
+template <int A, int B>
+static constexpr int sum_ab = A + B;
+
+struct MutableVoidBuf {
+    char* rw;
+    operator void*() { return rw; }
+};
+
+template <class A, class B>
+struct IsSame {
+    static constexpr int value = 0;
+};
+template <class A>
+struct IsSame<A, A> {
+    static constexpr int value = 1;
+};
+static auto block_tag_a() {
+    struct Local* p = nullptr;
+    struct Local* q = p;
+    (void)q;
+    return p;
+}
+static auto block_tag_b() {
+    struct Local* p = nullptr;
+    return p;
+}
+
+int main() {
+    int shadowed = 1;
+    {
+        int (shadowed);
+        shadowed = 2;
+    }
+    auto call_fp = [](auto (*p)(int)) { return int(p(3)); };
+    auto shift_default = [](int x = sum_ab<1, 2> << 1) { return x; };
+    char buf[4] = "xyz";
+    MutableVoidBuf mvb{buf};
+    bool memchr_void_conv = __builtin_memchr(mvb, 'y', 3) == buf + 1;
+    int distinct_tags = IsSame<decltype(block_tag_a()), decltype(block_tag_b())>::value;
+    return test_member_assign_fold<0>()
+        + test_logical_scalar_snapshot<4>()
+        + test_comma_decltype<1, 2>()
+        + test_enum_comma_fold<EC_A, EC_B>()
+        + shadowed
+        + call_fp(&widen_inc)
+        + shift_default()
+        + (memchr_void_conv ? 1 : 0)
+        + distinct_tags * 100;
+}
+"#,
+    );
+    // Distinct `auto` placeholders inside one parameter (`auto (*p)(auto)`)
+    // receive independent invented template parameters (GCC extension).
+    let multi_auto_fp = r#"
+static long widen_inc(int x) { return long(x) + 10L; }
+int main() {
+    auto call_fp = [](auto (*p)(auto)) { return int(p(3)); };
+    return call_fp(&widen_inc);
+}
+"#;
+    assert_eq!(evaluated(multi_auto_fp), Ok(13));
+    // Double-parenthesized statement declaration must stay on the declaration
+    // path (rejected as unsupported) rather than silently lowering as a cast
+    // and mutating an outer variable.
+    let double_paren = r#"
+int main() {
+    int x = 1;
+    {
+        int ((x));
+        x = 2;
+    }
+    return x;
+}
+"#;
+    assert!(
+        evaluated(double_paren).is_err(),
+        "unsupported double-parenthesized declaration must not silently lower as a cast"
+    );
+}
+
+/// Distinct function template specializations with block-local elaborated
+/// struct tags produce distinct template specialization keys, comma typing
+/// ranks member and free operators together, and conversion function selection
+/// ranks implicit object ref-qualifiers and qualification conversions before
+/// template tie-breakers.
+#[test]
+fn block_tag_specializations_comma_ranking_and_rvalue_conversions() {
+    same(
+        "block_tag_comma_and_rvalue_conv",
+        r#"
+template <int I>
+static auto ptr_for() {
+    struct Local* p = nullptr;
+    return p;
+}
+template <class T>
+static int count_for(T) {
+    static int n = 0;
+    return ++n;
+}
+
+struct CommaRank {
+    char operator,(long) const { return 1; }
+};
+static int operator,(CommaRank, int) { return 2; }
+
+static int conv_a = 1;
+static int conv_b = 5;
+struct RvalConv {
+    operator int*() const & { return &conv_a; }
+    template <class T> operator T() const && { return &conv_b; }
+};
+
+static int item = 7;
+static auto read_before_tag() {
+    int a = item;
+    struct item* p = nullptr;
+    (void)p;
+    return a;
+}
+
+int main() {
+    int c1 = count_for(ptr_for<1>());
+    int c2 = count_for(ptr_for<2>());
+    int comma_sz = int(sizeof(decltype((CommaRank{}, 1))));
+    const int* p = RvalConv{};
+    return c1 * 10 + c2 + comma_sz * 100 + *p + read_before_tag();
+}
+"#,
+    );
+}

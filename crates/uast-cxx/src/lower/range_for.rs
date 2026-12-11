@@ -114,7 +114,8 @@ impl Body<'_, '_> {
         self.jumps.push(Jump {
             exit: exit.clone(),
             next: Some(next.clone()),
-            depth,
+            exit_depth: depth,
+            next_depth: depth,
         });
         let mut inner = vec![];
         let r = self.range_body(open, colon, close, &first_place, first_type, at, &mut inner);

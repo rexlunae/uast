@@ -258,8 +258,40 @@ impl Sema {
         }
     }
 
+    /// Opens (or reuses) a block scope nested under `parent` at token `at`
+    /// for template arguments `env`, so return-type deduction and full
+    /// lowering of the same specialization share block-local tags while
+    /// distinct specializations get distinct block scopes.
+    pub(crate) fn block_scope(
+        &mut self,
+        parent: EntityId,
+        at: usize,
+        env: Option<&super::Env>,
+    ) -> EntityId {
+        let key = (parent, at, self.env_spelling(env));
+        if let Some(&id) = self.block_scopes.get(&key) {
+            // Reset lookup visibility when re-entering a block (e.g. full
+            // lowering after return-type deduction) so tags declared later in
+            // the block do not hide earlier same-named variables; their stable
+            // `EntityId`s are restored from `block_tags` at their declaration.
+            self.scopes.remove(&id);
+            return id;
+        }
+        let id = self.push(super::Entity {
+            kind: EntityKind::Block,
+            name: Rc::from(""),
+            parent: Some(parent),
+            at: Some(at),
+            attributes: Rc::from(Vec::new()),
+            children: vec![],
+            pattern: None,
+        });
+        self.block_scopes.insert(key, id);
+        id
+    }
+
     pub(crate) fn past_local_aliases(&self, mut e: EntityId) -> EntityId {
-        while self.is_local_alias(e) {
+        while self.is_local_alias(e) || matches!(self.entity(e).kind, EntityKind::Block) {
             match self.entity(e).parent {
                 Some(p) => e = p,
                 None => break,
