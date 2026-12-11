@@ -127,6 +127,30 @@ pub(crate) enum Operation {
     Strlen,
     /// C's `strcmp`: the order of two zero-terminated strings.
     Strcmp,
+    /// C's `strncmp`: the order of up to `n` bytes of two strings.
+    Strncmp,
+    /// C's `strchr`: the first occurrence of a byte in a zero-terminated string.
+    Strchr,
+    /// C's `strrchr`: the last occurrence of a byte in a zero-terminated string.
+    Strrchr,
+    /// C's `memchr`: the first occurrence of a byte within `n` bytes.
+    Memchr,
+    /// C's `strstr`: the first occurrence of a substring.
+    Strstr,
+    /// C's `strpbrk`: the first byte in `s` that appears in `accept`.
+    Strpbrk,
+    /// C's `strcpy`: copies a zero-terminated string.
+    Strcpy,
+    /// C's `strncpy`: copies up to `n` bytes, zero-padding the remainder.
+    Strncpy,
+    /// C's `strcat`: appends a zero-terminated string.
+    Strcat,
+    /// C's `strncat`: appends up to `n` bytes and a terminating zero.
+    Strncat,
+    /// C's `strspn`: length of the initial prefix of bytes in `accept`.
+    Strspn,
+    /// C's `strcspn`: length of the initial prefix of bytes not in `reject`.
+    Strcspn,
     /// C's `abort`: the program ends abnormally.
     Abort,
     /// C's `exit`: the program ends with a status.
@@ -156,7 +180,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 60] = [
+    const ALL: [Self; 72] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -205,6 +229,18 @@ impl Operation {
         Self::Memcmp,
         Self::Strlen,
         Self::Strcmp,
+        Self::Strncmp,
+        Self::Strchr,
+        Self::Strrchr,
+        Self::Memchr,
+        Self::Strstr,
+        Self::Strpbrk,
+        Self::Strcpy,
+        Self::Strncpy,
+        Self::Strcat,
+        Self::Strncat,
+        Self::Strspn,
+        Self::Strcspn,
         Self::Abort,
         Self::Exit,
         Self::Errno,
@@ -270,6 +306,18 @@ impl Operation {
             Self::Memcmp => "memcmp",
             Self::Strlen => "strlen",
             Self::Strcmp => "strcmp",
+            Self::Strncmp => "strncmp",
+            Self::Strchr => "strchr",
+            Self::Strrchr => "strrchr",
+            Self::Memchr => "memchr",
+            Self::Strstr => "strstr",
+            Self::Strpbrk => "strpbrk",
+            Self::Strcpy => "strcpy",
+            Self::Strncpy => "strncpy",
+            Self::Strcat => "strcat",
+            Self::Strncat => "strncat",
+            Self::Strspn => "strspn",
+            Self::Strcspn => "strcspn",
             Self::Abort => "abort",
             Self::Exit => "exit",
             Self::Errno => "errno",
@@ -298,6 +346,18 @@ impl Operation {
             "memcmp" => Self::Memcmp,
             "strlen" => Self::Strlen,
             "strcmp" => Self::Strcmp,
+            "strncmp" => Self::Strncmp,
+            "strchr" => Self::Strchr,
+            "strrchr" => Self::Strrchr,
+            "memchr" => Self::Memchr,
+            "strstr" => Self::Strstr,
+            "strpbrk" => Self::Strpbrk,
+            "strcpy" => Self::Strcpy,
+            "strncpy" => Self::Strncpy,
+            "strcat" => Self::Strcat,
+            "strncat" => Self::Strncat,
+            "strspn" => Self::Strspn,
+            "strcspn" => Self::Strcspn,
             "abort" => Self::Abort,
             "exit" | "_exit" | "_Exit" => Self::Exit,
             "__errno_location" => Self::Errno,

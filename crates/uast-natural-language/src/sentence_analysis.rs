@@ -378,7 +378,8 @@ impl SentenceAnalysis {
         if !source_tag.is_compatible_with(&target_tag) {
             // A bare nominal/adjectival clause (subject + non-verb root without
             // a copula) cannot be realized as a complete clause in a target that
-            // requires a verbal predicate unless a copula is present.
+            // requires a verbal predicate unless a copula is present (except
+            // Japanese plain i-adjectives, which are complete predicates without `だ`).
             if target_profile.predicate.needs_a_verb()
                 && let Some(root) = translated
                     .analysis
@@ -387,6 +388,12 @@ impl SentenceAnalysis {
                     .position(|word| word.head.is_none())
                 && !matches!(translated.analysis.words[root].upos, UPos::Verb | UPos::Aux)
             {
+                let japanese_i_adj_root = target_language.as_str() == "ja"
+                    && translated.analysis.words[root].upos == UPos::Adj
+                    && translated.analysis.words[root]
+                        .lemma
+                        .as_deref()
+                        .is_some_and(crate::translate::is_japanese_i_adjective);
                 let has_subject = translated.analysis.words.iter().any(|word| {
                     word.head == Some(root)
                         && matches!(
@@ -397,7 +404,7 @@ impl SentenceAnalysis {
                 let has_copula = translated.analysis.words.iter().any(|word| {
                     word.head == Some(root) && word.relation.relation == UniversalRelation::Cop
                 });
-                if has_subject && !has_copula {
+                if has_subject && !has_copula && !japanese_i_adj_root {
                     return Err(LanguageError::new(
                         "the target language requires a copula for a nominal or adjectival predicate",
                     ));
@@ -435,25 +442,47 @@ impl SentenceAnalysis {
                     }
                 }
             }
-            // Refuse unmapped concepts so a source spelling cannot accidentally
-            // match an unannotated false friend in the target catalog.
-            for word in &translated.analysis.words {
-                let Some(concept) = &word.concept else {
-                    continue;
-                };
-                if *concept == ConceptId::LIMITED_LIABILITY_COMPANY
-                    || *concept == ConceptId::COMPANY_NAME
+            // Refuse unmapped or ambiguous source words so a source spelling
+            // cannot accidentally match an unrelated false friend in the target
+            // catalog. Converted numerals (`lemma.is_none()`), punctuation,
+            // proper nouns, and words mapped by explicit `words` pairs are exempt.
+            for (word, origin) in translated.analysis.words.iter().zip(&translated.origins) {
+                if word.lemma.is_none()
+                    || matches!(word.upos, UPos::Punct | UPos::Num | UPos::Propn)
                 {
                     continue;
                 }
-                let mapped_in_target = target_catalog
-                    .lexicon
-                    .iter()
-                    .any(|entry| entry.language == target_tag && entry.expresses(concept));
-                if !mapped_in_target {
-                    return Err(LanguageError::new(format!(
-                        "the target catalog has no expression for concept {concept}"
-                    )));
+                if let Some(concept) = &word.concept {
+                    if *concept == ConceptId::LIMITED_LIABILITY_COMPANY
+                        || *concept == ConceptId::COMPANY_NAME
+                    {
+                        continue;
+                    }
+                    let mapped_in_target = target_catalog
+                        .lexicon
+                        .iter()
+                        .any(|entry| entry.language == target_tag && entry.expresses(concept));
+                    if !mapped_in_target {
+                        return Err(LanguageError::new(format!(
+                            "the target catalog has no expression for concept {concept}"
+                        )));
+                    }
+                } else if let Some(origin_idx) = origin {
+                    let source_word = &self.analysis.words[*origin_idx];
+                    let source_lemma = source_word
+                        .lemma
+                        .as_deref()
+                        .unwrap_or(source_word.form.as_str());
+                    let explicitly_mapped = words.iter().any(|(from_lemma, _)| {
+                        from_lemma.eq_ignore_ascii_case(source_lemma)
+                            || from_lemma.eq_ignore_ascii_case(&source_word.form)
+                    });
+                    if !explicitly_mapped {
+                        return Err(LanguageError::new(format!(
+                            "no unambiguous translation for {:?}",
+                            source_word.form
+                        )));
+                    }
                 }
             }
         }

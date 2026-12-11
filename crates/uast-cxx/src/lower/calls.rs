@@ -97,10 +97,14 @@ impl Body<'_, '_> {
         {
             return Ok(op);
         }
-        let chosen = self
-            .p
-            .sema
-            .choose_with_env(&candidates, explicit.as_deref(), &typed);
+        let nulls: Vec<bool> = args
+            .iter()
+            .map(|a| is_null_pointer_constant(a, &self.p.sema.tokens))
+            .collect();
+        let chosen =
+            self.p
+                .sema
+                .choose_with_nulls(&candidates, explicit.as_deref(), &typed, &nulls);
         let Ok((f, _, env)) = chosen else {
             // The global `operator new` and `operator delete` are declared
             // in every translation unit, whether or not `<new>` is.
@@ -152,7 +156,24 @@ impl Body<'_, '_> {
     fn is_static_function(&self, f: EntityId) -> bool {
         matches!(&self.p.sema.entity(f).kind, EntityKind::Function(func) if func.is_static)
     }
+}
 
+/// Whether an operand is an integer literal `0` (a C/C++ null pointer constant).
+pub(crate) fn is_null_pointer_constant(op: &Operand, tokens: &[crate::Token]) -> bool {
+    matches!(
+        op,
+        Operand::Value(e, _)
+            if matches!(
+                &e.kind,
+                K::Literal(uast_semantic::Literal::Fixed { value, .. }) if value == "0"
+            ) && e.span.end == e.span.start + 1
+                && tokens
+                    .get(e.span.start as usize)
+                    .is_some_and(|t| t.kind == crate::TokenKind::Number)
+    )
+}
+
+impl Body<'_, '_> {
     /// The address of the object `f`, a member of a class `class` derives
     /// from, runs on.
     pub(crate) fn adjusted_this(
@@ -903,23 +924,10 @@ impl Body<'_, '_> {
             }
         }
         if let Ok((f, member, env)) = self.p.sema.choose_operator(&members, &candidates, &typed) {
-            if member && let Some((place, class)) = object {
-                // A static member operator (a `static` lambda's) runs on
-                // no object: the operand is only how it was found.
-                let this = if self.is_static_function(f) {
-                    None
-                } else {
-                    let address = self.address(&place);
-                    Some(self.adjusted_this(address, class, f, at)?)
-                };
-                let dynamic = this.is_some() && self.is_virtual(f);
-                return self
-                    .invoke(f, env, this, operands[1..].to_vec(), dynamic, at, out)
-                    .map(Some);
-            }
             // An operand read early goes, as read, to a parameter taking
-            // it by value.
+            // it by value (for both member and free operators).
             let mut operands = operands;
+            let offset = usize::from(member);
             if read.iter().any(Option::is_some)
                 && let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone()
                 && let TypeName::Function(ft) = &*func.ty
@@ -928,7 +936,10 @@ impl Body<'_, '_> {
                 let parameters = self.expanded_parameters(&ft.parameters, &callee);
                 for (i, value) in read.iter().enumerate() {
                     let Some(value) = value else { continue };
-                    let Some((pt, _, _)) = parameters.get(i) else {
+                    let Some(pi) = i.checked_sub(offset) else {
+                        continue;
+                    };
+                    let Some((pt, _, _)) = parameters.get(pi) else {
                         continue;
                     };
                     // A scalar parameter by value; a class one converts
@@ -943,6 +954,20 @@ impl Body<'_, '_> {
                         operands[i] = value.clone();
                     }
                 }
+            }
+            if member && let Some((place, class)) = object {
+                // A static member operator (a `static` lambda's) runs on
+                // no object: the operand is only how it was found.
+                let this = if self.is_static_function(f) {
+                    None
+                } else {
+                    let address = self.address(&place);
+                    Some(self.adjusted_this(address, class, f, at)?)
+                };
+                let dynamic = this.is_some() && self.is_virtual(f);
+                return self
+                    .invoke(f, env, this, operands[1..].to_vec(), dynamic, at, out)
+                    .map(Some);
             }
             return self
                 .invoke(f, env, None, operands, false, at, out)

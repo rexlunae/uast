@@ -71,6 +71,7 @@ impl LanguageProfile {
     pub fn for_language(language: &uast_core::LanguageTag) -> Option<Self> {
         Some(match language.as_str().split('-').next()? {
             "en" => Self::english(),
+            "fr" => Self::french(),
             "es" => Self::spanish(),
             "de" => Self::german(),
             "ja" => Self::japanese(),
@@ -86,10 +87,12 @@ impl LanguageProfile {
 
     /// Languages with built-in profiles and seed catalogs.
     pub fn languages() -> Vec<uast_core::LanguageTag> {
-        ["en", "es", "de", "ja", "zh", "ko", "id", "sw", "ar", "ru"]
-            .iter()
-            .map(|code| code.parse().expect("a built-in language tag"))
-            .collect()
+        [
+            "en", "fr", "es", "de", "ja", "zh", "ko", "id", "sw", "ar", "ru",
+        ]
+        .iter()
+        .map(|code| code.parse().expect("a built-in language tag"))
+        .collect()
     }
 }
 
@@ -224,6 +227,60 @@ impl LanguageProfile {
             inflects: vec![
                 FeatureName::NUMBER,
                 FeatureName::CASE,
+                FeatureName::TENSE,
+                FeatureName::MOOD,
+                FeatureName::PERSON,
+                FeatureName::VERB_FORM,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::Definite,
+        }
+    }
+
+    /// French: subject-first clauses, a post-nominal modifier default, gender
+    /// and number agreement, and no omitted subject. The current rules and seed
+    /// cover only a simple copular clause; adjective placement and verb
+    /// morphology remain incomplete.
+    pub fn french() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(
+                &[FeatureName::GENDER, FeatureName::NUMBER],
+                &[UniversalRelation::Det, UniversalRelation::Amod],
+            )
+            .taking_from(&[(UniversalRelation::Nsubj, UPos::Adj)]),
+            suffixes: vec![SuffixRule::of(
+                &[UPos::Noun, UPos::Adj],
+                &["Number=Plur"],
+                &[],
+                "s",
+            )],
+            fusions: vec![
+                Fusion::new(&["de", "le"], "du"),
+                Fusion::new(&["à", "le"], "au"),
+            ],
+            relatives: ["qui", "que", "dont", "où"]
+                .iter()
+                .map(|word| word.to_string())
+                .collect(),
+            case: Vec::new(),
+            null_subject: NullSubject::Never,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat {
+                decimal_separator: ',',
+                grouping_separator: Some('\u{202f}'),
+                grouping_digits: 3,
+            },
+            inflects: vec![
+                FeatureName::NUMBER,
+                FeatureName::GENDER,
                 FeatureName::TENSE,
                 FeatureName::MOOD,
                 FeatureName::PERSON,
@@ -434,6 +491,9 @@ impl LanguageProfile {
                 &[FeatureName::GENDER, FeatureName::NUMBER, FeatureName::CASE],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
             )
+            // Russian marks predicate adjectives and past/present verbs for
+            // their subject: «Книга большая» (fem sg), «Дом большой» (masc sg),
+            // «Собака видит дом» (3sg).
             .taking_from(&[
                 (UniversalRelation::Nsubj, UPos::Adj),
                 (UniversalRelation::Nsubj, UPos::Verb),

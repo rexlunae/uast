@@ -69,6 +69,7 @@ impl TranslationUnit {
             EntityKind::Friend => CursorKind::FriendDecl,
             EntityKind::Access(_) => CursorKind::CxxAccessSpecDecl,
             EntityKind::Concept => CursorKind::ConceptDecl,
+            EntityKind::Block => CursorKind::UnexposedDecl,
         }
     }
 

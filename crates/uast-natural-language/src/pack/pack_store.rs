@@ -1,11 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use uast_core::{Dialect, LanguageError, LanguageTag, Spelling};
 
 use super::LanguagePack;
-use super::language_pack::merge_lexemes;
+use super::language_pack::{merge_lexemes, merge_lexemes_with_precedence};
 use crate::{
     Catalog, JapaneseMorphology, KoreanMorphology, LanguageProfile, LanguageResources,
     NaturalLanguageParser, SentenceAnalysis,
@@ -225,7 +225,7 @@ impl PackStore {
         if incoming.is_empty() && exact_pack.is_none() && base_pack.is_none() {
             return None;
         }
-        merge_lexemes(&mut catalog.lexicon, incoming);
+        merge_lexemes_with_precedence(&mut catalog.lexicon, incoming, true);
         Some((catalog.with_languages(), profile))
     }
 
@@ -274,34 +274,78 @@ impl PackStore {
                 incoming.extend(seed.lexicon);
             }
         }
+        let mut form_owners: HashMap<(LanguageTag, String), HashSet<LanguageTag>> = HashMap::new();
+        let record_owner = |owners: &mut HashMap<(LanguageTag, String), HashSet<LanguageTag>>,
+                            entry: &uast_core::Lexeme| {
+            let base = base_tag(&entry.language);
+            let owner = entry.language.clone();
+            owners
+                .entry((base.clone(), entry.headword.to_lowercase()))
+                .or_default()
+                .insert(owner.clone());
+            for inflection in &entry.inflections {
+                owners
+                    .entry((base.clone(), inflection.form.to_lowercase()))
+                    .or_default()
+                    .insert(owner.clone());
+            }
+            for spelling in &entry.spellings {
+                owners
+                    .entry((base.clone(), spelling.form.to_lowercase()))
+                    .or_default()
+                    .insert(owner.clone());
+            }
+        };
+        for entry in &merged.lexicon {
+            record_owner(&mut form_owners, entry);
+        }
+        for entry in &incoming {
+            record_owner(&mut form_owners, entry);
+        }
+        for pack in self.packs.values() {
+            for entry in &pack.catalog.lexicon {
+                record_owner(&mut form_owners, entry);
+            }
+        }
+
         let mut dialect_tags: Vec<(LanguageTag, LanguageTag)> = Vec::new();
         for pack in self.packs.values() {
             for entry in &pack.catalog.lexicon {
                 let mut entry = entry.clone();
                 let base = base_tag(&entry.language);
                 if base != entry.language {
-                    // Tag regional pack forms with their dialect and attach them
-                    // to the base language so `NaturalLanguageParser` never
-                    // discards regional vocabulary or splits votes against base.
+                    // Only tag forms unique to this regional pack as dialect
+                    // evidence; forms shared across multiple regional packs or
+                    // with the base language vote for the base language only.
                     let dialect_tag = entry.language.clone();
                     dialect_tags.push((base.clone(), dialect_tag.clone()));
-                    if !entry.spellings.iter().any(|s| {
-                        s.form == entry.headword && s.dialect.as_ref() == Some(&dialect_tag)
-                    }) {
+                    let is_unique = |form: &str| {
+                        form_owners
+                            .get(&(base.clone(), form.to_lowercase()))
+                            .is_some_and(|owners| {
+                                owners.len() == 1 && owners.contains(&dialect_tag)
+                            })
+                    };
+                    if is_unique(&entry.headword)
+                        && !entry.spellings.iter().any(|s| {
+                            s.form == entry.headword && s.dialect.as_ref() == Some(&dialect_tag)
+                        })
+                    {
                         entry.spellings.push(Spelling {
                             form: entry.headword.clone(),
                             dialect: Some(dialect_tag.clone()),
                         });
                     }
                     for inflection in &mut entry.inflections {
-                        if inflection.dialect.is_none() {
+                        if inflection.dialect.is_none() && is_unique(&inflection.form) {
                             inflection.dialect = Some(dialect_tag.clone());
                         }
                     }
-                    if !entry
-                        .inflections
-                        .iter()
-                        .any(|inf| inf.form == entry.headword)
+                    if is_unique(&entry.headword)
+                        && !entry
+                            .inflections
+                            .iter()
+                            .any(|inf| inf.form == entry.headword)
                     {
                         entry.inflections.push(uast_core::Inflection {
                             form: entry.headword.clone(),

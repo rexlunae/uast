@@ -424,22 +424,22 @@ fn engine_review_regressions_english_do_support_spanish_null_subject_korean_part
     let mut no_cop_pack =
         uast_natural_language::LanguagePack::new(uast_natural_language::PackMetadata {
             name: "Copula-less Verbal Target".to_string(),
-            language: tag("fr"),
+            language: tag("it"),
             version: "0.1.0".to_string(),
             license: "MIT".to_string(),
             source: None,
         })
         .with_profile(LanguageProfile::spanish());
     no_cop_pack
-        .import_unimorph("maison\tmaison\tN;FEM;SG\ngrand\tgrande\tADJ;FEM;SG\n")
+        .import_unimorph("dimora\tdimora\tN;FEM;SG\nvasto\tvasta\tADJ;FEM;SG\n")
         .expect("unimorph");
     no_cop_pack
-        .import_concept_tsv("maison\tuast:house\tNOUN\ngrand\tuast:big\tADJ\n")
+        .import_concept_tsv("dimora\tuast:house\tNOUN\nvasto\tuast:big\tADJ\n")
         .expect("concepts");
     store.add(no_cop_pack);
     assert!(
         store
-            .translate_sentence("Дом большой.", &ru, &tag("fr"), &[])
+            .translate_sentence("Дом большой.", &ru, &tag("it"), &[])
             .is_err(),
         "verbal-predicate target without copula binding must fail rather than leave bare predicate"
     );

@@ -9,9 +9,10 @@ impl Sema {
     /// What an unqualified name means where `from` is: the entities found
     /// in the innermost scope that declares it, from `from` outwards.
     pub fn lookup(&mut self, name: &str, from: EntityId) -> Vec<EntityId> {
+        let limit = self.member_lookup_limit(from);
         let mut current = Some(from);
         while let Some(e) = current {
-            let mut found = self.lookup_at(name, e);
+            let mut found = self.lookup_at(name, e, from, limit);
             found.retain(|f| !self.declaring_aliases.contains(f));
             if !found.is_empty() {
                 return found;
@@ -24,9 +25,10 @@ impl Sema {
     /// What a name before `::` names: lookup that sees only namespaces,
     /// types and templates, passing over functions and variables.
     pub(crate) fn lookup_prefix(&mut self, name: &str, from: EntityId) -> Vec<EntityId> {
+        let limit = self.member_lookup_limit(from);
         let mut current = Some(from);
         while let Some(e) = current {
-            let mut found = self.lookup_at(name, e);
+            let mut found = self.lookup_at(name, e, from, limit);
             found.retain(|f| !self.declaring_aliases.contains(f));
             let mut kept = vec![];
             for f in found {
@@ -53,12 +55,57 @@ impl Sema {
         vec![]
     }
 
+    /// When `from` is a non-complete-class member declaration inside a class
+    /// (a static data member without an out-of-class initializer, a field, a
+    /// type alias, an enumeration, or an enumerator — not a local inside a
+    /// function body), returns its declaration token position so enclosing
+    /// classes hide members declared after it.
+    fn member_lookup_limit(&self, from: EntityId) -> Option<usize> {
+        let mut in_record = false;
+        let mut cursor = self.entity(from).parent;
+        while let Some(c) = cursor {
+            match self.entity(c).kind {
+                EntityKind::Function(_) => return None,
+                EntityKind::Record(_) => {
+                    in_record = true;
+                    break;
+                }
+                EntityKind::Namespace { .. } | EntityKind::Unit => break,
+                _ => cursor = self.entity(c).parent,
+            }
+        }
+        if !in_record {
+            return None;
+        }
+        match &self.entity(from).kind {
+            EntityKind::Variable(v) => {
+                if let Some(outside) = v.defined_outside
+                    && v.initializer.as_ref().is_some_and(|i| i.start >= outside)
+                {
+                    return None;
+                }
+                self.entity(from).at
+            }
+            EntityKind::Field(_)
+            | EntityKind::Alias(_)
+            | EntityKind::Enumeration(_)
+            | EntityKind::Enumerator { .. } => self.entity(from).at,
+            _ => None,
+        }
+    }
+
     /// The names a single scope gives, without looking outwards.
-    fn lookup_at(&mut self, name: &str, e: EntityId) -> Vec<EntityId> {
+    fn lookup_at(
+        &mut self,
+        name: &str,
+        e: EntityId,
+        from: EntityId,
+        limit: Option<usize>,
+    ) -> Vec<EntityId> {
         match &self.entity(e).kind {
             EntityKind::Record(_) => {
                 if let Some(def) = self.definition(e) {
-                    let found = self.lookup_member(def, name);
+                    let found = self.lookup_member_before(def, name, from, limit);
                     if !found.is_empty() {
                         return found;
                     }
@@ -89,6 +136,12 @@ impl Sema {
                 .into_iter()
                 .collect(),
             EntityKind::Concept => self.find_parameter(e, name).into_iter().collect(),
+            EntityKind::Block => self
+                .scopes
+                .get(&e)
+                .and_then(|t| t.names.get(name))
+                .cloned()
+                .unwrap_or_default(),
             EntityKind::Alias(_) | EntityKind::Variable(_) => {
                 // A local alias is the scope of what follows it.
                 if let Some(ids) = self.scopes.get(&e).and_then(|t| t.names.get(name)) {
@@ -223,8 +276,24 @@ impl Sema {
     /// A class's members named `name`, with those of its bases when it
     /// declares none itself. Constructors are not found by name.
     pub fn lookup_member(&mut self, record: EntityId, name: &str) -> Vec<EntityId> {
+        self.lookup_member_before(record, name, EntityId::UNIT, None)
+    }
+
+    /// Like [`lookup_member`](Self::lookup_member), but when `limit` is given
+    /// only considers own members of `record` declared before token `limit`
+    /// (plus `from` itself); base classes are already complete and unrestricted.
+    fn lookup_member_before(
+        &mut self,
+        record: EntityId,
+        name: &str,
+        from: EntityId,
+        limit: Option<usize>,
+    ) -> Vec<EntityId> {
         let mut own = self.own_members(record, name);
-        own.retain(|i| !self.declaring_aliases.contains(i));
+        own.retain(|i| {
+            !self.declaring_aliases.contains(i)
+                && limit.is_none_or(|l| *i == from || self.entity(*i).at.is_none_or(|a| a < l))
+        });
         if !own.is_empty() || self.resolving_bases.contains(&record) {
             return own;
         }

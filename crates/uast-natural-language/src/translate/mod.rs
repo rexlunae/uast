@@ -344,19 +344,35 @@ impl Translator {
                 candidates.push((true, index, entry, expression.clone()));
             }
         }
+        let mut seen_lexicon: Vec<(&str, Option<UPos>)> = Vec::new();
         for (index, entry) in lexicon.iter().enumerate() {
             if entry.language.is_compatible_with(to)
                 && entry.expresses(concept)
                 && upos_compatible(source_upos, relation, concept, entry.upos)
             {
+                let key = (entry.headword.as_str(), entry.upos);
+                if seen_lexicon.contains(&key) {
+                    continue;
+                }
+                seen_lexicon.push(key);
+                // Score the exact entry `Realizer` will select via
+                // `lexicon_entry_for_word` so ranking and realization agree.
+                let resolved = lexicon_entry_for_word(
+                    lexicon,
+                    to,
+                    &entry.headword,
+                    entry.upos.or(Some(source_upos)),
+                    Some(concept),
+                )
+                .unwrap_or(entry);
                 candidates.push((
                     false,
                     index,
-                    Some(entry),
+                    Some(resolved),
                     Expression {
                         concept: concept.clone(),
-                        lemma: entry.headword.clone(),
-                        upos: entry.upos,
+                        lemma: resolved.headword.clone(),
+                        upos: resolved.upos,
                         features: Vec::new(),
                     },
                 ));
@@ -539,10 +555,21 @@ impl Translator {
                     }
                 }
                 out.words[at].lemma = Some(phrase.to.clone());
-                // An explicit phrase override replaces the source sense; clear
-                // any carried concept so target lookup and chained hops follow
-                // the overridden lemma rather than a stale source concept.
-                out.words[at].concept = None;
+                // Preserve the source concept when the overridden target lemma
+                // explicitly expresses it (keeping target homograph
+                // disambiguation intact); otherwise clear the stale concept so
+                // target lookup and chained hops follow the new lemma.
+                let target_expresses_carried =
+                    out.words[at].concept.as_ref().is_some_and(|carried| {
+                        lexicon.iter().any(|lex| {
+                            lex.language.is_compatible_with(to)
+                                && lex.headword == phrase.to
+                                && lex.expresses(carried)
+                        })
+                    });
+                if !target_expresses_carried {
+                    out.words[at].concept = None;
+                }
             } else {
                 let concept = out.words[at].concept.clone().or_else(|| {
                     self.source_concept(
@@ -555,17 +582,45 @@ impl Translator {
                 if let Some(concept) = concept {
                     out.words[at].concept = Some(concept.clone());
                     // Japanese plain i-adjectives (e.g. `大きい`) do not take the
-                    // copula `だ`, so refuse concept-mediated copula insertion onto
-                    // an adjectival predicate rather than emitting ungrammatical `だ`.
-                    let head_is_adj = out.words[at]
-                        .head
-                        .and_then(|head| out.words.get(head))
-                        .is_some_and(|head| head.upos == UPos::Adj);
-                    let unsupported_japanese_adj_copula = concept == ConceptId::COPULA
+                    // copula `だ`, whereas na-adjectives (e.g. `静か`) and
+                    // nominal predicates do. Refuse `だ` only on Japanese
+                    // i-adjective heads.
+                    let head_is_japanese_i_adj = to.as_str().split('-').next() == Some("ja")
+                        && concept == ConceptId::COPULA
                         && out.words[at].relation.relation == UniversalRelation::Cop
-                        && to.as_str().split('-').next() == Some("ja")
-                        && head_is_adj;
-                    if !unsupported_japanese_adj_copula
+                        && out.words[at]
+                            .head
+                            .and_then(|head| out.words.get(head))
+                            .is_some_and(|head| {
+                                if head.upos != UPos::Adj {
+                                    return false;
+                                }
+                                let head_lemma = head.lemma.as_deref().unwrap_or(&head.form);
+                                if is_japanese_i_adjective(head_lemma) {
+                                    return true;
+                                }
+                                let head_concept = head.concept.clone().or_else(|| {
+                                    self.source_concept(
+                                        from,
+                                        head_lemma,
+                                        head.upos,
+                                        head.relation.relation,
+                                    )
+                                });
+                                head_concept
+                                    .and_then(|c| {
+                                        self.choose_concept(
+                                            to,
+                                            &c,
+                                            head.upos,
+                                            head.relation.relation,
+                                            &head.features,
+                                            lexicon,
+                                        )
+                                    })
+                                    .is_some_and(|expr| is_japanese_i_adjective(&expr.lemma))
+                            });
+                    if !head_is_japanese_i_adj
                         && let Some(target_expr) = self.choose_concept(
                             to,
                             &concept,
@@ -665,7 +720,27 @@ impl Translator {
                 concept: out.words[at].concept.as_ref(),
                 entry: None,
             };
-            let carried = out.words[at].features.clone();
+            // Grammatical gender on an agreeing determiner or adjective comes
+            // from the source noun's lexical gender (e.g. feminine Spanish
+            // *casa* -> *grande*), not from the referent; strip it when the
+            // governing noun is present so the target realizes agreement with
+            // the target noun's own gender (e.g. masculine Russian *дом* ->
+            // *большой*).
+            let mut carried = out.words[at].features.clone();
+            let inherits_noun_gender = (matches!(out.words[at].upos, UPos::Det | UPos::Adj)
+                && source_profile.agreement.agrees(&out.words[at].relation)
+                && out.words[at].head.is_some())
+                || (out.words[at].upos == UPos::Adj
+                    && out.words.iter().any(|dep| {
+                        dep.head == Some(at)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Nsubj | UniversalRelation::Csubj
+                            )
+                    }));
+            if inherits_noun_gender {
+                carried.retain(|feature| feature.name != FeatureName::GENDER);
+            }
             let writeable = says.writeable(&carried);
             let mut kept: Vec<uast_core::Feature> = Vec::new();
             let mut lost: Vec<uast_core::FeatureName> = Vec::new();
@@ -877,7 +952,7 @@ impl Translator {
             ))
         })?;
 
-        Realizer::new(catalog).realize(&translated, to, profile)
+        Realizer::new(catalog).realize_translated(&translated, to, profile)
     }
 }
 
@@ -1216,6 +1291,13 @@ pub(crate) fn lexicon_entry_for_word<'a>(
         .or_else(|| find_matching(&|entry| entry.concepts.is_empty()))
 }
 
+/// Whether a Japanese adjective lemma is a plain i-adjective (`形容詞`, ending
+/// in `い` except for the na-adjectives `きれい`/`きらい`) that forms a
+/// complete predicate without the copula `だ`.
+pub(crate) fn is_japanese_i_adjective(lemma: &str) -> bool {
+    lemma.ends_with('い') && !matches!(lemma, "きれい" | "きらい" | "綺麗" | "嫌い")
+}
+
 /// Resolves a unique [`ConceptId`] across all viable lexicon entries matching
 /// `forms` in `language` (and compatible with `upos` when provided).
 ///
@@ -1229,11 +1311,30 @@ pub(crate) fn unique_concept_for_forms(
     forms: &[&str],
     upos: Option<uast_core::UPos>,
 ) -> Option<ConceptId> {
+    unique_concept_for_lemma_and_forms(lexicon, language, None, forms, upos)
+}
+
+/// Like [`unique_concept_for_forms`], optionally restricting candidates to
+/// entries with `entry.headword == required_lemma` (used by morphological
+/// analysis so another lexeme sharing a surface spelling cannot override the
+/// lemma selected by morphology).
+pub(crate) fn unique_concept_for_lemma_and_forms(
+    lexicon: &[uast_core::Lexeme],
+    language: Option<&LanguageTag>,
+    required_lemma: Option<&str>,
+    forms: &[&str],
+    upos: Option<uast_core::UPos>,
+) -> Option<ConceptId> {
     let mut resolved: Option<&ConceptId> = None;
     let mut matched_any = false;
     for entry in lexicon {
         if let Some(language) = language
             && entry.language != *language
+        {
+            continue;
+        }
+        if let Some(required_lemma) = required_lemma
+            && entry.headword != required_lemma
         {
             continue;
         }

@@ -286,12 +286,19 @@ impl Body<'_, '_> {
             Init::Expression(r) => vec![self.operand_in(r, &mut lowered)?],
             Init::Operand(op, _) => vec![op],
         };
+        let nulls: Vec<bool> = args
+            .iter()
+            .map(|a| super::calls::is_null_pointer_constant(a, &self.p.sema.tokens))
+            .collect();
         if omissible && !args.is_empty() {
             let mut typed = vec![];
             for a in &args {
                 typed.push(self.typed(a, at)?);
             }
-            if let Ok((f, _, _)) = self.p.sema.choose_with_env(&candidates, None, &typed)
+            if let Ok((f, _, _)) = self
+                .p
+                .sema
+                .choose_with_nulls(&candidates, None, &typed, &nulls)
                 && inherited.iter().any(|(g, _)| *g == f)
                 && self.inherited_through_virtual_base(def, f)
             {
@@ -399,7 +406,11 @@ impl Body<'_, '_> {
                 .collect();
             candidates.retain(|c| !excluded.contains(c));
         }
-        match self.p.sema.choose_with_env(&candidates, None, &typed) {
+        match self
+            .p
+            .sema
+            .choose_with_nulls(&candidates, None, &typed, &nulls)
+        {
             Ok((f, _, env)) if inherited.iter().any(|(g, _)| *g == f) => {
                 self.call_constructor(def, &inherited, f, env, address, args, at, out)
             }

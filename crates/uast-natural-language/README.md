@@ -105,12 +105,14 @@ Compatible recorded forms unmarked for added agreement take precedence over
 productive suffix rules; explicit word features still require lexical or
 productive support.
 
-The shared tables cover the English/Spanish/German demonstration clauses.
-Other directions currently provide isolated vocabulary, not complete clauses.
-They must not be completed by mechanically copying the older transfer-only test
-tables: a topic particle or demonstrative is not a general translation of an
-English definite article, and a past copula cannot replace a present one.
-Those constructions require target-language grammatical realization rules.
+The shared tables cover the English/Spanish/German demonstration clauses and
+one French copular clause with gender agreement. This is not broad sentence
+coverage. Other directions currently provide isolated vocabulary, not complete
+clauses. They must not be completed by mechanically copying the older
+transfer-only test tables: a topic particle or demonstrative is not a general
+translation of an English definite article, and a past copula cannot replace a
+present one. Those constructions require target-language grammatical
+realization rules.
 
 `Catalog::seed_for` and `LanguageProfile::for_language` look up seed data by
 BCP 47 tag, including dialect tags; `LanguageProfile::languages` enumerates

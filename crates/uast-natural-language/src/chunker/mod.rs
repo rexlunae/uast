@@ -556,20 +556,23 @@ impl<'a> Chunker<'a> {
         };
         let has_surface_entry = self.catalog.lexicon.iter().any(|entry| {
             entry.language == *language
+                && entry.headword == lemma
                 && (entry.upos.is_none() || entry.upos == Some(upos))
                 && entry.match_word(&units.form).is_some()
         });
         let concept = if has_surface_entry {
-            crate::translate::unique_concept_for_forms(
+            crate::translate::unique_concept_for_lemma_and_forms(
                 &self.catalog.lexicon,
                 Some(language),
+                Some(&lemma),
                 &[&units.form],
                 Some(upos),
             )
         } else {
-            crate::translate::unique_concept_for_forms(
+            crate::translate::unique_concept_for_lemma_and_forms(
                 &self.catalog.lexicon,
                 Some(language),
+                Some(&lemma),
                 &[&lemma],
                 Some(upos),
             )
@@ -1004,7 +1007,8 @@ impl<'a> Chunker<'a> {
         let Some((_, case)) = self.profile.case.iter().find(|(role, _)| *role == relation) else {
             return Ok(None);
         };
-        let (marked, candidates) = self.nominal_readings(words, nodes, noun, language, case)?;
+        let (marked, candidates) =
+            self.nominal_readings(words, nodes, noun, language, Some(case))?;
         Ok(marked.then(|| NominalReading::admits(&candidates, &self.profile.agreement.marked)))
     }
 
@@ -1014,7 +1018,7 @@ impl<'a> Chunker<'a> {
         nodes: &[SyntacticWord],
         noun: usize,
         language: &LanguageTag,
-        case: &Feature,
+        case: Option<&Feature>,
     ) -> Result<(bool, NominalCandidates), LanguageError> {
         let mut marked = false;
         let mut candidates = Vec::new();
@@ -1043,14 +1047,16 @@ impl<'a> Chunker<'a> {
             if readings.is_empty() {
                 readings.push(word.features.clone());
             }
-            marked |= readings
-                .iter()
-                .flatten()
-                .any(|feature| feature.name == case.name)
-                || words[index]
-                    .morphology_features
+            if let Some(case) = case {
+                marked |= readings
                     .iter()
-                    .any(|feature| feature.name == case.name);
+                    .flatten()
+                    .any(|feature| feature.name == case.name)
+                    || words[index]
+                        .morphology_features
+                        .iter()
+                        .any(|feature| feature.name == case.name);
+            }
             let readings = readings
                 .into_iter()
                 .filter_map(|mut reading| {
@@ -1064,7 +1070,9 @@ impl<'a> Chunker<'a> {
                             reading.push(constraint.clone());
                         }
                     }
-                    if let Some(own) = reading.iter_mut().find(|feature| feature.name == case.name)
+                    if let Some(case) = case
+                        && let Some(own) =
+                            reading.iter_mut().find(|feature| feature.name == case.name)
                     {
                         *own = own.intersection(case)?;
                     }
@@ -1261,6 +1269,7 @@ impl<'a> Chunker<'a> {
 
         let mut at = 0;
         let root = self.clause(&words, &mut nodes, &mut at, true, language)?;
+        self.predicate_agreement(&words, &mut nodes, root, language)?;
         self.case_from_relation(&words, &mut nodes, language)?;
         self.finish(
             &forms,
@@ -1293,16 +1302,189 @@ impl<'a> Chunker<'a> {
             else {
                 continue;
             };
-            let (_, candidates) = self.nominal_readings(words, nodes, noun, language, case)?;
-            let reading = NominalReading::resolve(&candidates, &self.profile.agreement.marked)?
-                .ok_or_else(|| {
-                    LanguageError::new(format!(
+            let (marked, candidates) =
+                self.nominal_readings(words, nodes, noun, language, Some(case))?;
+            let reading = match NominalReading::resolve(&candidates, &self.profile.agreement.marked)
+            {
+                Ok(Some(reading)) => reading,
+                Ok(None) => {
+                    return Err(LanguageError::new(format!(
                         "no jointly agreeing {case} reading of {:?}",
                         nodes[noun].form
-                    ))
-                })?;
+                    )));
+                }
+                Err(_) if !marked => continue,
+                Err(error) => return Err(error),
+            };
             reading.apply(nodes, words);
         }
+        Ok(())
+    }
+
+    /// Resolves predicate features against the subject they agree with.
+    fn predicate_agreement(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        predicate: usize,
+        language: &LanguageTag,
+    ) -> Result<(), LanguageError> {
+        let predicate_agrees =
+            self.profile
+                .agreement
+                .from_dependent
+                .iter()
+                .any(|(relation, upos)| {
+                    *relation == UniversalRelation::Nsubj && *upos == nodes[predicate].upos
+                });
+        if !predicate_agrees && nodes[predicate].upos == UPos::Adj {
+            nodes[predicate]
+                .features
+                .retain(|feature| !self.profile.agreement.marked.contains(&feature.name));
+        }
+        let target = if predicate_agrees {
+            Some(predicate)
+        } else {
+            nodes.iter().position(|word| {
+                word.head == Some(predicate)
+                    && word.relation.relation == UniversalRelation::Cop
+                    && self
+                        .profile
+                        .agreement
+                        .from_dependent
+                        .iter()
+                        .any(|(relation, upos)| {
+                            *relation == UniversalRelation::Nsubj && *upos == word.upos
+                        })
+            })
+        };
+        let Some(target) = target else { return Ok(()) };
+        let Some(subject) = nodes.iter().position(|word| {
+            word.head == Some(predicate) && word.relation.relation == UniversalRelation::Nsubj
+        }) else {
+            return Ok(());
+        };
+        if nodes.iter().any(|word| {
+            word.head == Some(subject) && word.relation.relation == UniversalRelation::Conj
+        }) {
+            return Ok(());
+        }
+        let subject_case = self
+            .profile
+            .case
+            .iter()
+            .find(|(relation, _)| *relation == nodes[subject].relation.relation)
+            .map(|(_, case)| case);
+        let (_, mut candidates) =
+            self.nominal_readings(words, nodes, subject, language, subject_case)?;
+        let entry = self
+            .catalog
+            .lexicon
+            .iter()
+            .find(|entry| {
+                entry.language == *language && entry.headword == words[target].lemma.as_str()
+            })
+            .ok_or_else(|| {
+                LanguageError::new(format!(
+                    "no lexicon entry for {:?} while resolving predicate agreement",
+                    words[target].form
+                ))
+            })?;
+        let mut readings: Vec<_> = entry
+            .matching_inflections(&words[target].form)
+            .map(|reading| reading.features.clone())
+            .collect();
+        if readings.is_empty() {
+            readings.push(nodes[target].features.clone());
+        }
+        readings.retain_mut(|reading| {
+            merge_features(reading, words[target].morphology_features.clone()).is_ok()
+        });
+        let explicit_copula = nodes.iter().any(|word| {
+            word.head == Some(predicate) && word.relation.relation == UniversalRelation::Cop
+        });
+        if explicit_copula && language.as_str() == "ru" {
+            for reading in &mut readings {
+                if let Some(case) = reading
+                    .iter_mut()
+                    .find(|feature| feature.name == FeatureName::CASE)
+                {
+                    case.values
+                        .retain(|value| *value == FeatureValue::NOM || *value == FeatureValue::INS);
+                }
+            }
+            readings.retain(|reading| {
+                reading
+                    .iter()
+                    .find(|feature| feature.name == FeatureName::CASE)
+                    .is_none_or(|case| !case.values.is_empty())
+            });
+            if readings.is_empty() {
+                return Err(LanguageError::new(
+                    "the copular predicate has no nominative or instrumental reading",
+                ));
+            }
+            // Narrow `readings` by subject agreement (`Gender`/`Number`) before
+            // checking whether the predicate's remaining case is ambiguous: for
+            // Russian `большой` (Masc Sing Nom vs. Fem Sing Ins), a feminine
+            // subject like `Книга` uniquely selects `Case=Ins`.
+            let subject_readings = candidates.first().map(|(_, list)| list.as_slice());
+            let agrees_with_subject = |reading: &[Feature]| -> bool {
+                let Some(subject_readings) = subject_readings else {
+                    return true;
+                };
+                subject_readings.iter().any(|subj| {
+                    self.profile
+                        .agreement
+                        .marked
+                        .iter()
+                        .filter(|name| **name != FeatureName::CASE)
+                        .all(|name| {
+                            match (
+                                subj.iter().find(|f| &f.name == name),
+                                reading.iter().find(|f| &f.name == name),
+                            ) {
+                                (Some(a), Some(b)) => a.intersection(b).is_some(),
+                                _ => true,
+                            }
+                        })
+                })
+            };
+            readings.retain(|reading| agrees_with_subject(reading));
+            let cases: Vec<_> = readings
+                .iter()
+                .filter_map(|reading| {
+                    reading
+                        .iter()
+                        .find(|feature| feature.name == FeatureName::CASE)
+                        .cloned()
+                })
+                .collect();
+            if cases.iter().any(|case| case.values.len() > 1)
+                || cases
+                    .first()
+                    .is_some_and(|first| cases.iter().any(|case| case != first))
+                || (!cases.is_empty() && cases.len() != readings.len())
+            {
+                for reading in &mut readings {
+                    reading.retain(|feature| feature.name != FeatureName::CASE);
+                }
+            }
+        }
+        candidates.push((target, readings));
+        let agreement_features: Vec<_> = self
+            .profile
+            .agreement
+            .marked
+            .iter()
+            .filter(|name| !explicit_copula || **name != FeatureName::CASE)
+            .cloned()
+            .collect();
+        let reading =
+            NominalReading::resolve(&candidates, &agreement_features)?.ok_or_else(|| {
+                LanguageError::new("the predicate has no reading agreeing with its subject")
+            })?;
+        reading.apply(nodes, words);
         Ok(())
     }
 

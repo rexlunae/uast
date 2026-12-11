@@ -171,7 +171,7 @@ impl Sema {
         let mut t = self.resolve_type(&ty, &ctx);
         // `T x[] = {...}`: the bound is the initializer's count.
         if let Some(init) = init
-            && let Some(bounded) = self.bounded_by_initializer(t, init, ctx.scope)
+            && let Some(bounded) = self.bounded_by_initializer(t, init, &ctx)
         {
             t = bounded;
         }
@@ -259,12 +259,7 @@ impl Sema {
     /// An array of unknown bound given its bound by an initializer: the
     /// count of a braced list's items, or a string's characters and its
     /// terminator.
-    fn bounded_by_initializer(
-        &mut self,
-        t: TypeId,
-        init: Tokens,
-        scope: EntityId,
-    ) -> Option<TypeId> {
+    fn bounded_by_initializer(&mut self, t: TypeId, init: Tokens, ctx: &Context) -> Option<TypeId> {
         let c = self.canonical(t);
         let (u, constant, volatile) = match *self.ty(c) {
             Type::Qualified {
@@ -296,11 +291,22 @@ impl Sema {
             // ends the last.
             Some(r) => {
                 let items: Vec<Tokens> = self
-                    .split_items(r, scope)
+                    .split_items(r, ctx.scope)
                     .into_iter()
                     .filter(|item| !item.is_empty())
                     .collect();
-                let widths = vec![1; items.len()];
+                let widths: Vec<u64> = items
+                    .iter()
+                    .map(|item| {
+                        if item.len() > 1 && self.tokens[item.end - 1].is("...") {
+                            let arg = TemplateArgument::Expression(item.start..item.end - 1);
+                            let packs = self.packs_in_argument(&arg, ctx);
+                            packs.first().map(|(_, n)| *n as u64).unwrap_or(1)
+                        } else {
+                            1
+                        }
+                    })
+                    .collect();
                 self.elided_count(element, &items, &widths)?
             }
             None if init
@@ -536,6 +542,19 @@ impl Sema {
         explicit: Option<&[Arg]>,
         args: &[Typed],
     ) -> Result<(EntityId, TypeId, Option<Rc<Env>>)> {
+        self.choose_with_nulls(candidates, explicit, args, &[])
+    }
+
+    /// Like [`choose_with_env`](Self::choose_with_env), with `nulls[i]`
+    /// marking arguments that are integer zero literals (null pointer
+    /// constants, convertible to any pointer or member-pointer parameter).
+    pub(crate) fn choose_with_nulls(
+        &mut self,
+        candidates: &[EntityId],
+        explicit: Option<&[Arg]>,
+        args: &[Typed],
+        nulls: &[bool],
+    ) -> Result<(EntityId, TypeId, Option<Rc<Env>>)> {
         for (t, _) in args {
             if self.is_dependent(*t) {
                 return Err(EvalError::Dependent);
@@ -544,7 +563,7 @@ impl Sema {
         let mut viable: Vec<(EntityId, Vec<u8>, TypeId)> = vec![];
         let mut envs: Vec<Option<Rc<Env>>> = vec![];
         for &f in candidates {
-            if let Some((ranks, result, env)) = self.viable(f, explicit, args) {
+            if let Some((ranks, result, env)) = self.viable_with_nulls(f, explicit, args, nulls) {
                 viable.push((f, ranks, result));
                 envs.push(env);
             }
@@ -571,6 +590,16 @@ impl Sema {
         others: &[EntityId],
         args: &[Typed],
     ) -> Result<(EntityId, bool, Option<Rc<Env>>)> {
+        self.choose_operator_with_result(members, others, args)
+            .map(|(f, _, member, env)| (f, member, env))
+    }
+
+    pub(crate) fn choose_operator_with_result(
+        &mut self,
+        members: &[EntityId],
+        others: &[EntityId],
+        args: &[Typed],
+    ) -> Result<(EntityId, TypeId, bool, Option<Rc<Env>>)> {
         for (t, _) in args {
             if self.is_dependent(*t) {
                 return Err(EvalError::Dependent);
@@ -603,7 +632,7 @@ impl Sema {
         }
         let best = best.ok_or(EvalError::Unknown)?;
         let (member, env) = found[best].clone();
-        Ok((viable[best].0, member, env))
+        Ok((viable[best].0, viable[best].2, member, env))
     }
 
     /// A value of a type as a call returns it: a reference's referee, as
@@ -696,11 +725,21 @@ impl Sema {
         explicit: Option<&[Arg]>,
         args: &[Typed],
     ) -> Option<(Vec<u8>, TypeId, Option<Rc<Env>>)> {
+        self.viable_with_nulls(f, explicit, args, &[])
+    }
+
+    pub(crate) fn viable_with_nulls(
+        &mut self,
+        f: EntityId,
+        explicit: Option<&[Arg]>,
+        args: &[Typed],
+        nulls: &[bool],
+    ) -> Option<(Vec<u8>, TypeId, Option<Rc<Env>>)> {
         // The candidate's types are read where it is declared: the
         // caller's requires-expression parameters and locals are not
         // in scope there, and its own parameters may share their names.
         let outer = std::mem::take(&mut self.named_types);
-        let r = self.viable_inner(f, explicit, args);
+        let r = self.viable_inner(f, explicit, args, nulls);
         self.named_types = outer;
         r
     }
@@ -710,6 +749,7 @@ impl Sema {
         f: EntityId,
         explicit: Option<&[Arg]>,
         args: &[Typed],
+        nulls: &[bool],
     ) -> Option<(Vec<u8>, TypeId, Option<Rc<Env>>)> {
         let EntityKind::Function(func) = self.entity(f).kind.clone() else {
             return None;
@@ -858,7 +898,20 @@ impl Sema {
                     if self.type_failed(*t) {
                         return None;
                     }
-                    ranks.push(self.rank(*t, *a)?);
+                    let rank = self.rank(*t, *a).or_else(|| {
+                        if nulls.get(i).copied().unwrap_or(false) {
+                            let np = self.builtin(Builtin::NullPtr);
+                            // An integer literal `0` converting to a pointer,
+                            // member pointer, or `std::nullptr_t` is always at
+                            // least a conversion (rank 2 -> 8), never an exact
+                            // match as a true `nullptr` prvalue is.
+                            self.rank(*t, (np, Category::PRValue))
+                                .map(|r| if r < 8 { r + 8 } else { r })
+                        } else {
+                            None
+                        }
+                    })?;
+                    ranks.push(rank);
                 }
                 // A braced list cannot be passed to an ellipsis.
                 None if matches!(self.ty(a.0), Type::InitList(_)) => return None,
@@ -1650,7 +1703,7 @@ impl Sema {
     /// every level, no qualifier taken away, and `const` at every level
     /// above one that gains a qualifier (`all_const`, for the levels
     /// passed).
-    fn qualifies(&mut self, to: TypeId, from: TypeId, all_const: bool) -> bool {
+    pub(super) fn qualifies(&mut self, to: TypeId, from: TypeId, all_const: bool) -> bool {
         let (tc, tv, tu) = self.qualifiers(to);
         let (fc, fv, fu) = self.qualifiers(from);
         if (fc && !tc) || (fv && !tv) {
@@ -1748,9 +1801,30 @@ impl Typer<'_> {
     pub fn expression(&mut self) -> Result<Typed> {
         let mut v = self.assignment()?;
         while self.ev.eat(",") {
-            v = self.assignment()?;
+            let right = self.assignment()?;
+            v = self.comma(v, right)?;
         }
         Ok(v)
+    }
+
+    /// The type of `a, b`: an overloaded `operator,` when one applies,
+    /// otherwise `b`.
+    fn comma(&mut self, a: Typed, b: Typed) -> Result<Typed> {
+        let s = self.sema();
+        if s.is_dependent(a.0) || s.is_dependent(b.0) {
+            return Err(EvalError::Dependent);
+        }
+        let ac = s.canonical(a.0);
+        let au = s.unqualified(ac);
+        let bc = s.canonical(b.0);
+        let bu = s.unqualified(bc);
+        let user_defined = |s: &Sema, t: TypeId| matches!(s.ty(t), Type::Record(_) | Type::Enum(_));
+        if (user_defined(s, au) || user_defined(s, bu))
+            && let Ok(v) = self.overloaded(crate::syntax::Operator::Comma.function_name(), &[a, b])
+        {
+            return Ok(v);
+        }
+        Ok(b)
     }
 
     fn assignment(&mut self) -> Result<Typed> {
@@ -1933,30 +2007,54 @@ impl Typer<'_> {
     }
 
     /// An operator applied to operands of class or enumeration type: the
-    /// overloaded operator a call picks, members and non-members alike.
+    /// overloaded operator a call picks, members and non-members ranked
+    /// together.
     fn overloaded(&mut self, name: &str, operands: &[Typed]) -> Result<Typed> {
-        if let Ok(v) = self.member_operator(name, operands[0], &operands[1..]) {
-            return Ok(v);
+        let mut members: Vec<EntityId> = vec![];
+        if let Some(object) = operands.first().copied() {
+            let s = self.sema();
+            if let Some(r) = s.record_of(object.0)
+                && let Some(def) = s.definition(r)
+            {
+                for f in s.lookup_member(def, name) {
+                    for f in s.follow(f) {
+                        if matches!(s.entity(f).kind, EntityKind::Function(_))
+                            && !members.contains(&f)
+                        {
+                            members.push(f);
+                        }
+                    }
+                }
+            }
         }
         let scope = self.ev.ctx.scope;
         let s = self.sema();
         let mut candidates: Vec<EntityId> = vec![];
         for f in s.lookup(name, scope) {
             for f in s.follow(f) {
-                if matches!(s.entity(f).kind, EntityKind::Function(_)) && !candidates.contains(&f) {
+                let is_member = s
+                    .entity(f)
+                    .parent
+                    .is_some_and(|p| matches!(s.entity(p).kind, EntityKind::Record(_)));
+                if matches!(s.entity(f).kind, EntityKind::Function(_))
+                    && !candidates.contains(&f)
+                    && !members.contains(&f)
+                    && !is_member
+                {
                     candidates.push(f);
                 }
             }
         }
         for f in s.adl(name, operands) {
-            if !candidates.contains(&f) {
+            if !candidates.contains(&f) && !members.contains(&f) {
                 candidates.push(f);
             }
         }
-        if candidates.is_empty() {
+        if members.is_empty() && candidates.is_empty() {
             return Err(EvalError::Unknown);
         }
-        s.call(&candidates, None, operands)
+        let (_, result, _, _) = s.choose_operator_with_result(&members, &candidates, operands)?;
+        Ok(s.as_value(result))
     }
 
     /// `object.name(args)` for an operator member function.
@@ -3089,7 +3187,7 @@ impl Typer<'_> {
     /// The type of `a op b` for one step of a fold.
     fn fold_step(&mut self, op: FoldOperator, a: Typed, b: Typed) -> Result<Typed> {
         match op {
-            FoldOperator::Comma => Ok(b),
+            FoldOperator::Comma => self.comma(a, b),
             FoldOperator::Binary(op) => self.apply(op, a, b),
             FoldOperator::Assign(op) => self.assigned(op, a, b),
         }

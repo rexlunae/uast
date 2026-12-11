@@ -543,6 +543,190 @@ impl Interpreter {
                 let right = self.c_string(b)?;
                 Value::Int(left.cmp(&right) as i128)
             }
+            O::Strncmp => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let n = address(self, 2)?;
+                let mut diff = 0i128;
+                for i in 0..n {
+                    let la = self.bytes(a + i, 1)?[0];
+                    let lb = self.bytes(b + i, 1)?[0];
+                    if la != lb {
+                        diff = i128::from(la) - i128::from(lb);
+                        break;
+                    }
+                    if la == 0 {
+                        break;
+                    }
+                }
+                Value::Int(diff)
+            }
+            O::Strchr => {
+                let s = address(self, 0)?;
+                let byte = int(self, 1)? as u8;
+                let bytes = self.c_string(s)?;
+                let found = if byte == 0 {
+                    s + bytes.len() as u64
+                } else {
+                    bytes
+                        .iter()
+                        .position(|&b| b == byte)
+                        .map_or(0, |i| s + i as u64)
+                };
+                Value::Int(i128::from(found))
+            }
+            O::Strrchr => {
+                let s = address(self, 0)?;
+                let byte = int(self, 1)? as u8;
+                let bytes = self.c_string(s)?;
+                let found = if byte == 0 {
+                    s + bytes.len() as u64
+                } else {
+                    bytes
+                        .iter()
+                        .rposition(|&b| b == byte)
+                        .map_or(0, |i| s + i as u64)
+                };
+                Value::Int(i128::from(found))
+            }
+            O::Memchr => {
+                let s = address(self, 0)?;
+                let byte = int(self, 1)? as u8;
+                let n = address(self, 2)?;
+                let mut found = 0u64;
+                for i in 0..n {
+                    let Some(at) = s.checked_add(i) else {
+                        return Err(self.error(
+                            ErrorKind::Memory,
+                            &format!("reading 1 byte past {s:#x}, address overflow"),
+                        ));
+                    };
+                    if self.bytes(at, 1)?[0] == byte {
+                        found = at;
+                        break;
+                    }
+                }
+                Value::Int(i128::from(found))
+            }
+            O::Strstr => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let haystack = self.c_string(a)?;
+                let needle = self.c_string(b)?;
+                let found = if needle.is_empty() {
+                    a
+                } else {
+                    haystack
+                        .windows(needle.len())
+                        .position(|w| w == needle.as_slice())
+                        .map_or(0, |i| a + i as u64)
+                };
+                Value::Int(i128::from(found))
+            }
+            O::Strpbrk => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let s = self.c_string(a)?;
+                let accept = self.c_string(b)?;
+                let found = s
+                    .iter()
+                    .position(|ch| accept.contains(ch))
+                    .map_or(0, |i| a + i as u64);
+                Value::Int(i128::from(found))
+            }
+            O::Strcpy => {
+                let dst = address(self, 0)?;
+                let src = address(self, 1)?;
+                let mut bytes = self.c_string(src)?;
+                bytes.push(0);
+                self.put(dst, &bytes)?;
+                Value::Int(i128::from(dst))
+            }
+            O::Strncpy => {
+                let dst = address(self, 0)?;
+                let src = address(self, 1)?;
+                let n = address(self, 2)?;
+                if n > 0 {
+                    // Validate destination capacity up front so an oversized `n`
+                    // produces a memory error instead of allocating `n` bytes.
+                    if self.memory.write(dst, n).is_none() {
+                        return Err(self.error(
+                            ErrorKind::Memory,
+                            &format!("writing {n} bytes at {dst:#x}, outside every live block"),
+                        ));
+                    }
+                    let mut copied = Vec::new();
+                    for i in 0..n {
+                        let Some(at) = src.checked_add(i) else {
+                            return Err(self.error(
+                                ErrorKind::Memory,
+                                &format!("reading 1 byte past {src:#x}, address overflow"),
+                            ));
+                        };
+                        let b = self.bytes(at, 1)?[0];
+                        copied.push(b);
+                        if b == 0 {
+                            break;
+                        }
+                    }
+                    let place = self.memory.write(dst, n).expect("validated above");
+                    place[..copied.len()].copy_from_slice(&copied);
+                    place[copied.len()..].fill(0);
+                }
+                Value::Int(i128::from(dst))
+            }
+            O::Strcat => {
+                let dst = address(self, 0)?;
+                let src = address(self, 1)?;
+                let dst_len = self.c_string(dst)?.len() as u64;
+                let mut bytes = self.c_string(src)?;
+                bytes.push(0);
+                self.put(dst + dst_len, &bytes)?;
+                Value::Int(i128::from(dst))
+            }
+            O::Strncat => {
+                let dst = address(self, 0)?;
+                let src = address(self, 1)?;
+                let n = address(self, 2)?;
+                let dst_len = self.c_string(dst)?.len() as u64;
+                let mut out = Vec::new();
+                for i in 0..n {
+                    let Some(at) = src.checked_add(i) else {
+                        return Err(self.error(
+                            ErrorKind::Memory,
+                            &format!("reading 1 byte past {src:#x}, address overflow"),
+                        ));
+                    };
+                    let b = self.bytes(at, 1)?[0];
+                    if b == 0 {
+                        break;
+                    }
+                    out.push(b);
+                }
+                out.push(0);
+                let Some(dest_at) = dst.checked_add(dst_len) else {
+                    return Err(self.error(
+                        ErrorKind::Memory,
+                        &format!("writing past {dst:#x}, address overflow"),
+                    ));
+                };
+                self.put(dest_at, &out)?;
+                Value::Int(i128::from(dst))
+            }
+            O::Strspn => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let s = self.c_string(a)?;
+                let accept = self.c_string(b)?;
+                Value::Int(s.iter().take_while(|ch| accept.contains(ch)).count() as i128)
+            }
+            O::Strcspn => {
+                let a = address(self, 0)?;
+                let b = address(self, 1)?;
+                let s = self.c_string(a)?;
+                let reject = self.c_string(b)?;
+                Value::Int(s.iter().take_while(|ch| !reject.contains(ch)).count() as i128)
+            }
             O::Abort => return Err(self.error(ErrorKind::Runtime, "abort() was called")),
             O::Exit
             | O::Errno

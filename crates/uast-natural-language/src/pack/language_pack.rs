@@ -238,6 +238,19 @@ impl LanguagePack {
 /// Merges a batch of `incoming` lexemes into `lexicon` in amortized linear
 /// time using a `(language, headword)` bucket index.
 pub(super) fn merge_lexemes(lexicon: &mut Vec<Lexeme>, incoming: impl IntoIterator<Item = Lexeme>) {
+    merge_lexemes_with_precedence(lexicon, incoming, false);
+}
+
+/// Like [`merge_lexemes`], with optional concept precedence: when
+/// `prefer_existing_concepts` is `true`, an existing entry that already carries
+/// explicit concepts (for example, from a regional dialect pack) keeps its own
+/// concept bindings instead of inheriting lower-precedence base concepts, while
+/// still merging missing UPos and inflections.
+pub(super) fn merge_lexemes_with_precedence(
+    lexicon: &mut Vec<Lexeme>,
+    incoming: impl IntoIterator<Item = Lexeme>,
+    prefer_existing_concepts: bool,
+) {
     let mut index: HashMap<(LanguageTag, String), Vec<usize>> = HashMap::new();
     for (at, entry) in lexicon.iter().enumerate() {
         index
@@ -254,7 +267,7 @@ pub(super) fn merge_lexemes(lexicon: &mut Vec<Lexeme>, incoming: impl IntoIterat
             })
         });
         if let Some(slot) = existing_pos {
-            merge_into_lexeme(&mut lexicon[slot], entry);
+            merge_into_lexeme(&mut lexicon[slot], entry, prefer_existing_concepts);
         } else {
             let slot = lexicon.len();
             lexicon.push(entry);
@@ -263,7 +276,7 @@ pub(super) fn merge_lexemes(lexicon: &mut Vec<Lexeme>, incoming: impl IntoIterat
     }
 }
 
-fn merge_into_lexeme(existing: &mut Lexeme, incoming: Lexeme) {
+fn merge_into_lexeme(existing: &mut Lexeme, incoming: Lexeme, prefer_existing_concepts: bool) {
     if existing.upos.is_none() {
         existing.upos = incoming.upos;
     }
@@ -271,9 +284,11 @@ fn merge_into_lexeme(existing: &mut Lexeme, incoming: Lexeme) {
     if existing.valency == uast_core::Valency::Unknown {
         existing.valency = incoming.valency;
     }
-    for concept in incoming.concepts {
-        if !existing.concepts.contains(&concept) {
-            existing.concepts.push(concept);
+    if !(prefer_existing_concepts && !existing.concepts.is_empty()) {
+        for concept in incoming.concepts {
+            if !existing.concepts.contains(&concept) {
+                existing.concepts.push(concept);
+            }
         }
     }
     for spelling in incoming.spellings {
