@@ -88,13 +88,40 @@ impl<'a> Realizer<'a> {
         assign_case(&mut analysis, profile);
         let analysis = &analysis;
 
-        let order = profile.order.order(analysis)?;
+        let mut order = profile.order.order(analysis)?;
 
         // Every word's form first: whether two of them fuse is decided on the
         // forms written, not on their lemmas ("de el" is "del", "de la" is not).
         let mut forms: Vec<String> = Vec::with_capacity(order.len());
         for &at in &order {
             forms.push(self.form(analysis, language, profile, at, trust_surface_evidence)?);
+        }
+
+        // When the target orthography explicitly absorbs a trailing matrix
+        // period immediately after a direct quotation ending in `?` or `!`
+        // (English/German `"is house big?"` vs Spanish `«¿Vienes?».`), elide
+        // it before emitting tokens so `Realized::words()` never yields an
+        // empty token.
+        if profile.orthography.absorbs_period_after_quoted_terminal
+            && forms.len() >= 3
+            && forms[forms.len() - 1] == "."
+            && analysis.words[order[forms.len() - 1]].upos == UPos::Punct
+            && analysis.words[order[forms.len() - 2]].upos == UPos::Punct
+            && matches!(
+                forms[forms.len() - 2].as_str(),
+                "\"" | "”" | "»" | "’" | "'"
+            )
+            && analysis.words[order[forms.len() - 2]]
+                .features
+                .iter()
+                .any(|f| {
+                    f.name.as_str() == "PunctSide" && f.values.iter().any(|v| v.as_str() == "Fin")
+                })
+            && analysis.words[order[forms.len() - 3]].upos == UPos::Punct
+            && matches!(forms[forms.len() - 3].as_str(), "?" | "!")
+        {
+            forms.pop();
+            order.pop();
         }
 
         let mut text = String::new();
@@ -140,31 +167,6 @@ impl<'a> Realizer<'a> {
             } else {
                 None
             };
-            // In spaced orthographies (such as English and German), a trailing
-            // matrix period immediately following a direct quotation that
-            // already ends with `?` or `!` (`"is house big?"`) is absorbed by
-            // the quoted terminal punctuation rather than emitted as `?".`.
-            // When further tokens follow the quote (`"is house big?" quietly.`),
-            // the period is not adjacent to the closing quote and is preserved.
-            if width == 1
-                && at + 1 == forms.len()
-                && at >= 2
-                && profile.orthography.separates()
-                && token == "."
-                && analysis.words[order[at]].upos == UPos::Punct
-                && analysis.words[order[at - 1]].upos == UPos::Punct
-                && matches!(forms[at - 1].as_str(), "\"" | "”" | "»" | "’" | "'")
-                && analysis.words[order[at - 1]].features.iter().any(|f| {
-                    f.name.as_str() == "PunctSide" && f.values.iter().any(|v| v.as_str() == "Fin")
-                })
-                && analysis.words[order[at - 2]].upos == UPos::Punct
-                && matches!(forms[at - 2].as_str(), "?" | "!")
-            {
-                let end = text.len() as u64;
-                spans[at] = Span::new(end, end).expect("empty span at end");
-                at += 1;
-                continue;
-            }
             // `write` puts a space between tokens only where the language puts
             // one, so a language that writes its words together writes this
             // token against the last without the words changing at all.

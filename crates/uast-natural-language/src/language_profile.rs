@@ -226,7 +226,7 @@ impl LanguageProfile {
             null_subject: NullSubject::when(&["Mood=Imp"]),
             clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
-            orthography: Orthography::spaced(),
+            orthography: Orthography::spaced().absorbing_period_after_quoted_terminal(),
             numbers: NumberFormat::english(),
             // English inflects for number, case (in pronouns), tense, mood,
             // person and verb form. It has no grammatical gender: *he* and
@@ -450,7 +450,7 @@ impl LanguageProfile {
             null_subject: NullSubject::when(&["Mood=Imp"]),
             clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
-            orthography: Orthography::spaced(),
+            orthography: Orthography::spaced().absorbing_period_after_quoted_terminal(),
             numbers: NumberFormat::german(),
             inflects: vec![
                 FeatureName::NUMBER,
@@ -637,10 +637,7 @@ impl LanguageProfile {
             null_subject: NullSubject::Always,
             clause_order: ClauseOrder::VerbLast,
             case_marking: CaseMarking::particles(),
-            orthography: Orthography {
-                spacing: Spacing::None,
-                cased: false,
-            },
+            orthography: Orthography::unspaced(),
             numbers: NumberFormat::english(),
             inflects: [
                 "Tense", "Polarity", "Polite", "Mood", "Aspect", "Voice", "VerbForm",
@@ -734,10 +731,7 @@ impl LanguageProfile {
             null_subject: NullSubject::Always,
             clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
-            orthography: Orthography {
-                spacing: Spacing::None,
-                cased: false,
-            },
+            orthography: Orthography::unspaced(),
             numbers: NumberFormat::ungrouped(),
             inflects: Vec::new(),
             predicate: Predicate::Verbal,
@@ -939,6 +933,7 @@ impl LanguageProfile {
             orthography: Orthography {
                 spacing: Spacing::Space,
                 cased: false,
+                absorbs_period_after_quoted_terminal: false,
             },
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
@@ -1141,6 +1136,7 @@ impl LanguageProfile {
             orthography: Orthography {
                 spacing: Spacing::Space,
                 cased: false,
+                absorbs_period_after_quoted_terminal: false,
             },
             numbers: NumberFormat::ungrouped(),
             inflects: vec![FeatureName::GENDER, FeatureName::NUMBER],

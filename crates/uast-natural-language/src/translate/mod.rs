@@ -607,15 +607,15 @@ impl Translator {
                     // and plural 3rd person). Only fall back to `do`'s own
                     // features when the surface spelling unambiguously fixes
                     // them (`does` -> 3rd singular).
-                    let subject = out.words.iter().find(|dep| {
+                    let subject_idx = out.words.iter().position(|dep| {
                         dep.head == Some(head)
                             && matches!(
                                 dep.relation.relation,
                                 UniversalRelation::Nsubj | UniversalRelation::Csubj
                             )
                     });
-                    let (mut subj_person, mut subj_number) = subject
-                        .map(|subj| subject_person_and_number(subj, from, &self.source_lexicon))
+                    let (mut subj_person, mut subj_number) = subject_idx
+                        .map(|idx| subject_agreement(&out.words, idx, from, &self.source_lexicon))
                         .unwrap_or((None, None));
                     if word.form.eq_ignore_ascii_case("does") {
                         if subj_person.is_none() {
@@ -1171,7 +1171,7 @@ impl Translator {
                     pres_feature.clone()
                 };
                 let (subject_person, subject_number) =
-                    subject_person_and_number(&out.words[subject_idx], to, lexicon);
+                    subject_agreement(&out.words, subject_idx, to, lexicon);
                 let Some(subject_person) = subject_person else {
                     return Err(LanguageError::new(format!(
                         "target language {to} cannot choose copula agreement for subject {:?} whose person is unknown",
@@ -1333,7 +1333,7 @@ impl Translator {
                         && (dep.concept.as_ref() == Some(&not_concept)
                             || dep.features.contains(&neg_feature))
                 });
-                let subject = out.words.iter().find(|dep| {
+                let subject_idx = out.words.iter().position(|dep| {
                     dep.head == Some(verb_idx)
                         && matches!(
                             dep.relation.relation,
@@ -1342,7 +1342,7 @@ impl Translator {
                 });
                 let is_imperative = target.null_subject.allows(&out.words[verb_idx].features);
                 if (is_potential || is_interrogative || (is_negated && !is_imperative))
-                    && subject.is_none()
+                    && subject_idx.is_none()
                 {
                     return Err(LanguageError::new(format!(
                         "target language {to} requires an explicit subject for {:?}, but the source does not identify one",
@@ -1391,15 +1391,16 @@ impl Translator {
                 if is_negated || is_interrogative {
                     let do_features = if verb_is_past {
                         vec![past_feature.clone()]
-                    } else if is_imperative && subject.is_none() {
+                    } else if is_imperative && subject_idx.is_none() {
                         vec![
                             pres_feature.clone(),
                             Feature::new(FeatureName::PERSON, FeatureValue::SECOND),
                         ]
                     } else {
-                        let subj = subject.expect("non-imperative subject checked above");
+                        let subj_idx = subject_idx.expect("non-imperative subject checked above");
+                        let subj = &out.words[subj_idx];
                         let (subject_person, subject_number) =
-                            subject_person_and_number(subj, to, lexicon);
+                            subject_agreement(&out.words, subj_idx, to, lexicon);
                         let Some(subject_person) = subject_person else {
                             return Err(LanguageError::new(format!(
                                 "target language {to} cannot choose do-support agreement for subject {:?} whose person is unknown",
@@ -1630,6 +1631,91 @@ impl Translator {
 
         Realizer::new(catalog).realize_translated(&translated, to, profile)
     }
+}
+
+/// Resolves grammatical `Person` and `Number` for a subject phrase, including
+/// coordinated subjects (`the man and the dog`). Additive coordination yields
+/// `Number=Plur` and combines conjunct persons (`1 > 2 > 3`); non-additive or
+/// ambiguous coordination leaves agreement unresolved rather than reading only
+/// the first conjunct.
+fn subject_agreement(
+    words: &[SyntacticWord],
+    subject_idx: usize,
+    lang: &LanguageTag,
+    lexicon: &[uast_core::Lexeme],
+) -> (Option<Feature>, Option<Feature>) {
+    let conjuncts: Vec<usize> = words
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, word)| {
+            (word.head == Some(subject_idx) && word.relation.relation == UniversalRelation::Conj)
+                .then_some(idx)
+        })
+        .collect();
+    if conjuncts.is_empty() {
+        return subject_person_and_number(&words[subject_idx], lang, lexicon);
+    }
+
+    let and_concept: ConceptId = "uast:and".parse().expect("uast:and");
+    let mut saw_additive = false;
+    for &conj_idx in &conjuncts {
+        for dep in words
+            .iter()
+            .filter(|w| w.head == Some(conj_idx) && w.relation.relation == UniversalRelation::Cc)
+        {
+            let lemma = dep.lemma.as_deref().unwrap_or(&dep.form);
+            let is_additive = dep.concept.as_ref() == Some(&and_concept)
+                || matches!(
+                    lemma.to_lowercase().as_str(),
+                    "and" | "und" | "y" | "e" | "et" | "и" | "と" | "和" | "与"
+                );
+            if is_additive {
+                saw_additive = true;
+            } else {
+                // Disjunctive or unrecognized coordinator (`or`, `oder`, etc.)
+                // does not establish plural agreement.
+                return (None, None);
+            }
+        }
+    }
+    if !saw_additive {
+        return (None, None);
+    }
+
+    let mut highest_person: Option<u8> = None;
+    for idx in std::iter::once(subject_idx).chain(conjuncts) {
+        let (person, _) = subject_person_and_number(&words[idx], lang, lexicon);
+        let rank = person
+            .as_ref()
+            .and_then(|f| f.values.first())
+            .and_then(|v| match v.as_str() {
+                "1" => Some(1u8),
+                "2" => Some(2u8),
+                "3" => Some(3u8),
+                _ => None,
+            });
+        let Some(rank) = rank else {
+            return (
+                None,
+                Some(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR)),
+            );
+        };
+        highest_person = Some(highest_person.map_or(rank, |prev| prev.min(rank)));
+    }
+    let person = highest_person.map(|rank| {
+        Feature::new(
+            FeatureName::PERSON,
+            match rank {
+                1 => FeatureValue::FIRST,
+                2 => FeatureValue::SECOND,
+                _ => FeatureValue::THIRD,
+            },
+        )
+    });
+    (
+        person,
+        Some(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR)),
+    )
 }
 
 /// Resolves a clause subject's grammatical `Person` and `Number` from its own

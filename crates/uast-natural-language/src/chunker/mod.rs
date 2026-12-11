@@ -1611,9 +1611,6 @@ impl<'a> Chunker<'a> {
                         )
                     }))
                     || (stop_before_predicative_adj
-                        && !words
-                            .get(*at + 1)
-                            .is_some_and(|next| next.upos == UPos::Verb)
                         && (!self.follows_its_head(UniversalRelation::Amod)
                             || !words.get(*at + 1).is_some_and(|next| {
                                 matches!(

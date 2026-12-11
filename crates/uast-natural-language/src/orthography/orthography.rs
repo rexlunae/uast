@@ -15,6 +15,11 @@ pub struct Orthography {
     /// Whether the script distinguishes letter case, so a sentence may open
     /// with a capital.
     pub cased: bool,
+    /// Whether a trailing matrix period is absorbed when it immediately follows
+    /// a direct quotation ending in `?` or `!` (for example English
+    /// `Child says "is house big?"` vs Spanish `Ella preguntó: «¿Vienes?».`).
+    #[serde(default)]
+    pub absorbs_period_after_quoted_terminal: bool,
 }
 
 impl Default for Orthography {
@@ -31,6 +36,7 @@ impl Orthography {
         Self {
             spacing: Spacing::Space,
             cased: true,
+            absorbs_period_after_quoted_terminal: false,
         }
     }
 
@@ -39,7 +45,15 @@ impl Orthography {
         Self {
             spacing: Spacing::None,
             cased: false,
+            absorbs_period_after_quoted_terminal: false,
         }
+    }
+
+    /// Marks this orthography as absorbing a trailing matrix period after a
+    /// direct quotation that already ends in `?` or `!`.
+    pub fn absorbing_period_after_quoted_terminal(mut self) -> Self {
+        self.absorbs_period_after_quoted_terminal = true;
+        self
     }
 
     /// Whether a space is written between two words.

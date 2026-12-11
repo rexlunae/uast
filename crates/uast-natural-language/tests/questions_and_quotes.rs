@@ -624,4 +624,193 @@ fn second_person_copula_and_do_support_and_postpositive_subject_adjectives() {
         Some("read"),
         "verb `read` must remain the clause root, not postpositive `present`"
     );
+
+    // Conversely, in a copular question (`Is the child busy reading the book?`),
+    // `busy` is the predicate adjective (NOT a modifier of `child`), so the
+    // unsupported participial complement `reading the book` is refused rather
+    // than silently reanalyzing `reading` as the root.
+    let mut cop_adj_pack = LanguagePack::new(PackMetadata {
+        name: "Cop Adj Test".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    cop_adj_pack.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "busy".to_string(),
+        language: en.clone(),
+        upos: Some(UPos::Adj),
+        inflections: vec![uast_core::Inflection {
+            form: "busy".to_string(),
+            features: Vec::new(),
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    cop_adj_pack.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "reading".to_string(),
+        language: en.clone(),
+        upos: Some(UPos::Verb),
+        inflections: vec![uast_core::Inflection {
+            form: "reading".to_string(),
+            features: Vec::new(),
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    store.add(cop_adj_pack);
+    assert!(
+        store
+            .read_sentence("Is the child busy reading the book?", &en)
+            .is_err(),
+        "copular question must not swallow predicate `busy` into `child` to promote `reading`"
+    );
+}
+
+#[test]
+fn coordinated_subjects_elided_period_tokens_and_spanish_quote_periods() {
+    use uast_core::DependencyAnalysis;
+    use uast_natural_language::{Catalog, LanguageProfile, Realizer};
+
+    let en = tag("en");
+    let de = tag("de");
+    let es = tag("es");
+
+    // 1. Coordinated subject `Do the man and the dog see the house?` -> German
+    // selects plural `Sehen`, not singular `Sieht`.
+    let mut de_coord = LanguagePack::new(PackMetadata {
+        name: "German Coord Test".to_string(),
+        language: de.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    de_coord.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "und".to_string(),
+        language: de.clone(),
+        upos: Some(UPos::Cconj),
+        concepts: vec!["uast:and".parse().unwrap()],
+        inflections: vec![uast_core::Inflection {
+            form: "und".to_string(),
+            features: Vec::new(),
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    de_coord.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "sehen".to_string(),
+        language: de.clone(),
+        upos: Some(UPos::Verb),
+        concepts: vec!["uast:see".parse().unwrap()],
+        inflections: vec![
+            uast_core::Inflection {
+                form: "sieht".to_string(),
+                features: vec![
+                    "Number=Sing".parse().unwrap(),
+                    "Person=3".parse().unwrap(),
+                    "Tense=Pres".parse().unwrap(),
+                ],
+                dialect: None,
+            },
+            uast_core::Inflection {
+                form: "sehen".to_string(),
+                features: vec![
+                    "Number=Plur".parse().unwrap(),
+                    "Person=3".parse().unwrap(),
+                    "Tense=Pres".parse().unwrap(),
+                ],
+                dialect: None,
+            },
+        ],
+        ..uast_core::Lexeme::default()
+    });
+    let mut store = PackStore::with_builtins();
+    store.add(de_coord);
+    assert_eq!(
+        store
+            .translate_sentence("Do the man and the dog see the house?", &en, &de, &[])
+            .expect("translates coordinated subject question to German"),
+        "Sehen der Mann und der Hund das Haus?"
+    );
+
+    // 2. When English absorbs the trailing matrix period after a quoted `?`,
+    // `Realized::words()` yields no empty token at the end.
+    let en_quote_tree = DependencyAnalysis::from_conllu(
+        "1\tChild\tchild\tNOUN\t_\tNumber=Sing\t2\tnsubj\t_\t_\n\
+         2\tsays\tsay\tVERB\t_\tNumber=Sing|Person=3|Tense=Pres\t0\troot\t_\t_\n\
+         3\t\"\t\"\tPUNCT\t_\tPunctSide=Ini\t6\tpunct\t_\t_\n\
+         4\tis\tbe\tAUX\t_\tNumber=Sing|Person=3|Tense=Pres\t6\tcop\t_\t_\n\
+         5\thouse\thouse\tNOUN\t_\tNumber=Sing\t6\tnsubj\t_\t_\n\
+         6\tbig\tbig\tADJ\t_\tMood=Int|Number=Sing\t2\tccomp\t_\t_\n\
+         7\t?\t?\tPUNCT\t_\t_\t6\tpunct\t_\t_\n\
+         8\t\"\t\"\tPUNCT\t_\tPunctSide=Fin\t6\tpunct\t_\t_\n\
+         9\t.\t.\tPUNCT\t_\t_\t2\tpunct\t_\t_\n",
+    )
+    .expect("valid English quote tree");
+    let mut en_cat = Catalog::seed_english();
+    en_cat.lexicon.push(uast_core::Lexeme {
+        headword: "say".to_string(),
+        language: en.clone(),
+        upos: Some(UPos::Verb),
+        inflections: vec![uast_core::Inflection {
+            form: "says".to_string(),
+            features: vec![
+                "Number=Sing".parse().unwrap(),
+                "Person=3".parse().unwrap(),
+                "Tense=Pres".parse().unwrap(),
+            ],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    let realized_en = Realizer::new(&en_cat)
+        .realize(&en_quote_tree, &en, &LanguageProfile::english())
+        .expect("realizes English quoted question");
+    assert_eq!(realized_en.text, "Child says \"is house big?\"");
+    let en_tokens: Vec<&str> = realized_en.words().collect();
+    assert!(
+        en_tokens.iter().all(|tok| !tok.is_empty()),
+        "elided period must not leave an empty token in Realized::words(): {en_tokens:?}"
+    );
+    assert_eq!(en_tokens.last().copied(), Some("\""));
+
+    // 3. Spanish preserves the outer matrix period after a quoted question
+    // (`«... ?».`), unlike English.
+    let es_quote_tree = DependencyAnalysis::from_conllu(
+        "1\tElla\tella\tPRON\t_\t_\t2\tnsubj\t_\t_\n\
+         2\tpreguntó\tpreguntar\tVERB\t_\tTense=Past\t0\troot\t_\t_\n\
+         3\t«\t«\tPUNCT\t_\tPunctSide=Ini\t5\tpunct\t_\t_\n\
+         4\t¿\t¿\tPUNCT\t_\tPunctSide=Ini\t5\tpunct\t_\t_\n\
+         5\tVienes\tvenir\tVERB\t_\tMood=Int|Tense=Pres\t2\tccomp\t_\t_\n\
+         6\t?\t?\tPUNCT\t_\t_\t5\tpunct\t_\t_\n\
+         7\t»\t»\tPUNCT\t_\tPunctSide=Fin\t5\tpunct\t_\t_\n\
+         8\t.\t.\tPUNCT\t_\t_\t2\tpunct\t_\t_\n",
+    )
+    .expect("valid Spanish quote tree");
+    let mut es_cat = Catalog::seed_spanish();
+    for (hw, upos, form, feats) in [
+        ("ella", UPos::Pron, "ella", vec![]),
+        ("preguntar", UPos::Verb, "preguntó", vec!["Tense=Past"]),
+        ("venir", UPos::Verb, "vienes", vec!["Tense=Pres"]),
+    ] {
+        es_cat.lexicon.push(uast_core::Lexeme {
+            headword: hw.to_string(),
+            language: es.clone(),
+            upos: Some(upos),
+            inflections: vec![uast_core::Inflection {
+                form: form.to_string(),
+                features: feats.into_iter().map(|f| f.parse().unwrap()).collect(),
+                dialect: None,
+            }],
+            ..uast_core::Lexeme::default()
+        });
+    }
+    let realized_es = Realizer::new(&es_cat)
+        .realize(&es_quote_tree, &es, &LanguageProfile::spanish())
+        .expect("realizes Spanish quoted question");
+    assert!(
+        realized_es.text.ends_with("?\".") || realized_es.text.ends_with("?»."),
+        "Spanish must preserve outer period after closing quotation mark, got {:?}",
+        realized_es.text
+    );
 }
