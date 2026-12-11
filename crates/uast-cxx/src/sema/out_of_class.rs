@@ -258,17 +258,31 @@ impl Sema {
         }
     }
 
-    /// Opens a block scope nested under `parent` for block-local tags.
-    pub(crate) fn block_scope(&mut self, parent: EntityId) -> EntityId {
-        self.push(super::Entity {
+    /// Opens (or reuses) a block scope nested under `parent` at token `at`
+    /// for template arguments `env`, so return-type deduction and full
+    /// lowering of the same specialization share block-local tags while
+    /// distinct specializations get distinct block scopes.
+    pub(crate) fn block_scope(
+        &mut self,
+        parent: EntityId,
+        at: usize,
+        env: Option<&super::Env>,
+    ) -> EntityId {
+        let key = (parent, at, self.env_spelling(env));
+        if let Some(&id) = self.block_scopes.get(&key) {
+            return id;
+        }
+        let id = self.push(super::Entity {
             kind: EntityKind::Block,
             name: Rc::from(""),
             parent: Some(parent),
-            at: None,
+            at: Some(at),
             attributes: Rc::from(Vec::new()),
             children: vec![],
             pattern: None,
-        })
+        });
+        self.block_scopes.insert(key, id);
+        id
     }
 
     pub(crate) fn past_local_aliases(&self, mut e: EntityId) -> EntityId {

@@ -6396,3 +6396,47 @@ int main() {
         "unsupported double-parenthesized declaration must not silently lower as a cast"
     );
 }
+
+/// Distinct function template specializations with block-local elaborated
+/// struct tags produce distinct template specialization keys, comma typing
+/// ranks member and free operators together, and conversion function selection
+/// ranks implicit object ref-qualifiers and qualification conversions before
+/// template tie-breakers.
+#[test]
+fn block_tag_specializations_comma_ranking_and_rvalue_conversions() {
+    same(
+        "block_tag_comma_and_rvalue_conv",
+        r#"
+template <int I>
+static auto ptr_for() {
+    struct Local* p = nullptr;
+    return p;
+}
+template <class T>
+static int count_for(T) {
+    static int n = 0;
+    return ++n;
+}
+
+struct CommaRank {
+    char operator,(long) const { return 1; }
+};
+static int operator,(CommaRank, int) { return 2; }
+
+static int conv_a = 1;
+static int conv_b = 5;
+struct RvalConv {
+    operator int*() const & { return &conv_a; }
+    template <class T> operator T() const && { return &conv_b; }
+};
+
+int main() {
+    int c1 = count_for(ptr_for<1>());
+    int c2 = count_for(ptr_for<2>());
+    int comma_sz = int(sizeof(decltype((CommaRank{}, 1))));
+    const int* p = RvalConv{};
+    return c1 * 10 + c2 + comma_sz * 100 + *p;
+}
+"#,
+    );
+}

@@ -590,6 +590,16 @@ impl Sema {
         others: &[EntityId],
         args: &[Typed],
     ) -> Result<(EntityId, bool, Option<Rc<Env>>)> {
+        self.choose_operator_with_result(members, others, args)
+            .map(|(f, _, member, env)| (f, member, env))
+    }
+
+    pub(crate) fn choose_operator_with_result(
+        &mut self,
+        members: &[EntityId],
+        others: &[EntityId],
+        args: &[Typed],
+    ) -> Result<(EntityId, TypeId, bool, Option<Rc<Env>>)> {
         for (t, _) in args {
             if self.is_dependent(*t) {
                 return Err(EvalError::Dependent);
@@ -622,7 +632,7 @@ impl Sema {
         }
         let best = best.ok_or(EvalError::Unknown)?;
         let (member, env) = found[best].clone();
-        Ok((viable[best].0, member, env))
+        Ok((viable[best].0, viable[best].2, member, env))
     }
 
     /// A value of a type as a call returns it: a reference's referee, as
@@ -1997,30 +2007,54 @@ impl Typer<'_> {
     }
 
     /// An operator applied to operands of class or enumeration type: the
-    /// overloaded operator a call picks, members and non-members alike.
+    /// overloaded operator a call picks, members and non-members ranked
+    /// together.
     fn overloaded(&mut self, name: &str, operands: &[Typed]) -> Result<Typed> {
-        if let Ok(v) = self.member_operator(name, operands[0], &operands[1..]) {
-            return Ok(v);
+        let mut members: Vec<EntityId> = vec![];
+        if let Some(object) = operands.first().copied() {
+            let s = self.sema();
+            if let Some(r) = s.record_of(object.0)
+                && let Some(def) = s.definition(r)
+            {
+                for f in s.lookup_member(def, name) {
+                    for f in s.follow(f) {
+                        if matches!(s.entity(f).kind, EntityKind::Function(_))
+                            && !members.contains(&f)
+                        {
+                            members.push(f);
+                        }
+                    }
+                }
+            }
         }
         let scope = self.ev.ctx.scope;
         let s = self.sema();
         let mut candidates: Vec<EntityId> = vec![];
         for f in s.lookup(name, scope) {
             for f in s.follow(f) {
-                if matches!(s.entity(f).kind, EntityKind::Function(_)) && !candidates.contains(&f) {
+                let is_member = s
+                    .entity(f)
+                    .parent
+                    .is_some_and(|p| matches!(s.entity(p).kind, EntityKind::Record(_)));
+                if matches!(s.entity(f).kind, EntityKind::Function(_))
+                    && !candidates.contains(&f)
+                    && !members.contains(&f)
+                    && !is_member
+                {
                     candidates.push(f);
                 }
             }
         }
         for f in s.adl(name, operands) {
-            if !candidates.contains(&f) {
+            if !candidates.contains(&f) && !members.contains(&f) {
                 candidates.push(f);
             }
         }
-        if candidates.is_empty() {
+        if members.is_empty() && candidates.is_empty() {
             return Err(EvalError::Unknown);
         }
-        s.call(&candidates, None, operands)
+        let (_, result, _, _) = s.choose_operator_with_result(&members, &candidates, operands)?;
+        Ok(s.as_value(result))
     }
 
     /// `object.name(args)` for an operator member function.

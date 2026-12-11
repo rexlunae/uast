@@ -1041,14 +1041,22 @@ impl Sema {
         to: TypeId,
     ) -> Option<(EntityId, Option<Rc<Env>>)> {
         let (constant, candidates) = self.conversion_candidates(object, category)?;
-        // The best so far: `(template, const_mismatch, qual_conv)` and the
-        // chosen function with its template arguments.
-        let mut best_rank: Option<(bool, bool, bool)> = None;
+        // The best so far: `(const_mismatch, ref_mismatch, qual_conv, template)`
+        // (matching C++ [over.match.best]: implicit object conversion, then
+        // second standard conversion on the result, then non-template over
+        // template) and the chosen function with its template arguments.
+        let mut best_rank: Option<(bool, bool, bool, bool)> = None;
         let mut best_fn: Option<(EntityId, Option<Rc<Env>>)> = None;
         for (m, own_const, ru, ctx) in candidates {
             let EntityKind::Function(f) = self.entity(m).kind.clone() else {
                 continue;
             };
+            let ref_mismatch = matches!(
+                &*f.ty,
+                TypeName::Function(ft)
+                    if category != Category::LValue
+                        && ft.reference == Some(RefQualifier::Lvalue)
+            );
             let found = if ru == to {
                 Some((false, false, ctx.env.clone()))
             } else if let (Type::Pointer(to_inner), Type::Pointer(ru_inner)) =
@@ -1068,7 +1076,7 @@ impl Sema {
             let Some((template, qual_conv, env)) = found else {
                 continue;
             };
-            let rank = (template, own_const != constant, qual_conv);
+            let rank = (own_const != constant, ref_mismatch, qual_conv, template);
             if best_rank.is_none_or(|b| rank < b) {
                 best_rank = Some(rank);
                 best_fn = Some((m, env));
