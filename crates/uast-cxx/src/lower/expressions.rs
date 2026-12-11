@@ -462,7 +462,7 @@ impl Body<'_, '_> {
     pub(crate) fn combine_logical(
         &mut self,
         op: BinaryOperator,
-        mut left: Operand,
+        left: Operand,
         right: Operand,
         mut right_out: Vec<Statement>,
         mark: usize,
@@ -470,18 +470,41 @@ impl Body<'_, '_> {
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
         let function = op.operator();
-        let class = self.is_class_operand(&left) || self.is_class_operand(&right);
-        if class && self.operator_declared(function, &[left.clone(), right.clone()], at)? {
-            let left_now = self.freeze(left.clone(), out, out.len())?;
+        let user_defined =
+            self.is_user_defined_operand(&left) || self.is_user_defined_operand(&right);
+        if user_defined && self.operator_declared(function, &[left.clone(), right.clone()], at)? {
+            let mut prep = vec![];
+            let mut read = None;
+            let scalar_left = match &left {
+                Operand::Object(_, t, _) => {
+                    let bare = self.bare(*t);
+                    self.p.scalar(bare).is_some()
+                }
+                _ => false,
+            };
+            let left_now = if !right_out.is_empty() && scalar_left {
+                let (v, vt) = self.value(left.clone(), at)?;
+                let len = prep.len();
+                read = Some(self.freeze(Operand::Value(v, vt), &mut prep, len)?);
+                let len = prep.len();
+                self.freeze(left.clone(), &mut prep, len)?
+            } else {
+                let len = prep.len();
+                self.freeze(left.clone(), &mut prep, len)?
+            };
+            let values: Vec<Option<Operand>> = if read.is_some() {
+                vec![read, None]
+            } else {
+                vec![]
+            };
             let mut call = vec![];
-            let operands = vec![left_now.clone(), right.clone()];
-            if let Some(r) = self.try_overloaded(function, operands, &[], at, &mut call)? {
+            let operands = vec![left_now, right.clone()];
+            if let Some(r) = self.try_overloaded(function, operands, &values, at, &mut call)? {
+                out.append(&mut prep);
                 out.append(&mut right_out);
                 out.append(&mut call);
                 return Ok(r);
             }
-            // None takes them: the built-in one.
-            left = left_now;
         }
         self.logical(op, left, right, right_out, mark, at, out)
     }
@@ -597,6 +620,18 @@ impl Body<'_, '_> {
     pub(crate) fn is_class_operand(&mut self, op: &Operand) -> bool {
         match op {
             Operand::Object(_, t, _) => self.p.is_class(*t),
+            _ => false,
+        }
+    }
+
+    /// Whether an operand has class or enumeration type (including enum
+    /// prvalues) and can therefore select an overloaded operator.
+    pub(crate) fn is_user_defined_operand(&mut self, op: &Operand) -> bool {
+        match op {
+            Operand::Object(_, t, _) | Operand::Value(_, t) => {
+                let bare = self.bare(*t);
+                self.p.is_class(bare) || matches!(self.p.sema.ty(bare), Type::Enum(_))
+            }
             _ => false,
         }
     }

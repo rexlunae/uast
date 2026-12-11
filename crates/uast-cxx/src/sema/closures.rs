@@ -31,7 +31,11 @@ impl Sema {
         ctx: &Context,
         captures: &[(Rc<str>, TypeId)],
     ) -> EntityId {
-        let key = (at, ctx.scope, self.env_spelling(ctx.env.as_deref()));
+        let key = (
+            at,
+            self.past_local_aliases(ctx.scope),
+            self.env_spelling(ctx.env.as_deref()),
+        );
         if let Some(&c) = self.closures.get(&key) {
             return c;
         }
@@ -93,32 +97,12 @@ impl Sema {
             .and_then(|range| self.lambda_template_parameters(range, ctx))
             .unwrap_or_default();
         // Generic lambda `auto` parameters (`auto x`, `const auto& x`,
-        // `auto&&... xs`) introduce invented type template parameters on
-        // the closure's `operator()`.
+        // `auto&&... xs`, `auto (*p)(auto)`) introduce an independent invented
+        // type template parameter for each `auto` placeholder on the closure's
+        // `operator()`.
         let mut auto_index = 0usize;
         for param in &mut fn_ty.parameters {
-            let is_pack = matches!(param.ty, TypeName::Pack(_));
-            if contains_auto(&param.ty) {
-                let param_name: Rc<str> = Rc::from(format!("__lambda_auto_{auto_index}"));
-                auto_index += 1;
-                let replacement = TypeName::Named(Name {
-                    global: false,
-                    parts: vec![NamePart {
-                        name: UnqualifiedName::Identifier(param_name.clone()),
-                        arguments: None,
-                        template_keyword: false,
-                        at,
-                    }],
-                });
-                replace_auto(&mut param.ty, &replacement);
-                written.push(TemplateParameter::Type {
-                    name: Some(param_name),
-                    at,
-                    pack: is_pack,
-                    default: None,
-                    constraint: None,
-                });
-            }
+            replace_autos(&mut param.ty, at, &mut auto_index, &mut written, false);
         }
         let function = self.push(Entity {
             kind: EntityKind::Function(Box::new(Function {
@@ -255,39 +239,47 @@ impl Sema {
     }
 }
 
-/// Whether a parameter's type contains an `auto` placeholder.
-fn contains_auto(t: &TypeName) -> bool {
+/// Replaces each `TypeName::Auto` inside `t` with its own invented template
+/// parameter, appending each parameter to `written`.
+fn replace_autos(
+    t: &mut TypeName,
+    at: usize,
+    auto_index: &mut usize,
+    written: &mut Vec<TemplateParameter>,
+    in_pack: bool,
+) {
     match t {
-        TypeName::Auto => true,
-        TypeName::Qualified(_, i)
-        | TypeName::Pointer(i)
-        | TypeName::LvalueReference(i)
-        | TypeName::RvalueReference(i)
-        | TypeName::Array(i, _)
-        | TypeName::MemberPointer(_, i)
-        | TypeName::Pack(i) => contains_auto(i),
-        TypeName::Function(ft) => {
-            contains_auto(&ft.result) || ft.parameters.iter().any(|p| contains_auto(&p.ty))
+        TypeName::Auto => {
+            let param_name: Rc<str> = Rc::from(format!("__lambda_auto_{}", *auto_index));
+            *auto_index += 1;
+            *t = TypeName::Named(Name {
+                global: false,
+                parts: vec![NamePart {
+                    name: UnqualifiedName::Identifier(param_name.clone()),
+                    arguments: None,
+                    template_keyword: false,
+                    at,
+                }],
+            });
+            written.push(TemplateParameter::Type {
+                name: Some(param_name),
+                at,
+                pack: in_pack,
+                default: None,
+                constraint: None,
+            });
         }
-        _ => false,
-    }
-}
-
-/// Replaces every `TypeName::Auto` inside `t` with `replacement`.
-fn replace_auto(t: &mut TypeName, replacement: &TypeName) {
-    match t {
-        TypeName::Auto => *t = replacement.clone(),
+        TypeName::Pack(i) => replace_autos(i, at, auto_index, written, true),
         TypeName::Qualified(_, i)
         | TypeName::Pointer(i)
         | TypeName::LvalueReference(i)
         | TypeName::RvalueReference(i)
         | TypeName::Array(i, _)
-        | TypeName::MemberPointer(_, i)
-        | TypeName::Pack(i) => replace_auto(i, replacement),
+        | TypeName::MemberPointer(_, i) => replace_autos(i, at, auto_index, written, in_pack),
         TypeName::Function(ft) => {
-            replace_auto(&mut ft.result, replacement);
+            replace_autos(&mut ft.result, at, auto_index, written, in_pack);
             for p in &mut ft.parameters {
-                replace_auto(&mut p.ty, replacement);
+                replace_autos(&mut p.ty, at, auto_index, written, false);
             }
         }
         _ => {}

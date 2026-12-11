@@ -6253,3 +6253,146 @@ int main() {
         "oversized `__builtin_strncpy` must fail with a memory error rather than panic"
     );
 }
+
+/// Follow-up regressions: member assignment RHS snapshot, overloaded logical
+/// scalar snapshot, enum comma folds + comma `decltype`, parenthesized
+/// statement declarations shadowing outer bindings, multi-`auto` function
+/// pointer lambdas, `operator void*()` conversion to `const void*` in
+/// `__builtin_memchr`, and block-scoped elaborated struct tags.
+#[test]
+fn follow_up_review_regressions() {
+    same(
+        "follow_up_fold_and_lambda_regressions",
+        r#"
+static int g_val = 1;
+struct Cell {
+    int stored = 0;
+    Cell& operator=(int x) {
+        stored = x;
+        return *this;
+    }
+};
+static Cell cells[2];
+static Cell& mutate_and_cell(int i) {
+    g_val = 9;
+    return cells[i];
+}
+template <int... Is>
+static int test_member_assign_fold() {
+    g_val = 1;
+    (mutate_and_cell(Is) = ... = g_val);
+    return cells[0].stored * 10 + cells[1].stored;
+}
+
+struct TagY {
+    int v;
+};
+static int l_val = 1;
+static TagY mutate_and_y(int i) {
+    l_val = 9;
+    return TagY{i};
+}
+static int operator&&(int a, TagY b) { return a * 10 + b.v; }
+template <int... Is>
+static int test_logical_scalar_snapshot() {
+    l_val = 1;
+    return (l_val && ... && mutate_and_y(Is));
+}
+
+struct PairX {
+    int a;
+};
+static long long operator,(PairX x, PairX y) { return (long long)(x.a + y.a); }
+enum EnumComma { EC_A = 2, EC_B = 3 };
+static int operator,(EnumComma a, EnumComma b) { return int(a) * 10 + int(b); }
+template <int... Is>
+static int test_comma_decltype() {
+    using R = decltype((PairX{Is}, ...));
+    return int(sizeof(R));
+}
+template <EnumComma... Es>
+static int test_enum_comma_fold() {
+    return (Es, ...);
+}
+
+static long widen_inc(int x) { return long(x) + 10L; }
+
+template <int A, int B>
+static constexpr int sum_ab = A + B;
+
+struct MutableVoidBuf {
+    char* rw;
+    operator void*() { return rw; }
+};
+
+template <class A, class B>
+struct IsSame {
+    static constexpr int value = 0;
+};
+template <class A>
+struct IsSame<A, A> {
+    static constexpr int value = 1;
+};
+static auto block_tag_a() {
+    struct Local* p = nullptr;
+    struct Local* q = p;
+    (void)q;
+    return p;
+}
+static auto block_tag_b() {
+    struct Local* p = nullptr;
+    return p;
+}
+
+int main() {
+    int shadowed = 1;
+    {
+        int (shadowed);
+        shadowed = 2;
+    }
+    auto call_fp = [](auto (*p)(int)) { return int(p(3)); };
+    auto shift_default = [](int x = sum_ab<1, 2> << 1) { return x; };
+    char buf[4] = "xyz";
+    MutableVoidBuf mvb{buf};
+    bool memchr_void_conv = __builtin_memchr(mvb, 'y', 3) == buf + 1;
+    int distinct_tags = IsSame<decltype(block_tag_a()), decltype(block_tag_b())>::value;
+    return test_member_assign_fold<0>()
+        + test_logical_scalar_snapshot<4>()
+        + test_comma_decltype<1, 2>()
+        + test_enum_comma_fold<EC_A, EC_B>()
+        + shadowed
+        + call_fp(&widen_inc)
+        + shift_default()
+        + (memchr_void_conv ? 1 : 0)
+        + distinct_tags * 100;
+}
+"#,
+    );
+    // Distinct `auto` placeholders inside one parameter (`auto (*p)(auto)`)
+    // receive independent invented template parameters (GCC extension).
+    let multi_auto_fp = r#"
+static long widen_inc(int x) { return long(x) + 10L; }
+int main() {
+    auto call_fp = [](auto (*p)(auto)) { return int(p(3)); };
+    return call_fp(&widen_inc);
+}
+"#;
+    assert_eq!(evaluated(multi_auto_fp), Ok(13));
+    // Double-parenthesized statement declaration must stay on the declaration
+    // path (rejected as unsupported) rather than silently lowering as a cast
+    // and mutating an outer variable.
+    let double_paren = r#"
+int main() {
+    int x = 1;
+    {
+        int ((x));
+        x = 2;
+    }
+    return x;
+}
+"#;
+    assert!(
+        evaluated(double_paren).is_err(),
+        "unsupported double-parenthesized declaration must not silently lower as a cast"
+    );
+}

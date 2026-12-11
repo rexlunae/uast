@@ -329,7 +329,32 @@ fn standalone_type_in_does_not_misread_lambda_default_comparisons() {
         .expect("expected standalone lambda to parse cleanly");
     assert_eq!(lambda.ty.parameters.len(), 2);
 
+    let shift_unit = read("[](int x = value<1, 2> << 1) { return x; }");
+    let shift_lambda = crate::Parser::lambda_in(&shift_unit.tokens, 0, shift_unit.tokens.len())
+        .expect("expected lambda default with template-id before `<<` to parse cleanly");
+    assert_eq!(shift_lambda.ty.parameters.len(), 1);
+
     let type_unit = read("Keep<decltype([](int x = a < b, int y = 1 > 0) { return x + y; })>");
-    let ty = crate::Parser::type_in(&type_unit.tokens, 0..type_unit.tokens.len());
-    assert!(ty.is_some(), "expected standalone type to parse cleanly");
+    assert!(
+        crate::Parser::type_in(&type_unit.tokens, 0..type_unit.tokens.len()).is_some(),
+        "expected standalone type to parse cleanly"
+    );
+
+    let subscript_unit = read("Keep<!values<int>[0]>");
+    assert!(
+        crate::Parser::type_in(&subscript_unit.tokens, 0..subscript_unit.tokens.len()).is_some(),
+        "expected template-id subscript inside standalone type to parse cleanly"
+    );
+
+    let ternary_unit = read("Keep<!f<true ? 1 : k = 0>()>");
+    assert!(
+        crate::Parser::type_in(&ternary_unit.tokens, 0..ternary_unit.tokens.len()).is_some(),
+        "expected conditional-arm assignment inside template argument to parse cleanly"
+    );
+
+    let pair_unit = read("ns::template Pair<a < b, 1>::type");
+    assert!(
+        crate::Parser::type_in(&pair_unit.tokens, 0..pair_unit.tokens.len()).is_some(),
+        "expected comparison inside `ns::template Pair<a < b, 1>::type` not to swallow enclosing `>`"
+    );
 }

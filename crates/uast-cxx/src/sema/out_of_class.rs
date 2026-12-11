@@ -258,8 +258,21 @@ impl Sema {
         }
     }
 
+    /// Opens a block scope nested under `parent` for block-local tags.
+    pub(crate) fn block_scope(&mut self, parent: EntityId) -> EntityId {
+        self.push(super::Entity {
+            kind: EntityKind::Block,
+            name: Rc::from(""),
+            parent: Some(parent),
+            at: None,
+            attributes: Rc::from(Vec::new()),
+            children: vec![],
+            pattern: None,
+        })
+    }
+
     pub(crate) fn past_local_aliases(&self, mut e: EntityId) -> EntityId {
-        while self.is_local_alias(e) {
+        while self.is_local_alias(e) || matches!(self.entity(e).kind, EntityKind::Block) {
             match self.entity(e).parent {
                 Some(p) => e = p,
                 None => break,

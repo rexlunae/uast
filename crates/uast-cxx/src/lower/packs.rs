@@ -344,7 +344,7 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
-        if self.is_class_operand(&left) || self.is_class_operand(&right) {
+        if self.is_user_defined_operand(&left) || self.is_user_defined_operand(&right) {
             let mut read = None;
             if out.len() > mark {
                 let scalar = match &left {

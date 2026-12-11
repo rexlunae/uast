@@ -924,23 +924,10 @@ impl Body<'_, '_> {
             }
         }
         if let Ok((f, member, env)) = self.p.sema.choose_operator(&members, &candidates, &typed) {
-            if member && let Some((place, class)) = object {
-                // A static member operator (a `static` lambda's) runs on
-                // no object: the operand is only how it was found.
-                let this = if self.is_static_function(f) {
-                    None
-                } else {
-                    let address = self.address(&place);
-                    Some(self.adjusted_this(address, class, f, at)?)
-                };
-                let dynamic = this.is_some() && self.is_virtual(f);
-                return self
-                    .invoke(f, env, this, operands[1..].to_vec(), dynamic, at, out)
-                    .map(Some);
-            }
             // An operand read early goes, as read, to a parameter taking
-            // it by value.
+            // it by value (for both member and free operators).
             let mut operands = operands;
+            let offset = usize::from(member);
             if read.iter().any(Option::is_some)
                 && let EntityKind::Function(func) = self.p.sema.entity(f).kind.clone()
                 && let TypeName::Function(ft) = &*func.ty
@@ -949,7 +936,10 @@ impl Body<'_, '_> {
                 let parameters = self.expanded_parameters(&ft.parameters, &callee);
                 for (i, value) in read.iter().enumerate() {
                     let Some(value) = value else { continue };
-                    let Some((pt, _, _)) = parameters.get(i) else {
+                    let Some(pi) = i.checked_sub(offset) else {
+                        continue;
+                    };
+                    let Some((pt, _, _)) = parameters.get(pi) else {
                         continue;
                     };
                     // A scalar parameter by value; a class one converts
@@ -964,6 +954,20 @@ impl Body<'_, '_> {
                         operands[i] = value.clone();
                     }
                 }
+            }
+            if member && let Some((place, class)) = object {
+                // A static member operator (a `static` lambda's) runs on
+                // no object: the operand is only how it was found.
+                let this = if self.is_static_function(f) {
+                    None
+                } else {
+                    let address = self.address(&place);
+                    Some(self.adjusted_this(address, class, f, at)?)
+                };
+                let dynamic = this.is_some() && self.is_virtual(f);
+                return self
+                    .invoke(f, env, this, operands[1..].to_vec(), dynamic, at, out)
+                    .map(Some);
             }
             return self
                 .invoke(f, env, None, operands, false, at, out)

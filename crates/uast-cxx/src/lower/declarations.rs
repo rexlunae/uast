@@ -213,24 +213,70 @@ impl Body<'_, '_> {
     pub(crate) fn is_declaration(&mut self) -> Result<bool> {
         let saved = self.pos;
         self.skip_attributes()?;
-        let result = self.is_declaration_here();
+        let result = self.is_declaration_here(false);
         self.pos = saved;
         result
     }
 
-    fn is_declaration_here(&mut self) -> Result<bool> {
+    /// Whether a condition (`if (...)`, `while (...)`, `for (...; cond; ...)`,
+    /// `switch (...)`) is a declaration (`T x = expr`, `T x{expr}`) rather than
+    /// an expression (such as a functional cast `bool(n)` or `int{n}`).
+    pub(crate) fn is_condition_declaration(&mut self) -> Result<bool> {
+        let saved = self.pos;
+        self.skip_attributes()?;
+        let result = self.is_declaration_here(true);
+        self.pos = saved;
+        result
+    }
+
+    /// Whether the `(` at `open` opens a parenthesized declarator (`(x)`,
+    /// `((x))`, `(*f)(A)`, `(&r)(A)`). In condition context, a simple `(x)`
+    /// declarator also requires a following initializer (`=` or `{`).
+    fn is_parenthesized_declarator_start(&self, open: usize, condition: bool) -> bool {
+        let Ok(outer_close) = self.matching(open) else {
+            return false;
+        };
+        let mut i = open;
+        let mut close = outer_close;
+        while self.text(i) == "(" {
+            if matches!(self.text(i + 1), "*" | "&" | "&&") {
+                return true;
+            }
+            if close == i + 2
+                && self
+                    .p
+                    .sema
+                    .tokens
+                    .get(i + 1)
+                    .is_some_and(|t| t.kind == TokenKind::Identifier && !crate::is_keyword(&t.text))
+            {
+                return !condition || matches!(self.text(outer_close + 1), "=" | "{");
+            }
+            if self.text(i + 1) == "(" && self.matching(i + 1).ok() == Some(close - 1) {
+                i += 1;
+                close -= 1;
+                continue;
+            }
+            return false;
+        }
+        false
+    }
+
+    fn is_declaration_here(&mut self, condition: bool) -> Result<bool> {
         let t = self.peek().to_string();
         if BUILTIN_KEYWORDS.contains(&t.as_str()) {
-            // A functional cast (`bool(n)`, `int{n}`, `void(x)`) starts with a
-            // builtin type keyword followed directly by `(` (not a pointer or
-            // reference parenthesized declarator like `int (*f)(int)`) or `{`.
+            // A functional cast (`bool(n)`, `int{n}`, `void(x + 0)`) starts
+            // with builtin type keywords followed by `{` or `(` (when not a
+            // parenthesized declarator, which C++ disambiguates as a
+            // declaration in statement position).
             let mut i = self.pos;
             while BUILTIN_KEYWORDS.contains(&self.text(i)) {
                 i += 1;
             }
-            if (self.text(i) == "(" && !matches!(self.text(i + 1), "*" | "&" | "&&"))
-                || self.text(i) == "{"
-            {
+            if self.text(i) == "{" {
+                return Ok(false);
+            }
+            if self.text(i) == "(" && !self.is_parenthesized_declarator_start(i, condition) {
                 return Ok(false);
             }
             return Ok(true);
@@ -241,8 +287,9 @@ impl Body<'_, '_> {
             let after = self.read_name().ok().map(|_| self.pos);
             self.pos = saved;
             if let Some(after) = after
-                && ((self.text(after) == "(" && !matches!(self.text(after + 1), "*" | "&" | "&&"))
-                    || self.text(after) == "{")
+                && (self.text(after) == "{"
+                    || (self.text(after) == "("
+                        && !self.is_parenthesized_declarator_start(after, condition)))
             {
                 return Ok(false);
             }
@@ -613,13 +660,31 @@ impl Body<'_, '_> {
             }
             self.pos += 1;
         }
-        // `T (*f)(A)`, `T (&f)(A)`: the type the declarator around the
-        // name makes of the base, read as the type `T (*)(A)` is.
+        // `T (x)` (simple parenthesized name) or `T (*f)(A)` / `T (&f)(A)`.
         let mut parenthesized = None;
-        if self.at("(") && base.is_some() && ops.is_empty() && reference.is_none() {
-            let (name_at, t) = self.parenthesized_declarator(written.clone())?;
-            parenthesized = Some(t);
-            self.pos = name_at;
+        if self.at("(")
+            && let Some(base_ty) = base
+            && ops.is_empty()
+            && reference.is_none()
+        {
+            let open = self.pos;
+            let close = self.matching(open)?;
+            if close == open + 2
+                && self.text(close + 1) != "("
+                && self
+                    .p
+                    .sema
+                    .tokens
+                    .get(open + 1)
+                    .is_some_and(|t| t.kind == TokenKind::Identifier && !crate::is_keyword(&t.text))
+            {
+                parenthesized = Some((base_ty, close + 1));
+                self.pos = open + 1;
+            } else {
+                let (name_at, t) = self.parenthesized_declarator(written.clone())?;
+                parenthesized = Some(t);
+                self.pos = name_at;
+            }
         } else if self.at("(") {
             return Err(self.unsupported(self.pos, "a parenthesized declarator"));
         }

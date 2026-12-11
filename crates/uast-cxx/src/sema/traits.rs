@@ -1041,37 +1041,40 @@ impl Sema {
         to: TypeId,
     ) -> Option<(EntityId, Option<Rc<Env>>)> {
         let (constant, candidates) = self.conversion_candidates(object, category)?;
-        // The best so far: whether it is a template, whether its `const`
-        // differs from the object's, the function and its arguments.
-        let mut best: Option<(bool, bool, EntityId, Option<Rc<Env>>)> = None;
+        // The best so far: `(template, const_mismatch, qual_conv)` and the
+        // chosen function with its template arguments.
+        let mut best_rank: Option<(bool, bool, bool)> = None;
+        let mut best_fn: Option<(EntityId, Option<Rc<Env>>)> = None;
         for (m, own_const, ru, ctx) in candidates {
             let EntityKind::Function(f) = self.entity(m).kind.clone() else {
                 continue;
             };
             let found = if ru == to {
-                Some((false, ctx.env.clone()))
+                Some((false, false, ctx.env.clone()))
+            } else if let (Type::Pointer(to_inner), Type::Pointer(ru_inner)) =
+                (self.ty(to).clone(), self.ty(ru).clone())
+                && self.qualifies(to_inner, ru_inner, true)
+            {
+                Some((false, true, ctx.env.clone()))
             } else if let Type::Parameter(p) = *self.ty(ru)
                 && f.parameters.as_ref().is_some_and(|ps| ps.contains(&p))
             {
                 let mut env = ctx.env.as_deref().cloned().unwrap_or_default();
                 env.bindings.insert(p, Arg::Type(to));
-                Some((true, Some(Rc::new(env))))
+                Some((true, false, Some(Rc::new(env))))
             } else {
                 None
             };
-            let Some((template, env)) = found else {
+            let Some((template, qual_conv, env)) = found else {
                 continue;
             };
-            let mismatch = own_const != constant;
-            let better = match &best {
-                None => true,
-                Some((t, m, ..)) => (template, mismatch) < (*t, *m),
-            };
-            if better {
-                best = Some((template, mismatch, m, env));
+            let rank = (template, own_const != constant, qual_conv);
+            if best_rank.is_none_or(|b| rank < b) {
+                best_rank = Some(rank);
+                best_fn = Some((m, env));
             }
         }
-        best.map(|(_, _, m, env)| (m, env))
+        best_fn
     }
 
     /// The one type, not a class, that an object's conversion functions

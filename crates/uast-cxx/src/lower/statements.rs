@@ -232,7 +232,7 @@ impl Body<'_, '_> {
         self.pos = open + 1;
         self.end = close;
         let mark = self.temporaries.len();
-        let c = if self.is_declaration()? {
+        let c = if self.is_condition_declaration()? {
             self.condition_declaration(out)?
         } else {
             self.expression(out)?
@@ -527,7 +527,7 @@ impl Body<'_, '_> {
         self.pos = cond_start;
         self.end = close;
         let mark = self.temporaries.len();
-        let operand = if self.is_declaration()? {
+        let operand = if self.is_condition_declaration()? {
             self.condition_declaration(out)?
         } else {
             self.expression(out)?

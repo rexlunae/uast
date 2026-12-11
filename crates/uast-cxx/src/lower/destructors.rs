@@ -228,8 +228,10 @@ impl Body<'_, '_> {
     }
 
     pub(crate) fn open_scope(&mut self) {
+        let saved = self.ctx.scope;
+        self.ctx.scope = self.p.sema.block_scope(saved);
         self.scopes.push(Scope {
-            names: Some(self.ctx.scope),
+            names: Some(saved),
             ..Scope::default()
         });
     }

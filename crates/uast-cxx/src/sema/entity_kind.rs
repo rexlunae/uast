@@ -37,4 +37,7 @@ pub enum EntityKind {
     Friend,
     Access(Access),
     Concept,
+    /// A block scope opened while lowering a function body, holding
+    /// block-local declarations such as elaborated tags.
+    Block,
 }

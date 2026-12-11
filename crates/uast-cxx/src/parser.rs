@@ -137,6 +137,8 @@ pub struct Parser<'t> {
     /// The next declarator is a type-id's, which names nothing: `(S)`
     /// after its type is parameters, as in `long(S)`.
     abstract_only: bool,
+    /// Number of enclosing template-argument lists currently being parsed.
+    angle_depth: usize,
     /// The cxx bridges of the Rust files the unit's `#pragma uast_bridge`
     /// lines name, by the path written there.
     pub bridges: HashMap<String, Rc<[uast_semantic::bridge::Bridge]>>,
@@ -168,6 +170,7 @@ impl<'t> Parser<'t> {
             declarator_attributes: vec![],
             alone: false,
             abstract_only: false,
+            angle_depth: 0,
             bridges: HashMap::new(),
             synthetic: vec![],
             cfg: None,
@@ -1360,6 +1363,13 @@ impl<'t> Parser<'t> {
     }
 
     fn template_arguments(&mut self) -> Result<Vec<TemplateArgument>> {
+        self.angle_depth += 1;
+        let result = self.template_arguments_inner();
+        self.angle_depth -= 1;
+        result
+    }
+
+    fn template_arguments_inner(&mut self) -> Result<Vec<TemplateArgument>> {
         let mut out = vec![];
         if self.eat_closing_angle() {
             return Ok(out);
@@ -1604,6 +1614,12 @@ impl<'t> Parser<'t> {
     /// The token after the template argument list opening `n` tokens
     /// ahead, by bracket counting.
     fn skip_angles_ahead(&self, n: usize) -> Option<usize> {
+        self.skip_angles_ahead_with_half(n).map(|(after, _)| after)
+    }
+
+    /// Like [`skip_angles_ahead`](Self::skip_angles_ahead), also reporting
+    /// whether the closing angle was the first `>` of a `>>` token at `after`.
+    fn skip_angles_ahead_with_half(&self, n: usize) -> Option<(usize, bool)> {
         let mut depth = 0i32;
         let mut parens = 0i32;
         let mut i = n;
@@ -1621,18 +1637,18 @@ impl<'t> Parser<'t> {
                 ">" if parens == 0 => {
                     depth -= 1;
                     if depth == 0 {
-                        return Some(i + 1);
+                        return Some((i + 1, false));
                     }
                 }
                 ">>" if parens == 0 => {
                     depth -= 2;
                     if depth == 0 {
-                        return Some(i + 1);
+                        return Some((i + 1, false));
                     }
                     // The `>>` closes this list and one outside it: what
                     // follows the list is its second `>`, here.
                     if depth < 0 {
-                        return Some(i);
+                        return Some((i, true));
                     }
                 }
                 ";" if parens == 0 => return None,
@@ -3162,34 +3178,42 @@ impl<'t> Parser<'t> {
     /// comparison: its matching `>` must not consume the outer template's final
     /// closing token.
     fn alone_template_follows(&self, n: usize) -> bool {
-        let Some(after) = self.skip_angles_ahead(n) else {
+        let Some((after, half)) = self.skip_angles_ahead_with_half(n) else {
             return false;
         };
         // A template-argument list cannot contain an unparenthesized
-        // assignment (`=`) at top level, e.g. `[](int x = a < b, int y = 1 > 0)`.
+        // assignment outside a conditional (`? :`) arm, e.g.
+        // `[](int x = a < b, int y = 1 > 0)`.
         let mut parens = 0i32;
+        let mut ternary = 0i32;
         for i in (n + 1)..after {
             match self.text(i) {
                 "(" | "[" | "{" => parens += 1,
                 ")" | "]" | "}" => parens -= 1,
+                "?" if parens == 0 => ternary += 1,
+                "," if parens == 0 => ternary = 0,
                 "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-                    if parens == 0 =>
+                    if parens == 0 && ternary == 0 =>
                 {
                     return false;
                 }
                 _ => {}
             }
         }
-        matches!(
+        let valid_follower = matches!(
             self.text(after),
             "::" | ","
                 | ">"
                 | ">>"
+                | "<"
+                | "<<"
+                | "<=>"
                 | ")"
                 | "]"
                 | "}"
                 | ";"
                 | "("
+                | "["
                 | "{"
                 | "&&"
                 | "||"
@@ -3210,7 +3234,39 @@ impl<'t> Parser<'t> {
                 | "."
                 | "->"
                 | "..."
-        )
+        );
+        if !valid_follower {
+            return false;
+        }
+        // When inside enclosing template-argument lists, ensure enough closing
+        // `>` tokens remain afterwards so a comparison like
+        // `Pair<a < b, 1>::type` cannot swallow the enclosing `>`.
+        if self.angle_depth > 0 {
+            let mut closing = usize::from(half);
+            let mut i = if half { after + 1 } else { after };
+            let mut parens = 0i32;
+            while closing < self.angle_depth {
+                match self.text(i) {
+                    "" => break,
+                    "(" | "[" | "{" => parens += 1,
+                    ")" | "]" | "}" => {
+                        parens -= 1;
+                        if parens < 0 {
+                            break;
+                        }
+                    }
+                    ";" if parens == 0 => break,
+                    ">" if parens == 0 => closing += 1,
+                    ">>" if parens == 0 => closing += 2,
+                    _ => {}
+                }
+                i += 1;
+            }
+            if closing < self.angle_depth {
+                return false;
+            }
+        }
+        true
     }
 }
 

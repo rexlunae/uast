@@ -1693,7 +1693,7 @@ impl Sema {
     /// every level, no qualifier taken away, and `const` at every level
     /// above one that gains a qualifier (`all_const`, for the levels
     /// passed).
-    fn qualifies(&mut self, to: TypeId, from: TypeId, all_const: bool) -> bool {
+    pub(super) fn qualifies(&mut self, to: TypeId, from: TypeId, all_const: bool) -> bool {
         let (tc, tv, tu) = self.qualifiers(to);
         let (fc, fv, fu) = self.qualifiers(from);
         if (fc && !tc) || (fv && !tv) {
@@ -1791,9 +1791,30 @@ impl Typer<'_> {
     pub fn expression(&mut self) -> Result<Typed> {
         let mut v = self.assignment()?;
         while self.ev.eat(",") {
-            v = self.assignment()?;
+            let right = self.assignment()?;
+            v = self.comma(v, right)?;
         }
         Ok(v)
+    }
+
+    /// The type of `a, b`: an overloaded `operator,` when one applies,
+    /// otherwise `b`.
+    fn comma(&mut self, a: Typed, b: Typed) -> Result<Typed> {
+        let s = self.sema();
+        if s.is_dependent(a.0) || s.is_dependent(b.0) {
+            return Err(EvalError::Dependent);
+        }
+        let ac = s.canonical(a.0);
+        let au = s.unqualified(ac);
+        let bc = s.canonical(b.0);
+        let bu = s.unqualified(bc);
+        let user_defined = |s: &Sema, t: TypeId| matches!(s.ty(t), Type::Record(_) | Type::Enum(_));
+        if (user_defined(s, au) || user_defined(s, bu))
+            && let Ok(v) = self.overloaded(crate::syntax::Operator::Comma.function_name(), &[a, b])
+        {
+            return Ok(v);
+        }
+        Ok(b)
     }
 
     fn assignment(&mut self) -> Result<Typed> {
@@ -3132,7 +3153,7 @@ impl Typer<'_> {
     /// The type of `a op b` for one step of a fold.
     fn fold_step(&mut self, op: FoldOperator, a: Typed, b: Typed) -> Result<Typed> {
         match op {
-            FoldOperator::Comma => Ok(b),
+            FoldOperator::Comma => self.comma(a, b),
             FoldOperator::Binary(op) => self.apply(op, a, b),
             FoldOperator::Assign(op) => self.assigned(op, a, b),
         }

@@ -405,7 +405,7 @@ impl Sema {
                     }
                 }
             }
-            let ns = self.enclosing_namespace_scope(ctx.scope);
+            let scope = self.enclosing_tag_scope(ctx.scope);
             let id = EntityId(self.entities.len() as u32);
             let record = Record {
                 kind,
@@ -425,14 +425,14 @@ impl Sema {
             let pushed = self.push(Entity {
                 kind: EntityKind::Record(Box::new(record)),
                 name: ident.clone(),
-                parent: Some(ns),
+                parent: Some(scope),
                 at: Some(name.last().at),
                 attributes: Rc::from([]),
                 children: vec![],
                 pattern: None,
             });
             debug_assert_eq!(pushed, id);
-            self.scopes.entry(ns).or_default().add(ident, id);
+            self.scopes.entry(scope).or_default().add(ident, id);
             let named = self.intern(Type::Record(id));
             return self.intern(Type::Elaborated {
                 qualifier: Rc::from(""),
@@ -443,11 +443,14 @@ impl Sema {
         self.intern(Type::Unknown(Rc::from(text)))
     }
 
-    /// The nearest enclosing namespace's first declaration, or the unit.
-    fn enclosing_namespace_scope(&self, from: EntityId) -> EntityId {
+    /// The nearest enclosing block scope, namespace's first declaration, or
+    /// the unit — where an elaborated-type-specifier declares an unseen tag
+    /// ([dcl.type.elab]/3).
+    fn enclosing_tag_scope(&self, from: EntityId) -> EntityId {
         let mut current = Some(from);
         while let Some(e) = current {
             match self.entity(e).kind {
+                EntityKind::Block => return e,
                 EntityKind::Namespace { first, .. } => return first,
                 EntityKind::Unit => return EntityId::UNIT,
                 _ => current = self.entity(e).parent,
