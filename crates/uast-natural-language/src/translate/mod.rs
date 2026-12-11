@@ -466,7 +466,12 @@ impl Translator {
                 out.words[at].lemma = Some(phrase.to.clone());
             } else {
                 let concept = out.words[at].concept.clone().or_else(|| {
-                    self.source_concept(from, &lemma, out.words[at].upos, out.words[at].relation.relation)
+                    self.source_concept(
+                        from,
+                        &lemma,
+                        out.words[at].upos,
+                        out.words[at].relation.relation,
+                    )
                 });
                 if let Some(concept) = concept {
                     out.words[at].concept = Some(concept.clone());

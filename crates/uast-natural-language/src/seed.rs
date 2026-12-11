@@ -553,7 +553,10 @@ impl Catalog {
                     ),
                     ConceptId::COPULA,
                 ),
-                concept(entry_in(es, UPos::Adp, "de", &[("de", &[])]), seed_concept("of")),
+                concept(
+                    entry_in(es, UPos::Adp, "de", &[("de", &[])]),
+                    seed_concept("of"),
+                ),
                 concept(
                     entry_in(
                         es,
@@ -685,7 +688,10 @@ impl Catalog {
                 ),
                 entry_in(es, UPos::Pron, "me", &[("me", &["Clitic=Yes"])]),
                 entry_in(es, UPos::Pron, "lo", &[("lo", &["Clitic=Yes"])]),
-                concept(entry_in(es, UPos::Pron, "yo", &[("yo", &[])]), seed_concept("i")),
+                concept(
+                    entry_in(es, UPos::Pron, "yo", &[("yo", &[])]),
+                    seed_concept("i"),
+                ),
                 // The words a hop from Indonesian into Spanish needs.
                 concept(
                     entry_in(
@@ -711,7 +717,10 @@ impl Catalog {
                     "que",
                     &[("que", &[]), ("que", &["PronType=Rel"])],
                 ),
-                concept(entry_in(es, UPos::Cconj, "y", &[("y", &[])]), seed_concept("and")),
+                concept(
+                    entry_in(es, UPos::Cconj, "y", &[("y", &[])]),
+                    seed_concept("and"),
+                ),
             ],
         }
     }
@@ -740,12 +749,18 @@ impl Catalog {
         Self {
             languages: vec![language_record(zh).expect("a recorded language")],
             lexicon: vec![
-                concept(entry_in(zh, UPos::Pron, "我", &[("我", &[])]), seed_concept("i")),
+                concept(
+                    entry_in(zh, UPos::Pron, "我", &[("我", &[])]),
+                    seed_concept("i"),
+                ),
                 concept(
                     transitive(entry_in(zh, UPos::Verb, "喜欢", &[("喜欢", &[])])),
                     seed_concept("like"),
                 ),
-                concept(entry_in(zh, UPos::Noun, "猫", &[("猫", &[])]), seed_concept("cat")),
+                concept(
+                    entry_in(zh, UPos::Noun, "猫", &[("猫", &[])]),
+                    seed_concept("cat"),
+                ),
                 // The words a hop into Chinese needs for the sentence these
                 // tests translate: *house*, *big*, the copula 是, and the
                 // demonstrative 这, which Chinese writes before its noun.
@@ -753,8 +768,14 @@ impl Catalog {
                     entry_in(zh, UPos::Noun, "房子", &[("房子", &[])]),
                     seed_concept("house"),
                 ),
-                concept(entry_in(zh, UPos::Adj, "大", &[("大", &[])]), seed_concept("big")),
-                concept(entry_in(zh, UPos::Verb, "是", &[("是", &[])]), ConceptId::COPULA),
+                concept(
+                    entry_in(zh, UPos::Adj, "大", &[("大", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Verb, "是", &[("是", &[])]),
+                    ConceptId::COPULA,
+                ),
                 entry_in(zh, UPos::Det, "这", &[("这", &["PronType=Dem"])]),
             ],
         }

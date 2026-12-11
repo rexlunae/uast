@@ -345,7 +345,11 @@ impl SentenceAnalysis {
                     ConceptId::COMPANY_NAME,
                     CompanyPart::Name.lemma(),
                 )
-                .express(&target_tag, ConceptId::LIMITED_LIABILITY_COMPANY, &legal_form)
+                .express(
+                    &target_tag,
+                    ConceptId::LIMITED_LIABILITY_COMPANY,
+                    &legal_form,
+                )
                 .express(&target_tag, ConceptId::COMPANY_NAME, &name);
         }
         let mut translated = translator
@@ -406,10 +410,7 @@ impl SentenceAnalysis {
                             entry.language == target_tag
                                 && entry.headword == *lemma
                                 && entry.inflections.iter().any(|inflection| {
-                                    inflection
-                                        .features
-                                        .iter()
-                                        .any(|own| own.covers(feature))
+                                    inflection.features.iter().any(|own| own.covers(feature))
                                 })
                         })
                     });

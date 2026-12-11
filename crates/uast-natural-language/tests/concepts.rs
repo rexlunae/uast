@@ -158,7 +158,9 @@ fn one_analysis_lowers_to_multiple_targets_without_pairwise_phrases() {
 
     let from_en = SentenceAnalysis::read("The house is big.", &english).expect("reads English");
     assert_eq!(
-        from_en.realize(&english, &spanish, &[]).expect("to Spanish"),
+        from_en
+            .realize(&english, &spanish, &[])
+            .expect("to Spanish"),
         "La casa es grande."
     );
     assert_eq!(
@@ -168,7 +170,9 @@ fn one_analysis_lowers_to_multiple_targets_without_pairwise_phrases() {
 
     let from_es = SentenceAnalysis::read("La casa es grande.", &spanish).expect("reads Spanish");
     assert_eq!(
-        from_es.realize(&spanish, &english, &[]).expect("to English"),
+        from_es
+            .realize(&spanish, &english, &[])
+            .expect("to English"),
         "The house is big."
     );
     assert_eq!(
@@ -176,7 +180,8 @@ fn one_analysis_lowers_to_multiple_targets_without_pairwise_phrases() {
         "Das Haus ist groß."
     );
 
-    let from_de = SentenceAnalysis::read("Der Hund sieht den Mann.", &german).expect("reads German");
+    let from_de =
+        SentenceAnalysis::read("Der Hund sieht den Mann.", &german).expect("reads German");
     assert_eq!(
         from_de.realize(&german, &english, &[]).expect("to English"),
         "The dog sees the man."
@@ -184,11 +189,15 @@ fn one_analysis_lowers_to_multiple_targets_without_pairwise_phrases() {
 
     let from_ja = SentenceAnalysis::read("大きい家", &tag("ja")).expect("reads Japanese fragment");
     assert_eq!(
-        from_ja.realize(&tag("ja"), &english, &[]).expect("to English"),
+        from_ja
+            .realize(&tag("ja"), &english, &[])
+            .expect("to English"),
         "Big house"
     );
     assert_eq!(
-        from_ja.realize(&tag("ja"), &spanish, &[]).expect("to Spanish"),
+        from_ja
+            .realize(&tag("ja"), &spanish, &[])
+            .expect("to Spanish"),
         "Casa grande"
     );
 }
@@ -235,9 +244,8 @@ fn adding_a_new_language_works_across_existing_languages_with_zero_pairwise_tabl
         profile: &fr_profile,
     };
 
-    let analysis =
-        SentenceAnalysis::read_with_language_data("La maison est grande.", fr_resources)
-            .expect("reads French");
+    let analysis = SentenceAnalysis::read_with_language_data("La maison est grande.", fr_resources)
+        .expect("reads French");
     for (target_code, expected) in [
         ("en", "The house is big."),
         ("es", "La casa es grande."),
@@ -387,8 +395,9 @@ fn concepts_survive_chained_hops_and_rank_by_writability_and_frequency() {
         languages: Vec::new(),
         lexicon: vec![rare, common],
     };
-    let mut casa = DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\tNumber=Sing\t0\troot\t_\t_\n")
-        .expect("analysis");
+    let mut casa =
+        DependencyAnalysis::from_conllu("1\tcasa\tcasa\tNOUN\t_\tNumber=Sing\t0\troot\t_\t_\n")
+            .expect("analysis");
     casa.words[0].concept = Some("uast:house".parse().unwrap());
     let translated = Translator::new()
         .in_profile(&es, LanguageProfile::spanish())

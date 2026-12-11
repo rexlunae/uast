@@ -14,7 +14,11 @@ pub(super) fn parse_unimorph_tags(bundle: &str) -> Result<(UPos, Vec<Feature>), 
             features.push(Feature::new(name, value));
         }
     };
-    for raw in bundle.split(';').map(str::trim).filter(|tag| !tag.is_empty()) {
+    for raw in bundle
+        .split(';')
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty())
+    {
         match raw {
             // Part of speech
             "N" => upos = Some(UPos::Noun),
@@ -105,7 +109,9 @@ pub(super) fn parse_unimorph_tags(bundle: &str) -> Result<(UPos, Vec<Feature>), 
         }
     }
     let upos = upos.ok_or_else(|| {
-        LanguageError::new(format!("UniMorph bundle {bundle:?} names no part of speech"))
+        LanguageError::new(format!(
+            "UniMorph bundle {bundle:?} names no part of speech"
+        ))
     })?;
     Ok((upos, features))
 }
