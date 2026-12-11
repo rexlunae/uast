@@ -526,8 +526,15 @@ impl Sema {
     /// `class Tag`, `union Tag`) that are declared in the enclosing scope,
     /// skipping lambda bodies (whose tags belong to the lambda's own block).
     fn register_elaborated_tags_in_tokens(&mut self, tokens: &Tokens, ctx: &Context) {
+        let mut new_array_brackets = Vec::new();
         let mut i = tokens.start;
         while i < tokens.end {
+            if self.tokens[i].text.as_ref() == "new"
+                && (i == tokens.start || self.tokens[i - 1].text.as_ref() != "operator")
+                && let Some(bracket) = self.new_array_bracket_at(i, tokens.end)
+            {
+                new_array_brackets.push(bracket);
+            }
             // Recognize lambda expressions via the parser: only init-captures
             // (`[...]`) are in the enclosing block scope; template parameters,
             // parameters, trailing return type, and body belong to the closure
@@ -535,6 +542,7 @@ impl Sema {
             // block. Using the parser also avoids mistaking `a[0] < ...` for a
             // lambda template parameter list.
             if self.tokens[i].text.as_ref() == "["
+                && !new_array_brackets.contains(&i)
                 && self.lambda_starts_at(i, tokens.start)
                 && let Some(lambda) = crate::Parser::lambda_in(&self.tokens, i, tokens.end)
                 && self.is_valid_lambda_captures(&lambda.captures)
@@ -574,9 +582,7 @@ impl Sema {
     }
 
     /// Whether `[` at `i` within an expression starting at `start` is in a
-    /// lambda-expression position (as opposed to subscripting `a[0]`, `[[`,
-    /// or a `new`-expression array bound such as `new int[1]{...}` or
-    /// `new int*[n]{...}`).
+    /// lambda-expression position (as opposed to subscripting `a[0]` or `[[`).
     fn lambda_starts_at(&self, i: usize, start: usize) -> bool {
         if self
             .tokens
@@ -599,6 +605,7 @@ impl Sema {
                     | "throw"
                     | "sizeof"
                     | "delete"
+                    | "__extension__"
                     | "else"
                     | "case"
                     | "and"
@@ -614,73 +621,163 @@ impl Sema {
                     | "not_eq"
             ),
             TokenKind::Number | TokenKind::Character | TokenKind::String => false,
-            _ => match &*prev.text {
-                ")" | "]" | "}" => false,
-                "*" | ">" => !self.is_new_array_declarator(i, start),
-                _ => true,
-            },
+            _ => !matches!(&*prev.text, ")" | "]" | "}"),
         }
     }
 
-    /// Whether `[` at `i` immediately follows the type / pointer declarator of
-    /// a `new`-expression (e.g. `new int*[n]{...}` or `new Foo<int>[n]{...}`).
-    fn is_new_array_declarator(&self, i: usize, start: usize) -> bool {
-        let mut j = i;
-        while j > start
+    /// Parses the `new-type-id` of a `new`-expression starting at `new_pos`
+    /// and returns the index of its opening array-bound `[` (if any), so that
+    /// `new int[1]{...}`, `new int*[n]{...}`, and `new Box<int>[n]{...}` are
+    /// not mistaken for lambda expressions without confusing infix comparisons
+    /// such as `new Box<int> < ptr > [] { ... }()`.
+    fn new_array_bracket_at(&self, new_pos: usize, end: usize) -> Option<usize> {
+        let mut p = new_pos + 1;
+        // Skip optional placement arguments: `new (buf) T[n]{...}`.
+        if p < end && self.tokens[p].text.as_ref() == "(" {
+            p = self.skip_balanced_group(p, end, "(", ")")?;
+        }
+        let mut saw_type = false;
+        let mut saw_named = false;
+        while p < end {
+            let text = self.tokens[p].text.as_ref();
+            if matches!(text, "const" | "volatile") {
+                saw_type = true;
+                p += 1;
+                continue;
+            }
+            if !saw_named
+                && matches!(
+                    text,
+                    "unsigned"
+                        | "signed"
+                        | "short"
+                        | "long"
+                        | "int"
+                        | "char"
+                        | "wchar_t"
+                        | "char8_t"
+                        | "char16_t"
+                        | "char32_t"
+                        | "bool"
+                        | "float"
+                        | "double"
+                        | "void"
+                        | "auto"
+                        | "struct"
+                        | "class"
+                        | "union"
+                        | "enum"
+                        | "typename"
+                        | "__int128"
+                )
+            {
+                saw_type = true;
+                p += 1;
+                continue;
+            }
+            if !saw_named && matches!(text, "decltype" | "typeof" | "__typeof" | "__typeof__") {
+                p += 1;
+                if p >= end || self.tokens[p].text.as_ref() != "(" {
+                    return None;
+                }
+                p = self.skip_balanced_group(p, end, "(", ")")?;
+                saw_type = true;
+                saw_named = true;
+                continue;
+            }
+            if !saw_named
+                && (text == "::"
+                    || (self.tokens[p].kind == TokenKind::Identifier && !crate::is_keyword(text)))
+            {
+                if text == "::" {
+                    p += 1;
+                }
+                loop {
+                    if p >= end
+                        || self.tokens[p].kind != TokenKind::Identifier
+                        || crate::is_keyword(&self.tokens[p].text)
+                    {
+                        return None;
+                    }
+                    p += 1;
+                    if p < end && self.tokens[p].text.as_ref() == "<" {
+                        p = self.skip_balanced_angles(p, end)?;
+                    }
+                    if p < end && self.tokens[p].text.as_ref() == "::" {
+                        p += 1;
+                        if p < end && self.tokens[p].text.as_ref() == "template" {
+                            p += 1;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+                saw_type = true;
+                saw_named = true;
+                continue;
+            }
+            break;
+        }
+        if !saw_type {
+            return None;
+        }
+        while p < end
             && matches!(
-                self.tokens[j - 1].text.as_ref(),
+                self.tokens[p].text.as_ref(),
                 "*" | "const" | "volatile" | "restrict" | "__restrict" | "__restrict__"
             )
         {
-            j -= 1;
+            p += 1;
         }
-        let mut saw_type = false;
-        while j > start {
-            let t = &self.tokens[j - 1];
-            if t.text.as_ref() == "new" {
-                return saw_type;
-            }
-            if t.text.as_ref() == ">" {
-                let mut depth = 1usize;
-                let mut k = j - 1;
-                while k > start && depth > 0 {
-                    k -= 1;
-                    match self.tokens[k].text.as_ref() {
-                        ">" => depth += 1,
-                        "<" => depth -= 1,
-                        ";" | "{" | "}" => return false,
-                        _ => {}
-                    }
+        (p < end && self.tokens[p].text.as_ref() == "[").then_some(p)
+    }
+
+    fn skip_balanced_group(
+        &self,
+        start: usize,
+        end: usize,
+        open: &str,
+        close: &str,
+    ) -> Option<usize> {
+        let mut depth = 0usize;
+        for (k, tok) in self.tokens.iter().enumerate().take(end).skip(start) {
+            let t = tok.text.as_ref();
+            if t == open {
+                depth += 1;
+            } else if t == close {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(k + 1);
                 }
-                if depth != 0 {
-                    return false;
-                }
-                j = k;
-                saw_type = true;
-                continue;
             }
-            if t.text.as_ref() == ")" && saw_type {
-                // Placement arguments: `new (buf) T*[n]{...}`.
-                let mut depth = 1usize;
-                let mut k = j - 1;
-                while k > start && depth > 0 {
-                    k -= 1;
-                    match self.tokens[k].text.as_ref() {
-                        ")" => depth += 1,
-                        "(" => depth -= 1,
-                        _ => {}
-                    }
-                }
-                return depth == 0 && k > start && self.tokens[k - 1].text.as_ref() == "new";
-            }
-            if t.kind == TokenKind::Identifier || t.text.as_ref() == "::" {
-                saw_type = true;
-                j -= 1;
-                continue;
-            }
-            return false;
         }
-        false
+        None
+    }
+
+    fn skip_balanced_angles(&self, start: usize, end: usize) -> Option<usize> {
+        let mut angle_depth = 1usize;
+        let mut paren_depth = 0usize;
+        let mut k = start + 1;
+        while k < end && angle_depth > 0 {
+            match self.tokens[k].text.as_ref() {
+                "(" | "[" | "{" => paren_depth += 1,
+                ")" | "]" | "}" => {
+                    if paren_depth == 0 {
+                        return None;
+                    }
+                    paren_depth -= 1;
+                }
+                "<" if paren_depth == 0 => angle_depth += 1,
+                ">" if paren_depth == 0 => angle_depth -= 1,
+                ">>" if paren_depth == 0 => {
+                    angle_depth = angle_depth.saturating_sub(2);
+                }
+                ";" | "=" if paren_depth == 0 => return None,
+                _ => {}
+            }
+            k += 1;
+        }
+        (angle_depth == 0 && paren_depth == 0).then_some(k)
     }
 
     /// Whether `captures` (the inner token range of `[...]`) has valid C++
@@ -708,7 +805,7 @@ impl Sema {
             match self.tokens[i].text.as_ref() {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => depth = depth.saturating_sub(1),
-                "<" if depth == 0 => {
+                "<" if depth == 0 && i > captures.start => {
                     if let Some(after) = self.skip_capture_template_args(i, captures.end) {
                         i = after;
                         continue;
@@ -722,43 +819,65 @@ impl Sema {
     }
 
     /// Skips a balanced `<...>` template argument list inside a lambda
-    /// init-capture (such as `p = Foo<int, char>(0)`) so its inner commas do
-    /// not split the capture list.
+    /// init-capture (such as `p = value<int, char>` or `p = Foo<int, char>(0)`)
+    /// so its inner commas do not split the capture list.
     fn skip_capture_template_args(&self, start: usize, end: usize) -> Option<usize> {
-        let mut angle_depth = 1usize;
-        let mut paren_depth = 0usize;
-        let mut k = start + 1;
-        while k < end && angle_depth > 0 {
-            match self.tokens[k].text.as_ref() {
-                "(" | "[" | "{" => paren_depth += 1,
-                ")" | "]" | "}" => {
-                    if paren_depth == 0 {
-                        return None;
-                    }
-                    paren_depth -= 1;
-                }
-                "<" if paren_depth == 0 => angle_depth += 1,
-                ">" if paren_depth == 0 => angle_depth -= 1,
-                ">>" if paren_depth == 0 => {
-                    angle_depth = angle_depth.saturating_sub(2);
-                }
-                ";" => return None,
-                _ => {}
-            }
-            k += 1;
-        }
-        if angle_depth != 0 || paren_depth != 0 {
+        if self.tokens[start - 1].kind != TokenKind::Identifier {
             return None;
         }
-        let after = self.tokens.get(k).map(|t| t.text.as_ref());
-        matches!(after, Some("(" | "{" | "::")).then_some(k)
+        let k = self.skip_balanced_angles(start, end)?;
+        if k == end {
+            return Some(k);
+        }
+        let after = self.tokens[k].text.as_ref();
+        matches!(
+            after,
+            "," | "("
+                | "{"
+                | "::"
+                | "."
+                | "->"
+                | ")"
+                | "]"
+                | "}"
+                | "+"
+                | "-"
+                | "*"
+                | "/"
+                | "%"
+                | "&"
+                | "|"
+                | "^"
+                | "&&"
+                | "||"
+                | "=="
+                | "!="
+                | "<"
+                | "<="
+                | ">="
+                | "<=>"
+                | "?"
+                | ":"
+                | "<<"
+                | ">>"
+                | "and"
+                | "or"
+                | "bitand"
+                | "bitor"
+                | "xor"
+                | "not_eq"
+        )
+        .then_some(k)
     }
 
     fn is_valid_lambda_capture_item(&self, item: Tokens, first: bool) -> bool {
         if item.is_empty() {
             return false;
         }
-        if first && item.len() == 1 && matches!(self.tokens[item.start].text.as_ref(), "=" | "&") {
+        if first
+            && item.len() == 1
+            && matches!(self.tokens[item.start].text.as_ref(), "=" | "&" | "bitand")
+        {
             return true;
         }
         if item.len() == 1 && self.tokens[item.start].text.as_ref() == "this" {
@@ -771,7 +890,7 @@ impl Sema {
             return true;
         }
         let mut cur = item.start;
-        if self.tokens[cur].text.as_ref() == "&" {
+        if matches!(self.tokens[cur].text.as_ref(), "&" | "bitand") {
             cur += 1;
         }
         let had_leading_pack = cur < item.end && self.tokens[cur].text.as_ref() == "...";
@@ -794,19 +913,7 @@ impl Sema {
             "(" | "{" => {
                 let open = self.tokens[cur].text.as_ref();
                 let close = if open == "(" { ")" } else { "}" };
-                let mut depth = 0usize;
-                for k in cur..item.end {
-                    let t = self.tokens[k].text.as_ref();
-                    if t == open {
-                        depth += 1;
-                    } else if t == close {
-                        depth -= 1;
-                        if depth == 0 {
-                            return k + 1 == item.end;
-                        }
-                    }
-                }
-                false
+                self.skip_balanced_group(cur, item.end, open, close) == Some(item.end)
             }
             _ => false,
         }
