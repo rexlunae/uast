@@ -3,7 +3,7 @@
 
 use super::Body;
 use super::body::Result;
-use crate::Parser;
+use crate::syntax::TypeName;
 
 impl Body<'_, '_> {
     /// `using A = T;` from the `using`: `A` names `T` in the function from
@@ -15,11 +15,12 @@ impl Body<'_, '_> {
             return Err(self.unsupported(at, "a `using` declaration in a function"));
         }
         let name = self.text(at + 1).into();
-        let ty = Parser::type_in(&self.p.sema.tokens, equals + 1..semi)
-            .ok_or_else(|| self.error("expected a type"))?;
+        let resolved = self.type_in(equals + 1..semi)?;
         let scope = self.ctx.scope;
-        self.p.sema.register_elaborated_tags(&ty, &self.ctx);
-        self.ctx.scope = self.p.sema.local_alias(at + 1, name, ty, scope);
+        self.ctx.scope = self
+            .p
+            .sema
+            .local_alias(at + 1, name, TypeName::Resolved(resolved), scope);
         self.pos = semi + 1;
         Ok(())
     }
@@ -34,11 +35,12 @@ impl Body<'_, '_> {
             return Err(self.unsupported(at, "a `typedef` with this declarator in a function"));
         }
         let name = self.text(named).into();
-        let ty = Parser::type_in(&self.p.sema.tokens, at + 1..named)
-            .ok_or_else(|| self.error("expected a type"))?;
+        let resolved = self.type_in(at + 1..named)?;
         let scope = self.ctx.scope;
-        self.p.sema.register_elaborated_tags(&ty, &self.ctx);
-        self.ctx.scope = self.p.sema.local_alias(named, name, ty, scope);
+        self.ctx.scope = self
+            .p
+            .sema
+            .local_alias(named, name, TypeName::Resolved(resolved), scope);
         self.pos = semi + 1;
         Ok(())
     }

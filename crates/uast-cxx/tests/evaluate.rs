@@ -6458,12 +6458,24 @@ static auto typedef_tag_unused() {
     return q == nullptr ? 5 : 0;
 }
 
+template <class T, class U>
+struct SameArgs {
+    static constexpr int value = 0;
+};
+template <class T>
+struct SameArgs<T, T> {
+    static constexpr int value = 1;
+};
+
 static int Value = 11;
+static int MixVal = 13;
 static int earlier_alias_before_later_tag() {
     using Before = decltype(Value);
     using After = struct Value*;
     (void)sizeof(After);
-    return int(sizeof(Before));
+    using Reused = SameArgs<struct ReuseTag*, ReuseTag*>;
+    using Mix = SameArgs<decltype(MixVal), struct MixVal*>;
+    return int(sizeof(Before)) + Reused::value * 10 + Mix::value * 100;
 }
 
 int main() {
