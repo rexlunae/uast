@@ -128,7 +128,7 @@ fn a_language_the_catalog_names_is_offered_for_its_script_and_one_it_does_not_na
     // the analysis names: a cluster the character classifier cannot split, such
     // as Devanagari's े over a virama-joined pair, leaves the passage with no
     // character it can attribute, and a passage with none is no evidence.
-    for code in ["he", "hi", "my", "ru"] {
+    for code in ["el", "he", "hi", "km", "my", "ru", "th"] {
         let entry = entry(code);
         assert!(entry.named(), "{code} is named in the manifest");
         let named = texts(entry.file)
@@ -146,9 +146,9 @@ fn a_language_the_catalog_names_is_offered_for_its_script_and_one_it_does_not_na
             "{code}'s file is offered {code} by no line of it"
         );
     }
-    // Greek, Thai, Lao and Khmer have no language in the catalog, so a passage
-    // of their letters is not offered a language at all rather than guessed at.
-    for code in ["el", "th", "lo", "km"] {
+    // Lao has no language in the built-in catalog, so a passage of its letters
+    // is not offered a language at all rather than guessed at.
+    for code in ["lo"] {
         let entry = entry(code);
         assert!(!entry.named(), "{code} is not named in the manifest");
         for text in texts(entry.file) {

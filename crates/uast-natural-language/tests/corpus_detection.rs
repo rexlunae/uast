@@ -169,11 +169,25 @@ fn two_languages_of_one_script_and_no_evidence_are_all_reported() {
         .iter()
         .map(|hypothesis| hypothesis.tag().as_str())
         .collect();
+    let mut expected_latin: Vec<&str> = uast_natural_language::Catalog::builtin()
+        .languages
+        .iter()
+        .filter(|language| {
+            language
+                .scripts
+                .iter()
+                .any(|script| script.system == uast_core::WritingSystem::Latin)
+        })
+        .map(|language| language.code.as_str())
+        .collect();
+    expected_latin.sort_unstable();
     assert_eq!(
-        tags,
-        ["de", "en", "es"],
-        "the three languages of the Latin script, best first"
+        tags, expected_latin,
+        "every Latin-script language in the built-in catalog, in tag order"
     );
+    for required in ["de", "en", "es"] {
+        assert!(tags.contains(&required), "missing {required} in {tags:?}");
+    }
     assert!(
         analysis
             .hypotheses

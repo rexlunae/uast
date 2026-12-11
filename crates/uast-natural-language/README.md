@@ -481,15 +481,13 @@ up and take part in nothing.
 `tests/corpus/00-manifest.tsv` gives each line one of three kinds, and the test
 below checks each kind against the code rather than trusting the word:
 
-- *supported* -- the eight languages the built-in catalog names plus German,
-  which is supported without being named by it: each has a `LanguageProfile`
-  and a seed lexicon, and is read, written and detected;
-- *reference* -- Hebrew, Hindi, Burmese and Russian, which the catalog names in
-  their scripts without a profile or a seed: the tree layer reads them and the
-  detector offers them by script alone;
-- *unnamed* -- Greek, Thai, Lao and Khmer, which the catalog holds no language
-  for: the text layer segments them (Thai, Lao and Khmer by ICU4X's
-  dictionaries) and nothing detects them.
+- *supported* -- the nine languages that have a `LanguageProfile`, a seed
+  lexicon, and a corpus round-trip file, and are read, written and detected;
+- *reference* -- Greek, Hebrew, Hindi, Khmer, Burmese, Russian and Thai, which
+  the built-in catalog names in their scripts without a corpus round-trip seed:
+  the tree layer reads them and the detector offers them by script;
+- *unnamed* -- Lao, which the built-in catalog holds no language for: the text
+  layer segments it (by ICU4X's dictionary) and nothing detects it.
 
 The tests that drive the corpus are named `corpus_*.rs` beside it, and the
 apparatus they share is `tests/nl_corpus/` (that name and not `corpus/` for the

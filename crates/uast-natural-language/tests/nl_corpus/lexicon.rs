@@ -46,6 +46,7 @@ fn entry(
             })
             .collect(),
         valency,
+        concepts: Vec::new(),
     }
 }
 
