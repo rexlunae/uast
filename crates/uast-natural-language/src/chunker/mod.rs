@@ -105,7 +105,14 @@ impl<'a> Chunker<'a> {
         }
         punctuation.reverse();
 
-        let (word_candidates, multiword_tokens) = self.words_candidates(&tokens, language)?;
+        let (mut word_candidates, multiword_tokens) = self.words_candidates(&tokens, language)?;
+        // An isolated, unfused lexical token has no syntactic context to justify
+        // overriding its preferred (highest-priority) reading with a lower-priority
+        // verb reading in a null-subject language. Preserve its top reading so
+        // `SentenceAnalysis` can fall back to the preferred isolated word.
+        if word_candidates.len() == 1 && multiword_tokens.is_empty() {
+            word_candidates[0].truncate(1);
+        }
         // The clause shape decides the reader, whatever the language's
         // segmentation: a verb-final language whose text is already tokenized --
         // Korean, whose particles are words of their own -- reads its phrases by
@@ -476,11 +483,12 @@ impl<'a> Chunker<'a> {
     ) -> Result<Vec<Word>, LanguageError> {
         let mut readings = Vec::new();
         let mut saw_match = false;
-        for lexeme in self
+        for (lexeme_index, lexeme) in self
             .catalog
             .lexicon
             .iter()
-            .filter(|entry| entry.language == *language)
+            .enumerate()
+            .filter(|(_, entry)| entry.language == *language)
         {
             let Some(matched) = lexeme.match_word(form) else {
                 continue;
@@ -499,6 +507,7 @@ impl<'a> Chunker<'a> {
                 Some(upos),
             );
             readings.push(Word {
+                lexeme_index,
                 form: form.to_string(),
                 lemma: matched.headword,
                 upos,
@@ -537,9 +546,14 @@ impl<'a> Chunker<'a> {
             .catalog
             .lexicon
             .iter()
-            .filter(|entry| entry.language == *language)
-            .find_map(|entry| entry.match_word(&lemma).map(|matched| (entry, matched)));
-        let Some((lexeme, matched)) = matched else {
+            .enumerate()
+            .filter(|(_, entry)| entry.language == *language)
+            .find_map(|(index, entry)| {
+                entry
+                    .match_word(&lemma)
+                    .map(|matched| (index, entry, matched))
+            });
+        let Some((lexeme_index, lexeme, matched)) = matched else {
             return Err(LanguageError::new(format!(
                 "the lexicon has no {lemma:?} in {language}, so {units:?} cannot be read"
             )));
@@ -621,6 +635,7 @@ impl<'a> Chunker<'a> {
             )
         };
         Ok(Word {
+            lexeme_index,
             form: units.form.clone(),
             lemma,
             upos,
@@ -823,11 +838,10 @@ impl<'a> Chunker<'a> {
 
     /// What the lexicon says the word governs, when it says anything. A word
     /// the lexicon does not have is unknown, not intransitive.
-    fn valency_of(&self, word: &Word, language: &LanguageTag) -> Option<bool> {
+    fn valency_of(&self, word: &Word, _language: &LanguageTag) -> Option<bool> {
         self.catalog
             .lexicon
-            .iter()
-            .find(|entry| entry.language == *language && entry.headword == word.lemma)
+            .get(word.lexeme_index)
             .and_then(|entry| entry.valency.takes_an_object())
     }
 
@@ -1060,7 +1074,7 @@ impl<'a> Chunker<'a> {
         words: &[Word],
         nodes: &[SyntacticWord],
         noun: usize,
-        language: &LanguageTag,
+        _language: &LanguageTag,
         case: Option<&Feature>,
     ) -> Result<(bool, NominalCandidates), LanguageError> {
         let mut marked = false;
@@ -1073,10 +1087,7 @@ impl<'a> Chunker<'a> {
             let entry = self
                 .catalog
                 .lexicon
-                .iter()
-                .find(|entry| {
-                    entry.language == *language && Some(&entry.headword) == word.lemma.as_ref()
-                })
+                .get(words[index].lexeme_index)
                 .ok_or_else(|| {
                     LanguageError::new(format!(
                         "no lexicon entry for {:?} while checking its case",
@@ -1423,10 +1434,7 @@ impl<'a> Chunker<'a> {
         let entry = self
             .catalog
             .lexicon
-            .iter()
-            .find(|entry| {
-                entry.language == *language && entry.headword == words[target].lemma.as_str()
-            })
+            .get(words[target].lexeme_index)
             .ok_or_else(|| {
                 LanguageError::new(format!(
                     "no lexicon entry for {:?} while resolving predicate agreement",

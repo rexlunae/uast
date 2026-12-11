@@ -214,11 +214,13 @@ impl PackStore {
             for entry in &mut tier {
                 entry.language = language.clone();
             }
+            let mut coalesced = Vec::new();
+            merge_lexemes(&mut coalesced, tier);
             if !has_any_tier {
-                catalog.lexicon = tier;
+                catalog.lexicon = coalesced;
                 has_any_tier = true;
             } else {
-                merge_lower_tier_lexemes(&mut catalog.lexicon, tier);
+                merge_lower_tier_lexemes(&mut catalog.lexicon, coalesced);
             }
         }
         if catalog.lexicon.is_empty() && exact_pack.is_none() && base_pack.is_none() {

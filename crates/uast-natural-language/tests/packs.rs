@@ -499,6 +499,53 @@ fn treebank_frequent_verb_does_not_hide_less_frequent_noun_in_noun_phrase() {
         .expect("noun reading recovered inside noun phrase despite more frequent verb");
     assert_eq!(analysis.words[1].form, "book");
     assert_eq!(analysis.words[1].upos, UPos::Noun);
+    assert!(
+        analysis.words[1]
+            .features
+            .iter()
+            .all(|f| f.name.as_str() != "VerbForm"),
+        "verb features must not leak into the recovered noun: {:?}",
+        analysis.words[1].features
+    );
+
+    // Even when the competing verb carries conflicting plural features
+    // (`Number=Plur|Tense=Pres`), agreement must read the noun entry, not the verb.
+    let plural_verb_conllu = "\
+# text = book
+1\tbook\tbook\tNOUN\t_\tNumber=Sing\t0\troot\t_\t_
+
+# text = book
+1\tbook\tbook\tVERB\t_\tNumber=Plur|Tense=Pres|VerbForm=Fin\t0\troot\t_\t_
+
+# text = book
+1\tbook\tbook\tVERB\t_\tNumber=Plur|Tense=Pres|VerbForm=Fin\t0\troot\t_\t_
+";
+    let mut en_pl_pack = LanguagePack::new(PackMetadata {
+        name: "English Plural Verb Homograph".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_pl_pack
+        .import_conllu(plural_verb_conllu)
+        .expect("imports plural verb conllu");
+    let mut pl_store = PackStore::with_builtins();
+    pl_store.add(en_pl_pack);
+    let (pl_catalog, pl_profile) = pl_store
+        .language_resources(&tag("en"))
+        .expect("resolved english resources");
+    let pl_analysis = uast_natural_language::Chunker::new(&pl_catalog, &pl_profile)
+        .analyse("The book is big.", &tag("en"))
+        .expect("competing plural verb must not break singular subject agreement");
+    assert_eq!(pl_analysis.words[1].upos, UPos::Noun);
+    assert!(
+        pl_analysis.words[1]
+            .features
+            .contains(&"Number=Sing".parse().expect("feature")),
+        "recovered noun must keep Number=Sing: {:?}",
+        pl_analysis.words[1].features
+    );
 }
 
 #[test]
@@ -574,5 +621,189 @@ fn regional_spelling_aliases_preserve_dialect_evidence_when_unique() {
         store.detect_language("moradita"),
         Some(tag("es")),
         "spelling alias shared across es-MX and es-AR must detect base es"
+    );
+}
+
+#[test]
+fn standalone_spanish_noun_with_lower_priority_verb_keeps_noun_reading() {
+    use uast_core::{ConceptId, Inflection, Lexeme};
+
+    let song: ConceptId = "uast:song".parse().expect("concept");
+    let sing: ConceptId = "uast:sing".parse().expect("concept");
+
+    let mut es_pack = LanguagePack::new(PackMetadata {
+        name: "Spanish Canto Homograph".to_string(),
+        language: tag("es"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "canto".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Noun),
+        concepts: vec![song.clone()],
+        inflections: vec![Inflection {
+            form: "canto".to_string(),
+            features: vec![
+                "Gender=Masc".parse().expect("feature"),
+                "Number=Sing".parse().expect("feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "cantar".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Verb),
+        concepts: vec![sing.clone()],
+        inflections: vec![Inflection {
+            form: "canto".to_string(),
+            features: vec![
+                "Mood=Ind".parse().expect("feature"),
+                "Number=Sing".parse().expect("feature"),
+                "Person=1".parse().expect("feature"),
+                "Tense=Pres".parse().expect("feature"),
+                "VerbForm=Fin".parse().expect("feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "hablar".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Verb),
+        concepts: vec!["uast:speak".parse().expect("concept")],
+        inflections: vec![Inflection {
+            form: "hablo".to_string(),
+            features: vec![
+                "Mood=Ind".parse().expect("feature"),
+                "Number=Sing".parse().expect("feature"),
+                "Person=1".parse().expect("feature"),
+                "Tense=Pres".parse().expect("feature"),
+                "VerbForm=Fin".parse().expect("feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "English Song/Sing".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_pack.catalog.lexicon.push(Lexeme {
+        headword: "song".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        concepts: vec![song],
+        inflections: vec![Inflection {
+            form: "song".to_string(),
+            features: vec!["Number=Sing".parse().expect("feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    en_pack.catalog.lexicon.push(Lexeme {
+        headword: "sing".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Verb),
+        concepts: vec![sing],
+        ..Lexeme::default()
+    });
+
+    let mut store = PackStore::with_builtins();
+    store.add(es_pack);
+    store.add(en_pack);
+
+    // Standalone "Canto." must keep its preferred noun reading ("Song."), not
+    // become a null-subject verb clause ("Sing.").
+    assert_eq!(
+        store
+            .translate_sentence("Canto.", &tag("es"), &tag("en"), &[])
+            .expect("preferred noun translates"),
+        "Song."
+    );
+    // An unambiguous one-word null-subject verb clause ("Hablo.") still parses as a Verb.
+    let (es_cat, es_prof) = store.language_resources(&tag("es")).expect("es resources");
+    let verb_analysis = uast_natural_language::Chunker::new(&es_cat, &es_prof)
+        .analyse("Hablo.", &tag("es"))
+        .expect("unambiguous one-word Spanish verb clause still parses");
+    assert_eq!(verb_analysis.words[0].upos, UPos::Verb);
+}
+
+#[test]
+fn complementary_json_pack_rows_coalesce_concept_and_paradigm() {
+    use uast_core::{ConceptId, Feature, FeatureName, FeatureValue, Inflection, Lexeme};
+
+    let skiff: ConceptId = "uast:skiff".parse().expect("concept");
+
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "English Split Rows".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    // Row 1: paradigm only (no concept).
+    en_pack.catalog.lexicon.push(Lexeme {
+        headword: "skiff".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        inflections: vec![Inflection {
+            form: "skiffs".to_string(),
+            features: vec![Feature::new(FeatureName::NUMBER, FeatureValue::PLUR)],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    // Row 2: concept link only (no inflections).
+    en_pack.catalog.lexicon.push(Lexeme {
+        headword: "skiff".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        concepts: vec![skiff.clone()],
+        ..Lexeme::default()
+    });
+    // Round-trip through JSON so PackStore receives the raw split rows.
+    let en_pack = LanguagePack::from_json(&en_pack.to_json().expect("to json")).expect("from json");
+
+    let mut es_pack = LanguagePack::new(PackMetadata {
+        name: "Spanish Skiff".to_string(),
+        language: tag("es"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "esquife".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Noun),
+        concepts: vec![skiff],
+        inflections: vec![Inflection {
+            form: "esquifes".to_string(),
+            features: vec![
+                "Gender=Masc".parse().expect("feature"),
+                Feature::new(FeatureName::NUMBER, FeatureValue::PLUR),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+
+    let mut store = PackStore::with_builtins();
+    store.add(en_pack);
+    store.add(es_pack);
+
+    assert_eq!(
+        store
+            .translate_sentence("Skiffs.", &tag("en"), &tag("es"), &[])
+            .expect("coalesced split rows translate inflected plural"),
+        "Esquifes."
     );
 }
