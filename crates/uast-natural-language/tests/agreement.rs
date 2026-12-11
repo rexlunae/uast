@@ -211,6 +211,95 @@ fn a_singular_subject_gives_a_copular_clause_the_singular_copula() {
 }
 
 #[test]
+fn explicit_subject_number_overrides_a_stale_copula_spelling() {
+    let realized = Realizer::new(&seed())
+        .realize(
+            &copular_clause("dogs", "dog", "Plur", "is"),
+            &english(),
+            &LanguageProfile::english(),
+        )
+        .expect("the explicit plural subject decides copula agreement");
+    assert_eq!(realized.text, "The dogs are white");
+}
+
+#[test]
+fn subject_number_from_its_article_and_lexical_form_resolves_a_copula() {
+    let french: LanguageTag = "fr".parse().expect("a tag");
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tLa\tle\tDET\t_\tGender=Fem|Number=Sing\t2\tdet\t_\t_\n\
+         2\tmaison\tmaison\tNOUN\t_\t_\t4\tnsubj\t_\t_\n\
+         3\têtre\têtre\tAUX\t_\tTense=Pres\t4\tcop\t_\t_\n\
+         4\tgrande\tgrand\tADJ\t_\t_\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&Catalog::seed_french())
+        .realize(&analysis, &french, &LanguageProfile::french())
+        .expect("the subject phrase establishes singular");
+    assert_eq!(realized.text, "La maison est grande");
+}
+
+#[test]
+fn invariant_second_person_copula_is_not_ambiguous() {
+    let language = english();
+    let inflections = [
+        ("is", "Number=Sing|Person=3|Tense=Pres"),
+        ("are", "Number=Sing|Person=2|Tense=Pres"),
+        ("are", "Number=Plur|Person=2|Tense=Pres"),
+    ]
+    .map(|(form, features)| uast_core::Inflection {
+        form: form.to_string(),
+        features: features
+            .split('|')
+            .map(|feature| feature.parse().expect("a UD feature"))
+            .collect(),
+        dialect: None,
+    })
+    .into();
+    let ready = ["Number=Sing", "Number=Plur"]
+        .map(|feature| uast_core::Inflection {
+            form: "ready".to_string(),
+            features: vec![feature.parse().expect("a UD feature")],
+            dialect: None,
+        })
+        .into();
+    let catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![
+            Lexeme {
+                headword: "be".to_string(),
+                language: language.clone(),
+                upos: Some(UPos::Aux),
+                inflections,
+                ..Lexeme::default()
+            },
+            Lexeme {
+                headword: "ready".to_string(),
+                language: language.clone(),
+                upos: Some(UPos::Adj),
+                inflections: ready,
+                ..Lexeme::default()
+            },
+            Lexeme {
+                headword: "you".to_string(),
+                language: language.clone(),
+                upos: Some(UPos::Pron),
+                ..Lexeme::default()
+            },
+        ],
+    };
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tYou\tyou\tPRON\t_\t_\t3\tnsubj\t_\t_\n\
+         2\tare\tbe\tAUX\t_\tPerson=2|Tense=Pres\t3\tcop\t_\t_\n\
+         3\tready\tready\tADJ\t_\t_\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&catalog)
+        .realize(&analysis, &language, &LanguageProfile::english())
+        .expect("both second-person numbers share the same spelling");
+    assert_eq!(realized.text, "You are ready");
+}
+
+#[test]
 fn an_infinitive_after_a_modal_takes_no_number() {
     // `The dog sit` read as an infinitive: the verb heads the clause and the
     // it, so agreement reached it and made it plural. The plural then licensed
@@ -312,7 +401,7 @@ fn an_adjective_inherits_the_plural_its_noun_carries() {
     // with it takes that number. Scoping the rules by class must not stop this
     // -- the Spanish plural rule is a noun's *and* an adjective's, because the
     // two agree -- and *verde* beside a plural noun is the wrong word.
-    let spanish = "es".parse().expect("a tag");
+    let spanish: LanguageTag = "es".parse().expect("a tag");
     let analysis = DependencyAnalysis::from_conllu(
         "1\tLas\tel\tDET\t_\tGender=Fem|Number=Plur\t2\tdet\t_\t_\n\
          2\tcasas\tcasa\tNOUN\t_\tGender=Fem|Number=Plur\t0\troot\t_\t_\n\
@@ -323,6 +412,132 @@ fn an_adjective_inherits_the_plural_its_noun_carries() {
         .realize(&analysis, &spanish, &LanguageProfile::spanish())
         .expect("written");
     assert_eq!(realized.text, "Las casas verdes");
+}
+
+#[test]
+fn an_adjective_inherits_a_plural_found_only_in_the_subject_lexicon() {
+    let spanish: LanguageTag = "es".parse().expect("a tag");
+    let mut catalog = Catalog::seed_spanish();
+    catalog.lexicon.push(Lexeme {
+        headword: "gafas".to_string(),
+        language: spanish.clone(),
+        upos: Some(UPos::Noun),
+        inflections: vec![uast_core::Inflection {
+            form: "gafas".to_string(),
+            features: ["Gender=Fem", "Number=Plur"]
+                .map(|feature| feature.parse().expect("a UD feature"))
+                .into(),
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tgafas\tgafas\tNOUN\t_\t_\t0\troot\t_\t_\n\
+         2\tverde\tverde\tADJ\t_\t_\t1\tamod\t_\t_\n",
+    )
+    .expect("an analysis without subject number");
+    let realized = Realizer::new(&catalog)
+        .realize(&analysis, &spanish, &LanguageProfile::spanish())
+        .expect("the subject lexicon supplies plural agreement");
+    assert_eq!(realized.text, "Gafas verdes");
+}
+
+#[test]
+fn an_invariant_predicate_does_not_need_a_subject_lemma() {
+    let spanish = "es".parse().expect("a tag");
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tMadrid\t_\tPROPN\t_\tNumber=Sing\t3\tnsubj\t_\t_\n\
+         2\tes\tser\tAUX\t_\t_\t3\tcop\t_\t_\n\
+         3\tverde\tverde\tADJ\t_\tNumber=Sing\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&Catalog::seed_spanish())
+        .realize(&analysis, &spanish, &LanguageProfile::spanish())
+        .expect("the invariant adjective does not need lexical evidence");
+    assert_eq!(realized.text, "Madrid es verde");
+}
+
+#[test]
+fn an_invariant_predicate_is_not_confused_by_subject_suffixes() {
+    let french: LanguageTag = "fr".parse().expect("a tag");
+    let mut catalog = Catalog::seed_french();
+    catalog.lexicon.extend([
+        Lexeme {
+            headword: "tapis".to_string(),
+            language: french.clone(),
+            upos: Some(UPos::Noun),
+            inflections: [("tapis", "Number=Sing"), ("tapis", "Number=Plur")]
+                .map(|(form, feature)| uast_core::Inflection {
+                    form: form.to_string(),
+                    features: vec![feature.parse().expect("a feature")],
+                    dialect: None,
+                })
+                .into(),
+            ..Lexeme::default()
+        },
+        Lexeme {
+            headword: "gris".to_string(),
+            language: french.clone(),
+            upos: Some(UPos::Adj),
+            inflections: ["Gender=Masc|Number=Sing", "Gender=Masc|Number=Plur"]
+                .map(|features| uast_core::Inflection {
+                    form: "gris".to_string(),
+                    features: features
+                        .split('|')
+                        .map(|feature| feature.parse().expect("a feature"))
+                        .collect(),
+                    dialect: None,
+                })
+                .into(),
+            ..Lexeme::default()
+        },
+    ]);
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tLes\tle\tDET\t_\tNumber=Plur\t2\tdet\t_\t_\n\
+         2\ttapis\ttapis\tNOUN\t_\t_\t4\tnsubj\t_\t_\n\
+         3\tsont\têtre\tAUX\t_\t_\t4\tcop\t_\t_\n\
+         4\tgris\tgris\tADJ\t_\t_\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&catalog)
+        .realize(&analysis, &french, &LanguageProfile::french())
+        .expect("the surface form of the copula resolves the subject's number");
+    assert_eq!(realized.text, "Les tapis sont gris");
+}
+
+#[test]
+fn a_plural_copula_supplies_number_when_the_subject_does_not() {
+    let spanish = "es".parse().expect("a tag");
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\tLos\tel\tDET\t_\tNumber=Plur\t2\tdet\t_\t_\n\
+         2\tAndes\t_\tPROPN\t_\t_\t4\tnsubj\t_\t_\n\
+         3\tson\tser\tAUX\t_\t_\t4\tcop\t_\t_\n\
+         4\tverde\tverde\tADJ\t_\t_\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let realized = Realizer::new(&Catalog::seed_spanish())
+        .realize(&analysis, &spanish, &LanguageProfile::spanish())
+        .expect("the copula supplies plural agreement");
+    assert_eq!(realized.text, "Los Andes son verdes");
+}
+
+#[test]
+fn a_copula_without_reliable_number_evidence_is_not_defaulted() {
+    let french = "fr".parse().expect("a tag");
+    let analysis = DependencyAnalysis::from_conllu(
+        "1\ttapis\t_\tNOUN\t_\t_\t3\tnsubj\t_\t_\n\
+         2\t?\têtre\tAUX\t_\t_\t3\tcop\t_\t_\n\
+         3\tgris\tgris\tADJ\t_\t_\t0\troot\t_\t_\n",
+    )
+    .expect("an analysis");
+    let error = Realizer::new(&Catalog::seed_french())
+        .realize(&analysis, &french, &LanguageProfile::french())
+        .expect_err("the number-changing copula cannot be safely defaulted");
+    assert!(
+        error
+            .to_string()
+            .contains("cannot determine the number of copula")
+    );
 }
 
 #[test]
