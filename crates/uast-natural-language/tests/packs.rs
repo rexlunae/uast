@@ -1009,6 +1009,7 @@ fn one_word_imperative_command_keeps_verb_reading_despite_pack_noun() {
     store.add(en_pack);
 
     let (en_cat, en_prof) = store.language_resources(&tag("en")).expect("en resources");
+    // With exclamation mark ("Run!"), the command cue selects the imperative verb.
     let analysis = uast_natural_language::Chunker::new(&en_cat, &en_prof)
         .analyse("Run!", &tag("en"))
         .expect("explicit imperative verb must still parse for one-word command");
@@ -1019,5 +1020,108 @@ fn one_word_imperative_command_keeps_verb_reading_despite_pack_noun() {
             .contains(&"Mood=Imp".parse().expect("feature")),
         "expected Mood=Imp on imperative root: {:?}",
         analysis.words[0].features
+    );
+
+    // Without command punctuation ("Run."), the preferred noun label is preserved
+    // rather than overridden by the lower-priority imperative verb.
+    assert!(
+        uast_natural_language::Chunker::new(&en_cat, &en_prof)
+            .analyse("Run.", &tag("en"))
+            .is_err(),
+        "isolated noun label without command punctuation must fall back to noun"
+    );
+    let noun_reading = store
+        .read_sentence("Run.", &tag("en"))
+        .expect("isolated noun label reads via single-word fallback");
+    assert_eq!(noun_reading.analysis.words[0].upos, UPos::Noun);
+}
+
+#[test]
+fn split_pack_rows_keep_earlier_slot_priority_over_intervening_verb() {
+    use uast_core::{ConceptId, Inflection, Lexeme};
+
+    let song: ConceptId = "uast:song".parse().expect("concept");
+    let sing: ConceptId = "uast:sing".parse().expect("concept");
+
+    let mut es_pack = LanguagePack::new(PackMetadata {
+        name: "Spanish Split Priority".to_string(),
+        language: tag("es"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    // Row 1: noun paradigm first (higher priority).
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "canto".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Noun),
+        inflections: vec![Inflection {
+            form: "canto".to_string(),
+            features: vec![
+                "Gender=Masc".parse().expect("feature"),
+                "Number=Sing".parse().expect("feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    // Row 2: competing verb in between.
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "cantar".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Verb),
+        concepts: vec![sing],
+        inflections: vec![Inflection {
+            form: "canto".to_string(),
+            features: vec![
+                "Mood=Ind".parse().expect("feature"),
+                "Number=Sing".parse().expect("feature"),
+                "Person=1".parse().expect("feature"),
+                "Tense=Pres".parse().expect("feature"),
+                "VerbForm=Fin".parse().expect("feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    // Row 3: noun concept later.
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "canto".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Noun),
+        concepts: vec![song.clone()],
+        ..Lexeme::default()
+    });
+    let es_pack = LanguagePack::from_json(&es_pack.to_json().expect("to json")).expect("from json");
+
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "English Song Target".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_pack.catalog.lexicon.push(Lexeme {
+        headword: "song".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        concepts: vec![song],
+        inflections: vec![Inflection {
+            form: "song".to_string(),
+            features: vec!["Number=Sing".parse().expect("feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+
+    let mut store = PackStore::with_builtins();
+    store.add(es_pack);
+    store.add(en_pack);
+
+    assert_eq!(
+        store
+            .translate_sentence("Canto.", &tag("es"), &tag("en"), &[])
+            .expect("coalesced noun keeps its earlier slot priority ahead of intervening verb"),
+        "Song."
     );
 }

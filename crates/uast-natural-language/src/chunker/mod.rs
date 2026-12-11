@@ -108,15 +108,19 @@ impl<'a> Chunker<'a> {
         let (mut word_candidates, multiword_tokens) = self.words_candidates(&tokens, language)?;
         // An isolated, unfused lexical token has no syntactic context to justify
         // overriding its preferred (highest-priority) reading with a lower-priority
-        // finite indicative verb reading in a null-subject language. Keep the top
-        // reading plus any explicit imperative (`Mood=Imp`) verb reading so
-        // one-word commands like `Run!` still parse while standalone nouns like
-        // Spanish `Canto.` fall back to the preferred isolated word.
+        // verb reading unless explicit exclamatory punctuation signals a command.
+        // Keep the top reading plus any explicit imperative (`Mood=Imp`) verb
+        // reading when punctuated as a command (`!`), so `Run!` parses as an
+        // imperative while `Run.` and Spanish `Canto.` preserve the preferred noun.
         if word_candidates.len() == 1 && multiword_tokens.is_empty() {
+            let has_command_cue = punctuation
+                .iter()
+                .any(|(mark, _)| matches!(mark.as_str(), "!" | "！"));
             let mut idx = 0usize;
             word_candidates[0].retain(|word| {
                 let keep = idx == 0
-                    || (word.upos == UPos::Verb
+                    || (has_command_cue
+                        && word.upos == UPos::Verb
                         && word.features.iter().any(|feature| {
                             feature.name.as_str() == "Mood"
                                 && feature.values.iter().any(|value| value.as_str() == "Imp")

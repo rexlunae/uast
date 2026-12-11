@@ -366,11 +366,14 @@ pub(super) fn coalesce_tier_lexemes(tier: Vec<Lexeme>) -> Vec<Lexeme> {
                         })
                 })
                 .collect();
-            if let [target] = compatible_annotated.as_slice()
-                && let Some(incoming) = entries[idx].take()
-                && let Some(existing) = entries[*target].as_mut()
-            {
-                merge_into_lexeme(existing, incoming, false);
+            if let [target] = compatible_annotated.as_slice() {
+                let keep = idx.min(*target);
+                let drop = idx.max(*target);
+                if let Some(incoming) = entries[drop].take()
+                    && let Some(existing) = entries[keep].as_mut()
+                {
+                    merge_into_lexeme(existing, incoming, false);
+                }
             }
         }
     }
