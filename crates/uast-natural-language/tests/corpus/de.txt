@@ -1,0 +1,38 @@
+# German: the corpus for `de`.
+#
+# German is written with spaces, in the Latin script, and it writes what no
+# other language in this corpus writes: a letter ſ-like ß, an umlaut on three
+# vowels, nouns with a capital, and a separable verb whose particle is written
+# at the end of the clause (aufstehen is auf + stehen). Its corner cases are
+# the ß -- which uppercases to SS and has no capital of its own -- the compound
+# noun written as one word (Haustür), and the quotation marks German uses: „…“
+# and »…«.
+
+# A plain declarative with nouns capitalized.
+Der Hund sieht den Mann.
+
+# An umlaut on each of the three vowels.
+Über mögliche Größe.
+
+# The ß, which has no upper case: it uppercases to SS.
+Die Straße ist groß.
+
+# A compound noun written as one word.
+Die Haustür ist zu.
+
+# A German quotation with its own marks.
+Er sagte: „Ich komme.“
+
+# A guillemet quotation, which German also uses in print.
+Sie rief »Hallo«.
+
+# Numbers written German's way: a point groups, a comma fractions.
+Das kostet 3.775,56 Euro.
+
+# Two paragraphs, with the break a token of the discourse.
+Der erste Absatz.
+
+Der zweite Absatz.
+
+# A paragraph separator, which is its own break.
+Osten klar. Westen nass.

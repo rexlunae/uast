@@ -1,0 +1,15 @@
+# Korean, read and written back: `ko-rt.txt`.
+#
+# Korean writes the particle a noun takes against the noun, so the seed's
+# sentence sets the josa apart by a space: that is where this crate's spaced
+# reader looks for it. The josa decides the role, and the verb is last.
+
+# A subject and an object each with its josa, and the verb last.
+아이 가 책 을 읽는다.
+
+# The demonstrative 그 is written before its noun, and is in the seed's
+# lexicon rather than this file's; a corpus lexicon that lists it reads the
+# line above. The line stays here as the shape a lexicon has to hold.
+
+# The subject dropped, which Korean allows whenever the verb carries it.
+책 을 읽는다.

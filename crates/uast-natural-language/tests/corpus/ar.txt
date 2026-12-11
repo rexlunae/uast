@@ -1,0 +1,61 @@
+# Modern Standard Arabic: the corpus for `ar`.
+#
+# Arabic is written right to left, in an abjad: the short vowels are harakat,
+# written as marks above and below the consonants, and modern written Arabic
+# leaves them out, so a word's form is its consonants and its long vowels. The
+# text is held in logical order -- the order it is read and spoken in -- and no
+# direction is stored, so a display layer lays it out. Its corner cases are the
+# definite article ال written against its noun, the tatweel (ـ) that stretches a
+# word without changing it, the Arabic comma (،) that is not the Latin one, and
+# the Arabic-Indic digits (٠١٢٣) that are digits of their own.
+
+# A plain nominal sentence.
+أنا طالب.
+
+# A question, written with the Arabic question mark.
+هل أنت بخير؟
+
+# The definite article written against its noun: الكتاب is *the book*, one
+# word, and there is no word for *the*.
+الكتاب جديد.
+
+# A verbal sentence that opens with its verb.
+يقرأ الطفل الكتاب.
+
+# A hamza on its seat, in three shapes.
+سأل مسؤول عن الأجوبة.
+
+# A tā' marbūṭa at the end of a word: مدرسة is *school*.
+ذهبت إلى المدرسة.
+
+# A word stretched with a tatweel: the letters are the same, and the stretch
+# is part of the token.
+مرحـــبا.
+
+# The same word without one, and the two must read as the same letters.
+مرحبا.
+
+# An Arabic comma, which is not the Latin one.
+مرحبا، كيف حالك؟
+
+# An Arabic semicolon and question mark.
+سافر؛ ثم عاد؟
+
+# Arabic-Indic digits after Arabic words.
+عام ٢٠٢٤ م.
+
+# A diacritic written above a letter: the harakat this corpus's other lines
+# leave out.
+كَتَبَ الطَّالِبُ.
+
+# A ligature: lam and alif written as one character, which the segmenter must
+# not cut in two.
+لا شيء هنا.
+
+# Two paragraphs, with the break a token of the discourse.
+الفقرة الأولى.
+
+الفقرة الثانية.
+
+# A paragraph separator, which is its own break.
+الشرق صافٍ. الغرب ممطر.

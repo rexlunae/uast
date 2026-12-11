@@ -1,0 +1,7 @@
+# Arabic, read and written back: `ar-rt.txt`.
+#
+# A verbal clause opens with its verb, and the article is written against its
+# noun, so *the book* is one word and there is no word for *the*.
+
+# The verb, its subject and its object.
+يقرأ الطفل الكتاب.

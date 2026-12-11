@@ -1,0 +1,29 @@
+# Spanish, read and written back: `es-rt.txt`.
+#
+# A determiner takes its noun's gender and number, a predicate adjective takes
+# its subject's, and a clitic stands before a finite verb.
+
+# A feminine subject and a predicate adjective that agrees with it.
+La casa es grande.
+
+# A masculine subject.
+El gato es grande.
+
+# An adjective after its noun, and a predicate adjective that agrees.
+La casa grande es grande.
+
+# A plural subject, and a determiner and an adjective that agree with it.
+Las casas son grandes.
+
+# A masculine plural.
+Los gatos son grandes.
+
+# A clitic before a finite verb is not read yet: the crate places a clitic by
+# the profile's order table and reads one only where a language fuses it. The
+# line stays in the corpus as the case a reader has to grow into.
+
+# An intransitive verb with its subject, and an object after it.
+El gato juega.
+
+# A masculine plural object with a determiner that agrees with it.
+El niño ve los gatos.

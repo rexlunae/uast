@@ -1,0 +1,24 @@
+# Russian: the corpus for `ru`, a reference language.
+#
+# Russian is written with spaces, in the Cyrillic alphabet, with case. Its
+# corner cases are the letters the Latin alphabet has no spelling for (ё, й,
+# щ), the hard and soft signs, and the fact that its full stop and question
+# mark are the Latin ones while its quotation marks are the guillemets. This
+# file is read, not supported.
+
+# A greeting.
+Привет, мир!
+
+# The three letters with a diacritic or a mark above them.
+Съешь ещё этих мягких французских булок.
+
+# A hard sign and a soft sign, which are letters of the alphabet.
+Объявление и дождь.
+
+# A question written with the Latin question mark.
+Как дела?
+
+# Two paragraphs, with the break a token of the discourse.
+Первый абзац
+
+Второй абзац

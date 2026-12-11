@@ -1,0 +1,10 @@
+# Swahili, read and written back: `sw-rt.txt`.
+#
+# The verb is one word carrying its subject, so a clause may write the subject
+# as a free pronoun or leave it out, and both are written back as they were.
+
+# The free pronoun and the verb that carries the same subject.
+Mimi ninasoma kitabu.
+
+# The subject left out, which the verb carries.
+Ninasoma kitabu.

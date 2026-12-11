@@ -1,0 +1,52 @@
+# Mandarin Chinese: the corpus for `zh`.
+#
+# Chinese is written without spaces, with no case, and its full-width
+# punctuation is what tells a sentence from a phrase: 。 ， ！ ？ ： “ ” all take
+# the width of a character. Its corner cases are the measure words between a
+# number and its noun (一本), a date written with a unit after each number, and
+# a quotation whose marks are the ones its own script uses rather than the
+# two-quotation-mark European pair.
+
+# A plain declarative.
+我喜欢猫。
+
+# A question, written with a full-width question mark.
+你好吗？
+
+# An exclamation written full width.
+太好了！
+
+# A quotation that uses the full-width quotation marks.
+他说：“我来了。”
+
+# A comma that is a full-width comma, not the Latin one.
+今天很好，我很高兴。
+
+# A number and a measure word: the segmenter cuts 一本 into the number and the
+# measure word, and neither is a word on its own that is worth a match.
+我买了一本书。
+
+# A date written with a unit after each number.
+二零二四年五月一日。
+
+# A decimal number written with the Latin point, as Chinese now writes it.
+价格是3.14元。
+
+# A book title in the full-width angle brackets Chinese uses for it.
+《红楼梦》很好看。
+
+# A sentence that mixes Latin letters and Han: an English word inside Chinese
+# prose is one token, and the segmenter keeps it apart.
+我用 USB 看电影。
+
+# Two paragraphs, with the break a token of the discourse.
+第一段。
+
+第二段。
+
+# A paragraph separator, which is its own break.
+东边晴。 西边雨。
+
+# A sentence that ends a quotation and then goes on, which is one sentence
+# because the full stop is inside the quotation marks and no stop follows it.
+她说，“走吧。”
