@@ -102,7 +102,7 @@ impl LanguageProfile {
 fn shared() -> Vec<Rule> {
     vec![
         Rule::before(UniversalRelation::Punct, 0).only(&["PunctSide=Ini"]),
-        Rule::after(UniversalRelation::Punct, 8).only(&["PunctSide=Fin"]),
+        Rule::after(UniversalRelation::Punct, 11).only(&["PunctSide=Fin"]),
         Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
         Rule::before(UniversalRelation::Advmod, 2).when_head_upos(&[UPos::Adj, UPos::Adv]),
         Rule::before(UniversalRelation::Case, 1),
@@ -141,7 +141,7 @@ fn shared() -> Vec<Rule> {
         Rule::after(UniversalRelation::Orphan, 5),
         Rule::after(UniversalRelation::Parataxis, 5),
         Rule::after(UniversalRelation::Reparandum, 5),
-        Rule::after(UniversalRelation::Punct, 9),
+        Rule::after(UniversalRelation::Punct, 10),
     ]
 }
 

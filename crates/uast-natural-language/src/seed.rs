@@ -121,6 +121,11 @@ impl Catalog {
                             ("was", &["Number=Sing", "Person=3", "Tense=Past"]),
                             ("were", &["Number=Plur", "Person=3", "Tense=Past"]),
                             ("am", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("was", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("are", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("were", &["Number=Plur", "Person=1", "Tense=Past"]),
+                            ("are", &["Person=2", "Tense=Pres"]),
+                            ("were", &["Person=2", "Tense=Past"]),
                         ],
                     ),
                     ConceptId::COPULA,
@@ -134,7 +139,10 @@ impl Catalog {
                             ("do", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             ("did", &["Tense=Past"]),
                             ("do", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("do", &["Number=Plur", "Person=1", "Tense=Pres"]),
                             ("do", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("do", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("do", &["Person=2", "Tense=Pres"]),
                         ],
                     ),
                     seed_concept("do_aux"),
@@ -266,7 +274,10 @@ impl Catalog {
                     entry(
                         UPos::Pron,
                         "I",
-                        &[("I", &["Case=Nom"]), ("me", &["Case=Acc"])],
+                        &[
+                            ("I", &["Case=Nom", "Number=Sing", "Person=1"]),
+                            ("me", &["Case=Acc", "Number=Sing", "Person=1"]),
+                        ],
                     ),
                     seed_concept("i"),
                 ),
@@ -568,7 +579,12 @@ impl Catalog {
                 ),
                 // The words a hop from Chinese into Japanese needs.
                 concept(
-                    entry_in(ja, UPos::Pron, "私", &[("私", &[])]),
+                    entry_in(
+                        ja,
+                        UPos::Pron,
+                        "私",
+                        &[("私", &["Number=Sing", "Person=1"])],
+                    ),
                     seed_concept("i"),
                 ),
                 concept(
@@ -835,7 +851,12 @@ impl Catalog {
                 entry_in(es, UPos::Pron, "me", &[("me", &["Clitic=Yes"])]),
                 entry_in(es, UPos::Pron, "lo", &[("lo", &["Clitic=Yes"])]),
                 concept(
-                    entry_in(es, UPos::Pron, "yo", &[("yo", &[])]),
+                    entry_in(
+                        es,
+                        UPos::Pron,
+                        "yo",
+                        &[("yo", &["Case=Nom", "Number=Sing", "Person=1"])],
+                    ),
                     seed_concept("i"),
                 ),
                 // The words a hop from Indonesian into Spanish needs.
@@ -916,7 +937,12 @@ impl Catalog {
             languages: vec![language_record(zh).expect("a recorded language")],
             lexicon: vec![
                 concept(
-                    entry_in(zh, UPos::Pron, "我", &[("我", &[])]),
+                    entry_in(
+                        zh,
+                        UPos::Pron,
+                        "我",
+                        &[("我", &["Number=Sing", "Person=1"])],
+                    ),
                     seed_concept("i"),
                 ),
                 concept(
@@ -1076,7 +1102,12 @@ impl Catalog {
             languages: vec![language_record(sw).expect("a recorded language")],
             lexicon: vec![
                 concept(
-                    entry_in(sw, UPos::Pron, "Mimi", &[("Mimi", &[])]),
+                    entry_in(
+                        sw,
+                        UPos::Pron,
+                        "Mimi",
+                        &[("Mimi", &["Number=Sing", "Person=1"])],
+                    ),
                     seed_concept("i"),
                 ),
                 transitive(entry_in(

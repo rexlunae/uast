@@ -563,17 +563,50 @@ impl Linearization {
             .iter()
             .position(|&kid| keys[kid].0 == Side::After)
             .unwrap_or(kids.len());
-        // A verb-second language puts the first constituent, then the finite
-        // verb, then everything else the verb asks for before it.
-        let second = root && self.verb_second && split > 1 && finite_verb(&analysis.words[at]);
-        if second {
-            self.emit(analysis, ordering, kids[0], false, seen, out)?;
+        let word = &analysis.words[at];
+        let opening_punct_count = kids[..split]
+            .iter()
+            .take_while(|&&kid| is_opening_punct(&analysis.words[kid]))
+            .count();
+        let pre_constituents = &kids[opening_punct_count..split];
+        // A verb-second language fronts the finite verb in matrix clauses and
+        // direct-quoted clauses (which carry an opening quote dependent), while
+        // keeping embedded indirect clauses (`ccomp` without direct-quote
+        // punctuation) in subordinate order:
+        // - polar interrogative (`Mood=Int` without a fronted `PronType=Int`
+        //   constituent): verb-first (*Sieht der Hund den Mann?*).
+        // - declarative or wh-interrogative with >1 pre-verbal constituent:
+        //   verb-second (*Warum sieht der Hund den Mann?*).
+        let is_direct_quote = word.relation.relation == UniversalRelation::Ccomp
+            && kids
+                .iter()
+                .any(|&kid| is_opening_punct(&analysis.words[kid]));
+        let is_v2_clause = (root || is_direct_quote) && self.verb_second && finite_verb(word);
+        let is_interrogative = word.features.iter().any(|feature| {
+            feature.name == FeatureName::MOOD
+                && feature.values.iter().any(|value| value.as_str() == "Int")
+        });
+        let has_wh_opener = pre_constituents.first().is_some_and(|&kid| {
+            subtree_has_feature(analysis, children, kid, &FeatureName::PRON_TYPE, "Int")
+        });
+        let verb_first = is_v2_clause && is_interrogative && !has_wh_opener;
+        let second = is_v2_clause && !verb_first && pre_constituents.len() > 1;
+        for &kid in &kids[..opening_punct_count] {
+            self.emit(analysis, ordering, kid, false, seen, out)?;
+        }
+        if verb_first {
             out.push(at);
-            for &kid in &kids[1..split] {
+            for &kid in pre_constituents {
+                self.emit(analysis, ordering, kid, false, seen, out)?;
+            }
+        } else if second {
+            self.emit(analysis, ordering, pre_constituents[0], false, seen, out)?;
+            out.push(at);
+            for &kid in &pre_constituents[1..] {
                 self.emit(analysis, ordering, kid, false, seen, out)?;
             }
         } else {
-            for &kid in &kids[..split] {
+            for &kid in pre_constituents {
                 self.emit(analysis, ordering, kid, false, seen, out)?;
             }
             out.push(at);
@@ -583,6 +616,36 @@ impl Linearization {
         }
         Ok(())
     }
+}
+
+/// Whether a dependent is an opening punctuation mark (`PunctSide=Ini`), which
+/// frames a clause without occupying a V2 pre-verbal constituent slot.
+fn is_opening_punct(word: &SyntacticWord) -> bool {
+    word.relation.relation == UniversalRelation::Punct
+        && word.features.iter().any(|feature| {
+            feature.name.as_str() == "PunctSide"
+                && feature.values.iter().any(|value| value.as_str() == "Ini")
+        })
+}
+
+/// Whether `at` or any descendant in its subtree carries `name=value`.
+fn subtree_has_feature(
+    analysis: &DependencyAnalysis,
+    children: &[Vec<usize>],
+    at: usize,
+    name: &FeatureName,
+    value: &str,
+) -> bool {
+    if analysis.words[at]
+        .features
+        .iter()
+        .any(|feature| &feature.name == name && feature.values.iter().any(|v| v.as_str() == value))
+    {
+        return true;
+    }
+    children[at]
+        .iter()
+        .any(|&kid| subtree_has_feature(analysis, children, kid, name, value))
 }
 
 /// Whether a word is a finite verb, which is the one a verb-second language
@@ -748,5 +811,117 @@ mod tests {
         let mut analysis = spanish();
         analysis.words[0].head = Some(9);
         assert!(es().order(&analysis).is_err(), "a head that is not a word");
+    }
+
+    #[test]
+    fn verb_second_fronts_finite_verb_in_polar_and_direct_quoted_questions_only() {
+        let german = Linearization::new(
+            vec![
+                Rule::before(UniversalRelation::Punct, 0).only(&["PunctSide=Ini"]),
+                Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
+                Rule::before(UniversalRelation::Det, 1),
+                Rule::before(UniversalRelation::Nsubj, 4),
+                Rule::before(UniversalRelation::Mark, 0),
+                Rule::after(UniversalRelation::Obj, 1),
+                Rule::after(UniversalRelation::Ccomp, 1)
+                    .when_dependent(UniversalRelation::Punct, &["PunctSide=Ini"]),
+                Rule::after(UniversalRelation::Ccomp, 4),
+                Rule::after(UniversalRelation::Punct, 10),
+                Rule::after(UniversalRelation::Punct, 11).only(&["PunctSide=Fin"]),
+            ],
+            Side::After,
+        )
+        .verb_second();
+
+        // 1. Matrix polar question with finite lexical verb: V1 (`Sieht der Hund den Mann ?`).
+        let polar = DependencyAnalysis::from_conllu(
+            "1\tder\tder\tDET\t_\t_\t2\tdet\t_\t_\n\
+             2\tHund\tHund\tNOUN\t_\t_\t3\tnsubj\t_\t_\n\
+             3\tsieht\tsehen\tVERB\t_\tMood=Int|Tense=Pres\t0\troot\t_\t_\n\
+             4\tden\tder\tDET\t_\t_\t5\tdet\t_\t_\n\
+             5\tMann\tMann\tNOUN\t_\t_\t3\tobj\t_\t_\n\
+             6\t?\t?\tPUNCT\t_\t_\t3\tpunct\t_\t_\n",
+        )
+        .expect("polar analysis");
+        let polar_forms: Vec<&str> = german
+            .order(&polar)
+            .expect("orders polar question")
+            .into_iter()
+            .map(|i| polar.words[i].form.as_str())
+            .collect();
+        assert_eq!(polar_forms, ["sieht", "der", "Hund", "den", "Mann", "?"]);
+
+        // 2. Matrix wh-question keeps V2 (`Warum sieht der Hund den Mann ?`).
+        let wh = DependencyAnalysis::from_conllu(
+            "1\tWarum\twarum\tADV\t_\tPronType=Int\t4\tadvmod\t_\t_\n\
+             2\tder\tder\tDET\t_\t_\t3\tdet\t_\t_\n\
+             3\tHund\tHund\tNOUN\t_\t_\t4\tnsubj\t_\t_\n\
+             4\tsieht\tsehen\tVERB\t_\tMood=Int|Tense=Pres\t0\troot\t_\t_\n\
+             5\tden\tder\tDET\t_\t_\t6\tdet\t_\t_\n\
+             6\tMann\tMann\tNOUN\t_\t_\t4\tobj\t_\t_\n\
+             7\t?\t?\tPUNCT\t_\t_\t4\tpunct\t_\t_\n",
+        )
+        .expect("wh analysis");
+        let wh_forms: Vec<&str> = german
+            .order(&wh)
+            .expect("orders wh question")
+            .into_iter()
+            .map(|i| wh.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            wh_forms,
+            ["Warum", "sieht", "der", "Hund", "den", "Mann", "?"]
+        );
+
+        // 3. Direct quoted polar question (`Er sagt " sieht der Hund den Mann ? " .`):
+        // V1 applies inside quotes, and `?` stays inside the closing quote.
+        let direct_quote = DependencyAnalysis::from_conllu(
+            "1\tEr\ter\tPRON\t_\t_\t2\tnsubj\t_\t_\n\
+             2\tsagt\tsagen\tVERB\t_\tTense=Pres\t0\troot\t_\t_\n\
+             3\t\"\t\"\tPUNCT\t_\tPunctSide=Ini\t6\tpunct\t_\t_\n\
+             4\tder\tder\tDET\t_\t_\t5\tdet\t_\t_\n\
+             5\tHund\tHund\tNOUN\t_\t_\t6\tnsubj\t_\t_\n\
+             6\tsieht\tsehen\tVERB\t_\tMood=Int|Tense=Pres\t2\tccomp\t_\t_\n\
+             7\tden\tder\tDET\t_\t_\t8\tdet\t_\t_\n\
+             8\tMann\tMann\tNOUN\t_\t_\t6\tobj\t_\t_\n\
+             9\t?\t?\tPUNCT\t_\t_\t6\tpunct\t_\t_\n\
+             10\t\"\t\"\tPUNCT\t_\tPunctSide=Fin\t6\tpunct\t_\t_\n\
+             11\t.\t.\tPUNCT\t_\t_\t2\tpunct\t_\t_\n",
+        )
+        .expect("direct quote analysis");
+        let quote_forms: Vec<&str> = german
+            .order(&direct_quote)
+            .expect("orders direct quoted question")
+            .into_iter()
+            .map(|i| direct_quote.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            quote_forms,
+            [
+                "Er", "sagt", "\"", "sieht", "der", "Hund", "den", "Mann", "?", "\"", "."
+            ]
+        );
+
+        // 4. Embedded indirect question without direct quotes does NOT front the verb.
+        let indirect = DependencyAnalysis::from_conllu(
+            "1\tEr\ter\tPRON\t_\t_\t2\tnsubj\t_\t_\n\
+             2\tfragt\tfragen\tVERB\t_\tTense=Pres\t0\troot\t_\t_\n\
+             3\tob\tob\tSCONJ\t_\t_\t6\tmark\t_\t_\n\
+             4\tder\tder\tDET\t_\t_\t5\tdet\t_\t_\n\
+             5\tHund\tHund\tNOUN\t_\t_\t6\tnsubj\t_\t_\n\
+             6\tsieht\tsehen\tVERB\t_\tMood=Int|Tense=Pres\t2\tccomp\t_\t_\n\
+             7\t.\t.\tPUNCT\t_\t_\t2\tpunct\t_\t_\n",
+        )
+        .expect("indirect analysis");
+        let indirect_forms: Vec<&str> = german
+            .order(&indirect)
+            .expect("orders indirect question")
+            .into_iter()
+            .map(|i| indirect.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            indirect_forms,
+            ["Er", "fragt", "ob", "der", "Hund", "sieht", "."]
+        );
     }
 }

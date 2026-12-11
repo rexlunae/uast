@@ -196,4 +196,237 @@ fn quoted_clauses_and_degree_adverbials_transfer_through_omw_concepts() {
             .expect("translates full wh + degree adverbial + quoted clause + potential neg"),
         "Why can child not say \"house is big\" more quietly?"
     );
+
+    // 3. Direct quoted question inside a declarative matrix clause keeps `?`
+    // inside the closing quote (`big?".`), never `big"?.`.
+    assert_eq!(
+        store
+            .translate_sentence("子供は「家は大きいか？」と言う。", &ja, &en, &[])
+            .expect("translates quoted Japanese question to English"),
+        "Child says \"is house big?\"."
+    );
+}
+
+#[test]
+fn english_inverted_copular_adjective_questions_and_german_verb_first_questions() {
+    let en = tag("en");
+    let de = tag("de");
+    let es = tag("es");
+
+    // 1. Unmodified affirmative, negated, and prenominal-adjective English
+    // copular questions parse and transfer cleanly.
+    let en_adj = SentenceAnalysis::read("Is the house big?", &en)
+        .expect("reads English affirmative copular adjective question");
+    assert_eq!(
+        en_adj.realize(&en, &en, &[]).expect("en adj q -> en"),
+        "Is the house big?"
+    );
+    assert_eq!(
+        en_adj.realize(&en, &de, &[]).expect("en adj q -> de"),
+        "Ist das Haus groß?"
+    );
+
+    let en_neg_adj = SentenceAnalysis::read("Is the house not big?", &en)
+        .expect("reads English negated copular adjective question");
+    assert_eq!(
+        en_neg_adj
+            .realize(&en, &en, &[])
+            .expect("en neg adj q -> en"),
+        "Is the house not big?"
+    );
+    assert_eq!(
+        en_neg_adj
+            .realize(&en, &de, &[])
+            .expect("en neg adj q -> de"),
+        "Ist das Haus nicht groß?"
+    );
+
+    let en_prenominal = SentenceAnalysis::read("Is the big house white?", &en)
+        .expect("reads English copular question with prenominal adjective");
+    assert_eq!(
+        en_prenominal
+            .realize(&en, &en, &[])
+            .expect("en prenominal adj q -> en"),
+        "Is the big house white?"
+    );
+    assert_eq!(
+        en_prenominal
+            .realize(&en, &es, &[])
+            .expect("en prenominal adj q -> es"),
+        "La casa grande es blanca?"
+    );
+
+    // 2. German finite lexical-verb polar questions front the verb (V1), while
+    // wh-questions keep V2.
+    let en_polar_man = SentenceAnalysis::read("Does the dog see the man?", &en)
+        .expect("reads English polar lexical question");
+    assert_eq!(
+        en_polar_man
+            .realize(&en, &de, &[])
+            .expect("en polar lexical -> de"),
+        "Sieht der Hund den Mann?"
+    );
+    let en_polar_house = SentenceAnalysis::read("Does the dog see the house?", &en)
+        .expect("reads English polar lexical house question");
+    assert_eq!(
+        en_polar_house
+            .realize(&en, &de, &[])
+            .expect("en polar house -> de"),
+        "Sieht der Hund das Haus?"
+    );
+    let en_wh_man = SentenceAnalysis::read("Why does the dog see the man?", &en)
+        .expect("reads English wh lexical question");
+    assert_eq!(
+        en_wh_man
+            .realize(&en, &de, &[])
+            .expect("en wh lexical -> de"),
+        "Warum sieht der Hund den Mann?"
+    );
+}
+
+#[test]
+fn japanese_questions_preserve_question_force_in_mandarin_and_enforce_english_subjects_and_agreement()
+ {
+    let ja = tag("ja");
+    let en = tag("en");
+    let zh = tag("zh");
+
+    // 1. Japanese `か。` -> Mandarin (`zh`) normalizes `。` to `？` after
+    // dropping `か`, rather than flattening the question into a statement.
+    let ja_adj_q =
+        SentenceAnalysis::read("家は大きいか。", &ja).expect("reads Japanese か。 question");
+    let zh_text = ja_adj_q.realize(&ja, &zh, &[]).expect("ja か。 -> zh");
+    assert!(
+        zh_text.ends_with('？'),
+        "Mandarin translation of Japanese か。 question must end in ？, got {zh_text:?}"
+    );
+    assert!(
+        !zh_text.contains('か'),
+        "Japanese か must not leak into Mandarin: {zh_text:?}"
+    );
+
+    // 2. Subjectless Japanese clauses must NOT produce subjectless English
+    // inverted questions or modal/do-support fragments (`Does read book?`).
+    for subjectless in [
+        "本を読むか。",
+        "本を読めるか。",
+        "本を読まない。",
+        "本を読める。",
+        "大きいか。",
+    ] {
+        let parsed = SentenceAnalysis::read(subjectless, &ja).expect(subjectless);
+        assert!(
+            parsed.realize(&ja, &en, &[]).is_err(),
+            "{subjectless:?} has no subject and must be refused for English"
+        );
+    }
+
+    // 3. First-person and third-person subjects choose the right English
+    // auxiliary/copula agreement (`Do I ...?` / `Am I ...?` / `Does child ...?`).
+    let ja_1sg = SentenceAnalysis::read("私は本を読むか。", &ja).expect("reads ja 1sg question");
+    assert_eq!(
+        ja_1sg.realize(&ja, &en, &[]).expect("ja 1sg -> en"),
+        "Do I read book?"
+    );
+    let ja_1sg_adj =
+        SentenceAnalysis::read("私は大きいか。", &ja).expect("reads ja 1sg adj question");
+    assert_eq!(
+        ja_1sg_adj.realize(&ja, &en, &[]).expect("ja 1sg adj -> en"),
+        "Am I big?"
+    );
+    let ja_1sg_decl =
+        SentenceAnalysis::read("私は大きい。", &ja).expect("reads ja 1sg adj declarative");
+    assert_eq!(
+        ja_1sg_decl
+            .realize(&ja, &en, &[])
+            .expect("ja 1sg decl -> en"),
+        "I am big."
+    );
+    let ja_3sg = SentenceAnalysis::read("子供は本を読むか。", &ja).expect("reads ja 3sg question");
+    assert_eq!(
+        ja_3sg.realize(&ja, &en, &[]).expect("ja 3sg -> en"),
+        "Does child read book?"
+    );
+
+    // 4. Even when a source pack omits Person/Number on `私`, resolving the
+    // target pronoun `I`'s intrinsic lexical features still chooses `Do`.
+    let mut ja_featureless_pron = LanguagePack::new(PackMetadata {
+        name: "Featureless Japanese Pronoun".to_string(),
+        language: ja.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    ja_featureless_pron.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "僕".to_string(),
+        language: ja.clone(),
+        upos: Some(UPos::Pron),
+        concepts: vec!["uast:i".parse().expect("uast:i")],
+        inflections: vec![uast_core::Inflection {
+            form: "僕".to_string(),
+            features: Vec::new(),
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    let mut store = PackStore::with_builtins();
+    store.add(ja_featureless_pron);
+    assert_eq!(
+        store
+            .translate_sentence("僕は本を読むか。", &ja, &en, &[])
+            .expect("resolves intrinsic target features on I"),
+        "Do I read book?"
+    );
+
+    // 5. A genuinely unknown pronoun subject (no Person/Number in either source
+    // or target lexeme) must refuse present-tense English do-support honestly
+    // instead of guessing third-person `Does`.
+    let unknown_concept: uast_core::ConceptId = "uast:test_unknown_pron".parse().unwrap();
+    let mut ja_unknown = LanguagePack::new(PackMetadata {
+        name: "Unknown Ja Pron".to_string(),
+        language: ja.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    ja_unknown.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "あれら".to_string(),
+        language: ja.clone(),
+        upos: Some(UPos::Pron),
+        concepts: vec![unknown_concept.clone()],
+        inflections: vec![uast_core::Inflection {
+            form: "あれら".to_string(),
+            features: Vec::new(),
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    let mut en_unknown = LanguagePack::new(PackMetadata {
+        name: "Unknown En Pron".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_unknown.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "zorp".to_string(),
+        language: en.clone(),
+        upos: Some(UPos::Pron),
+        concepts: vec![unknown_concept],
+        inflections: vec![uast_core::Inflection {
+            form: "zorp".to_string(),
+            features: Vec::new(),
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    let mut unknown_store = PackStore::with_builtins();
+    unknown_store.add(ja_unknown);
+    unknown_store.add(en_unknown);
+    assert!(
+        unknown_store
+            .translate_sentence("あれらは本を読むか。", &ja, &en, &[])
+            .is_err(),
+        "pronoun with unknown person/number must not default to third-person Does"
+    );
 }

@@ -580,7 +580,7 @@ impl Translator {
         //    i-adjective folds into Japanese inflectional `Polarity=Neg` when
         //    targeting Japanese.
         let mut drop_dummy_do = std::collections::HashSet::new();
-        let mut carried_tense_from_do: std::collections::HashMap<usize, Feature> =
+        let mut carried_from_do: std::collections::HashMap<usize, Vec<Feature>> =
             std::collections::HashMap::new();
         if from_base == "en" && to_base != "en" {
             for (idx, word) in out.words.iter().enumerate() {
@@ -596,13 +596,18 @@ impl Translator {
                     && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
                 {
                     drop_dummy_do.insert(idx);
-                    if let Some(tense) = word
+                    let carried: Vec<Feature> = word
                         .features
                         .iter()
-                        .find(|f| f.name == FeatureName::TENSE)
+                        .filter(|f| {
+                            f.name == FeatureName::TENSE
+                                || f.name == FeatureName::NUMBER
+                                || f.name == FeatureName::PERSON
+                        })
                         .cloned()
-                    {
-                        carried_tense_from_do.insert(head, tense);
+                        .collect();
+                    if !carried.is_empty() {
+                        carried_from_do.insert(head, carried);
                     }
                 }
             }
@@ -649,11 +654,11 @@ impl Translator {
                 *dropped = true;
                 continue;
             }
-            if let Some(tense) = carried_tense_from_do.get(&at) {
-                out.words[at]
-                    .features
-                    .retain(|f| f.name != FeatureName::TENSE && f.name != FeatureName::VERB_FORM);
-                out.words[at].features.push(tense.clone());
+            if let Some(carried) = carried_from_do.get(&at) {
+                out.words[at].features.retain(|f| {
+                    f.name != FeatureName::VERB_FORM && !carried.iter().any(|c| c.name == f.name)
+                });
+                out.words[at].features.extend(carried.iter().cloned());
             }
             if fold_neg_heads.contains(&at) && !out.words[at].features.contains(&neg_feature) {
                 out.words[at].features.push(neg_feature.clone());
@@ -1023,7 +1028,7 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("\"", Some("Ini")) | ("“", _) | ("«", _) => Some("「"),
                         ("\"", Some("Fin")) | ("”", _) | ("»", _) => Some("」"),
-                        (".", _) if head_is_question => Some("？"),
+                        ("." | "。", _) if head_is_question => Some("？"),
                         (".", _) => Some("。"),
                         ("!", _) => Some("！"),
                         ("?", _) => Some("？"),
@@ -1033,7 +1038,7 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。", _) if head_is_question => Some("?"),
+                        ("。" | ".", _) if head_is_question => Some("?"),
                         ("。", _) => Some("."),
                         ("！", _) => Some("!"),
                         ("？", _) => Some("?"),
@@ -1075,7 +1080,7 @@ impl Translator {
         // verbal-predicate language (English, Spanish, German, French), insert
         // the target's copula if the target lexicon supplies one.
         if target.predicate.needs_a_verb() {
-            let bare_predicates: Vec<(usize, usize)> = out
+            let bare_predicates: Vec<(usize, Option<usize>)> = out
                 .words
                 .iter()
                 .enumerate()
@@ -1112,11 +1117,24 @@ impl Translator {
                                 dep.relation.relation,
                                 UniversalRelation::Nsubj | UniversalRelation::Csubj
                             )
-                    })?;
+                    });
                     Some((idx, subject_idx))
                 })
                 .collect();
             for (root_idx, subject_idx) in bare_predicates {
+                let Some(subject_idx) = subject_idx else {
+                    let is_interrogative = origins[root_idx]
+                        .is_some_and(|orig| source_interrogative_origins.contains(&orig));
+                    if is_interrogative
+                        && !target.null_subject.allows(&out.words[root_idx].features)
+                    {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} requires an explicit subject for interrogative predicate {:?}, but the source does not identify one",
+                            out.words[root_idx].form
+                        )));
+                    }
+                    continue;
+                };
                 let root_is_past = origins[root_idx]
                     .is_some_and(|orig| source_past_origins.contains(&orig))
                     || out.words[root_idx].features.contains(&past_feature);
@@ -1125,19 +1143,23 @@ impl Translator {
                 } else {
                     pres_feature.clone()
                 };
-                let subject_person = out.words[subject_idx]
-                    .features
-                    .iter()
-                    .find(|feature| feature.name == FeatureName::PERSON)
-                    .cloned()
-                    .unwrap_or_else(|| Feature::new(FeatureName::PERSON, FeatureValue::THIRD));
-                let subject_number = out.words[subject_idx]
-                    .features
-                    .iter()
-                    .find(|feature| feature.name == FeatureName::NUMBER)
-                    .cloned()
-                    .unwrap_or_else(|| Feature::new(FeatureName::NUMBER, FeatureValue::SING));
-                let cop_features = vec![cop_tense, subject_person, subject_number];
+                let (subject_person, subject_number) =
+                    subject_person_and_number(&out.words[subject_idx], to, lexicon);
+                let Some(subject_person) = subject_person else {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot choose copula agreement for subject {:?} whose person is unknown",
+                        out.words[subject_idx].form
+                    )));
+                };
+                let mut cop_features = vec![cop_tense, subject_person.clone()];
+                if let Some(subject_number) = subject_number {
+                    cop_features.push(subject_number);
+                } else if !subject_person.values.iter().any(|v| v.as_str() == "2") {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot choose copula agreement for subject {:?} whose number is unknown",
+                        out.words[subject_idx].form
+                    )));
+                }
                 let Some(target_expr) = self.choose_concept(
                     to,
                     &ConceptId::COPULA,
@@ -1278,6 +1300,28 @@ impl Translator {
                     origins[verb_idx].is_some_and(|orig| source_potential_origins.contains(&orig));
                 let is_interrogative = origins[verb_idx]
                     .is_some_and(|orig| source_interrogative_origins.contains(&orig));
+                let is_negated = out.words.iter().any(|dep| {
+                    dep.head == Some(verb_idx)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && (dep.concept.as_ref() == Some(&not_concept)
+                            || dep.features.contains(&neg_feature))
+                });
+                let subject = out.words.iter().find(|dep| {
+                    dep.head == Some(verb_idx)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Nsubj | UniversalRelation::Csubj
+                        )
+                });
+                let is_imperative = target.null_subject.allows(&out.words[verb_idx].features);
+                if (is_potential || is_interrogative || (is_negated && !is_imperative))
+                    && subject.is_none()
+                {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} requires an explicit subject for {:?}, but the source does not identify one",
+                        out.words[verb_idx].form
+                    )));
+                }
                 if is_potential
                     && let Some(can_expr) = self.choose_concept(
                         to,
@@ -1317,40 +1361,34 @@ impl Translator {
                     decrement_loss(&mut losses, &FeatureName::MOOD);
                     continue;
                 }
-                let is_negated = out.words.iter().any(|dep| {
-                    dep.head == Some(verb_idx)
-                        && dep.relation.relation == UniversalRelation::Advmod
-                        && (dep.concept.as_ref() == Some(&not_concept)
-                            || dep.features.contains(&neg_feature))
-                });
                 if is_negated || is_interrogative {
-                    let subject = out.words.iter().find(|dep| {
-                        dep.head == Some(verb_idx)
-                            && matches!(
-                                dep.relation.relation,
-                                UniversalRelation::Nsubj | UniversalRelation::Csubj
-                            )
-                    });
-                    let subject_person = subject
-                        .and_then(|subj| {
-                            subj.features
-                                .iter()
-                                .find(|f| f.name == FeatureName::PERSON)
-                                .cloned()
-                        })
-                        .unwrap_or_else(|| Feature::new(FeatureName::PERSON, FeatureValue::THIRD));
-                    let subject_number = subject
-                        .and_then(|subj| {
-                            subj.features
-                                .iter()
-                                .find(|f| f.name == FeatureName::NUMBER)
-                                .cloned()
-                        })
-                        .unwrap_or_else(|| Feature::new(FeatureName::NUMBER, FeatureValue::SING));
                     let do_features = if verb_is_past {
                         vec![past_feature.clone()]
+                    } else if is_imperative && subject.is_none() {
+                        vec![
+                            pres_feature.clone(),
+                            Feature::new(FeatureName::PERSON, FeatureValue::SECOND),
+                        ]
                     } else {
-                        vec![pres_feature.clone(), subject_person, subject_number]
+                        let subj = subject.expect("non-imperative subject checked above");
+                        let (subject_person, subject_number) =
+                            subject_person_and_number(subj, to, lexicon);
+                        let Some(subject_person) = subject_person else {
+                            return Err(LanguageError::new(format!(
+                                "target language {to} cannot choose do-support agreement for subject {:?} whose person is unknown",
+                                subj.form
+                            )));
+                        };
+                        let mut feats = vec![pres_feature.clone(), subject_person.clone()];
+                        if let Some(subject_number) = subject_number {
+                            feats.push(subject_number);
+                        } else if !subject_person.values.iter().any(|v| v.as_str() == "2") {
+                            return Err(LanguageError::new(format!(
+                                "target language {to} cannot choose do-support agreement for subject {:?} whose number is unknown",
+                                subj.form
+                            )));
+                        }
+                        feats
                     };
                     if let Some(do_expr) = self.choose_concept(
                         to,
@@ -1565,6 +1603,89 @@ impl Translator {
 
         Realizer::new(catalog).realize_translated(&translated, to, profile)
     }
+}
+
+/// Resolves a clause subject's grammatical `Person` and `Number` from its own
+/// morphological features first, then from unambiguous intrinsic features on
+/// its target lexeme in `lexicon` (for example, English `I` -> `Person=1`,
+/// `Number=Sing`). Nouns and proper nouns inherently take third person; a
+/// pronoun whose person is absent from both the word and its target lexeme
+/// returns `None` rather than guessing third person.
+fn subject_person_and_number(
+    subject: &SyntacticWord,
+    target_lang: &LanguageTag,
+    lexicon: &[uast_core::Lexeme],
+) -> (Option<Feature>, Option<Feature>) {
+    let mut person = subject
+        .features
+        .iter()
+        .find(|f| f.name == FeatureName::PERSON)
+        .cloned();
+    let mut number = subject
+        .features
+        .iter()
+        .find(|f| f.name == FeatureName::NUMBER)
+        .cloned();
+
+    if person.is_none() || number.is_none() {
+        let lemma = subject.lemma.as_deref().unwrap_or(&subject.form);
+        let entry = lexicon_entry_for_word(
+            lexicon,
+            target_lang,
+            lemma,
+            Some(subject.upos),
+            subject.concept.as_ref(),
+        );
+        let inflections: Vec<&uast_core::Inflection> = entry
+            .into_iter()
+            .flat_map(|lex| lex.inflections.iter())
+            .filter(|infl| {
+                subject.features.iter().all(|req| {
+                    infl.features
+                        .iter()
+                        .find(|have| have.name == req.name)
+                        .is_none_or(|have| have == req)
+                })
+            })
+            .collect();
+        if !inflections.is_empty() {
+            if person.is_none() {
+                person = unambiguous_feature(&inflections, &FeatureName::PERSON);
+            }
+            if number.is_none() {
+                number = unambiguous_feature(&inflections, &FeatureName::NUMBER);
+            }
+        }
+    }
+
+    if matches!(subject.upos, UPos::Noun | UPos::Propn) {
+        if person.is_none() {
+            person = Some(Feature::new(FeatureName::PERSON, FeatureValue::THIRD));
+        }
+        if number.is_none() {
+            number = Some(Feature::new(FeatureName::NUMBER, FeatureValue::SING));
+        }
+    }
+
+    (person, number)
+}
+
+/// Returns the shared feature for `name` when every inflection in `inflections`
+/// records the exact same value for it.
+fn unambiguous_feature(
+    inflections: &[&uast_core::Inflection],
+    name: &FeatureName,
+) -> Option<Feature> {
+    let mut found: Option<&Feature> = None;
+    for infl in inflections {
+        let feat = infl.features.iter().find(|f| &f.name == name)?;
+        match found {
+            None => found = Some(feat),
+            Some(prev) if prev == feat => {}
+            Some(_) => return None,
+        }
+    }
+    found.cloned()
 }
 
 /// Whether the target language can say what a source word says, and how much of

@@ -934,7 +934,7 @@ impl<'a> Chunker<'a> {
         {
             let aux = *at;
             *at += 1;
-            let subject = self.noun_phrase(words, nodes, at, language)?;
+            let subject = self.noun_phrase_inner(words, nodes, at, language, true)?;
             let mut post_subject_modifiers = Vec::new();
             while words.get(*at).is_some_and(|word| {
                 word.upos == UPos::Adv
@@ -1528,6 +1528,17 @@ impl<'a> Chunker<'a> {
         at: &mut usize,
         language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
+        self.noun_phrase_inner(words, nodes, at, language, false)
+    }
+
+    fn noun_phrase_inner(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        at: &mut usize,
+        language: &LanguageTag,
+        stop_before_predicative_adj: bool,
+    ) -> Result<usize, LanguageError> {
         let mut before = Vec::new();
         while let Some(word) = words.get(*at) {
             match word.upos {
@@ -1570,15 +1581,33 @@ impl<'a> Chunker<'a> {
             // A language with a bare predicate puts an adjective after its noun
             // as the predicate, not as a modifier: Russian's «Книга большая»
             // says what the book is, and an adjective with nothing after it
-            // closes the phrase so the clause can make it the root.
-            let ends_the_clause = !self.profile.predicate.needs_a_verb()
-                && matches!(word.upos, UPos::Adj)
-                && !words.get(*at + 1).is_some_and(|next| {
-                    matches!(
-                        next.upos,
-                        UPos::Noun | UPos::Propn | UPos::Num | UPos::Det | UPos::Pron
-                    )
-                });
+            // closes the phrase so the clause can make it the root. Likewise,
+            // in an inverted copular question (*Is the house big?*), stop
+            // before a predicative adjective so the clause can take it as root.
+            let ends_the_clause = matches!(word.upos, UPos::Adj)
+                && ((!self.profile.predicate.needs_a_verb()
+                    && !words.get(*at + 1).is_some_and(|next| {
+                        matches!(
+                            next.upos,
+                            UPos::Noun | UPos::Propn | UPos::Num | UPos::Det | UPos::Pron
+                        )
+                    }))
+                    || (stop_before_predicative_adj
+                        && (!self.follows_its_head(UniversalRelation::Amod)
+                            || !words.get(*at + 1).is_some_and(|next| {
+                                matches!(
+                                    next.upos,
+                                    UPos::Verb
+                                        | UPos::Adj
+                                        | UPos::Noun
+                                        | UPos::Propn
+                                        | UPos::Num
+                                        | UPos::Det
+                                        | UPos::Pron
+                                        | UPos::Adv
+                                        | UPos::Part
+                                )
+                            }))));
             if ends_the_clause {
                 break;
             }
@@ -1653,7 +1682,13 @@ impl<'a> Chunker<'a> {
             if words.get(*at).is_some_and(|word| word.upos == UPos::Cconj) {
                 let conjunction = *at;
                 *at += 1;
-                let other = self.noun_phrase(words, nodes, at, language)?;
+                let other = self.noun_phrase_inner(
+                    words,
+                    nodes,
+                    at,
+                    language,
+                    stop_before_predicative_adj,
+                )?;
                 self.attach(nodes, conjunction, other, UniversalRelation::Cc);
                 // 静岡県に: in a language that marks its phrases with
                 // particles, the particle right after the second noun marks
