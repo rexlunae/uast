@@ -44,6 +44,10 @@ pub struct Translator {
     /// Optional source lexicon used to lift source lemmas without an attached
     /// [`ConceptId`] to their unambiguous concept.
     source_lexicon: Vec<uast_core::Lexeme>,
+    /// Optional precedence tier per entry in [`Self::lexicon`] (`0` = highest
+    /// precedence, e.g. explicit `--pack`, larger values = lower-priority
+    /// auto-discovered or built-in tiers).
+    target_lexeme_tiers: Vec<u16>,
 }
 
 impl Translator {
@@ -55,7 +59,16 @@ impl Translator {
             profiles: Vec::new(),
             lexicon: Vec::new(),
             source_lexicon: Vec::new(),
+            target_lexeme_tiers: Vec::new(),
         }
+    }
+
+    /// Associates a precedence tier with each entry in [`Self::lexicon`].
+    /// Lower tier numbers outrank higher tier numbers when choosing among
+    /// equally viable lexical expressions for a concept.
+    pub(crate) fn with_target_lexeme_tiers(mut self, tiers: Vec<u16>) -> Self {
+        self.target_lexeme_tiers = tiers;
+        self
     }
 
     /// The lexicon the translations can draw on.
@@ -423,6 +436,11 @@ impl Translator {
                         (satisfies_required, matched_required, exact_all)
                     }
                 };
+                let tier = if *is_explicit {
+                    0
+                } else {
+                    self.target_lexeme_tiers.get(*index).copied().unwrap_or(0)
+                };
                 let freq = candidate_entry.map_or_else(
                     || frequent(lexicon, to, &expression.lemma),
                     |entry| entry.frequency,
@@ -433,6 +451,7 @@ impl Translator {
                     *is_explicit,
                     exact_upos,
                     exact_all,
+                    std::cmp::Reverse(tier),
                     freq,
                     std::cmp::Reverse(*index),
                 )
@@ -780,10 +799,7 @@ impl Translator {
                             && (source_profile.case_marking.marker(&lemma).is_some_and(
                                 |marker| marker.own == UniversalRelation::Discourse,
                             ) || (from_base == "ja"
-                                && matches!(
-                                    lemma.as_str(),
-                                    "は" | "よ" | "ね" | "か" | "の" | "わ"
-                                )))));
+                                && matches!(lemma.as_str(), "は" | "よ" | "ね" | "の" | "わ")))));
                 let drop_adverbial_particle = is_leaf_in_tree
                     && target.case_marking == CaseMarking::None
                     && from_base == "ja"

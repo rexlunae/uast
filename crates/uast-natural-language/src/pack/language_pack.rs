@@ -235,14 +235,15 @@ impl LanguagePack {
     }
 
     /// Ingests an Open Multilingual Wordnet (OMW) tab-separated lexicon
-    /// (`synset_id\trelation\tvalue`), linking lemmas in this pack to shared
-    /// WordNet [`ConceptId`]s (`wn:<synset_id>`) and inferring `UPos` from the
-    /// synset suffix (`-n` -> `Noun`, `-v` -> `Verb`, `-a`/`-s` -> `Adj`,
-    /// `-r` -> `Adv`).
+    /// (`synset_id\trelation\tvalue`, or 4-column indexed metadata rows such as
+    /// `synset_id\tjpn:def\t0\tdefinition`), linking lemmas in this pack to
+    /// shared WordNet [`ConceptId`]s (`wn:<synset_id>`) and inferring `UPos`
+    /// from the synset suffix (`-n` -> `Noun`, `-v` -> `Verb`, `-a`/`-s` ->
+    /// `Adj`, `-r` -> `Adv`).
     ///
     /// Blank lines, `#` comments, and non-lemma metadata rows (such as `:def`
-    /// or `:exe`) are skipped. Returns the number of lemma-concept links
-    /// imported.
+    /// or `:exe`, whether 3- or 4-column) are skipped before lemma payload
+    /// validation. Returns the number of lemma-concept links imported.
     pub fn import_omw_tab(&mut self, tab: &str) -> Result<usize, LanguageError> {
         let mut incoming = Vec::new();
         for (line_no, raw) in tab.lines().enumerate() {
@@ -252,16 +253,22 @@ impl LanguagePack {
             }
             let line = raw.trim_end_matches(['\r', '\n']);
             let parts: Vec<&str> = line.split('\t').collect();
-            let [synset_raw, relation_raw, value_raw] = parts.as_slice() else {
+            if parts.len() < 2 {
                 return Err(LanguageError::new(format!(
-                    "OMW line {} does not have 3 tab-separated columns: {line:?}",
+                    "OMW line {} does not have tab-separated synset and relation columns: {line:?}",
                     line_no + 1
                 )));
-            };
-            let relation = relation_raw.trim();
+            }
+            let relation = parts[1].trim();
             if !relation.ends_with(":lemma") && relation != "lemma" {
                 continue;
             }
+            let [synset_raw, _, value_raw] = parts.as_slice() else {
+                return Err(LanguageError::new(format!(
+                    "OMW lemma line {} does not have 3 tab-separated columns: {line:?}",
+                    line_no + 1
+                )));
+            };
             let synset = synset_raw.trim();
             let upos = match synset.rsplit_once('-').map(|(_, pos)| pos) {
                 Some("n") => UPos::Noun,

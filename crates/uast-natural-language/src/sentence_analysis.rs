@@ -206,7 +206,18 @@ impl SentenceAnalysis {
         target: LanguageResources<'_>,
         words: &[(String, String)],
     ) -> Result<String, LanguageError> {
-        self.realize_internal(source, target, words, false)
+        self.realize_internal(source, target, words, false, None)
+            .map(|(text, _)| text)
+    }
+
+    pub(crate) fn realize_with_language_data_and_tiers(
+        &self,
+        source: LanguageResources<'_>,
+        target: LanguageResources<'_>,
+        words: &[(String, String)],
+        target_lexeme_tiers: &[u16],
+    ) -> Result<String, LanguageError> {
+        self.realize_internal(source, target, words, false, Some(target_lexeme_tiers))
             .map(|(text, _)| text)
     }
 
@@ -233,6 +244,7 @@ impl SentenceAnalysis {
             },
             words,
             true,
+            None,
         )
     }
 
@@ -242,6 +254,7 @@ impl SentenceAnalysis {
         target: LanguageResources<'_>,
         words: &[(String, String)],
         assume_it: bool,
+        target_lexeme_tiers: Option<&[u16]>,
     ) -> Result<(String, Vec<RealizationAssumption>), LanguageError> {
         let source_language = base(source.language);
         let target_language = base(target.language);
@@ -374,8 +387,22 @@ impl SentenceAnalysis {
                 )
                 .express(&target_tag, ConceptId::COMPANY_NAME, &name);
         }
+        let aligned_tiers = target_lexeme_tiers
+            .filter(|tiers| tiers.len() == target.catalog.lexicon.len())
+            .map(|tiers| {
+                let mut filtered = Vec::with_capacity(target_catalog.lexicon.len());
+                for (entry, &tier) in target.catalog.lexicon.iter().zip(tiers.iter()) {
+                    if entry.language == target_tag || entry.language == target_language {
+                        filtered.push(tier);
+                    }
+                }
+                filtered.resize(target_catalog.lexicon.len(), 0);
+                filtered
+            })
+            .unwrap_or_default();
         let (mut translated, explicit_origins) = translator
             .with_lexicon(&target_catalog)
+            .with_target_lexeme_tiers(aligned_tiers)
             .translate_recorded_with_overrides(&self.analysis, &source_tag, &target_tag)?;
         if !source_tag.is_compatible_with(&target_tag) {
             // A bare nominal/adjectival clause (subject + non-verb root without
@@ -575,7 +602,10 @@ impl SentenceAnalysis {
                     ))
                     || (feature.name == FeatureName::POLARITY && has_neg_advmod[word_idx])
                     || (feature.name == FeatureName::TENSE && has_aux_or_cop_tense[word_idx])
-                    || (feature.name == FeatureName::MOOD && has_modal_aux[word_idx]);
+                    || (feature.name == FeatureName::MOOD && has_modal_aux[word_idx])
+                    || (feature.name == FeatureName::VERB_FORM
+                        && feature.values.contains(&FeatureValue::INF)
+                        && word.features.iter().any(|f| f.name == FeatureName::TENSE));
                 // Indicative mood (`Mood=Ind`) is unmarked in many lexicons
                 // (e.g. English `is` lists Tense/Person/Number without Mood=Ind,
                 // while UniMorph explicitly tags `IND`). If the target lexeme

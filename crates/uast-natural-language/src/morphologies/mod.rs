@@ -143,7 +143,7 @@ impl JapaneseMorphology {
     pub fn knows(&self, form: &str) -> bool {
         self.entry(form).is_some()
             || self.particle(form).is_some()
-            || self.deinflect_known(form).is_some()
+            || self.has_known_deinflection(form)
     }
 
     fn particle(&self, form: &str) -> Option<&Entry> {
@@ -152,12 +152,45 @@ impl JapaneseMorphology {
             .and_then(|&idx| self.particles.get(idx))
     }
 
-    /// Reverse-deinflects `form` against the catalog's known Japanese lemmas.
-    fn deinflect_known(&self, form: &str) -> Option<Deinflected> {
-        japanese_deinflect(form).into_iter().find(|candidate| {
-            self.known_lemmas
+    /// All verified reverse de-inflection readings of `form` whose lemma and
+    /// `UPos` exist in the catalog, deduplicated by `(lemma, upos, features)`.
+    fn deinflect_known_all(&self, form: &str) -> Vec<Deinflected> {
+        let mut matches = Vec::new();
+        let mut seen: HashSet<(String, UPos, Vec<String>)> = HashSet::new();
+        for candidate in japanese_deinflect(form) {
+            if !self
+                .known_lemmas
                 .contains(&(candidate.lemma.clone(), candidate.upos))
-        })
+            {
+                continue;
+            }
+            let mut feat_keys: Vec<String> =
+                candidate.features.iter().map(Feature::to_string).collect();
+            feat_keys.sort();
+            feat_keys.dedup();
+            if seen.insert((candidate.lemma.clone(), candidate.upos, feat_keys)) {
+                matches.push(candidate);
+            }
+        }
+        matches
+    }
+
+    /// Reverse-deinflects `form` against the catalog's known Japanese lemmas
+    /// when it yields an unambiguous reading.
+    fn deinflect_known(&self, form: &str) -> Option<Deinflected> {
+        let mut matches = self.deinflect_known_all(form);
+        if matches.len() == 1 {
+            matches.pop()
+        } else {
+            None
+        }
+    }
+
+    /// Whether `form` has at least one known de-inflection (even if ambiguous,
+    /// so the DP lattice keeps the word intact and lets analysis report the
+    /// ambiguity honestly rather than shattering it into unknown characters).
+    fn has_known_deinflection(&self, form: &str) -> bool {
+        !self.deinflect_known_all(form).is_empty()
     }
 
     /// The words of `sentence`, in order, chosen by shortest-path dynamic
@@ -492,5 +525,29 @@ impl Morphology for JapaneseMorphology {
 
     fn features(&self, word: &WordUnits) -> Vec<Feature> {
         self.features_of(word)
+    }
+
+    fn ambiguity(&self, word: &WordUnits) -> Option<String> {
+        if self.entry(&word.form).is_some() || self.particle(&word.form).is_some() {
+            return None;
+        }
+        let candidates = self.deinflect_known_all(&word.form);
+        if candidates.len() <= 1 {
+            return None;
+        }
+        let readings: Vec<String> = candidates
+            .iter()
+            .map(|c| {
+                let mut feats: Vec<String> = c.features.iter().map(Feature::to_string).collect();
+                feats.sort();
+                feats.dedup();
+                format!("{} ({}, {})", c.lemma, c.upos, feats.join("|"))
+            })
+            .collect();
+        Some(format!(
+            "{:?} is morphologically ambiguous between {}",
+            word.form,
+            readings.join(" and ")
+        ))
     }
 }

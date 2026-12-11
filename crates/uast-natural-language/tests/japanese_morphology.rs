@@ -3,7 +3,7 @@
 //! particles, cross-lingual negation / `do`-support / potential modality, and
 //! Open Multilingual Wordnet (`import_omw_tab`) concept-pack ingestion.
 
-use uast_core::{LanguageTag, UPos};
+use uast_core::{FeatureName, FeatureValue, LanguageTag, UPos};
 use uast_natural_language::{LanguagePack, PackMetadata, PackStore, SentenceAnalysis};
 
 fn tag(code: &str) -> LanguageTag {
@@ -146,13 +146,17 @@ fn omw_tab_importer_links_japanese_adverbials_and_verbs_to_english_via_shared_sy
         .import_omw_tab(
             "# Open Multilingual Wordnet (Japanese)\n\
              01009240-v\tjpn:lemma\t言う\n\
-             01009240-v\tjpn:def\tto express in words\n\
+             01009240-v\tjpn:def\t0\tto express in words\n\
+             01009240-v\tjpn:exe\t0\t言葉を言う\n\
              01908923-a\tjpn:lemma\t静か\n\
              00046287-r\tjpn:lemma\tゆっくり\n\
              06286395-n\tjpn:lemma\t言葉\n",
         )
-        .expect("imports Japanese OMW tab");
-    assert_eq!(ja_count, 4, "skips :def row and imports 4 lemma rows");
+        .expect("imports Japanese OMW tab including 4-column indexed metadata rows");
+    assert_eq!(
+        ja_count, 4,
+        "skips 4-column :def/:exe metadata rows and imports 4 lemma rows"
+    );
     // Add sentence-final particle `よ` so discourse particle handling is exercised.
     ja_pack.catalog.lexicon.push(uast_core::Lexeme {
         headword: "よ".to_string(),
@@ -220,4 +224,205 @@ fn omw_tab_importer_links_japanese_adverbials_and_verbs_to_english_via_shared_sy
         )
         .expect("translates Japanese na-adj+に adverbial + potential negative + particle");
     assert_eq!(translated_na_adv, "Child can not say word quietly.");
+}
+
+#[test]
+fn review_regressions_interrogative_ambiguity_existential_punctuation_and_infinitive() {
+    let ja = tag("ja");
+    let en = tag("en");
+
+    // 1. Japanese question particle `か` must never be silently dropped into a
+    // declarative English statement (`子供は本を読むか。`).
+    let mut ja_pack = LanguagePack::new(PackMetadata {
+        name: "Japanese Review Test Pack".to_string(),
+        language: ja.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    for (word, upos) in [
+        ("か", UPos::Part),
+        ("の", UPos::Part),
+        ("食べる", UPos::Verb),
+    ] {
+        ja_pack.catalog.lexicon.push(uast_core::Lexeme {
+            headword: word.to_string(),
+            language: ja.clone(),
+            upos: Some(upos),
+            ..uast_core::Lexeme::default()
+        });
+    }
+    let mut store = PackStore::with_builtins();
+    store.add(ja_pack);
+    assert!(
+        store
+            .translate_sentence("子供は本を読むか。", &ja, &en, &[])
+            .is_err(),
+        "question particle `か` must not be silently dropped into a statement"
+    );
+
+    // 2. Ichidan `食べられる` is ambiguous between potential (`Mood=Pot`) and
+    // passive (`Voice=Pass`), so analysis must report ambiguity rather than
+    // silently committing to potential.
+    let err = store
+        .read_sentence("子供は食べられる。", &ja)
+        .expect_err("ambiguous Ichidan potential/passive must be refused");
+    assert!(
+        err.to_string().contains("ambiguous"),
+        "expected ambiguity error for 食べられる, got: {err}"
+    );
+    // Unambiguous Godan passive (`読まれない`) parses cleanly with `Voice=Pass`.
+    let passive = SentenceAnalysis::read("本は読まれない。", &ja)
+        .expect("unambiguous Godan negative passive reads");
+    let root = &passive.analysis.words[passive.analysis.root().expect("root")];
+    assert_eq!(root.lemma.as_deref(), Some("読む"));
+    assert!(
+        root.features
+            .iter()
+            .any(|f| f.name == FeatureName::VOICE && f.values.iter().any(|v| v.as_str() == "Pass")),
+        "expected Voice=Pass on 読まれない, got {:?}",
+        root.features
+    );
+
+    // 3. Negative existential `なかった` recovers `ある` (`Polarity=Neg|Tense=Past`).
+    let neg_exist =
+        SentenceAnalysis::read("本がなかった。", &ja).expect("reads Japanese negative existential");
+    let exist_root = &neg_exist.analysis.words[neg_exist.analysis.root().expect("root")];
+    assert_eq!(exist_root.lemma.as_deref(), Some("ある"));
+    assert!(
+        exist_root
+            .features
+            .iter()
+            .any(|f| f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")),
+        "expected Tense=Past on なかった, got {:?}",
+        exist_root.features
+    );
+    assert!(
+        exist_root.features.iter().any(
+            |f| f.name == FeatureName::POLARITY && f.values.iter().any(|v| v.as_str() == "Neg")
+        ),
+        "expected Polarity=Neg on なかった, got {:?}",
+        exist_root.features
+    );
+
+    // 4. Japanese sentence-final particle `の` stays before terminal `。` on
+    // same-language realization (`家は大きいの。`, never `家は大きい。の`).
+    let ja_final = SentenceAnalysis::read("家は大きいの。", &ja)
+        .expect("reads Japanese i-adj with sentence-final の");
+    assert_eq!(
+        ja_final.realize(&ja, &ja, &[]).expect("ja -> ja roundtrip"),
+        "家は大きいの。"
+    );
+
+    // 5. English `did not read` assigns `Tense=Past` to `did` and `VerbForm=Inf`
+    // (with no finite `Tense`) to `read`, rejects finite `did not reads`, and
+    // lowers past negation to Japanese `子供が本を読まなかった。`.
+    let en_past_neg = SentenceAnalysis::read("The child did not read the book.", &en)
+        .expect("reads English past do-support negation");
+    let did = en_past_neg
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form == "did")
+        .expect("did");
+    let read = en_past_neg
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form == "read")
+        .expect("read");
+    assert!(
+        did.features
+            .iter()
+            .any(|f| f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")),
+        "did must carry Tense=Past: {:?}",
+        did.features
+    );
+    assert!(
+        read.features
+            .iter()
+            .any(|f| f.name == FeatureName::VERB_FORM && f.values.contains(&FeatureValue::INF)),
+        "governed read must carry VerbForm=Inf: {:?}",
+        read.features
+    );
+    assert!(
+        !read.features.iter().any(|f| f.name == FeatureName::TENSE),
+        "governed bare infinitive read must not carry finite Tense: {:?}",
+        read.features
+    );
+    assert!(
+        SentenceAnalysis::read("The child did not reads the book.", &en).is_err(),
+        "English `did` must reject finite `reads`"
+    );
+    assert_eq!(
+        en_past_neg
+            .realize(&en, &ja, &[])
+            .expect("en past neg -> ja"),
+        "子供が本を読まなかった。"
+    );
+
+    // 6. Tiered PackStore precedence: a higher-precedence tier (tier 0, freq 10)
+    // outranks a lower-precedence tier (tier 1, freq 20) for the same concept
+    // while retaining lower-tier vocabulary for concepts absent from tier 0.
+    let mut ja_tier = LanguagePack::new(PackMetadata {
+        name: "JA Tiered".to_string(),
+        language: ja.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    ja_tier
+        .import_omw_tab(
+            "01009240-v\tjpn:lemma\t言う\n\
+             01908923-a\tjpn:lemma\t静か\n\
+             06286395-n\tjpn:lemma\t言葉\n",
+        )
+        .expect("ja omw");
+    let mut en_lower = LanguagePack::new(PackMetadata {
+        name: "EN Lower Tier".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_lower
+        .import_omw_tab(
+            "01009240-v\teng:lemma\tsay\n\
+             01908923-a\teng:lemma\tquietly\n\
+             06286395-n\teng:lemma\tword\n",
+        )
+        .expect("en lower omw");
+    en_lower
+        .import_unimorph("word\tword\tN;SG\nword\twords\tN;PL\n")
+        .expect("word unimorph");
+    for lexeme in &mut en_lower.catalog.lexicon {
+        if lexeme.headword == "quietly" {
+            lexeme.frequency = 20;
+        }
+    }
+    let mut en_higher = LanguagePack::new(PackMetadata {
+        name: "EN Higher Tier".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_higher
+        .import_omw_tab("01908923-a\teng:lemma\tsoftly\n")
+        .expect("en higher omw");
+    for lexeme in &mut en_higher.catalog.lexicon {
+        if lexeme.headword == "softly" {
+            lexeme.frequency = 10;
+        }
+    }
+    let mut tiered = PackStore::with_builtins();
+    tiered.add_in_tier(0, en_higher);
+    tiered.add_in_tier(1, ja_tier);
+    tiered.add_in_tier(1, en_lower);
+    assert_eq!(
+        tiered
+            .translate_sentence("子供は静かに言葉を言えない。", &ja, &en, &[])
+            .expect("tiered translation"),
+        "Child can not say word softly."
+    );
 }

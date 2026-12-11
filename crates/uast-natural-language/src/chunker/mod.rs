@@ -557,17 +557,35 @@ impl<'a> Chunker<'a> {
         morphology: &dyn Morphology,
         language: &LanguageTag,
     ) -> Result<Word, LanguageError> {
+        if let Some(reason) = morphology.ambiguity(units) {
+            return Err(LanguageError::new(reason));
+        }
         let lemma = morphology.lemma(units);
-        let matched = self
-            .catalog
-            .lexicon
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.language == *language)
-            .find_map(|(index, entry)| {
-                entry
-                    .match_word(&lemma)
-                    .map(|matched| (index, entry, matched))
+        let preferred_upos = units.upos();
+        let matched = preferred_upos
+            .and_then(|upos| {
+                self.catalog
+                    .lexicon
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| entry.language == *language && entry.upos == Some(upos))
+                    .find_map(|(index, entry)| {
+                        entry
+                            .match_word(&lemma)
+                            .map(|matched| (index, entry, matched))
+                    })
+            })
+            .or_else(|| {
+                self.catalog
+                    .lexicon
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| entry.language == *language)
+                    .find_map(|(index, entry)| {
+                        entry
+                            .match_word(&lemma)
+                            .map(|matched| (index, entry, matched))
+                    })
             });
         let Some((lexeme_index, lexeme, matched)) = matched else {
             return Err(LanguageError::new(format!(
@@ -900,8 +918,32 @@ impl<'a> Chunker<'a> {
         let predicate = match words.get(*at).map(|word| word.upos) {
             Some(UPos::Verb) => {
                 // Auxiliary/modal + optional negation/adverbial + lexical verb:
-                // *does not see*, *can read*, *can not read*.
+                // *does not see*, *did not read*, *can read*, *can not read*.
                 let verb = self.verbal(words, nodes, at, subject, language)?;
+                // In English, dummy `do` and modals license a bare infinitive
+                // (not a finite verb), whereas `be` and `have` take participles.
+                let licenses_bare_infinitive = language.as_str().split('-').next() == Some("en")
+                    && matches!(
+                        words[copula].lemma.as_str(),
+                        "do" | "can" | "will" | "shall" | "may" | "must"
+                    );
+                if licenses_bare_infinitive {
+                    if !words[verb].form.eq_ignore_ascii_case(&words[verb].lemma) {
+                        return Err(LanguageError::new(format!(
+                            "{:?} requires a bare infinitive, not inflected {:?}",
+                            words[copula].form, words[verb].form
+                        )));
+                    }
+                    nodes[verb].features.retain(|feature| {
+                        !matches!(
+                            feature.name.as_str(),
+                            "Tense" | "Person" | "Number" | "Mood" | "VerbForm"
+                        )
+                    });
+                    nodes[verb]
+                        .features
+                        .push(Feature::new(FeatureName::VERB_FORM, FeatureValue::INF));
+                }
                 self.attach(nodes, copula, verb, UniversalRelation::Aux);
                 for modifier in post_copula_modifiers {
                     self.attach(nodes, modifier, verb, UniversalRelation::Advmod);
@@ -1409,8 +1451,12 @@ impl<'a> Chunker<'a> {
         predicate: usize,
         language: &LanguageTag,
     ) -> Result<(), LanguageError> {
-        let predicate_agrees =
-            self.profile
+        let predicate_is_nonfinite = nodes[predicate].features.iter().any(|feature| {
+            feature.name == FeatureName::VERB_FORM && feature.values.contains(&FeatureValue::INF)
+        });
+        let predicate_agrees = !predicate_is_nonfinite
+            && self
+                .profile
                 .agreement
                 .from_dependent
                 .iter()
@@ -1427,7 +1473,10 @@ impl<'a> Chunker<'a> {
         } else {
             nodes.iter().position(|word| {
                 word.head == Some(predicate)
-                    && word.relation.relation == UniversalRelation::Cop
+                    && matches!(
+                        word.relation.relation,
+                        UniversalRelation::Cop | UniversalRelation::Aux
+                    )
                     && self
                         .profile
                         .agreement
