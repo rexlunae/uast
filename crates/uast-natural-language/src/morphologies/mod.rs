@@ -527,8 +527,13 @@ impl JapaneseMorphology {
     /// である is *ある* written finitely, so `Tense=Pres`; に is the dative,
     /// so `Case=Dat`.
     pub fn features_of(&self, word: &WordUnits) -> Vec<Feature> {
-        if self.entry(&word.form).is_none()
-            && self.particle(&word.form).is_none()
+        if let Some(entry) = self.entry(&word.form) {
+            let mut features = entry.features.clone();
+            features.sort_by_key(Feature::to_string);
+            features.dedup();
+            return features;
+        }
+        if self.particle(&word.form).is_none()
             && let Some(deinflected) = self.deinflect_known(&word.form)
         {
             let mut features = deinflected.features;

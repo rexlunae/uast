@@ -639,6 +639,28 @@ impl Translator {
                 }
             }
         }
+        let mut drop_quotative_marks = std::collections::HashSet::new();
+        if from_base == "ja" && target.case_marking == CaseMarking::None {
+            for (idx, word) in out.words.iter().enumerate() {
+                let lemma = word.lemma.as_deref().unwrap_or(&word.form);
+                if word.relation.relation == UniversalRelation::Mark
+                    && lemma == "と"
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
+                    && word.head.is_some_and(|head| {
+                        out.words
+                            .get(head)
+                            .is_some_and(|h| h.relation.relation == UniversalRelation::Ccomp)
+                            && out.words.iter().any(|dep| {
+                                dep.head == Some(head)
+                                    && dep.relation.relation == UniversalRelation::Punct
+                                    && dep.features.iter().any(|f| f.name.as_str() == "PunctSide")
+                            })
+                    })
+                {
+                    drop_quotative_marks.insert(idx);
+                }
+            }
+        }
         let mut fold_neg_words = std::collections::HashSet::new();
         let mut fold_neg_heads = std::collections::HashSet::new();
         if to_base == "ja" {
@@ -653,8 +675,19 @@ impl Translator {
                     && let Some(head_word) = out.words.get(head)
                     && matches!(head_word.upos, UPos::Verb | UPos::Adj)
                 {
+                    let neg_target = if head_word.upos == UPos::Adj {
+                        out.words
+                            .iter()
+                            .position(|dep| {
+                                dep.head == Some(head)
+                                    && dep.relation.relation == UniversalRelation::Cop
+                            })
+                            .unwrap_or(head)
+                    } else {
+                        head
+                    };
                     fold_neg_words.insert(idx);
-                    fold_neg_heads.insert(head);
+                    fold_neg_heads.insert(neg_target);
                 }
             }
         }
@@ -677,7 +710,10 @@ impl Translator {
         }
         let mut drop_mask = vec![false; out.words.len()];
         for (at, dropped) in drop_mask.iter_mut().enumerate() {
-            if drop_dummy_do.contains(&at) || fold_neg_words.contains(&at) {
+            if drop_dummy_do.contains(&at)
+                || drop_quotative_marks.contains(&at)
+                || fold_neg_words.contains(&at)
+            {
                 *dropped = true;
                 continue;
             }
@@ -972,7 +1008,7 @@ impl Translator {
                 // back beside the explicit nominative it had been narrowed to.
                 let used_by_order = order_uses(target, feature)
                     && !(feature.name == FeatureName::POLARITY
-                        && matches!(out.words[at].upos, UPos::Verb | UPos::Adj));
+                        && matches!(out.words[at].upos, UPos::Verb | UPos::Aux | UPos::Adj));
                 if writeable.contains(feature) {
                     kept.push(feature.clone());
                 } else if used_by_order {
@@ -1112,8 +1148,11 @@ impl Translator {
                 .iter()
                 .enumerate()
                 .filter_map(|(idx, word)| {
-                    let is_clause_head =
-                        word.head.is_none() || word.relation.relation == UniversalRelation::Ccomp;
+                    let is_clause_head = word.head.is_none()
+                        || matches!(
+                            word.relation.relation,
+                            UniversalRelation::Ccomp | UniversalRelation::Advcl
+                        );
                     if !is_clause_head || !matches!(word.upos, UPos::Adj | UPos::Noun | UPos::Propn)
                     {
                         return None;
@@ -1243,21 +1282,126 @@ impl Translator {
             }
         }
 
+        // Structural enrichment: when translating from a language without
+        // grammatical Person/Number inflection (such as Japanese or Mandarin)
+        // into one that inflects finite verbs or copulas for Person/Number
+        // (such as English, German, Spanish, French), propagate the clause
+        // subject's resolved Person/Number onto finite verbs and existing
+        // copulas (e.g. Japanese `家は静かだ` -> `House is quiet.`,
+        // `子供は本を読む` -> `Child reads book.`).
+        if !source_profile.inflects.contains(&FeatureName::PERSON)
+            && target.inflects.contains(&FeatureName::PERSON)
+        {
+            for idx in 0..out.words.len() {
+                let is_cop = out.words[idx].relation.relation == UniversalRelation::Cop;
+                let is_finite_verb = out.words[idx].upos == UPos::Verb
+                    && !out.words[idx].features.iter().any(|f| {
+                        f.name == FeatureName::VERB_FORM
+                            && f.values
+                                .iter()
+                                .any(|v| matches!(v.as_str(), "Inf" | "Ger" | "Part" | "Conv"))
+                    });
+                if !is_cop && !is_finite_verb {
+                    continue;
+                }
+                let already_has_person = out.words[idx]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::PERSON);
+                let already_has_number = out.words[idx]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::NUMBER);
+                if already_has_person && already_has_number {
+                    continue;
+                }
+                let clause_head = if is_cop {
+                    match out.words[idx].head {
+                        Some(h) => h,
+                        None => continue,
+                    }
+                } else {
+                    idx
+                };
+                let Some(subject_idx) = out.words.iter().position(|dep| {
+                    dep.head == Some(clause_head)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Nsubj | UniversalRelation::Csubj
+                        )
+                }) else {
+                    continue;
+                };
+                let (subj_person, subj_number) =
+                    subject_agreement(&out.words, subject_idx, to, lexicon);
+                let mut candidate = out.words[idx].features.clone();
+                if !already_has_person && let Some(p) = subj_person {
+                    candidate.push(p);
+                }
+                if !already_has_number && let Some(n) = subj_number {
+                    candidate.push(n);
+                }
+                let target_lemma = out.words[idx]
+                    .lemma
+                    .clone()
+                    .unwrap_or_else(|| out.words[idx].form.clone());
+                let says = Says {
+                    lexicon,
+                    profile: target,
+                    language: to,
+                    lemma: &target_lemma,
+                    upos: Some(out.words[idx].upos),
+                    concept: out.words[idx].concept.as_ref(),
+                    entry: None,
+                };
+                let mut writeable = says.writeable(&candidate);
+                // Guard against `Says::best` dropping an explicit 1st/2nd person
+                // in favor of bare `Number=Sing` (which would otherwise pick a
+                // 3rd-person singular `-s` verb form for `I` or singular `you`).
+                let asked_non_third_person = candidate.iter().any(|f| {
+                    f.name == FeatureName::PERSON
+                        && f.values.iter().any(|v| matches!(v.as_str(), "1" | "2"))
+                });
+                let kept_person = writeable.iter().any(|f| f.name == FeatureName::PERSON);
+                if asked_non_third_person && !kept_person {
+                    let without_number: Vec<Feature> = candidate
+                        .iter()
+                        .filter(|f| f.name != FeatureName::NUMBER)
+                        .cloned()
+                        .collect();
+                    writeable = says.writeable(&without_number);
+                }
+                if !writeable.is_empty() {
+                    out.words[idx].features = writeable;
+                }
+            }
+        }
+
         // Structural insertion 2: inflectional negation (`Polarity=Neg` on a
-        // source verb/adjective, e.g. Japanese *読まない* / *大きくない*) lowers
-        // to an analytic negation word (`not` / `no` / `nicht` / `не`) when the
-        // target does not inflect polarity on the word itself.
-        let neg_targets: Vec<usize> = (0..out.words.len())
-            .filter(|&idx| {
-                origins[idx].is_some_and(|orig| source_negated_origins.contains(&orig))
-                    && !out.words.iter().any(|dep| {
-                        dep.head == Some(idx)
-                            && dep.relation.relation == UniversalRelation::Advmod
-                            && (dep.concept.as_ref() == Some(&not_concept)
-                                || dep.features.contains(&neg_feature))
-                    })
-            })
-            .collect();
+        // source verb/adjective/copula, e.g. Japanese *読まない* / *大きくない* /
+        // *静かじゃない*) lowers to an analytic negation word (`not` / `no` /
+        // `nicht` / `не`) attached to the clause predicate head when the target
+        // does not inflect polarity on the word itself.
+        let mut neg_targets: Vec<usize> = Vec::new();
+        for (idx, origin) in origins.iter().enumerate().take(out.words.len()) {
+            if !origin.is_some_and(|orig| source_negated_origins.contains(&orig)) {
+                continue;
+            }
+            let target_head = if out.words[idx].relation.relation == UniversalRelation::Cop {
+                out.words[idx].head.unwrap_or(idx)
+            } else {
+                idx
+            };
+            let already_negated = out.words.iter().any(|dep| {
+                dep.head == Some(target_head)
+                    && dep.relation.relation == UniversalRelation::Advmod
+                    && (dep.concept.as_ref() == Some(&not_concept)
+                        || dep.features.contains(&neg_feature))
+            });
+            if !already_negated && !neg_targets.contains(&target_head) {
+                neg_targets.push(target_head);
+            }
+        }
         for head_idx in neg_targets {
             let Some(neg_expr) = self.choose_concept(
                 to,
@@ -1465,8 +1609,10 @@ impl Translator {
 
         // Structural insertion 4: when lowering a non-particle source clause
         // into Japanese (`CaseMarking::Particles`), attach `が` to unmarked
-        // `Nsubj` and `を` to unmarked `Obj` when the target lexicon lists them.
+        // `Nsubj` and `を` to unmarked `Obj` when the target lexicon lists them
+        // (skipping nominals already marked by additive focus `も` / `uast:also`).
         if to_base == "ja" && source_profile.case_marking == CaseMarking::None {
+            let also_concept: ConceptId = "uast:also".parse().expect("uast:also");
             let role_targets: Vec<(usize, &str, Feature)> = out
                 .words
                 .iter()
@@ -1477,10 +1623,12 @@ impl Translator {
                     }
                     let has_marker = out.words.iter().any(|dep| {
                         dep.head == Some(idx)
-                            && matches!(
+                            && (matches!(
                                 dep.relation.relation,
                                 UniversalRelation::Case | UniversalRelation::Discourse
-                            )
+                            ) || (dep.relation.relation == UniversalRelation::Advmod
+                                && (dep.concept.as_ref() == Some(&also_concept)
+                                    || dep.lemma.as_deref() == Some("も"))))
                     });
                     if has_marker {
                         return None;
@@ -1520,39 +1668,93 @@ impl Translator {
                     origins.push(None);
                 }
             }
-            // Interrogative root clauses lowered from a non-particle language
-            // into Japanese take the sentence-final question particle `か` when
-            // listed in the target catalog and not already present.
-            if let Some(root_idx) = out.words.iter().position(|w| w.head.is_none())
-                && origins[root_idx]
-                    .is_some_and(|orig| source_interrogative_origins.contains(&orig))
-                && !out.words.iter().any(|dep| {
-                    dep.head == Some(root_idx)
-                        && dep.relation.relation == UniversalRelation::Discourse
-                        && (dep.lemma.as_deref() == Some("か")
-                            || dep.concept.as_ref() == Some(&q_particle_concept))
+            // Interrogative root and direct-quoted clauses lowered from a
+            // non-particle language into Japanese take the question particle
+            // `か` when listed in the target catalog and not already present.
+            let q_heads: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    let is_clause_head = out.words[idx].head.is_none()
+                        || out.words[idx].relation.relation == UniversalRelation::Ccomp;
+                    is_clause_head
+                        && origins[idx]
+                            .is_some_and(|orig| source_interrogative_origins.contains(&orig))
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Discourse
+                                && (dep.lemma.as_deref() == Some("か")
+                                    || dep.concept.as_ref() == Some(&q_particle_concept))
+                        })
                 })
+                .collect();
+            if !q_heads.is_empty()
                 && lexicon
                     .iter()
                     .any(|lex| lex.language.is_compatible_with(to) && lex.headword == "か")
             {
-                out.words.push(SyntacticWord {
-                    form: "か".to_string(),
-                    lemma: Some("か".to_string()),
-                    upos: UPos::Part,
-                    xpos: None,
-                    features: vec!["PronType=Int".parse().expect("PronType=Int")],
-                    head: Some(root_idx),
-                    relation: DependencyRelation {
-                        relation: UniversalRelation::Discourse,
-                        subtype: None,
-                    },
-                    span: None,
-                    misc: None,
-                    concept: Some(q_particle_concept),
-                    morphemes: Vec::new(),
-                });
-                origins.push(None);
+                for q_head in q_heads {
+                    out.words.push(SyntacticWord {
+                        form: "か".to_string(),
+                        lemma: Some("か".to_string()),
+                        upos: UPos::Part,
+                        xpos: None,
+                        features: vec!["PronType=Int".parse().expect("PronType=Int")],
+                        head: Some(q_head),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Discourse,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(q_particle_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
+            // Direct quoted `ccomp` clauses lowered from a non-particle
+            // language into Japanese take the quotative particle `と` (`mark`)
+            // after the closing corner bracket `」`.
+            let quoted_ccomps: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].relation.relation == UniversalRelation::Ccomp
+                        && out.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Punct
+                                && dep.features.iter().any(|f| {
+                                    f.name.as_str() == "PunctSide"
+                                        && f.values.iter().any(|v| v.as_str() == "Ini")
+                                })
+                        })
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Mark
+                        })
+                })
+                .collect();
+            if !quoted_ccomps.is_empty()
+                && lexicon
+                    .iter()
+                    .any(|lex| lex.language.is_compatible_with(to) && lex.headword == "と")
+            {
+                for ccomp_idx in quoted_ccomps {
+                    out.words.push(SyntacticWord {
+                        form: "と".to_string(),
+                        lemma: Some("と".to_string()),
+                        upos: UPos::Sconj,
+                        xpos: None,
+                        features: Vec::new(),
+                        head: Some(ccomp_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Mark,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: None,
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
             }
         }
 

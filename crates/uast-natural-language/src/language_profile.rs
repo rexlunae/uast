@@ -580,6 +580,7 @@ impl LanguageProfile {
             Rule::after(UniversalRelation::Punct, 3).only(&["PunctSide=Fin"]),
             Rule::after(UniversalRelation::Punct, 2),
             Rule::after(UniversalRelation::Mark, 4),
+            Rule::before(UniversalRelation::Advcl, 0),
             Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Nsubj, 2)
                 .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
@@ -596,10 +597,14 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Amod, 6),
             Rule::before(UniversalRelation::Nmod, 7).only(&["Case=Dat"]),
             Rule::before(UniversalRelation::Nmod, 8),
+            Rule::after(UniversalRelation::Advmod, 0).when_head_upos(&[
+                UPos::Noun,
+                UPos::Propn,
+                UPos::Pron,
+            ]),
             Rule::before(UniversalRelation::Advmod, 9),
             Rule::before(UniversalRelation::Obl, 9),
             Rule::before(UniversalRelation::Ccomp, 9),
-            Rule::before(UniversalRelation::Advcl, 10),
             // What a predicate carries on -- である's で -- and what a copula
             // says of the subject -- 活火山 -- come last of all the root's
             // parts, with the auxiliary that closes them after: 活火山 + で +
@@ -607,7 +612,11 @@ impl LanguageProfile {
             // follows its nominal head (`家だ`).
             Rule::before(UniversalRelation::Aux, 11),
             Rule::before(UniversalRelation::Compound, 10),
-            Rule::after(UniversalRelation::Cop, 0).only(&["Tense=Pres"]),
+            Rule::after(UniversalRelation::Cop, 0).when_head_upos(&[
+                UPos::Noun,
+                UPos::Propn,
+                UPos::Adj,
+            ]),
             Rule::before(UniversalRelation::Cop, 10),
             // The linkers a phrase is marked with stand after it, and a
             // relation the table does not name stands before its head -- which
