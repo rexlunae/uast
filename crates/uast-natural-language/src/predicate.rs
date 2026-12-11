@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 /// What a clause needs to be a clause.
 ///
 /// English, Spanish and German want a verb or a copula: "The house is big"
@@ -9,7 +11,7 @@
 /// Making that a property of the profile is what lets one reader read both: a
 /// language that needs a verb says so, and one that does not takes the last
 /// phrase it finds as the predicate rather than failing on a missing verb.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Predicate {
     /// A verb or a copula, always stated: English, Spanish, German.
     #[default]

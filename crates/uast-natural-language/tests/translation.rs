@@ -748,16 +748,15 @@ fn a_hop_that_loses_nothing_records_nothing() {
 
 #[test]
 fn the_hops_that_cannot_be_written_yet() {
-    // Three directions read and translate, and their translations cannot be
-    // written: a language written with particles puts words in the sentence
-    // that the target has no word for -- Japanese は, Chinese and Korean's
-    // particles -- and the hop carries every word of its source. Dropping them
-    // needs the hop to know a particle is function rather than content, which
-    // is a rule the shared layer does not have yet.
+    // Two directions read and translate, and their translations cannot yet be
+    // written: Japanese topic particle は (`Discourse`) has no target omission
+    // rule yet, and Chinese seed lemmas are not yet mapped into English here.
+    // Korean core case particles (`가`/`을`) are now omitted when lowering into
+    // a non-particle target, so `ko -> en` has left this list.
     //
     // The test fails the moment one of them becomes writable, so the list
     // cannot quietly go stale.
-    for (from, to) in [("ja", "en"), ("zh", "en"), ("ko", "en")] {
+    for (from, to) in [("ja", "en"), ("zh", "en")] {
         let source = language(from);
         let target = language(to);
         let translation = hop(&source, &target);

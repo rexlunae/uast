@@ -101,11 +101,12 @@ pub use uast_model::{
 };
 #[cfg(feature = "natural-language")]
 pub use uast_natural_language::{
-    CaseMarker, CaseMarking, Catalog, Chunker, ClauseOrder, DiscourseParser, Embedder, Fusion,
-    JapaneseMorphology, LanguageProfile, LanguageResources, Morphological, Morphology,
-    NaturalLanguageParser, NullSubject, Number, NumberFormat, Orthography, Piece,
-    RealizationAssumption, Realized, Realizer, SentenceAnalysis, Spacing, TextForm, Translator,
-    UnknownTextForm, Value, WordUnits, translation,
+    AffixMorphology, AffixRule, ArticleSystem, CaseMarker, CaseMarking, Catalog, Chunker,
+    ClauseOrder, DiscourseParser, Embedder, Fusion, JapaneseMorphology, KoreanMorphology,
+    LanguagePack, LanguageProfile, LanguageResources, Morphological, Morphology,
+    NaturalLanguageParser, NullSubject, Number, NumberFormat, Orthography, PackMetadata, PackStore,
+    Piece, RealizationAssumption, Realized, Realizer, SentenceAnalysis, Spacing, TextForm,
+    Translator, UnknownTextForm, Value, WordUnits, translation,
 };
 /// Network protocols: the wire dialect's dissectors, demultiplexing registries and checksums.
 #[cfg(feature = "net")]

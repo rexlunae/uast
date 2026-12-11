@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::LanguageProfile;
 
 /// The shape a clause has, which decides how a reader finds its roles.
@@ -7,7 +9,7 @@ use crate::LanguageProfile;
 /// and marks each phrase's role with a particle, so the sentence stops at its
 /// second word under that reader -- the clause's *shape* is a fact about the
 /// language, beside its order table, not a property of the reader.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ClauseOrder {
     /// The subject first, then the verb or copula, then what it asks for:
     /// English, Spanish and German. Roles come from place, with the markers

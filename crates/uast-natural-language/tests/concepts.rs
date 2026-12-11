@@ -73,6 +73,7 @@ fn french_profile() -> LanguageProfile {
             .map(|name| name.parse().expect("a UD feature name"))
             .collect(),
         predicate: Predicate::Verbal,
+        ..LanguageProfile::spanish()
     }
 }
 
@@ -786,12 +787,14 @@ fn invalid_heads_explicit_overrides_false_friends_and_bare_predicates_behave_saf
         "unmapped concept must not silently match a false friend"
     );
 
-    // 4. Bare Russian predicate without copula insertion must refuse into a
-    // verbal-predicate target rather than emitting "Book big.".
+    // 4. Bare Russian predicate inserts the required present copula into a
+    // verbal-predicate target ("Book is big.", never verbless "Book big.").
     let ru_bare = SentenceAnalysis::read("Книга большая.", &ru).expect("reads Russian");
-    assert!(
-        ru_bare.realize(&ru, &en, &[]).is_err(),
-        "must not emit verbless 'Book big.' into English"
+    assert_eq!(
+        ru_bare
+            .realize(&ru, &en, &[])
+            .expect("ru -> en inserts copula"),
+        "Book is big."
     );
 
     // 5. German plural of Haus is Häuser, not regular-suffix Hause.

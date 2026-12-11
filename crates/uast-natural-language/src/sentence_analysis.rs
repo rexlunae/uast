@@ -6,8 +6,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::company_part::CompanyPart;
 use crate::{
-    Catalog, Chunker, JapaneseMorphology, LanguageProfile, LanguageResources, Morphology,
-    RealizationAssumption, Realizer, Translator,
+    Catalog, Chunker, JapaneseMorphology, KoreanMorphology, LanguageProfile, LanguageResources,
+    Morphology, RealizationAssumption, Realizer, Translator,
 };
 
 /// A seed-backed sentence's dependency representation and terminal punctuation.
@@ -49,6 +49,17 @@ impl SentenceAnalysis {
                 },
                 &morphology,
             )
+        } else if source.as_str() == "ko" {
+            let morphology = KoreanMorphology::new(&catalog, &profile.case_marking);
+            Self::read_with_morphology(
+                text,
+                LanguageResources {
+                    language: &source,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+                &morphology,
+            )
         } else {
             Self::read_with_language_data(
                 text,
@@ -71,6 +82,15 @@ impl SentenceAnalysis {
         resources: LanguageResources<'_>,
     ) -> Result<Self, LanguageError> {
         Self::read_with_data(text, resources, None)
+    }
+
+    /// Reads a built-in company-form designation if `text` matches one.
+    pub(crate) fn read_company(text: &str, from: &LanguageTag) -> Option<Self> {
+        let (analysis, punctuation) = company_analysis(text.trim(), from)?;
+        Some(Self {
+            analysis,
+            punctuation: punctuation.to_string(),
+        })
     }
 
     /// Reads with caller-supplied lexical, grammatical, and morphological data.
@@ -352,13 +372,14 @@ impl SentenceAnalysis {
                 )
                 .express(&target_tag, ConceptId::COMPANY_NAME, &name);
         }
-        let mut translated = translator
+        let (mut translated, explicit_origins) = translator
             .with_lexicon(&target_catalog)
-            .translate_recorded(&self.analysis, &source_tag, &target_tag)?;
+            .translate_recorded_with_overrides(&self.analysis, &source_tag, &target_tag)?;
         if !source_tag.is_compatible_with(&target_tag) {
             // A bare nominal/adjectival clause (subject + non-verb root without
             // a copula) cannot be realized as a complete clause in a target that
-            // requires a verbal predicate unless a copula is present.
+            // requires a verbal predicate unless a copula is present (except
+            // Japanese plain i-adjectives, which are complete predicates without `だ`).
             if target_profile.predicate.needs_a_verb()
                 && let Some(root) = translated
                     .analysis
@@ -367,6 +388,12 @@ impl SentenceAnalysis {
                     .position(|word| word.head.is_none())
                 && !matches!(translated.analysis.words[root].upos, UPos::Verb | UPos::Aux)
             {
+                let japanese_i_adj_root = target_language.as_str() == "ja"
+                    && translated.analysis.words[root].upos == UPos::Adj
+                    && translated.analysis.words[root]
+                        .lemma
+                        .as_deref()
+                        .is_some_and(crate::translate::is_japanese_i_adjective);
                 let has_subject = translated.analysis.words.iter().any(|word| {
                     word.head == Some(root)
                         && matches!(
@@ -377,31 +404,77 @@ impl SentenceAnalysis {
                 let has_copula = translated.analysis.words.iter().any(|word| {
                     word.head == Some(root) && word.relation.relation == UniversalRelation::Cop
                 });
-                if has_subject && !has_copula {
+                if has_subject && !has_copula && !japanese_i_adj_root {
                     return Err(LanguageError::new(
                         "the target language requires a copula for a nominal or adjectival predicate",
                     ));
                 }
             }
-            // Refuse unmapped concepts so a source spelling cannot accidentally
-            // match an unannotated false friend in the target catalog.
-            for word in &translated.analysis.words {
-                let Some(concept) = &word.concept else {
-                    continue;
-                };
-                if *concept == ConceptId::LIMITED_LIABILITY_COMPANY
-                    || *concept == ConceptId::COMPANY_NAME
+            // English negation of a finite lexical verb without an auxiliary
+            // requires do-support (`does not see` / `did not see`), not `not sees`.
+            if target_language.as_str() == "en" {
+                for word in &translated.analysis.words {
+                    let is_neg = word.relation.relation == UniversalRelation::Advmod
+                        && word
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::POLARITY, &"Neg".parse().expect("Neg")));
+                    if !is_neg {
+                        continue;
+                    }
+                    let Some(head_idx) = word.head else {
+                        continue;
+                    };
+                    let head = &translated.analysis.words[head_idx];
+                    if head.upos == UPos::Verb {
+                        let has_aux = translated.analysis.words.iter().any(|dep| {
+                            dep.head == Some(head_idx)
+                                && matches!(
+                                    dep.relation.relation,
+                                    UniversalRelation::Aux | UniversalRelation::Cop
+                                )
+                        });
+                        if !has_aux {
+                            return Err(LanguageError::new(
+                                "English verbal negation requires do-support, which is not yet implemented",
+                            ));
+                        }
+                    }
+                }
+            }
+            // Refuse unmapped or ambiguous source words so a source spelling
+            // cannot accidentally match an unrelated false friend in the target
+            // catalog. Converted numerals (`lemma.is_none()`), punctuation,
+            // proper nouns, and words mapped by explicit `words` pairs are exempt.
+            for (word, origin) in translated.analysis.words.iter().zip(&translated.origins) {
+                if word.lemma.is_none()
+                    || matches!(word.upos, UPos::Punct | UPos::Num | UPos::Propn)
                 {
                     continue;
                 }
-                let mapped_in_target = target_catalog
-                    .lexicon
-                    .iter()
-                    .any(|entry| entry.language == target_tag && entry.expresses(concept));
-                if !mapped_in_target {
-                    return Err(LanguageError::new(format!(
-                        "the target catalog has no expression for concept {concept}"
-                    )));
+                if let Some(concept) = &word.concept {
+                    if *concept == ConceptId::LIMITED_LIABILITY_COMPANY
+                        || *concept == ConceptId::COMPANY_NAME
+                    {
+                        continue;
+                    }
+                    let mapped_in_target = target_catalog
+                        .lexicon
+                        .iter()
+                        .any(|entry| entry.language == target_tag && entry.expresses(concept));
+                    if !mapped_in_target {
+                        return Err(LanguageError::new(format!(
+                            "the target catalog has no expression for concept {concept}"
+                        )));
+                    }
+                } else if let Some(origin_idx) = origin {
+                    let source_word = &self.analysis.words[*origin_idx];
+                    if !explicit_origins.contains(origin_idx) {
+                        return Err(LanguageError::new(format!(
+                            "no unambiguous translation for {:?}",
+                            source_word.form
+                        )));
+                    }
                 }
             }
         }
@@ -452,8 +525,26 @@ impl SentenceAnalysis {
                 // not to the referent: masculine дом becomes feminine casa.
                 let nominal_gender = feature.name == FeatureName::GENDER
                     && matches!(source.upos, UPos::Noun | UPos::Adj | UPos::Det);
+                // Indicative mood (`Mood=Ind`) is unmarked in many lexicons
+                // (e.g. English `is` lists Tense/Person/Number without Mood=Ind,
+                // while UniMorph explicitly tags `IND`). If the target lexeme
+                // does not annotate `Mood=Ind` on any form, keep it unmarked;
+                // marked moods (`Mood=Imp`, `Mood=Sub`) and tenses remain strict.
+                let unmarked_indicative = feature.name == FeatureName::MOOD
+                    && feature.values.len() == 1
+                    && feature.values[0].as_str() == "Ind"
+                    && word.lemma.as_ref().is_some_and(|lemma| {
+                        !target_catalog.lexicon.iter().any(|entry| {
+                            entry.language == target_tag
+                                && entry.headword == *lemma
+                                && entry.inflections.iter().any(|inflection| {
+                                    inflection.features.iter().any(|own| own.covers(feature))
+                                })
+                        })
+                    });
                 if target_profile.inflects.contains(&feature.name)
                     && !nominal_gender
+                    && !unmarked_indicative
                     && !word.features.iter().any(|kept| kept.name == feature.name)
                 {
                     word.features.push(feature.clone());

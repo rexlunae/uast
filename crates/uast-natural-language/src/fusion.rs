@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 /// Words a language writes as one token.
 ///
 /// Spanish *del* is *de* and *el* at once, and *dámelo* is three words bearing
@@ -6,7 +8,7 @@
 /// they become; the realizer matches the longest run first and records the
 /// token in [`Realized`](crate::Realized), where the words it holds keep their
 /// own identity.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fusion {
     /// The forms that fuse, in the order they are written.
     pub forms: Vec<String>,

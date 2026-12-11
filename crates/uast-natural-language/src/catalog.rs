@@ -28,21 +28,23 @@ impl Catalog {
     /// translator prefer the word people write over one that merely fits the
     /// definition: without it, every word that fits looks alike.
     pub fn learned(analyses: &[DependencyAnalysis], language: &LanguageTag) -> Self {
-        let mut lexicon: std::collections::BTreeMap<String, Lexeme> =
+        let mut lexicon: std::collections::BTreeMap<(String, String), Lexeme> =
             std::collections::BTreeMap::new();
         for analysis in analyses {
             for (index, word) in analysis.words.iter().enumerate() {
                 let Some(lemma) = &word.lemma else {
                     continue;
                 };
-                let entry = lexicon.entry(lemma.clone()).or_insert_with(|| Lexeme {
-                    headword: lemma.clone(),
-                    language: language.clone(),
-                    upos: Some(word.upos),
-                    spellings: Vec::new(),
-                    inflections: Vec::new(),
-                    ..Lexeme::default()
-                });
+                let entry = lexicon
+                    .entry((lemma.clone(), word.upos.to_string()))
+                    .or_insert_with(|| Lexeme {
+                        headword: lemma.clone(),
+                        language: language.clone(),
+                        upos: Some(word.upos),
+                        spellings: Vec::new(),
+                        inflections: Vec::new(),
+                        ..Lexeme::default()
+                    });
                 // Every sighting counts. A treebank is a corpus someone read
                 // and annotated, so the numbers are what the language was
                 // used like rather than a guess at it: a word that appears in
@@ -109,9 +111,23 @@ impl Catalog {
                 Valency::Unknown
             };
         }
+        // Keep every word class for a lemma, ordering entries with the same
+        // headword by descending observed frequency so a rare homograph class
+        // does not shadow the dominant class during single-token lookup.
+        let mut entries: Vec<Lexeme> = lexicon.into_values().collect();
+        entries.sort_by(|a, b| {
+            a.headword
+                .cmp(&b.headword)
+                .then_with(|| b.frequency.cmp(&a.frequency))
+                .then_with(|| {
+                    a.upos
+                        .map(|u| u.to_string())
+                        .cmp(&b.upos.map(|u| u.to_string()))
+                })
+        });
         Self {
             languages: Vec::new(),
-            lexicon: lexicon.into_values().collect(),
+            lexicon: entries,
         }
     }
 

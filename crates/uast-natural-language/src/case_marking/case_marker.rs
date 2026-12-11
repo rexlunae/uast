@@ -1,7 +1,8 @@
+use serde::{Deserialize, Serialize};
 use uast_core::{Feature, UPos, UniversalRelation};
 
 /// One particle, and the role it gives the phrase it follows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CaseMarker {
     /// The particle as it is written: は.
     pub particle: String,

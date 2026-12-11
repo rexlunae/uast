@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use super::Spacing;
 
 /// How each word of a sentence is written: set apart or run together, and
@@ -7,7 +9,7 @@ use super::Spacing;
 /// without case has nothing to capitalize -- 富士山 has no capital -- and a
 /// language that normally capitalizes may nonetheless write a word lower case
 /// on purpose, which the realizer should not undo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Orthography {
     pub spacing: Spacing,
     /// Whether the script distinguishes letter case, so a sentence may open

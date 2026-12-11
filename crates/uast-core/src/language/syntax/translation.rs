@@ -129,10 +129,13 @@ impl Translation {
             let word = &self.analysis.words[at];
             if !matches!(
                 word.relation.relation,
-                UniversalRelation::Punct | UniversalRelation::Det
+                UniversalRelation::Punct
+                    | UniversalRelation::Det
+                    | UniversalRelation::Cop
+                    | UniversalRelation::Case
             ) {
                 return Err(LanguageError::new(format!(
-                    "{:?} came from nowhere, and only punctuation and a determiner may",
+                    "{:?} came from nowhere, and only punctuation, a determiner, a copula, or a case particle may",
                     word.form
                 )));
             }
@@ -141,12 +144,18 @@ impl Translation {
     }
 }
 
-/// Whether `word` is one a language may add or leave out without changing
-/// what the sentence says: punctuation, and an article.
+/// Whether `word` is a grammatical function word a language may add or leave
+/// out without changing what the sentence says: punctuation, an article, a
+/// copula (omitted in bare-predicate languages in the present tense), or a
+/// grammatical case particle (omitted when lowering from a particle-marking
+/// language such as Korean into a word-order/inflectional target).
 fn is_function(word: &SyntacticWord) -> bool {
     matches!(
         word.relation.relation,
-        UniversalRelation::Punct | UniversalRelation::Det
+        UniversalRelation::Punct
+            | UniversalRelation::Det
+            | UniversalRelation::Cop
+            | UniversalRelation::Case
     )
 }
 

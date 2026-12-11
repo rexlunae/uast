@@ -266,8 +266,19 @@ impl Catalog {
                     seed_concept("buy"),
                 ),
                 concept(
-                    transitive(entry(UPos::Verb, "see", &[("saw", &["Tense=Past"])])),
+                    transitive(entry(
+                        UPos::Verb,
+                        "see",
+                        &[
+                            ("saw", &["Tense=Past"]),
+                            ("sees", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                        ],
+                    )),
                     seed_concept("see"),
+                ),
+                concept(
+                    entry(UPos::Part, "not", &[("not", &["Polarity=Neg"])]),
+                    seed_concept("not"),
                 ),
                 concept(
                     transitive(entry(UPos::Verb, "read", &[("read", &["Tense=Pres"])])),
@@ -313,45 +324,57 @@ impl Catalog {
         Self {
             languages: vec![language_record(fr).expect("a recorded language")],
             lexicon: vec![
-                entry_in(
-                    fr,
-                    UPos::Det,
-                    "le",
-                    &[
-                        ("le", &["Gender=Masc", "Number=Sing"]),
-                        ("la", &["Gender=Fem", "Number=Sing"]),
-                        ("les", &["Gender=Masc", "Number=Plur"]),
-                        ("les", &["Gender=Fem", "Number=Plur"]),
-                    ],
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Det,
+                        "le",
+                        &[
+                            ("le", &["Gender=Masc", "Number=Sing"]),
+                            ("la", &["Gender=Fem", "Number=Sing"]),
+                            ("les", &["Gender=Masc", "Number=Plur"]),
+                            ("les", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    ConceptId::DEFINITE_ARTICLE,
                 ),
-                entry_in(
-                    fr,
-                    UPos::Noun,
-                    "maison",
-                    &[
-                        ("maison", &["Gender=Fem", "Number=Sing"]),
-                        ("maisons", &["Gender=Fem", "Number=Plur"]),
-                    ],
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "maison",
+                        &[
+                            ("maison", &["Gender=Fem", "Number=Sing"]),
+                            ("maisons", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("house"),
                 ),
-                entry_in(
-                    fr,
-                    UPos::Adj,
-                    "grand",
-                    &[
-                        ("grand", &["Gender=Masc", "Number=Sing"]),
-                        ("grande", &["Gender=Fem", "Number=Sing"]),
-                        ("grands", &["Gender=Masc", "Number=Plur"]),
-                        ("grandes", &["Gender=Fem", "Number=Plur"]),
-                    ],
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "grand",
+                        &[
+                            ("grand", &["Gender=Masc", "Number=Sing"]),
+                            ("grande", &["Gender=Fem", "Number=Sing"]),
+                            ("grands", &["Gender=Masc", "Number=Plur"]),
+                            ("grandes", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("big"),
                 ),
-                entry_in(
-                    fr,
-                    UPos::Aux,
-                    "être",
-                    &[
-                        ("est", &["Number=Sing", "Person=3", "Tense=Pres"]),
-                        ("sont", &["Number=Plur", "Person=3", "Tense=Pres"]),
-                    ],
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Aux,
+                        "être",
+                        &[
+                            ("est", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("sont", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                        ],
+                    ),
+                    ConceptId::COPULA,
                 ),
             ],
         }
@@ -775,6 +798,10 @@ impl Catalog {
                     entry_in(es, UPos::Cconj, "y", &[("y", &[])]),
                     seed_concept("and"),
                 ),
+                concept(
+                    entry_in(es, UPos::Part, "no", &[("no", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
             ],
         }
     }
@@ -1083,6 +1110,10 @@ impl Catalog {
                     ),
                     ConceptId::COPULA,
                 ),
+                concept(
+                    entry_in(de, UPos::Part, "nicht", &[("nicht", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
             ],
         }
     }
@@ -1142,7 +1173,18 @@ impl Catalog {
                     seed_concept("book"),
                 ),
                 entry_in(ko, UPos::Adp, "가", &[("가", &[])]),
+                entry_in(ko, UPos::Adp, "이", &[("이", &[])]),
                 entry_in(ko, UPos::Adp, "을", &[("을", &[])]),
+                entry_in(ko, UPos::Adp, "를", &[("를", &[])]),
+                entry_in(ko, UPos::Adp, "은", &[("은", &[])]),
+                entry_in(ko, UPos::Adp, "는", &[("는", &[])]),
+                entry_in(ko, UPos::Adp, "에", &[("에", &[])]),
+                entry_in(ko, UPos::Adp, "에서", &[("에서", &[])]),
+                entry_in(ko, UPos::Adp, "의", &[("의", &[])]),
+                entry_in(ko, UPos::Adp, "와", &[("와", &[])]),
+                entry_in(ko, UPos::Adp, "과", &[("과", &[])]),
+                entry_in(ko, UPos::Adp, "로", &[("로", &[])]),
+                entry_in(ko, UPos::Adp, "으로", &[("으로", &[])]),
                 // 읽는다 is the plain present, so the form says what it is: a
                 // form with no features would be the citation form, and the
                 // realizer would write 읽다 for a sentence that says 읽는다.
@@ -1297,7 +1339,6 @@ impl Catalog {
     /// ```
     pub fn seed_russian() -> Self {
         let ru = "ru";
-        let feminine = &["Gender=Fem", "Number=Sing"];
         Self {
             languages: vec![language_record(ru).expect("a recorded language")],
             lexicon: vec![
@@ -1316,6 +1357,7 @@ impl Catalog {
                             // The accusative changes the stem as well as the
                             // ending: книга → книгу. Listed, not derived.
                             ("книгу", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("книги", &["Gender=Fem", "Number=Plur", "Case=Nom"]),
                         ],
                     ),
                     seed_concept("book"),
@@ -1325,9 +1367,18 @@ impl Catalog {
                         ru,
                         UPos::Adj,
                         "большой",
-                        &[("большая", &["Gender=Fem", "Number=Sing", "Case=Nom"])],
+                        &[
+                            ("большой", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            ("большая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("большое", &["Gender=Neut", "Number=Sing", "Case=Nom"]),
+                            ("большие", &["Number=Plur", "Case=Nom"]),
+                        ],
                     ),
                     seed_concept("big"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Part, "не", &[("не", &["Polarity=Neg"])]),
+                    seed_concept("not"),
                 ),
                 // The copula. Russian's present tense is the bare predicate,
                 // with no word for *is*: a clause with a nominal predicate
@@ -1337,7 +1388,15 @@ impl Catalog {
                 // has somewhere to be written: *dog*, *house* and the verb
                 // *to see*.
                 concept(
-                    entry_in(ru, UPos::Noun, "собака", &[("собака", feminine)]),
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "собака",
+                        &[
+                            ("собака", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("собаку", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                        ],
+                    ),
                     seed_concept("dog"),
                 ),
                 concept(
@@ -1351,6 +1410,7 @@ impl Catalog {
                             // so the role the tree gives decides which is meant.
                             ("дом", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
                             ("дом", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                            ("дома", &["Gender=Masc", "Number=Plur", "Case=Nom"]),
                         ],
                     ),
                     seed_concept("house"),
@@ -1360,9 +1420,48 @@ impl Catalog {
                         ru,
                         UPos::Verb,
                         "видеть",
-                        &[("видит", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                        &[
+                            ("видит", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("видят", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                        ],
                     )),
                     seed_concept("see"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "человек",
+                        &[
+                            ("человек", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            ("человека", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("man"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "кот",
+                        &[
+                            ("кот", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            ("кота", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("cat"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ru,
+                        UPos::Verb,
+                        "читать",
+                        &[
+                            ("читает", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("читают", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                        ],
+                    )),
+                    seed_concept("read"),
                 ),
             ],
         }
