@@ -16,6 +16,10 @@ mod language_family;
 mod language_family_wire;
 mod language_hypothesis;
 mod language_path;
+mod language_record;
+mod language_registry;
+mod language_registry_data;
+mod language_scope;
 mod language_tag;
 mod legacy_category;
 mod lexeme;
@@ -43,6 +47,9 @@ pub use language_error::LanguageError;
 pub use language_family::LanguageFamily;
 pub use language_hypothesis::LanguageHypothesis;
 pub use language_path::LanguagePath;
+pub use language_record::LanguageRecord;
+pub use language_registry::LanguageRegistry;
+pub use language_scope::LanguageScope;
 pub use language_tag::LanguageTag;
 pub(crate) use legacy_category::LegacyCategory;
 pub use lexeme::{Lexeme, Valency};
@@ -61,5 +68,5 @@ pub use syntax::{
 pub use word_occurrence::WordOccurrence;
 pub use writing::{
     Character, CharacterCategory, CharacterOccurrence, Component, ComponentRole, Script,
-    ScriptCode, ScriptKind, WritingSystem,
+    ScriptCode, ScriptKind, ScriptRecord, WritingSystem,
 };

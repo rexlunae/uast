@@ -17,6 +17,16 @@ use std::{fmt, str::FromStr};
 pub struct ScriptCode([u8; 4]);
 
 impl ScriptCode {
+    /// Constructs a script code from four title-case ASCII letters at compile
+    /// time (for static registry tables).
+    pub(crate) const fn from_bytes(bytes: [u8; 4]) -> Self {
+        assert!(bytes[0].is_ascii_uppercase());
+        assert!(bytes[1].is_ascii_lowercase());
+        assert!(bytes[2].is_ascii_lowercase());
+        assert!(bytes[3].is_ascii_lowercase());
+        Self(bytes)
+    }
+
     /// The code as written, in title case.
     pub fn as_str(&self) -> &str {
         std::str::from_utf8(&self.0).expect("four ASCII letters")
