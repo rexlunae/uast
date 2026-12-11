@@ -4,8 +4,21 @@
 use super::Body;
 use super::body::Result;
 use crate::Parser;
+use crate::syntax::TypeName;
 
 impl Body<'_, '_> {
+    /// Resolves a standalone `decltype(local)` / `decltype(local.field)` alias
+    /// right at its declaration using the body's locals (so a local shadowing a
+    /// global keeps its own type) while leaving other aliases lazy.
+    fn resolve_local_decltype(&mut self, ty: TypeName) -> Result<TypeName> {
+        if let TypeName::Decltype(ref tokens) = ty
+            && let Some(declared) = self.declared_type_of(tokens.clone())?
+        {
+            return Ok(TypeName::Resolved(declared));
+        }
+        Ok(ty)
+    }
+
     /// `using A = T;` from the `using`: `A` names `T` in the function from
     /// here on.
     pub(crate) fn local_alias(&mut self, at: usize) -> Result<()> {
@@ -19,6 +32,7 @@ impl Body<'_, '_> {
             .ok_or_else(|| self.error("expected a type"))?;
         let scope = self.ctx.scope;
         self.p.sema.register_elaborated_tags(&ty, &self.ctx);
+        let ty = self.resolve_local_decltype(ty)?;
         self.ctx.scope = self.p.sema.local_alias(at + 1, name, ty, scope);
         self.pos = semi + 1;
         Ok(())
@@ -38,6 +52,7 @@ impl Body<'_, '_> {
             .ok_or_else(|| self.error("expected a type"))?;
         let scope = self.ctx.scope;
         self.p.sema.register_elaborated_tags(&ty, &self.ctx);
+        let ty = self.resolve_local_decltype(ty)?;
         self.ctx.scope = self.p.sema.local_alias(named, name, ty, scope);
         self.pos = semi + 1;
         Ok(())

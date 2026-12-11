@@ -6483,13 +6483,25 @@ static auto deferred_helper() {
     return x;
 }
 
+static long shadowed_global = 0;
 static int lazy_alias_noexcept_and_deferred_array() {
+    int shadowed_global = 0;
+    using ShadowA = decltype(shadowed_global);
+    typedef decltype(shadowed_global) ShadowB;
+    using CastAlias = decltype(static_cast<struct CastTag*>(nullptr));
+    CastTag* ct = nullptr;
     int x = 0;
     using NoexceptA = decltype(noexcept(x));
     typedef decltype(noexcept(x)) NoexceptB;
     using Arr = decltype(deferred_helper())[2];
     auto n = deferred_helper();
-    return int(sizeof(NoexceptA)) + int(sizeof(NoexceptB)) + int(sizeof(Arr)) + n;
+    return int(sizeof(ShadowA))
+        + int(sizeof(ShadowB))
+        + (ct == nullptr ? 1 : 0)
+        + int(sizeof(NoexceptA))
+        + int(sizeof(NoexceptB))
+        + int(sizeof(Arr))
+        + n;
 }
 
 int main() {

@@ -1191,7 +1191,7 @@ impl Body<'_, '_> {
 
     /// `decltype` of an unparenthesized name or member access, which is
     /// the type it is declared with, when it names a local or a field.
-    fn declared_type_of(&mut self, r: crate::syntax::Tokens) -> Result<Option<TypeId>> {
+    pub(crate) fn declared_type_of(&mut self, r: crate::syntax::Tokens) -> Result<Option<TypeId>> {
         if r.len() == 1
             && let Some(local) = self.local(self.text(r.start)).cloned()
         {

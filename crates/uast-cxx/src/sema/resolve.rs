@@ -506,6 +506,7 @@ impl Sema {
                     }
                 }
             }
+            TypeName::Decltype(tokens) => self.register_elaborated_tags_in_tokens(tokens, ctx),
             _ => {}
         }
     }
@@ -514,7 +515,73 @@ impl Sema {
         match arg {
             TemplateArgument::Type(t) => self.register_elaborated_tags(t, ctx),
             TemplateArgument::Pack(inner) => self.register_elaborated_tags_in_arg(inner, ctx),
-            TemplateArgument::Expression(_) => {}
+            TemplateArgument::Expression(tokens) => {
+                self.register_elaborated_tags_in_tokens(tokens, ctx);
+            }
+        }
+    }
+
+    /// Scans an unevaluated expression token range (such as a `decltype(...)`
+    /// operand) for unqualified elaborated record tags (`struct Tag`,
+    /// `class Tag`, `union Tag`) and registers them at their declaration point.
+    fn register_elaborated_tags_in_tokens(&mut self, tokens: &Tokens, ctx: &Context) {
+        let mut i = tokens.start;
+        while i < tokens.end {
+            // Skip lambda capture + template parameter lists (`[...]<class T>`).
+            if self.tokens[i].text.as_ref() == "]"
+                && i + 1 < tokens.end
+                && self.tokens[i + 1].text.as_ref() == "<"
+            {
+                let mut depth = 0usize;
+                i += 1;
+                while i < tokens.end {
+                    match self.tokens[i].text.as_ref() {
+                        "<" => depth += 1,
+                        ">" => {
+                            depth = depth.saturating_sub(1);
+                            if depth == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        ">>" => {
+                            depth = depth.saturating_sub(2);
+                            if depth == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            let key = self.tokens[i].text.clone();
+            let preceded_by_enum = i > tokens.start && self.tokens[i - 1].text.as_ref() == "enum";
+            if matches!(key.as_ref(), "struct" | "class" | "union")
+                && !preceded_by_enum
+                && i + 1 < tokens.end
+                && self.tokens[i + 1].kind == TokenKind::Identifier
+                && !crate::is_keyword(&self.tokens[i + 1].text)
+            {
+                let next = self.tokens.get(i + 2).map(|t| t.text.as_ref());
+                if !matches!(next, Some("::" | "<")) {
+                    let name = Name {
+                        global: false,
+                        parts: vec![crate::syntax::NamePart {
+                            name: UnqualifiedName::Identifier(self.tokens[i + 1].text.clone()),
+                            arguments: None,
+                            template_keyword: false,
+                            at: i + 1,
+                        }],
+                    };
+                    let _ = self.resolve_elaborated_type(&key, &name, ctx);
+                }
+                i += 2;
+                continue;
+            }
+            i += 1;
         }
     }
 
