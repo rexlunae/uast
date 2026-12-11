@@ -73,6 +73,15 @@ impl SentenceAnalysis {
         Self::read_with_data(text, resources, None)
     }
 
+    /// Reads a built-in company-form designation if `text` matches one.
+    pub(crate) fn read_company(text: &str, from: &LanguageTag) -> Option<Self> {
+        let (analysis, punctuation) = company_analysis(text.trim(), from)?;
+        Some(Self {
+            analysis,
+            punctuation: punctuation.to_string(),
+        })
+    }
+
     /// Reads with caller-supplied lexical, grammatical, and morphological data.
     ///
     /// Use this when words cannot be segmented by the default Unicode word

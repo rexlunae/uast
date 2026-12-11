@@ -415,6 +415,11 @@ impl<'a> Chunker<'a> {
                 .iter()
                 .find(|fusion| fusion.token.eq_ignore_ascii_case(form))
             {
+                if fusion.forms.is_empty() {
+                    return Err(LanguageError::new(format!(
+                        "fusion {form:?} has no component forms"
+                    )));
+                }
                 let first = words.len();
                 for part in &fusion.forms {
                     words.push(self.word(part, language, None)?);

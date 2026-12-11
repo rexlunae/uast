@@ -1,25 +1,43 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
-use uast_core::{LanguageError, LanguageTag};
+use uast_core::{Dialect, LanguageError, LanguageTag, Spelling};
 
 use super::LanguagePack;
-use super::language_pack::merge_lexeme;
+use super::language_pack::merge_lexemes;
 use crate::{
     Catalog, JapaneseMorphology, LanguageProfile, LanguageResources, NaturalLanguageParser,
     SentenceAnalysis,
 };
+
+type CachedResources = Option<Arc<(Catalog, LanguageProfile)>>;
 
 /// A multi-language collection of loaded [`LanguagePack`]s with optional
 /// fallback to the built-in seed catalogs and profiles.
 ///
 /// Packs are merged per language tag in deterministic load order so callers can
 /// combine morphology packs, concept packs, and domain lexicons for any of the
-/// languages in [`LanguageRegistry`](uast_core::LanguageRegistry).
-#[derive(Debug, Clone, Default)]
+/// languages in [`LanguageRegistry`](uast_core::LanguageRegistry). Resolved
+/// per-language catalogs and the merged detection catalog are cached and
+/// invalidated automatically whenever a new pack is added.
+#[derive(Debug, Default)]
 pub struct PackStore {
     packs: BTreeMap<LanguageTag, LanguagePack>,
     use_builtins: bool,
+    resources_cache: RwLock<BTreeMap<LanguageTag, CachedResources>>,
+    detection_catalog: RwLock<Option<Arc<Catalog>>>,
+}
+
+impl Clone for PackStore {
+    fn clone(&self) -> Self {
+        Self {
+            packs: self.packs.clone(),
+            use_builtins: self.use_builtins,
+            resources_cache: RwLock::new(BTreeMap::new()),
+            detection_catalog: RwLock::new(None),
+        }
+    }
 }
 
 impl PackStore {
@@ -28,6 +46,8 @@ impl PackStore {
         Self {
             packs: BTreeMap::new(),
             use_builtins: false,
+            resources_cache: RwLock::new(BTreeMap::new()),
+            detection_catalog: RwLock::new(None),
         }
     }
 
@@ -37,6 +57,17 @@ impl PackStore {
         Self {
             packs: BTreeMap::new(),
             use_builtins: true,
+            resources_cache: RwLock::new(BTreeMap::new()),
+            detection_catalog: RwLock::new(None),
+        }
+    }
+
+    fn invalidate_caches(&self) {
+        if let Ok(mut cache) = self.resources_cache.write() {
+            cache.clear();
+        }
+        if let Ok(mut catalog) = self.detection_catalog.write() {
+            *catalog = None;
         }
     }
 
@@ -49,6 +80,7 @@ impl PackStore {
                 self.packs.insert(key, pack);
             }
         }
+        self.invalidate_caches();
     }
 
     /// Loads one JSON [`LanguagePack`] from `path` and adds it to the store.
@@ -131,11 +163,28 @@ impl PackStore {
         tags
     }
 
-    /// Resolves the merged catalog and grammatical profile for `language`.
+    /// Resolves and caches the merged catalog and grammatical profile for `language`.
     ///
     /// Pack entries take precedence over built-in seed entries, and exact
-    /// dialect packs extend base-language packs.
-    pub fn language_resources(&self, language: &LanguageTag) -> Option<(Catalog, LanguageProfile)> {
+    /// dialect packs extend base-language packs by merging into the same
+    /// normalized tag so dialect concept links keep base inflections and UPos.
+    fn cached_resources(&self, language: &LanguageTag) -> CachedResources {
+        if let Ok(cache) = self.resources_cache.read()
+            && let Some(hit) = cache.get(language)
+        {
+            return hit.clone();
+        }
+        let resolved = self.build_language_resources(language).map(Arc::new);
+        if let Ok(mut cache) = self.resources_cache.write() {
+            cache.insert(language.clone(), resolved.clone());
+        }
+        resolved
+    }
+
+    fn build_language_resources(
+        &self,
+        language: &LanguageTag,
+    ) -> Option<(Catalog, LanguageProfile)> {
         let base = base_tag(language);
         let exact_pack = self.packs.get(language);
         let base_pack = (base != *language).then(|| self.packs.get(&base)).flatten();
@@ -150,39 +199,144 @@ impl PackStore {
             })?;
 
         let mut catalog = Catalog::default();
+        let mut incoming = Vec::new();
         if let Some(pack) = exact_pack {
             for entry in &pack.catalog.lexicon {
-                merge_lexeme(&mut catalog.lexicon, entry.clone());
+                let mut entry = entry.clone();
+                entry.language = language.clone();
+                incoming.push(entry);
             }
         }
         if let Some(pack) = base_pack {
             for entry in &pack.catalog.lexicon {
-                merge_lexeme(&mut catalog.lexicon, entry.clone());
+                let mut entry = entry.clone();
+                entry.language = language.clone();
+                incoming.push(entry);
             }
         }
         if self.use_builtins
             && let Some(seed) = Catalog::seed_for(language)
         {
-            for entry in seed.lexicon {
-                merge_lexeme(&mut catalog.lexicon, entry);
+            for mut entry in seed.lexicon {
+                entry.language = language.clone();
+                incoming.push(entry);
             }
         }
-        if catalog.lexicon.is_empty() && exact_pack.is_none() && base_pack.is_none() {
+        if incoming.is_empty() && exact_pack.is_none() && base_pack.is_none() {
             return None;
         }
+        merge_lexemes(&mut catalog.lexicon, incoming);
         Some((catalog.with_languages(), profile))
+    }
+
+    /// Resolves the merged catalog and grammatical profile for `language`.
+    ///
+    /// Pack entries take precedence over built-in seed entries, and exact
+    /// dialect packs extend base-language packs.
+    pub fn language_resources(&self, language: &LanguageTag) -> Option<(Catalog, LanguageProfile)> {
+        self.cached_resources(language)
+            .map(|entry| entry.as_ref().clone())
     }
 
     /// Whether both `from` and `into` have distinct base languages and
     /// resolved resources in this store.
     pub fn supports_pair(&self, from: &LanguageTag, into: &LanguageTag) -> bool {
         base_tag(from) != base_tag(into)
-            && self.language_resources(from).is_some()
-            && self.language_resources(into).is_some()
+            && self.cached_resources(from).is_some()
+            && self.cached_resources(into).is_some()
+    }
+
+    fn cached_detection_catalog(&self) -> Arc<Catalog> {
+        if let Ok(guard) = self.detection_catalog.read()
+            && let Some(catalog) = guard.as_ref()
+        {
+            return Arc::clone(catalog);
+        }
+        let built = Arc::new(self.build_detection_catalog());
+        if let Ok(mut guard) = self.detection_catalog.write() {
+            *guard = Some(Arc::clone(&built));
+        }
+        built
+    }
+
+    fn build_detection_catalog(&self) -> Catalog {
+        let mut merged = if self.use_builtins {
+            Catalog::builtin().clone()
+        } else {
+            Catalog::default()
+        };
+        let mut incoming = Vec::new();
+        if self.use_builtins {
+            for seed in LanguageProfile::languages()
+                .iter()
+                .filter_map(Catalog::seed_for)
+            {
+                incoming.extend(seed.lexicon);
+            }
+        }
+        let mut dialect_tags: Vec<(LanguageTag, LanguageTag)> = Vec::new();
+        for pack in self.packs.values() {
+            for entry in &pack.catalog.lexicon {
+                let mut entry = entry.clone();
+                let base = base_tag(&entry.language);
+                if base != entry.language {
+                    // Tag regional pack forms with their dialect and attach them
+                    // to the base language so `NaturalLanguageParser` never
+                    // discards regional vocabulary or splits votes against base.
+                    let dialect_tag = entry.language.clone();
+                    dialect_tags.push((base.clone(), dialect_tag.clone()));
+                    if !entry.spellings.iter().any(|s| {
+                        s.form == entry.headword && s.dialect.as_ref() == Some(&dialect_tag)
+                    }) {
+                        entry.spellings.push(Spelling {
+                            form: entry.headword.clone(),
+                            dialect: Some(dialect_tag.clone()),
+                        });
+                    }
+                    for inflection in &mut entry.inflections {
+                        if inflection.dialect.is_none() {
+                            inflection.dialect = Some(dialect_tag.clone());
+                        }
+                    }
+                    if !entry
+                        .inflections
+                        .iter()
+                        .any(|inf| inf.form == entry.headword)
+                    {
+                        entry.inflections.push(uast_core::Inflection {
+                            form: entry.headword.clone(),
+                            features: Vec::new(),
+                            dialect: Some(dialect_tag.clone()),
+                        });
+                    }
+                    entry.language = base;
+                }
+                incoming.push(entry);
+            }
+        }
+        merge_lexemes(&mut merged.lexicon, incoming);
+        merged = merged.with_languages();
+        for (base, dialect_tag) in dialect_tags {
+            if let Some(language) = merged
+                .languages
+                .iter_mut()
+                .find(|language| language.code == base)
+                && !language
+                    .dialects
+                    .iter()
+                    .any(|dialect| dialect.tag == dialect_tag)
+            {
+                language.dialects.push(Dialect {
+                    name: dialect_tag.as_str().to_string(),
+                    tag: dialect_tag,
+                });
+            }
+        }
+        merged
     }
 
     /// Detects the language of `text` using built-in detection (when enabled)
-    /// and a merged catalog of all loaded packs.
+    /// and a cached merged catalog of all loaded packs.
     pub fn detect_language(&self, text: &str) -> Option<LanguageTag> {
         if self.packs.is_empty() {
             return self
@@ -190,31 +344,18 @@ impl PackStore {
                 .then(|| crate::translation::detected_language(text))
                 .flatten();
         }
-        let mut merged = if self.use_builtins {
-            let mut catalog = Catalog::builtin().clone();
-            for seed in LanguageProfile::languages()
-                .iter()
-                .filter_map(Catalog::seed_for)
-            {
-                for entry in seed.lexicon {
-                    merge_lexeme(&mut catalog.lexicon, entry);
-                }
-            }
-            catalog
-        } else {
-            Catalog::default()
-        };
-        for pack in self.packs.values() {
-            for entry in &pack.catalog.lexicon {
-                merge_lexeme(&mut merged.lexicon, entry.clone());
-            }
-        }
-        merged = merged.with_languages();
+        let merged = self.cached_detection_catalog();
         let analysis = NaturalLanguageParser::parse_with(&merged, text);
         analysis
             .best()
             .filter(|best| analysis.is_decided() && best.lexicon_matches > 0)
-            .map(|best| best.tag().clone())
+            .map(|best| {
+                best.path
+                    .dialect
+                    .as_ref()
+                    .filter(|dialect| self.packs.contains_key(&dialect.tag))
+                    .map_or_else(|| best.tag().clone(), |dialect| dialect.tag.clone())
+            })
     }
 
     /// Reads one sentence in `from` using this store's resolved resources.
@@ -224,21 +365,27 @@ impl PackStore {
         from: &LanguageTag,
     ) -> Result<SentenceAnalysis, LanguageError> {
         if self.use_builtins
+            && let Some(company) = SentenceAnalysis::read_company(text, from)
+        {
+            return Ok(company);
+        }
+        if self.use_builtins
             && !self.packs.contains_key(from)
             && !self.packs.contains_key(&base_tag(from))
         {
             return SentenceAnalysis::read(text, from);
         }
-        let (catalog, profile) = self.language_resources(from).ok_or_else(|| {
+        let resolved = self.cached_resources(from).ok_or_else(|| {
             LanguageError::new(format!("no language pack or profile available for {from}"))
         })?;
+        let (catalog, profile) = resolved.as_ref();
         let resources = LanguageResources {
             language: from,
-            catalog: &catalog,
-            profile: &profile,
+            catalog,
+            profile,
         };
         if base_tag(from).as_str() == "ja" {
-            let morphology = JapaneseMorphology::new(&catalog, &profile.case_marking);
+            let morphology = JapaneseMorphology::new(catalog, &profile.case_marking);
             SentenceAnalysis::read_with_morphology(text, resources, &morphology)
         } else {
             SentenceAnalysis::read_with_language_data(text, resources)
@@ -254,13 +401,19 @@ impl PackStore {
         into: &LanguageTag,
         words: &[(String, String)],
     ) -> Result<String, LanguageError> {
-        let (source_catalog, source_profile) = self.language_resources(from).ok_or_else(|| {
+        let source = self.cached_resources(from).ok_or_else(|| {
             LanguageError::new(format!("no language pack or profile available for {from}"))
         })?;
-        let (target_catalog, target_profile) = self.language_resources(into).ok_or_else(|| {
+        let target = self.cached_resources(into).ok_or_else(|| {
             LanguageError::new(format!("no language pack or profile available for {into}"))
         })?;
+        let (source_catalog, source_profile) = source.as_ref();
+        let (target_catalog, target_profile) = target.as_ref();
         let analysis = if self.use_builtins
+            && let Some(company) = SentenceAnalysis::read_company(text, from)
+        {
+            company
+        } else if self.use_builtins
             && !self.packs.contains_key(from)
             && !self.packs.contains_key(&base_tag(from))
         {
@@ -268,12 +421,12 @@ impl PackStore {
         } else {
             let source_resources = LanguageResources {
                 language: from,
-                catalog: &source_catalog,
-                profile: &source_profile,
+                catalog: source_catalog,
+                profile: source_profile,
             };
             if base_tag(from).as_str() == "ja" {
                 let morphology =
-                    JapaneseMorphology::new(&source_catalog, &source_profile.case_marking);
+                    JapaneseMorphology::new(source_catalog, &source_profile.case_marking);
                 SentenceAnalysis::read_with_morphology(text, source_resources, &morphology)?
             } else {
                 SentenceAnalysis::read_with_language_data(text, source_resources)?
@@ -282,13 +435,13 @@ impl PackStore {
         analysis.realize_with_language_data(
             LanguageResources {
                 language: from,
-                catalog: &source_catalog,
-                profile: &source_profile,
+                catalog: source_catalog,
+                profile: source_profile,
             },
             LanguageResources {
                 language: into,
-                catalog: &target_catalog,
-                profile: &target_profile,
+                catalog: target_catalog,
+                profile: target_profile,
             },
             words,
         )
