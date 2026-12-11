@@ -102,23 +102,33 @@ impl<'a> Realizer<'a> {
         // (English/German/Russian/French `"is house big?"` vs Spanish
         // `«¿Vienes?».`), omit the period from the output text while keeping a
         // zero-width alignment span in `spans` (filtered out by `Realized::words`).
-        let absorb_final_period = profile.orthography.absorbs_period_after_quoted_terminal
-            && forms.len() >= 3
-            && forms[forms.len() - 1] == "."
-            && analysis.words[order[forms.len() - 1]].upos == UPos::Punct
-            && analysis.words[order[forms.len() - 2]].upos == UPos::Punct
-            && matches!(
-                forms[forms.len() - 2].as_str(),
-                "\"" | "”" | "»" | "’" | "'"
-            )
-            && analysis.words[order[forms.len() - 2]]
-                .features
-                .iter()
-                .any(|f| {
-                    f.name.as_str() == "PunctSide" && f.values.iter().any(|v| v.as_str() == "Fin")
-                })
-            && analysis.words[order[forms.len() - 3]].upos == UPos::Punct
-            && matches!(forms[forms.len() - 3].as_str(), "?" | "!");
+        let absorb_final_period =
+            profile.orthography.absorbs_period_after_quoted_terminal && forms.len() >= 3 && {
+                let period = &analysis.words[order[forms.len() - 1]];
+                let close_quote = &analysis.words[order[forms.len() - 2]];
+                let inner_term = &analysis.words[order[forms.len() - 3]];
+                forms[forms.len() - 1] == "."
+                    && period.upos == UPos::Punct
+                    && close_quote.upos == UPos::Punct
+                    && matches!(
+                        forms[forms.len() - 2].as_str(),
+                        "\"" | "”" | "»" | "’" | "'"
+                    )
+                    && close_quote.features.iter().any(|f| {
+                        f.name.as_str() == "PunctSide"
+                            && f.values.iter().any(|v| v.as_str() == "Fin")
+                    })
+                    && inner_term.upos == UPos::Punct
+                    && matches!(forms[forms.len() - 3].as_str(), "?" | "!")
+                    && close_quote.head.is_some()
+                    && close_quote.head == inner_term.head
+                    && close_quote.head.is_some_and(|quoted_head| {
+                        let clause = &analysis.words[quoted_head];
+                        clause.upos != UPos::Punct
+                            && clause.relation.relation == UniversalRelation::Ccomp
+                            && period.head == clause.head
+                    })
+            };
 
         let mut text = String::new();
         let mut spans = vec![Span::EMPTY; forms.len()];

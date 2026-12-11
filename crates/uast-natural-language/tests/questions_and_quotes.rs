@@ -887,6 +887,43 @@ fn coordinated_subjects_elided_period_tokens_and_spanish_quote_periods() {
     assert_eq!(realized_ru.spans.len(), ru_quote_tree.words.len());
     assert!(realized_ru.words().all(|tok| !tok.is_empty()));
 
+    // A quoted symbol (not a `ccomp` clause, e.g. `Напишите знак «?».`) keeps
+    // its outer sentence period even when the profile absorbs periods after
+    // direct quoted speech.
+    let ru_symbol_tree = DependencyAnalysis::from_conllu(
+        "1\tНапишите\tнаписать\tVERB\t_\tMood=Imp\t0\troot\t_\t_\n\
+         2\tзнак\tзнак\tNOUN\t_\tCase=Acc|Number=Sing\t1\tobj\t_\t_\n\
+         3\t«\t«\tPUNCT\t_\tPunctSide=Ini\t4\tpunct\t_\t_\n\
+         4\t?\t_\tPUNCT\t_\t_\t2\tappos\t_\t_\n\
+         5\t»\t»\tPUNCT\t_\tPunctSide=Fin\t4\tpunct\t_\t_\n\
+         6\t.\t.\tPUNCT\t_\t_\t1\tpunct\t_\t_\n",
+    )
+    .expect("valid Russian quoted-symbol tree");
+    for (hw, upos, form, feats) in [
+        ("написать", UPos::Verb, "напишите", vec!["Mood=Imp"]),
+        ("знак", UPos::Noun, "знак", vec!["Case=Acc", "Number=Sing"]),
+    ] {
+        ru_cat.lexicon.push(uast_core::Lexeme {
+            headword: hw.to_string(),
+            language: ru.clone(),
+            upos: Some(upos),
+            inflections: vec![uast_core::Inflection {
+                form: form.to_string(),
+                features: feats.into_iter().map(|f| f.parse().unwrap()).collect(),
+                dialect: None,
+            }],
+            ..uast_core::Lexeme::default()
+        });
+    }
+    let realized_ru_symbol = Realizer::new(&ru_cat)
+        .realize(&ru_symbol_tree, &ru, &LanguageProfile::russian())
+        .expect("realizes Russian quoted symbol");
+    assert!(
+        realized_ru_symbol.text.ends_with("»."),
+        "quoted symbol must keep outer sentence period, got {:?}",
+        realized_ru_symbol.text
+    );
+
     // 4. Spanish preserves the outer matrix period after a quoted question
     // (`«... ?».`), unlike English and Russian.
     let es_quote_tree = DependencyAnalysis::from_conllu(
