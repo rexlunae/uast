@@ -453,6 +453,59 @@ impl Sema {
         self.intern(Type::Unknown(Rc::from(text)))
     }
 
+    /// Registers any unqualified elaborated record tags (`struct Tag`,
+    /// `class Tag`, `union Tag`) appearing inside `ty` in the current scope
+    /// without evaluating unrelated sub-types. Used at block-local alias
+    /// declarations (`using A = struct Tag*;`, `typedef struct Tag* A;`) so
+    /// tag lookup visibility stays tied to the declaration on every pass.
+    pub(crate) fn register_elaborated_tags(&mut self, ty: &TypeName, ctx: &Context) {
+        match ty {
+            TypeName::Elaborated(key, name) => {
+                for part in &name.parts {
+                    if let Some(args) = &part.arguments {
+                        for arg in args {
+                            self.register_elaborated_tags_in_arg(arg, ctx);
+                        }
+                    }
+                }
+                if matches!(key.as_ref(), "class" | "struct" | "union") {
+                    let _ = self.resolve_elaborated_type(key, name, ctx);
+                }
+            }
+            TypeName::Qualified(_, i)
+            | TypeName::Pointer(i)
+            | TypeName::LvalueReference(i)
+            | TypeName::RvalueReference(i)
+            | TypeName::MemberPointer(_, i)
+            | TypeName::Array(i, _)
+            | TypeName::Pack(i) => self.register_elaborated_tags(i, ctx),
+            TypeName::Function(ft) => {
+                self.register_elaborated_tags(&ft.result, ctx);
+                for p in &ft.parameters {
+                    self.register_elaborated_tags(&p.ty, ctx);
+                }
+            }
+            TypeName::Named(name) => {
+                for part in &name.parts {
+                    if let Some(args) = &part.arguments {
+                        for arg in args {
+                            self.register_elaborated_tags_in_arg(arg, ctx);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn register_elaborated_tags_in_arg(&mut self, arg: &TemplateArgument, ctx: &Context) {
+        match arg {
+            TemplateArgument::Type(t) => self.register_elaborated_tags(t, ctx),
+            TemplateArgument::Pack(inner) => self.register_elaborated_tags_in_arg(inner, ctx),
+            TemplateArgument::Expression(_) => {}
+        }
+    }
+
     /// The nearest enclosing block scope, namespace's first declaration, or
     /// the unit — where an elaborated-type-specifier declares an unseen tag
     /// ([dcl.type.elab]/3).

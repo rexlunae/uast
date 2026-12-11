@@ -6438,12 +6438,38 @@ static auto read_before_tag() {
     return a;
 }
 
+static int AliasTag = 3;
+static auto alias_tag_through_lambda() {
+    int before = AliasTag;
+    using A = struct AliasTag*;
+    auto g = [] {
+        A p = nullptr;
+        return p;
+    };
+    auto p = g();
+    AliasTag* q = p;
+    return q == nullptr ? before + 4 : 0;
+}
+
+static auto typedef_tag_unused() {
+    typedef struct TypedefTag* B;
+    (void)sizeof(B);
+    TypedefTag* q = nullptr;
+    return q == nullptr ? 5 : 0;
+}
+
 int main() {
     int c1 = count_for(ptr_for<1>());
     int c2 = count_for(ptr_for<2>());
     int comma_sz = int(sizeof(decltype((CommaRank{}, 1))));
     const int* p = RvalConv{};
-    return c1 * 10 + c2 + comma_sz * 100 + *p + read_before_tag();
+    return c1 * 10
+        + c2
+        + comma_sz * 100
+        + *p
+        + read_before_tag()
+        + alias_tag_through_lambda()
+        + typedef_tag_unused();
 }
 "#,
     );
