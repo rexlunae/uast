@@ -596,16 +596,43 @@ impl Translator {
                     && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
                 {
                     drop_dummy_do.insert(idx);
-                    let carried: Vec<Feature> = word
+                    let mut carried: Vec<Feature> = word
                         .features
                         .iter()
-                        .filter(|f| {
-                            f.name == FeatureName::TENSE
-                                || f.name == FeatureName::NUMBER
-                                || f.name == FeatureName::PERSON
-                        })
+                        .filter(|f| f.name == FeatureName::TENSE)
                         .cloned()
                         .collect();
+                    // Resolve Person/Number from the clause's subject rather
+                    // than from ambiguous surface `do` (which matches 1st, 2nd,
+                    // and plural 3rd person). Only fall back to `do`'s own
+                    // features when the surface spelling unambiguously fixes
+                    // them (`does` -> 3rd singular).
+                    let subject = out.words.iter().find(|dep| {
+                        dep.head == Some(head)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Nsubj | UniversalRelation::Csubj
+                            )
+                    });
+                    let (mut subj_person, mut subj_number) = subject
+                        .map(|subj| subject_person_and_number(subj, from, &self.source_lexicon))
+                        .unwrap_or((None, None));
+                    if word.form.eq_ignore_ascii_case("does") {
+                        if subj_person.is_none() {
+                            subj_person =
+                                Some(Feature::new(FeatureName::PERSON, FeatureValue::THIRD));
+                        }
+                        if subj_number.is_none() {
+                            subj_number =
+                                Some(Feature::new(FeatureName::NUMBER, FeatureValue::SING));
+                        }
+                    }
+                    if let Some(person) = subj_person {
+                        carried.push(person);
+                    }
+                    if let Some(number) = subj_number {
+                        carried.push(number);
+                    }
                     if !carried.is_empty() {
                         carried_from_do.insert(head, carried);
                     }

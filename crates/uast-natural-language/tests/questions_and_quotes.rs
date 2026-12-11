@@ -197,13 +197,21 @@ fn quoted_clauses_and_degree_adverbials_transfer_through_omw_concepts() {
         "Why can child not say \"house is big\" more quietly?"
     );
 
-    // 3. Direct quoted question inside a declarative matrix clause keeps `?`
-    // inside the closing quote (`big?".`), never `big"?.`.
+    // 3. Direct quoted question at sentence end keeps `?` inside the closing
+    // quote and suppresses the redundant trailing matrix period (`big?"`),
+    // while preserving the matrix period when further words follow the quote
+    // (`"is house big?" quietly.`).
     assert_eq!(
         store
             .translate_sentence("子供は「家は大きいか？」と言う。", &ja, &en, &[])
             .expect("translates quoted Japanese question to English"),
-        "Child says \"is house big?\"."
+        "Child says \"is house big?\""
+    );
+    assert_eq!(
+        store
+            .translate_sentence("子供は静かに「家は大きいか？」と言う。", &ja, &en, &[])
+            .expect("preserves matrix period when adverb follows quoted question"),
+        "Child says \"is house big?\" quietly."
     );
 }
 
@@ -428,5 +436,192 @@ fn japanese_questions_preserve_question_force_in_mandarin_and_enforce_english_su
             .translate_sentence("あれらは本を読むか。", &ja, &en, &[])
             .is_err(),
         "pronoun with unknown person/number must not default to third-person Does"
+    );
+}
+
+#[test]
+fn second_person_copula_and_do_support_and_postpositive_subject_adjectives() {
+    let ja = tag("ja");
+    let en = tag("en");
+    let de = tag("de");
+    let you_concept: uast_core::ConceptId = "uast:you".parse().unwrap();
+
+    // 1. Singular second-person subject (`あなた` -> `you`) selects `Are`/`Were`,
+    // never third-person `Is`/`Was`, AND `Do you see the man?` -> German
+    // selects second-person `Siehst du den Mann?`, never first-person `Sehe`.
+    let mut ja_pack = LanguagePack::new(PackMetadata {
+        name: "Ja 2sg Test".to_string(),
+        language: ja.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    ja_pack.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "あなた".to_string(),
+        language: ja.clone(),
+        upos: Some(UPos::Pron),
+        concepts: vec![you_concept.clone()],
+        inflections: vec![uast_core::Inflection {
+            form: "あなた".to_string(),
+            features: vec!["Number=Sing".parse().unwrap(), "Person=2".parse().unwrap()],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "En 2sg + Postpositive Adj Test".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_pack.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "you".to_string(),
+        language: en.clone(),
+        upos: Some(UPos::Pron),
+        concepts: vec![you_concept.clone()],
+        inflections: vec![uast_core::Inflection {
+            form: "you".to_string(),
+            features: vec![
+                "Case=Nom".parse().unwrap(),
+                "Number=Sing".parse().unwrap(),
+                "Person=2".parse().unwrap(),
+            ],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    en_pack.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "present".to_string(),
+        language: en.clone(),
+        upos: Some(UPos::Adj),
+        inflections: vec![uast_core::Inflection {
+            form: "present".to_string(),
+            features: Vec::new(),
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+
+    let mut de_pack = LanguagePack::new(PackMetadata {
+        name: "De 2sg + 1sg Test".to_string(),
+        language: de.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    de_pack.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "du".to_string(),
+        language: de.clone(),
+        upos: Some(UPos::Pron),
+        concepts: vec![you_concept],
+        inflections: vec![uast_core::Inflection {
+            form: "du".to_string(),
+            features: vec![
+                "Case=Nom".parse().unwrap(),
+                "Number=Sing".parse().unwrap(),
+                "Person=2".parse().unwrap(),
+            ],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    de_pack.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "ich".to_string(),
+        language: de.clone(),
+        upos: Some(UPos::Pron),
+        concepts: vec!["uast:i".parse().unwrap()],
+        inflections: vec![uast_core::Inflection {
+            form: "ich".to_string(),
+            features: vec![
+                "Case=Nom".parse().unwrap(),
+                "Number=Sing".parse().unwrap(),
+                "Person=1".parse().unwrap(),
+            ],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    de_pack.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "sehen".to_string(),
+        language: de.clone(),
+        upos: Some(UPos::Verb),
+        concepts: vec!["uast:see".parse().unwrap()],
+        inflections: vec![
+            uast_core::Inflection {
+                form: "sehe".to_string(),
+                features: vec![
+                    "Number=Sing".parse().unwrap(),
+                    "Person=1".parse().unwrap(),
+                    "Tense=Pres".parse().unwrap(),
+                ],
+                dialect: None,
+            },
+            uast_core::Inflection {
+                form: "siehst".to_string(),
+                features: vec![
+                    "Number=Sing".parse().unwrap(),
+                    "Person=2".parse().unwrap(),
+                    "Tense=Pres".parse().unwrap(),
+                ],
+                dialect: None,
+            },
+            uast_core::Inflection {
+                form: "sieht".to_string(),
+                features: vec![
+                    "Number=Sing".parse().unwrap(),
+                    "Person=3".parse().unwrap(),
+                    "Tense=Pres".parse().unwrap(),
+                ],
+                dialect: None,
+            },
+        ],
+        ..uast_core::Lexeme::default()
+    });
+
+    let mut store = PackStore::with_builtins();
+    store.add(ja_pack);
+    store.add(en_pack);
+    store.add(de_pack);
+
+    // Singular `you` bare predicates (present and past):
+    assert_eq!(
+        store
+            .translate_sentence("あなたは大きいか。", &ja, &en, &[])
+            .expect("ja 2sg pres -> en"),
+        "Are you big?"
+    );
+    assert_eq!(
+        store
+            .translate_sentence("あなたは大きかったか。", &ja, &en, &[])
+            .expect("ja 2sg past -> en"),
+        "Were you big?"
+    );
+
+    // Distinct 1st vs 2nd person German forms from English `Do` questions:
+    assert_eq!(
+        store
+            .translate_sentence("Do you see the man?", &en, &de, &[])
+            .expect("en 2sg do -> de"),
+        "Siehst du den Mann?"
+    );
+    assert_eq!(
+        store
+            .translate_sentence("Do I see the man?", &en, &de, &[])
+            .expect("en 1sg do -> de"),
+        "Sehe ich den Mann?"
+    );
+
+    // Postpositive adjective on the subject in a modal question does not split
+    // the subject from the lexical verb predicate:
+    let modal_postpositive = store
+        .read_sentence("Can the child present read the book?", &en)
+        .expect("reads modal question with postpositive subject adjective");
+    let root_idx = modal_postpositive.analysis.root().expect("root");
+    assert_eq!(
+        modal_postpositive.analysis.words[root_idx].lemma.as_deref(),
+        Some("read"),
+        "verb `read` must remain the clause root, not postpositive `present`"
     );
 }

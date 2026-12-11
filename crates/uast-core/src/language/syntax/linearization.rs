@@ -570,17 +570,24 @@ impl Linearization {
             .count();
         let pre_constituents = &kids[opening_punct_count..split];
         // A verb-second language fronts the finite verb in matrix clauses and
-        // direct-quoted clauses (which carry an opening quote dependent), while
-        // keeping embedded indirect clauses (`ccomp` without direct-quote
-        // punctuation) in subordinate order:
+        // direct-quoted clauses (framed by matching quotation marks without a
+        // subordinating complementizer `mark`), while keeping embedded indirect
+        // or parenthesized subordinate clauses in subordinate order:
         // - polar interrogative (`Mood=Int` without a fronted `PronType=Int`
         //   constituent): verb-first (*Sieht der Hund den Mann?*).
         // - declarative or wh-interrogative with >1 pre-verbal constituent:
         //   verb-second (*Warum sieht der Hund den Mann?*).
+        let has_mark = kids
+            .iter()
+            .any(|&kid| analysis.words[kid].relation.relation == UniversalRelation::Mark);
         let is_direct_quote = word.relation.relation == UniversalRelation::Ccomp
+            && !has_mark
             && kids
                 .iter()
-                .any(|&kid| is_opening_punct(&analysis.words[kid]));
+                .any(|&kid| is_opening_quote(&analysis.words[kid]))
+            && kids
+                .iter()
+                .any(|&kid| is_closing_quote(&analysis.words[kid]));
         let is_v2_clause = (root || is_direct_quote) && self.verb_second && finite_verb(word);
         let is_interrogative = word.features.iter().any(|feature| {
             feature.name == FeatureName::MOOD
@@ -626,6 +633,30 @@ fn is_opening_punct(word: &SyntacticWord) -> bool {
             feature.name.as_str() == "PunctSide"
                 && feature.values.iter().any(|value| value.as_str() == "Ini")
         })
+}
+
+/// Whether a dependent is an opening quotation mark (`PunctSide=Ini` with a
+/// quotation character, distinct from parentheses or brackets).
+fn is_opening_quote(word: &SyntacticWord) -> bool {
+    is_opening_punct(word)
+        && matches!(
+            word.form.as_str(),
+            "\"" | "“" | "„" | "«" | "»" | "「" | "『" | "'" | "‘" | "‚" | "‹" | "›"
+        )
+}
+
+/// Whether a dependent is a closing quotation mark (`PunctSide=Fin` with a
+/// quotation character).
+fn is_closing_quote(word: &SyntacticWord) -> bool {
+    word.relation.relation == UniversalRelation::Punct
+        && word.features.iter().any(|feature| {
+            feature.name.as_str() == "PunctSide"
+                && feature.values.iter().any(|value| value.as_str() == "Fin")
+        })
+        && matches!(
+            word.form.as_str(),
+            "\"" | "”" | "“" | "»" | "«" | "」" | "』" | "'" | "’" | "‘" | "›" | "‹"
+        )
 }
 
 /// Whether `at` or any descendant in its subtree carries `name=value`.
@@ -922,6 +953,32 @@ mod tests {
         assert_eq!(
             indirect_forms,
             ["Er", "fragt", "ob", "der", "Hund", "sieht", "."]
+        );
+
+        // 5. Parenthesized subordinate complement (`Er sagt ( dass der Hund liest ) .`)
+        // carries `PunctSide=Ini`/`Fin` on `(`/`)`, NOT quotes, so it stays in
+        // subordinate order instead of applying V2 after `dass`.
+        let parenthesized = DependencyAnalysis::from_conllu(
+            "1\tEr\ter\tPRON\t_\t_\t2\tnsubj\t_\t_\n\
+             2\tsagt\tsagen\tVERB\t_\tTense=Pres\t0\troot\t_\t_\n\
+             3\t(\t(\tPUNCT\t_\tPunctSide=Ini\t7\tpunct\t_\t_\n\
+             4\tdass\tdass\tSCONJ\t_\t_\t7\tmark\t_\t_\n\
+             5\tder\tder\tDET\t_\t_\t6\tdet\t_\t_\n\
+             6\tHund\tHund\tNOUN\t_\t_\t7\tnsubj\t_\t_\n\
+             7\tliest\tlesen\tVERB\t_\tTense=Pres\t2\tccomp\t_\t_\n\
+             8\t)\t)\tPUNCT\t_\tPunctSide=Fin\t7\tpunct\t_\t_\n\
+             9\t.\t.\tPUNCT\t_\t_\t2\tpunct\t_\t_\n",
+        )
+        .expect("parenthesized analysis");
+        let paren_forms: Vec<&str> = german
+            .order(&parenthesized)
+            .expect("orders parenthesized complement")
+            .into_iter()
+            .map(|i| parenthesized.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            paren_forms,
+            ["Er", "sagt", "(", "dass", "der", "Hund", "liest", ")", "."]
         );
     }
 }

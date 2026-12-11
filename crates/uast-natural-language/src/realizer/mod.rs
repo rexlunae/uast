@@ -140,6 +140,31 @@ impl<'a> Realizer<'a> {
             } else {
                 None
             };
+            // In spaced orthographies (such as English and German), a trailing
+            // matrix period immediately following a direct quotation that
+            // already ends with `?` or `!` (`"is house big?"`) is absorbed by
+            // the quoted terminal punctuation rather than emitted as `?".`.
+            // When further tokens follow the quote (`"is house big?" quietly.`),
+            // the period is not adjacent to the closing quote and is preserved.
+            if width == 1
+                && at + 1 == forms.len()
+                && at >= 2
+                && profile.orthography.separates()
+                && token == "."
+                && analysis.words[order[at]].upos == UPos::Punct
+                && analysis.words[order[at - 1]].upos == UPos::Punct
+                && matches!(forms[at - 1].as_str(), "\"" | "”" | "»" | "’" | "'")
+                && analysis.words[order[at - 1]].features.iter().any(|f| {
+                    f.name.as_str() == "PunctSide" && f.values.iter().any(|v| v.as_str() == "Fin")
+                })
+                && analysis.words[order[at - 2]].upos == UPos::Punct
+                && matches!(forms[at - 2].as_str(), "?" | "!")
+            {
+                let end = text.len() as u64;
+                spans[at] = Span::new(end, end).expect("empty span at end");
+                at += 1;
+                continue;
+            }
             // `write` puts a space between tokens only where the language puts
             // one, so a language that writes its words together writes this
             // token against the last without the words changing at all.

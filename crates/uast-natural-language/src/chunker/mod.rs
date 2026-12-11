@@ -934,7 +934,25 @@ impl<'a> Chunker<'a> {
         {
             let aux = *at;
             *at += 1;
-            let subject = self.noun_phrase_inner(words, nodes, at, language, true)?;
+            // Only a copular auxiliary (*is/are/was/were*) can introduce a
+            // predicative adjective directly after the subject; modal and `do`
+            // auxiliaries (*can/could/do/does/did*) require a following verb,
+            // so postpositive adjectives on the subject (*Can the child present
+            // read the book?*) remain part of the subject NP.
+            let is_copular_aux = words[aux].concept.as_ref() == Some(&uast_core::ConceptId::COPULA)
+                || !matches!(
+                    words[aux].lemma.as_str(),
+                    "do" | "can"
+                        | "could"
+                        | "will"
+                        | "would"
+                        | "shall"
+                        | "should"
+                        | "may"
+                        | "might"
+                        | "must"
+                );
+            let subject = self.noun_phrase_inner(words, nodes, at, language, is_copular_aux)?;
             let mut post_subject_modifiers = Vec::new();
             while words.get(*at).is_some_and(|word| {
                 word.upos == UPos::Adv
@@ -1593,6 +1611,9 @@ impl<'a> Chunker<'a> {
                         )
                     }))
                     || (stop_before_predicative_adj
+                        && !words
+                            .get(*at + 1)
+                            .is_some_and(|next| next.upos == UPos::Verb)
                         && (!self.follows_its_head(UniversalRelation::Amod)
                             || !words.get(*at + 1).is_some_and(|next| {
                                 matches!(
