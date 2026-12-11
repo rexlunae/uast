@@ -1,6 +1,7 @@
 use uast_core::{ConceptId, Feature, Morpheme, Span, UPos};
 
 /// One word of the sentence, as the lexicon describes it.
+#[derive(Clone)]
 pub(super) struct Word {
     pub(super) form: String,
     pub(super) lemma: String,

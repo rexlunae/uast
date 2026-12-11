@@ -105,25 +105,36 @@ impl<'a> Chunker<'a> {
         }
         punctuation.reverse();
 
-        let (words, multiword_tokens) = self.words(&tokens, language)?;
+        let (word_candidates, multiword_tokens) = self.words_candidates(&tokens, language)?;
         // The clause shape decides the reader, whatever the language's
         // segmentation: a verb-final language whose text is already tokenized --
         // Korean, whose particles are words of their own -- reads its phrases by
         // the particles that follow them, exactly as Japanese does once its
         // pieces are words. A subject-first language reads positionally.
-        match ClauseOrder::of(self.profile) {
-            // A verb-final language whose text is already tokenized reads its
-            // phrases by the particles that follow them, exactly as Japanese
-            // does once its pieces are words; a subject-first language reads
-            // positionally.
-            ClauseOrder::VerbLast => self.particle_clause(words, punctuation, language),
-            // A verb-initial clause and a subject-first one differ in where the
-            // roles fall, and the clause reader decides that from the stated
-            // shape, so both read positionally.
-            ClauseOrder::SubjectFirst | ClauseOrder::VerbInitial => {
-                self.read(words, multiword_tokens, punctuation, language)
+        //
+        // When a surface form has multiple POS entries in the catalog (for
+        // example, a treebank where `book` is both a frequent verb and a noun),
+        // candidates are tried in catalog/frequency order so isolated preference
+        // is preserved while sentence context can still recover the grammatical
+        // word class.
+        try_word_readings(&word_candidates, |words| {
+            match ClauseOrder::of(self.profile) {
+                // A verb-final language whose text is already tokenized reads its
+                // phrases by the particles that follow them, exactly as Japanese
+                // does once its pieces are words; a subject-first language reads
+                // positionally.
+                ClauseOrder::VerbLast => self.particle_clause(words, punctuation.clone(), language),
+                // A verb-initial clause and a subject-first one differ in where the
+                // roles fall, and the clause reader decides that from the stated
+                // shape, so both read positionally.
+                ClauseOrder::SubjectFirst | ClauseOrder::VerbInitial => self.read(
+                    words,
+                    multiword_tokens.clone(),
+                    punctuation.clone(),
+                    language,
+                ),
             }
-        }
+        })
     }
 
     /// `text` read as `language` with a morphological layer: the pieces are
@@ -391,16 +402,17 @@ impl<'a> Chunker<'a> {
         Ok(analysis)
     }
 
-    /// The lexicon's reading of each token, or the first one it does not have.
+    /// The lexicon's distinct-POS readings of each token, or the first token it
+    /// does not have.
     ///
     /// A token the language fuses is read as the words it holds -- *del* is
     /// *de* and *el* -- and recorded as a multiword token, so the analysis says
     /// two words where the text wrote one.
-    fn words(
+    fn words_candidates(
         &self,
         tokens: &[(String, TokenKind, Span)],
         language: &LanguageTag,
-    ) -> Result<(Vec<Word>, Vec<MultiwordToken>), LanguageError> {
+    ) -> Result<(Vec<Vec<Word>>, Vec<MultiwordToken>), LanguageError> {
         let mut words = Vec::new();
         let mut multiword = Vec::new();
         for (form, kind, span) in tokens {
@@ -422,7 +434,7 @@ impl<'a> Chunker<'a> {
                 }
                 let first = words.len();
                 for part in &fusion.forms {
-                    words.push(self.word(part, language, None)?);
+                    words.push(self.word_candidates(part, language, None)?);
                 }
                 multiword.push(MultiwordToken {
                     form: form.clone(),
@@ -433,50 +445,81 @@ impl<'a> Chunker<'a> {
                 });
                 continue;
             }
-            words.push(self.word(form, language, Some(*span))?);
+            words.push(self.word_candidates(form, language, Some(*span))?);
         }
         Ok((words, multiword))
     }
 
-    /// One word, as the lexicon describes it.
+    /// One word, as the lexicon describes it (highest-priority reading).
     fn word(
         &self,
         form: &str,
         language: &LanguageTag,
         span: Option<Span>,
     ) -> Result<Word, LanguageError> {
-        let (lexeme, matched) = self
-            .catalog
-            .lexicon
-            .iter()
-            .filter(|entry| entry.language == *language)
-            .find_map(|entry| entry.match_word(form).map(|matched| (entry, matched)))
+        self.word_candidates(form, language, span)?
+            .into_iter()
+            .next()
             .ok_or_else(|| {
                 LanguageError::new(format!(
                     "the lexicon has no {form:?} in {language}, so it cannot be read"
                 ))
-            })?;
-        let upos = lexeme.upos.ok_or_else(|| {
-            LanguageError::new(format!(
+            })
+    }
+
+    /// All distinct-POS lexicon readings for `form`, preserving catalog order.
+    fn word_candidates(
+        &self,
+        form: &str,
+        language: &LanguageTag,
+        span: Option<Span>,
+    ) -> Result<Vec<Word>, LanguageError> {
+        let mut readings = Vec::new();
+        let mut saw_match = false;
+        for lexeme in self
+            .catalog
+            .lexicon
+            .iter()
+            .filter(|entry| entry.language == *language)
+        {
+            let Some(matched) = lexeme.match_word(form) else {
+                continue;
+            };
+            saw_match = true;
+            let Some(upos) = lexeme.upos else {
+                continue;
+            };
+            if readings.iter().any(|word: &Word| word.upos == upos) {
+                continue;
+            }
+            let concept = crate::translate::unique_concept_for_forms(
+                &self.catalog.lexicon,
+                Some(language),
+                &[form],
+                Some(upos),
+            );
+            readings.push(Word {
+                form: form.to_string(),
+                lemma: matched.headword,
+                upos,
+                features: matched.features,
+                morphology_features: Vec::new(),
+                span,
+                concept,
+                morphemes: Vec::new(),
+            });
+        }
+        if !readings.is_empty() {
+            return Ok(readings);
+        }
+        if saw_match {
+            return Err(LanguageError::new(format!(
                 "the lexicon does not say what part of speech {form:?} is"
-            ))
-        })?;
-        let concept = crate::translate::unique_concept_for_forms(
-            &self.catalog.lexicon,
-            Some(language),
-            &[form],
-            Some(upos),
-        );
-        Ok(Word {
-            form: form.to_string(),
-            lemma: matched.headword,
-            upos,
-            features: matched.features,
-            morphology_features: Vec::new(),
-            span,
-            concept,
-            morphemes: Vec::new(),
-        })
+            )));
+        }
+        Err(LanguageError::new(format!(
+            "the lexicon has no {form:?} in {language}, so it cannot be read"
+        )))
     }
 
     /// A word a morphological layer read: its lemma and class come from the
@@ -1831,6 +1874,48 @@ fn is_first_or_second_person(word: &Word) -> bool {
         feature.has(&FeatureName::PERSON, &FeatureValue::FIRST)
             || feature.has(&FeatureName::PERSON, &FeatureValue::SECOND)
     })
+}
+
+fn try_word_readings<F>(
+    candidates: &[Vec<Word>],
+    mut parse: F,
+) -> Result<DependencyAnalysis, LanguageError>
+where
+    F: FnMut(Vec<Word>) -> Result<DependencyAnalysis, LanguageError>,
+{
+    const MAX_ATTEMPTS: usize = 64;
+    let mut indices = vec![0usize; candidates.len()];
+    let mut first_error = None;
+    for _ in 0..MAX_ATTEMPTS {
+        let words: Vec<Word> = candidates
+            .iter()
+            .zip(&indices)
+            .map(|(options, &choice)| options[choice].clone())
+            .collect();
+        match parse(words) {
+            Ok(analysis) => return Ok(analysis),
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
+        let mut advanced = false;
+        for pos in (0..candidates.len()).rev() {
+            if indices[pos] + 1 < candidates[pos].len() {
+                indices[pos] += 1;
+                for reset in &mut indices[pos + 1..] {
+                    *reset = 0;
+                }
+                advanced = true;
+                break;
+            }
+        }
+        if !advanced {
+            break;
+        }
+    }
+    Err(first_error.unwrap_or_else(|| LanguageError::new("no word readings to parse")))
 }
 
 #[cfg(test)]

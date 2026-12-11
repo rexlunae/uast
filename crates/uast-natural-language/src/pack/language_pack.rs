@@ -237,20 +237,11 @@ impl LanguagePack {
 
 /// Merges a batch of `incoming` lexemes into `lexicon` in amortized linear
 /// time using a `(language, headword)` bucket index.
+///
+/// Entries that both carry inflections and disjoint explicit concepts represent
+/// distinct same-POS homograph senses (for example, masculine vs. feminine
+/// `capital`) and are preserved as separate entries rather than collapsed.
 pub(super) fn merge_lexemes(lexicon: &mut Vec<Lexeme>, incoming: impl IntoIterator<Item = Lexeme>) {
-    merge_lexemes_with_precedence(lexicon, incoming, false);
-}
-
-/// Like [`merge_lexemes`], with optional concept precedence: when
-/// `prefer_existing_concepts` is `true`, an existing entry that already carries
-/// explicit concepts (for example, from a regional dialect pack) keeps its own
-/// concept bindings instead of inheriting lower-precedence base concepts, while
-/// still merging missing UPos and inflections.
-pub(super) fn merge_lexemes_with_precedence(
-    lexicon: &mut Vec<Lexeme>,
-    incoming: impl IntoIterator<Item = Lexeme>,
-    prefer_existing_concepts: bool,
-) {
     let mut index: HashMap<(LanguageTag, String), Vec<usize>> = HashMap::new();
     for (at, entry) in lexicon.iter().enumerate() {
         index
@@ -263,15 +254,90 @@ pub(super) fn merge_lexemes_with_precedence(
         let existing_pos = index.get(&key).and_then(|slots| {
             slots.iter().copied().find(|&slot| {
                 let current = &lexicon[slot];
-                current.upos == entry.upos || current.upos.is_none() || entry.upos.is_none()
+                let upos_ok =
+                    current.upos == entry.upos || current.upos.is_none() || entry.upos.is_none();
+                if !upos_ok {
+                    return false;
+                }
+                let distinct_homograph = !current.concepts.is_empty()
+                    && !entry.concepts.is_empty()
+                    && !current.inflections.is_empty()
+                    && !entry.inflections.is_empty()
+                    && !current
+                        .concepts
+                        .iter()
+                        .any(|concept| entry.concepts.contains(concept));
+                !distinct_homograph
             })
         });
         if let Some(slot) = existing_pos {
-            merge_into_lexeme(&mut lexicon[slot], entry, prefer_existing_concepts);
+            merge_into_lexeme(&mut lexicon[slot], entry, false);
         } else {
             let slot = lexicon.len();
             lexicon.push(entry);
             index.entry(key).or_default().push(slot);
+        }
+    }
+}
+
+/// Merges a lower-priority tier (such as a base pack or built-in seed) into a
+/// higher-priority lexicon (such as an exact dialect pack).
+///
+/// Precedence applies strictly across tiers: separate same-POS homograph senses
+/// already present within a tier remain distinct, and lower-tier entries only
+/// extend matching higher-tier entries (preserving higher-tier concepts when
+/// set) or append when absent from all higher tiers.
+pub(super) fn merge_lower_tier_lexemes(
+    higher: &mut Vec<Lexeme>,
+    lower: impl IntoIterator<Item = Lexeme>,
+) {
+    let mut higher_index: HashMap<(LanguageTag, String), Vec<usize>> = HashMap::new();
+    for (at, entry) in higher.iter().enumerate() {
+        higher_index
+            .entry((entry.language.clone(), entry.headword.clone()))
+            .or_default()
+            .push(at);
+    }
+    for entry in lower {
+        let key = (entry.language.clone(), entry.headword.clone());
+        let compatible: Vec<usize> = higher_index
+            .get(&key)
+            .map(|slots| {
+                slots
+                    .iter()
+                    .copied()
+                    .filter(|&slot| {
+                        let current = &higher[slot];
+                        current.upos == entry.upos || current.upos.is_none() || entry.upos.is_none()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if compatible.is_empty() {
+            // Absent from all higher tiers: append without collapsing multiple
+            // homographs that coexist within this lower tier.
+            higher.push(entry);
+            continue;
+        }
+        let target_slot = compatible
+            .iter()
+            .copied()
+            .find(|&slot| {
+                !entry.concepts.is_empty()
+                    && higher[slot]
+                        .concepts
+                        .iter()
+                        .any(|concept| entry.concepts.contains(concept))
+            })
+            .or_else(|| {
+                compatible
+                    .iter()
+                    .copied()
+                    .find(|&slot| higher[slot].concepts.is_empty())
+            })
+            .or_else(|| (compatible.len() == 1).then_some(compatible[0]));
+        if let Some(slot) = target_slot {
+            merge_into_lexeme(&mut higher[slot], entry, true);
         }
     }
 }

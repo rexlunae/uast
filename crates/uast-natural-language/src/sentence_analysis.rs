@@ -361,9 +361,9 @@ impl SentenceAnalysis {
                 )
                 .express(&target_tag, ConceptId::COMPANY_NAME, &name);
         }
-        let mut translated = translator
+        let (mut translated, explicit_origins) = translator
             .with_lexicon(&target_catalog)
-            .translate_recorded(&self.analysis, &source_tag, &target_tag)?;
+            .translate_recorded_with_overrides(&self.analysis, &source_tag, &target_tag)?;
         if !source_tag.is_compatible_with(&target_tag) {
             // A bare nominal/adjectival clause (subject + non-verb root without
             // a copula) cannot be realized as a complete clause in a target that
@@ -426,15 +426,7 @@ impl SentenceAnalysis {
                     }
                 } else if let Some(origin_idx) = origin {
                     let source_word = &self.analysis.words[*origin_idx];
-                    let source_lemma = source_word
-                        .lemma
-                        .as_deref()
-                        .unwrap_or(source_word.form.as_str());
-                    let explicitly_mapped = words.iter().any(|(from_lemma, _)| {
-                        from_lemma.eq_ignore_ascii_case(source_lemma)
-                            || from_lemma.eq_ignore_ascii_case(&source_word.form)
-                    });
-                    if !explicitly_mapped {
+                    if !explicit_origins.contains(origin_idx) {
                         return Err(LanguageError::new(format!(
                             "no unambiguous translation for {:?}",
                             source_word.form

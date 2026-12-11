@@ -487,14 +487,10 @@ impl Translator {
         from: &LanguageTag,
         to: &LanguageTag,
     ) -> Result<(DependencyAnalysis, Vec<uast_core::Loss>), LanguageError> {
-        self.hop_with(source, from, to, &self.lexicon)
+        let (analysis, losses, _) = self.hop_with_overrides(source, from, to, &self.lexicon)?;
+        Ok((analysis, losses))
     }
 
-    /// The same, reading `lexicon` instead of the one this translator holds.
-    ///
-    /// [`realize`](Self::realize) has a catalog in hand and needs no second copy
-    /// of it: the lexicon a caller built from a whole treebank is read where it
-    /// stands, and one lookup per word is all a hop asks of it.
     fn hop_with(
         &self,
         source: &DependencyAnalysis,
@@ -502,12 +498,32 @@ impl Translator {
         to: &LanguageTag,
         lexicon: &[uast_core::Lexeme],
     ) -> Result<(DependencyAnalysis, Vec<uast_core::Loss>), LanguageError> {
+        let (analysis, losses, _) = self.hop_with_overrides(source, from, to, lexicon)?;
+        Ok((analysis, losses))
+    }
+
+    /// The same, also returning the set of source word indices where an
+    /// explicit `say` phrase override was applied.
+    fn hop_with_overrides(
+        &self,
+        source: &DependencyAnalysis,
+        from: &LanguageTag,
+        to: &LanguageTag,
+        lexicon: &[uast_core::Lexeme],
+    ) -> Result<
+        (
+            DependencyAnalysis,
+            Vec<uast_core::Loss>,
+            std::collections::HashSet<usize>,
+        ),
+        LanguageError,
+    > {
         // A hop between compatible tags -- `es` into `es-ES` -- changes
         // nothing, so it needs neither profile. It is still a hop, so what it
         // returns must still be a tree.
         if from.is_compatible_with(to) {
             source.check()?;
-            return Ok((source.clone(), Vec::new()));
+            return Ok((source.clone(), Vec::new(), std::collections::HashSet::new()));
         }
         let target = self.profile(to).ok_or_else(|| {
             LanguageError::new(format!(
@@ -532,6 +548,7 @@ impl Translator {
         // asks for it when it wants the loss, and a later hop would otherwise
         // believe the feature survived.
         let mut losses: Vec<uast_core::Loss> = Vec::new();
+        let mut explicit_origins = std::collections::HashSet::new();
         for at in 0..out.words.len() {
             let lemma = out.words[at]
                 .lemma
@@ -540,6 +557,7 @@ impl Translator {
             let word_features = out.words[at].features.clone();
             let entry = self.choose(from, to, &lemma, &word_features, lexicon);
             if let Some((_, _, phrase)) = entry {
+                explicit_origins.insert(at);
                 if let Some(upos) = phrase.upos {
                     out.words[at].upos = upos;
                 }
@@ -738,7 +756,7 @@ impl Translator {
         // The losses belong to the caller that asked for the hop: `translate`
         // returns the tree alone, and `translate_recorded` hands back the tree
         // and what it could not carry, so a chain can report what it spent.
-        Ok((out, losses))
+        Ok((out, losses, explicit_origins))
     }
 
     /// `source` translated into `to`, with what the target could not say.
@@ -753,11 +771,25 @@ impl Translator {
         from: &LanguageTag,
         to: &LanguageTag,
     ) -> Result<Translation, LanguageError> {
-        let (analysis, losses) = self.hop(source, from, to)?;
+        self.translate_recorded_with_overrides(source, from, to)
+            .map(|(translation, _)| translation)
+    }
+
+    /// Like [`translate_recorded`](Self::translate_recorded), also returning
+    /// the source word indices that matched an explicit `say` override.
+    pub(crate) fn translate_recorded_with_overrides(
+        &self,
+        source: &DependencyAnalysis,
+        from: &LanguageTag,
+        to: &LanguageTag,
+    ) -> Result<(Translation, std::collections::HashSet<usize>), LanguageError> {
+        let (analysis, losses, explicit_origins) =
+            self.hop_with_overrides(source, from, to, &self.lexicon)?;
         let origins: Vec<Option<usize>> = (0..analysis.words.len())
             .map(|at| (at < source.words.len()).then_some(at))
             .collect();
-        Translation::with_losses(source, from, to, analysis, origins, losses)
+        let translation = Translation::with_losses(source, from, to, analysis, origins, losses)?;
+        Ok((translation, explicit_origins))
     }
 
     /// `analysis` moved into `to` and then written there.

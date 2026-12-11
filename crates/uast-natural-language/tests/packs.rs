@@ -367,3 +367,211 @@ fn conllu_homographs_dialect_detection_dialect_concepts_and_russian_company_work
         .expect("Russian LLC phrase still translates with Russian pack loaded");
     assert_eq!(translated, "Company with limited liability «IBS Expertise»");
 }
+
+#[test]
+fn same_pos_homographs_in_pack_preserve_distinct_senses_and_paradigms() {
+    use uast_core::{ConceptId, Feature, FeatureName, FeatureValue, Inflection, Lexeme};
+
+    let assets: ConceptId = "uast:financial_assets".parse().expect("concept");
+    let city: ConceptId = "uast:capital_city".parse().expect("concept");
+
+    let mut es_pack = LanguagePack::new(PackMetadata {
+        name: "Spanish Homographs".to_string(),
+        language: tag("es"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "capital".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Noun),
+        concepts: vec![assets.clone()],
+        inflections: vec![Inflection {
+            form: "capitales_activos".to_string(),
+            features: vec![
+                "Gender=Masc".parse().expect("feature"),
+                Feature::new(FeatureName::NUMBER, FeatureValue::PLUR),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "capital".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Noun),
+        concepts: vec![city.clone()],
+        inflections: vec![Inflection {
+            form: "capitales_ciudad".to_string(),
+            features: vec![
+                "Gender=Fem".parse().expect("feature"),
+                Feature::new(FeatureName::NUMBER, FeatureValue::PLUR),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "English Homograph Targets".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_pack.catalog.lexicon.push(Lexeme {
+        headword: "equity".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        concepts: vec![assets],
+        inflections: vec![Inflection {
+            form: "equities".to_string(),
+            features: vec![Feature::new(FeatureName::NUMBER, FeatureValue::PLUR)],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    en_pack.catalog.lexicon.push(Lexeme {
+        headword: "metropolis".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        concepts: vec![city],
+        inflections: vec![Inflection {
+            form: "metropolises".to_string(),
+            features: vec![Feature::new(FeatureName::NUMBER, FeatureValue::PLUR)],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+
+    let mut store = PackStore::with_builtins();
+    store.add(es_pack);
+    store.add(en_pack);
+
+    assert_eq!(
+        store
+            .translate_sentence("capitales_activos", &tag("es"), &tag("en"), &[])
+            .expect("assets homograph translates"),
+        "Equities"
+    );
+    assert_eq!(
+        store
+            .translate_sentence("capitales_ciudad", &tag("es"), &tag("en"), &[])
+            .expect("city homograph translates"),
+        "Metropolises"
+    );
+}
+
+#[test]
+fn treebank_frequent_verb_does_not_hide_less_frequent_noun_in_noun_phrase() {
+    let conllu = "\
+# text = book
+1\tbook\tbook\tNOUN\t_\tNumber=Sing\t0\troot\t_\t_
+
+# text = book
+1\tbook\tbook\tVERB\t_\tVerbForm=Inf\t0\troot\t_\t_
+
+# text = book
+1\tbook\tbook\tVERB\t_\tVerbForm=Inf\t0\troot\t_\t_
+";
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "English Treebank Homograph".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_pack.import_conllu(conllu).expect("imports conllu");
+    en_pack
+        .import_concept_tsv("book\tuast:book\tNOUN\n")
+        .expect("links noun book");
+
+    let mut store = PackStore::with_builtins();
+    store.add(en_pack);
+
+    let (catalog, profile) = store
+        .language_resources(&tag("en"))
+        .expect("resolved english resources");
+    let analysis = uast_natural_language::Chunker::new(&catalog, &profile)
+        .analyse("The book is big.", &tag("en"))
+        .expect("noun reading recovered inside noun phrase despite more frequent verb");
+    assert_eq!(analysis.words[1].form, "book");
+    assert_eq!(analysis.words[1].upos, UPos::Noun);
+}
+
+#[test]
+fn uppercase_cyrillic_override_replaces_concept_cleanly() {
+    let store = PackStore::with_builtins();
+    let translated = store
+        .translate_sentence(
+            "Дом.",
+            &tag("ru"),
+            &tag("en"),
+            &[("ДОМ".to_string(), "book".to_string())],
+        )
+        .expect("uppercase Cyrillic override must be accepted");
+    assert_eq!(translated, "Book.");
+}
+
+#[test]
+fn regional_spelling_aliases_preserve_dialect_evidence_when_unique() {
+    use uast_core::{Lexeme, Spelling};
+
+    let mut mx = LanguagePack::new(PackMetadata {
+        name: "MX Aliases".to_string(),
+        language: tag("es-MX"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    mx.catalog.lexicon.push(Lexeme {
+        headword: "casa".to_string(),
+        language: tag("es-MX"),
+        upos: Some(UPos::Noun),
+        spellings: vec![
+            Spelling {
+                form: "cantoncito".to_string(),
+                dialect: None,
+            },
+            Spelling {
+                form: "moradita".to_string(),
+                dialect: None,
+            },
+        ],
+        ..Lexeme::default()
+    });
+
+    let mut ar = LanguagePack::new(PackMetadata {
+        name: "AR Aliases".to_string(),
+        language: tag("es-AR"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    ar.catalog.lexicon.push(Lexeme {
+        headword: "casa".to_string(),
+        language: tag("es-AR"),
+        upos: Some(UPos::Noun),
+        spellings: vec![Spelling {
+            form: "moradita".to_string(),
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+
+    let mut store = PackStore::with_builtins();
+    store.add(mx);
+    store.add(ar);
+
+    assert_eq!(
+        store.detect_language("cantoncito"),
+        Some(tag("es-MX")),
+        "untagged spelling alias unique to es-MX must detect es-MX"
+    );
+    assert_eq!(
+        store.detect_language("moradita"),
+        Some(tag("es")),
+        "spelling alias shared across es-MX and es-AR must detect base es"
+    );
+}
