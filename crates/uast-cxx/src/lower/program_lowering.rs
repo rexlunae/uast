@@ -313,7 +313,9 @@ impl<'s> ProgramLowering<'s> {
             }
             // A reference names an object; one bound to a constant is
             // read as the constant.
-            let ty = self.sema.declared_type(e);
+            let at = self.sema.entity(e).at.unwrap_or(0);
+            let ctx = self.sema.context_of(e);
+            let ty = self.variable_type(e, &ctx, at)?;
             let c = self.sema.canonical(ty);
             if matches!(
                 self.sema.ty(c),
@@ -321,7 +323,6 @@ impl<'s> ProgramLowering<'s> {
             ) {
                 continue;
             }
-            let at = self.sema.entity(e).at.unwrap_or(0);
             self.global(e, at)?;
         }
         Ok(())
@@ -661,17 +662,18 @@ impl<'s> ProgramLowering<'s> {
     /// type, or, for an array it defines without a bound, the array of
     /// the bound another declaration of it in the same scope gives, as
     /// C++ completes it (`extern int a[3];` then `int a[];`).
-    fn completed_type(&mut self, def: EntityId) -> TypeId {
-        let ty = self.sema.declared_type(def);
+    fn completed_type(&mut self, def: EntityId, at: usize) -> Result<TypeId> {
+        let ctx = self.sema.context_of(def);
+        let ty = self.variable_type(def, &ctx, at)?;
         let c = self.sema.canonical(ty);
         let u = self.sema.unqualified(c);
         let Type::IncompleteArray(element) = self.sema.ty(u).clone() else {
-            return ty;
+            return Ok(ty);
         };
         let element = self.sema.canonical(element);
         let name = self.sema.entity(def).name.clone();
         let Some(parent) = self.sema.entity(def).parent else {
-            return ty;
+            return Ok(ty);
         };
         for other in self.sema.lookup_in(parent, &name) {
             if other == def || !matches!(self.sema.entity(other).kind, EntityKind::Variable(_)) {
@@ -683,10 +685,10 @@ impl<'s> ProgramLowering<'s> {
             if let Type::ConstantArray { element: of, .. } = self.sema.ty(u).clone()
                 && self.sema.canonical(of) == element
             {
-                return declared;
+                return Ok(declared);
             }
         }
-        ty
+        Ok(ty)
     }
 
     /// The global holding a variable at namespace scope or a static data
@@ -759,7 +761,7 @@ impl<'s> ProgramLowering<'s> {
             self.globals.insert((self.unit, e), name.clone());
             return Ok(name);
         }
-        let ty = self.completed_type(def);
+        let ty = self.completed_type(def, at)?;
         let spelling = self.sema.qualified_spelling(def);
         let name = self.fresh(&spelling);
         let ctx = self.sema.context_of(def);
@@ -875,7 +877,7 @@ impl<'s> ProgramLowering<'s> {
             return Ok(name);
         }
         let ctx = crate::sema::Context::new(pattern, Some(env.clone()));
-        let ty = self.sema.declared_type_in(pattern, &ctx);
+        let ty = self.variable_type(pattern, &ctx, at)?;
         let initializer = match &self.sema.entity(pattern).kind {
             EntityKind::Variable(v) => v.initializer.clone(),
             _ => return Err(LowerError::at(at, "not a variable template")),

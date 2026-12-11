@@ -723,7 +723,7 @@ impl Translator {
             ))
         })?;
 
-        Realizer::new(catalog).realize(&translated, to, profile)
+        Realizer::new(catalog).realize_translated(&translated, to, profile)
     }
 }
 

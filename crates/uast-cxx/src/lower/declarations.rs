@@ -8,6 +8,7 @@ use uast_semantic::{Expression, ExpressionKind as K, Statement, ValueType};
 
 use super::body::Result;
 use super::conversions::{address_of_binding, constant, name};
+use super::declaration_specifiers::DeclarationSpecifiers;
 use super::{Body, Init, Local, LowerError, Lvalue, Operand, PointerOperator, Storage};
 use crate::TokenKind;
 use crate::sema::{Category, Evaluator, Found, Type, TypeId};
@@ -67,6 +68,78 @@ pub(crate) fn starts_type(t: &str) -> bool {
             t,
             "const" | "volatile" | "struct" | "class" | "union" | "enum" | "typename" | "decltype"
         )
+}
+
+/// Whether a GNU `__attribute__((...))` name (with any surrounding `__`
+/// stripped) is a non-semantic diagnostic, analysis, or optimization hint that
+/// can be skipped without altering defined behavior.
+fn is_ignored_gnu_attribute(name: &str) -> bool {
+    matches!(
+        name,
+        "unused"
+            | "maybe_unused"
+            | "used"
+            | "retain"
+            | "deprecated"
+            | "unavailable"
+            | "availability"
+            | "nonnull"
+            | "returns_nonnull"
+            | "warn_unused_result"
+            | "nodiscard"
+            | "visibility"
+            | "cold"
+            | "hot"
+            | "always_inline"
+            | "noinline"
+            | "gnu_inline"
+            | "flatten"
+            | "artificial"
+            | "pure"
+            | "const"
+            | "noreturn"
+            | "nothrow"
+            | "fallthrough"
+            | "likely"
+            | "unlikely"
+            | "lifetimebound"
+            | "uninitialized"
+            | "reinitializes"
+            | "gsl_suppress"
+            | "no_sanitize"
+            | "no_sanitize_address"
+            | "no_sanitize_memory"
+            | "no_sanitize_thread"
+            | "no_sanitize_undefined"
+            | "disable_sanitizer_instrumentation"
+            | "diagnose_if"
+            | "format"
+            | "format_arg"
+            | "malloc"
+            | "alloc_size"
+            | "assume_aligned"
+            | "nonstring"
+            | "sentinel"
+            | "nodebug"
+            | "optnone"
+            | "minsize"
+            | "no_stack_protector"
+            | "no_profile_instrument_function"
+            | "annotate"
+            | "guarded_by"
+            | "pt_guarded_by"
+            | "acquired_before"
+            | "acquired_after"
+            | "requires_capability"
+            | "exclusive_locks_required"
+            | "shared_locks_required"
+            | "locks_excluded"
+            | "lock_returned"
+            | "no_thread_safety_analysis"
+            | "scoped_lockable"
+            | "lockable"
+            | "capability"
+    )
 }
 
 impl Body<'_, '_> {
@@ -138,7 +211,90 @@ impl Body<'_, '_> {
 
     /// Whether the statement being read is a declaration.
     pub(crate) fn is_declaration(&mut self) -> Result<bool> {
+        let saved = self.pos;
+        self.skip_attributes()?;
+        let result = self.is_declaration_here(false);
+        self.pos = saved;
+        result
+    }
+
+    /// Whether a condition (`if (...)`, `while (...)`, `for (...; cond; ...)`,
+    /// `switch (...)`) is a declaration (`T x = expr`, `T x{expr}`) rather than
+    /// an expression (such as a functional cast `bool(n)` or `int{n}`).
+    pub(crate) fn is_condition_declaration(&mut self) -> Result<bool> {
+        let saved = self.pos;
+        self.skip_attributes()?;
+        let result = self.is_declaration_here(true);
+        self.pos = saved;
+        result
+    }
+
+    /// Whether the `(` at `open` opens a parenthesized declarator (`(x)`,
+    /// `((x))`, `(*f)(A)`, `(&r)(A)`). In condition context, a simple `(x)`
+    /// declarator also requires a following initializer (`=` or `{`).
+    fn is_parenthesized_declarator_start(&self, open: usize, condition: bool) -> bool {
+        let Ok(outer_close) = self.matching(open) else {
+            return false;
+        };
+        let mut i = open;
+        let mut close = outer_close;
+        while self.text(i) == "(" {
+            if matches!(self.text(i + 1), "*" | "&" | "&&") {
+                return true;
+            }
+            if close == i + 2
+                && self
+                    .p
+                    .sema
+                    .tokens
+                    .get(i + 1)
+                    .is_some_and(|t| t.kind == TokenKind::Identifier && !crate::is_keyword(&t.text))
+            {
+                return !condition || matches!(self.text(outer_close + 1), "=" | "{");
+            }
+            if self.text(i + 1) == "(" && self.matching(i + 1).ok() == Some(close - 1) {
+                i += 1;
+                close -= 1;
+                continue;
+            }
+            return false;
+        }
+        false
+    }
+
+    fn is_declaration_here(&mut self, condition: bool) -> Result<bool> {
         let t = self.peek().to_string();
+        if BUILTIN_KEYWORDS.contains(&t.as_str()) {
+            // A functional cast (`bool(n)`, `int{n}`, `void(x + 0)`) starts
+            // with builtin type keywords followed by `{` or `(` (when not a
+            // parenthesized declarator, which C++ disambiguates as a
+            // declaration in statement position).
+            let mut i = self.pos;
+            while BUILTIN_KEYWORDS.contains(&self.text(i)) {
+                i += 1;
+            }
+            if self.text(i) == "{" {
+                return Ok(false);
+            }
+            if self.text(i) == "(" && !self.is_parenthesized_declarator_start(i, condition) {
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+        if t == "typename" {
+            let saved = self.pos;
+            self.pos += 1;
+            let after = self.read_name().ok().map(|_| self.pos);
+            self.pos = saved;
+            if let Some(after) = after
+                && (self.text(after) == "{"
+                    || (self.text(after) == "("
+                        && !self.is_parenthesized_declarator_start(after, condition)))
+            {
+                return Ok(false);
+            }
+            return Ok(true);
+        }
         if DECLARATION_KEYWORDS.contains(&t.as_str()) {
             return Ok(true);
         }
@@ -245,10 +401,63 @@ impl Body<'_, '_> {
         Ok((name_at, (t, after)))
     }
 
-    /// Lowers the declaration being read, through its `;`.
-    pub(crate) fn declaration(&mut self, out: &mut Vec<Statement>) -> Result<()> {
-        let at = self.pos;
-        let ranged = self.injected.is_some();
+    /// Skips C++11 `[[...]]` and non-semantic GNU `__attribute__((...))`
+    /// attributes at the current position, rejecting GNU attributes that
+    /// carry runtime or layout semantics (such as `cleanup` or `aligned`).
+    pub(crate) fn skip_attributes(&mut self) -> Result<()> {
+        loop {
+            if self.at("[") && self.peek_at(1) == "[" {
+                self.pos = self.matching(self.pos)? + 1;
+            } else if matches!(self.peek(), "__attribute__" | "__attribute")
+                && self.peek_at(1) == "("
+            {
+                let open = self.pos + 1;
+                let close = self.matching(open)?;
+                self.check_gnu_attribute(open, close)?;
+                self.pos = close + 1;
+            } else {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Verifies that every attribute inside `__attribute__((...))` is a
+    /// non-semantic annotation that can be ignored without changing behavior.
+    fn check_gnu_attribute(&self, open: usize, close: usize) -> Result<()> {
+        if open + 1 >= close || self.text(open + 1) != "(" {
+            return Err(self.unsupported(open, "this GNU attribute"));
+        }
+        let inner_close = self.matching(open + 1)?;
+        if inner_close + 1 != close {
+            return Err(self.unsupported(open, "this GNU attribute"));
+        }
+        let mut i = open + 2;
+        while i < inner_close {
+            if self.text(i) == "," {
+                i += 1;
+                continue;
+            }
+            let raw = self.text(i);
+            let name = raw
+                .strip_prefix("__")
+                .and_then(|s| s.strip_suffix("__"))
+                .unwrap_or(raw);
+            if !is_ignored_gnu_attribute(name) {
+                return Err(self.unsupported(i, &format!("GNU attribute `{raw}`")));
+            }
+            i += 1;
+            if i < inner_close && self.text(i) == "(" {
+                i = self.matching(i)? + 1;
+            }
+            if i < inner_close && self.text(i) != "," {
+                return Err(self.unsupported(i, "this GNU attribute"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads declaration specifiers and the base type of a local declaration.
+    fn declaration_specifiers(&mut self, at: usize) -> Result<DeclarationSpecifiers> {
         let mut is_static = false;
         let mut constexpr = false;
         loop {
@@ -285,6 +494,12 @@ impl Body<'_, '_> {
                 }
                 "[" if self.peek_at(1) == "[" => {
                     self.pos = self.matching(self.pos)?;
+                }
+                "__attribute__" | "__attribute" if self.peek_at(1) == "(" => {
+                    let open = self.pos + 1;
+                    let close = self.matching(open)?;
+                    self.check_gnu_attribute(open, close)?;
+                    self.pos = close;
                 }
                 _ => break,
             }
@@ -337,13 +552,27 @@ impl Body<'_, '_> {
             Some(self.type_in(type_start..type_end)?)
         };
         let constant_auto = auto && (type_start..type_end).any(|i| self.text(i) == "const");
+        Ok(DeclarationSpecifiers {
+            base,
+            written: type_start..type_end,
+            constant_auto,
+            constexpr,
+            is_static,
+        })
+    }
+
+    /// Lowers the declaration being read, through its `;`.
+    pub(crate) fn declaration(&mut self, out: &mut Vec<Statement>) -> Result<()> {
+        let at = self.pos;
+        let ranged = self.injected.is_some();
+        let spec = self.declaration_specifiers(at)?;
         loop {
             self.declarator(
-                base,
-                type_start..type_end,
-                constant_auto,
-                constexpr,
-                is_static,
+                spec.base,
+                spec.written.clone(),
+                spec.constant_auto,
+                spec.constexpr,
+                spec.is_static,
                 out,
             )?;
             if self.eat(",") {
@@ -355,6 +584,29 @@ impl Body<'_, '_> {
             self.expect(";")?;
             return Ok(());
         }
+    }
+
+    /// Lowers a single declaration used as a condition (`if (T x = expr)`,
+    /// `while (T x = expr)`, `for (...; T x = expr; ...)`, `switch (T x = expr)`),
+    /// returning the declared variable as an operand.
+    pub(crate) fn condition_declaration(&mut self, out: &mut Vec<Statement>) -> Result<Operand> {
+        let at = self.pos;
+        let spec = self.declaration_specifiers(at)?;
+        self.declarator(
+            spec.base,
+            spec.written,
+            spec.constant_auto,
+            spec.constexpr,
+            spec.is_static,
+            out,
+        )?;
+        let local = self
+            .scopes
+            .last()
+            .and_then(|s| s.locals.last())
+            .cloned()
+            .ok_or_else(|| self.error("expected a declared condition"))?;
+        Ok(self.local_operand(&local))
     }
 
     /// `declared`, a constant of `value`, in the scope constant
@@ -402,18 +654,37 @@ impl Body<'_, '_> {
                 "volatile" => ops.push(PointerOperator::Volatile),
                 "&" => reference = Some(false),
                 "&&" => reference = Some(true),
-                "__restrict" | "__restrict__" => {}
+                "__restrict" | "__restrict__" | "restrict" | "_Nonnull" | "_Nullable"
+                | "_Null_unspecified" | "_Nullable_result" | "__ptr32" | "__ptr64" => {}
                 _ => break,
             }
             self.pos += 1;
         }
-        // `T (*f)(A)`, `T (&f)(A)`: the type the declarator around the
-        // name makes of the base, read as the type `T (*)(A)` is.
+        // `T (x)` (simple parenthesized name) or `T (*f)(A)` / `T (&f)(A)`.
         let mut parenthesized = None;
-        if self.at("(") && base.is_some() && ops.is_empty() && reference.is_none() {
-            let (name_at, t) = self.parenthesized_declarator(written.clone())?;
-            parenthesized = Some(t);
-            self.pos = name_at;
+        if self.at("(")
+            && let Some(base_ty) = base
+            && ops.is_empty()
+            && reference.is_none()
+        {
+            let open = self.pos;
+            let close = self.matching(open)?;
+            if close == open + 2
+                && self.text(close + 1) != "("
+                && self
+                    .p
+                    .sema
+                    .tokens
+                    .get(open + 1)
+                    .is_some_and(|t| t.kind == TokenKind::Identifier && !crate::is_keyword(&t.text))
+            {
+                parenthesized = Some((base_ty, close + 1));
+                self.pos = open + 1;
+            } else {
+                let (name_at, t) = self.parenthesized_declarator(written.clone())?;
+                parenthesized = Some(t);
+                self.pos = name_at;
+            }
         } else if self.at("(") {
             return Err(self.unsupported(self.pos, "a parenthesized declarator"));
         }
@@ -436,8 +707,9 @@ impl Body<'_, '_> {
             }
             None => base,
         };
+        self.skip_attributes()?;
         let mut dims: Vec<Option<u64>> = vec![];
-        while self.at("[") {
+        while self.at("[") && self.peek_at(1) != "[" {
             let close = self.matching(self.pos)?;
             if close == self.pos + 1 {
                 dims.push(None);
@@ -456,6 +728,7 @@ impl Body<'_, '_> {
             }
             self.pos = close + 1;
         }
+        self.skip_attributes()?;
         let init = self.initializer()?;
         // Where an object's storage is declared: before what `auto`'s
         // initializer makes, which may build the object in it.

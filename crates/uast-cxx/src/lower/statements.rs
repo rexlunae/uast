@@ -122,7 +122,7 @@ impl Body<'_, '_> {
                     .last()
                     .cloned()
                     .ok_or_else(|| LowerError::at(at, "`break` outside a loop or switch"))?;
-                self.leave_scopes(jump.depth, out)?;
+                self.leave_scopes(jump.exit_depth, out)?;
                 out.push(leave(&jump.exit));
                 Ok(())
             }
@@ -133,7 +133,7 @@ impl Body<'_, '_> {
                     .jumps
                     .iter()
                     .rev()
-                    .find_map(|j| j.next.clone().map(|n| (n, j.depth)))
+                    .find_map(|j| j.next.clone().map(|n| (n, j.next_depth)))
                     .ok_or_else(|| LowerError::at(at, "`continue` outside a loop"))?;
                 self.leave_scopes(depth, out)?;
                 out.push(leave(&next));
@@ -220,7 +220,7 @@ impl Body<'_, '_> {
     }
 
     /// The condition after `start` (a `(` or an init-statement's `;`) up
-    /// to the `)` at `close`, its effects to `out`.
+    /// to `close` (a `)` or a `for`'s `;`), its effects to `out`.
     fn condition_between(
         &mut self,
         start: usize,
@@ -231,13 +231,15 @@ impl Body<'_, '_> {
         let end = self.end;
         self.pos = open + 1;
         self.end = close;
-        if self.is_declaration()? {
-            return Err(self.unsupported(open, "a declaration as a condition"));
-        }
         let mark = self.temporaries.len();
-        let c = self.expression(out)?;
+        let c = if self.is_condition_declaration()? {
+            self.condition_declaration(out)?
+        } else {
+            self.expression(out)?
+        };
         if self.pos != close {
-            return Err(self.error("expected `)`"));
+            let expected = self.text(close).to_string();
+            return Err(self.error(&format!("expected `{expected}`")));
         }
         let c = self.truth(c, open, out)?;
         let c = self.full_condition(c, mark, out)?;
@@ -284,24 +286,24 @@ impl Body<'_, '_> {
         if !self.at("(") {
             return Err(self.unsupported(at, "`if consteval`"));
         }
-        // `if (init; condition)`: the init-statement's names last through
+        // `if (init; condition)` or `if (T x = expr)`: the scope lasts through
         // both branches.
         let open = self.pos;
         let close = self.matching(open)?;
-        if let Ok(semi) = self.find_from(";", open + 1, close) {
-            self.open_scope();
+        self.open_scope();
+        let condition = if let Ok(semi) = self.find_from(";", open + 1, close) {
             let end = self.end;
             self.pos = open + 1;
             self.end = semi + 1;
             let init = self.statement(out);
             self.end = end;
             init?;
-            let condition = self.condition_between(semi, close, out)?;
-            self.if_branches(condition, out)?;
-            return self.close_scope(out);
-        }
-        let condition = self.parenthesized_condition(self.pos, out)?;
-        self.if_branches(condition, out)
+            self.condition_between(semi, close, out)?
+        } else {
+            self.parenthesized_condition(open, out)?
+        };
+        self.if_branches(condition, out)?;
+        self.close_scope(out)
     }
 
     /// The branches of an `if` whose condition is lowered.
@@ -374,19 +376,26 @@ impl Body<'_, '_> {
         let open = self.pos + 1;
         let exit = self.binding("while");
         let mut body = vec![];
+        let exit_depth = self.scopes.len();
+        self.open_scope();
         let condition = self.parenthesized_condition(open, &mut body)?;
+        let mut exit_body = vec![];
+        self.leave_scopes(exit_depth, &mut exit_body)?;
+        exit_body.push(leave(&exit));
         body.push(Statement::If {
             condition: not(condition),
-            then_body: vec![leave(&exit)],
+            then_body: exit_body,
             else_body: vec![],
         });
-        // `continue` starts the loop again, testing the condition.
+        // `continue` starts the loop again, testing the condition after
+        // destroying any variable declared by the condition.
         let next = self.binding("next");
-        let depth = self.scopes.len();
+        let next_depth = self.scopes.len();
         self.jumps.push(Jump {
             exit: exit.clone(),
             next: Some(next.clone()),
-            depth,
+            exit_depth,
+            next_depth,
         });
         let mut inner = vec![];
         let r = self.scoped(&mut inner);
@@ -394,6 +403,7 @@ impl Body<'_, '_> {
         r?;
         inner.push(leave(&next));
         body.push(forever(&next, inner));
+        self.close_scope(&mut body)?;
         out.push(forever(&exit, body));
         Ok(())
     }
@@ -406,7 +416,8 @@ impl Body<'_, '_> {
         self.jumps.push(Jump {
             exit: exit.clone(),
             next: Some(next.clone()),
-            depth,
+            exit_depth: depth,
+            next_depth: depth,
         });
         let mut inner = vec![];
         let r = self.scoped(&mut inner);
@@ -449,29 +460,26 @@ impl Body<'_, '_> {
         let exit = self.binding("for");
         let next = self.binding("next");
         let mut body = vec![];
+        let exit_depth = self.scopes.len();
+        self.open_scope();
         if second > first + 1 {
-            self.pos = first + 1;
-            self.end = second;
-            let mark = self.temporaries.len();
-            let c = self.expression(&mut body)?;
-            self.end = end;
-            if self.pos != second {
-                return Err(self.error("expected `;`"));
-            }
-            let c = self.truth(c, first + 1, &mut body)?;
-            let c = self.full_condition(c, mark, &mut body)?;
+            let c = self.condition_between(first, second, &mut body)?;
+            let mut exit_body = vec![];
+            self.leave_scopes(exit_depth, &mut exit_body)?;
+            exit_body.push(leave(&exit));
             body.push(Statement::If {
                 condition: not(c),
-                then_body: vec![leave(&exit)],
+                then_body: exit_body,
                 else_body: vec![],
             });
         }
         self.pos = close + 1;
-        let depth = self.scopes.len();
+        let next_depth = self.scopes.len();
         self.jumps.push(Jump {
             exit: exit.clone(),
             next: Some(next.clone()),
-            depth,
+            exit_depth,
+            next_depth,
         });
         let mut inner = vec![];
         let r = self.scoped(&mut inner);
@@ -491,6 +499,7 @@ impl Body<'_, '_> {
             }
             self.end_temporaries(mark, &mut body)?;
         }
+        self.close_scope(&mut body)?;
         out.push(forever(&exit, body));
         self.close_scope(out)?;
         self.pos = after;
@@ -504,10 +513,25 @@ impl Body<'_, '_> {
         let open = self.pos + 1;
         let close = self.matching(open)?;
         let end = self.end;
-        self.pos = open + 1;
+        self.open_scope();
+        let cond_start = if let Ok(semi) = self.find_from(";", open + 1, close) {
+            self.pos = open + 1;
+            self.end = semi + 1;
+            let init = self.statement(out);
+            self.end = end;
+            init?;
+            semi + 1
+        } else {
+            open + 1
+        };
+        self.pos = cond_start;
         self.end = close;
         let mark = self.temporaries.len();
-        let operand = self.expression(out)?;
+        let operand = if self.is_condition_declaration()? {
+            self.condition_declaration(out)?
+        } else {
+            self.expression(out)?
+        };
         self.end = end;
         if self.pos != close {
             return Err(self.error("expected `)`"));
@@ -546,7 +570,8 @@ impl Body<'_, '_> {
         self.jumps.push(Jump {
             exit: exit.clone(),
             next: None,
-            depth,
+            exit_depth: depth,
+            next_depth: depth,
         });
         let r = self.switch_sections(body_open, body_close, !braced, &subject, &matched, promoted);
         self.jumps.pop();
@@ -554,6 +579,7 @@ impl Body<'_, '_> {
         self.close_scope(&mut sections)?;
         sections.push(leave(&exit));
         out.push(forever(&exit, sections));
+        self.close_scope(out)?;
         self.end = end;
         if braced {
             self.pos = body_close + 1;

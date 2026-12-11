@@ -17,7 +17,9 @@ impl Sema {
         // Past the aliases, constants and locals the body declares before
         // it, a local of the name hiding the parameter.
         let mut function = ctx.scope;
-        while self.is_local_alias(function) {
+        while self.is_local_alias(function)
+            || matches!(self.entity(function).kind, EntityKind::Block)
+        {
             let e = self.entity(function);
             if matches!(e.kind, EntityKind::Variable(_)) && *e.name == *name {
                 return None;

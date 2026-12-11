@@ -110,7 +110,11 @@ impl Sema {
         };
         match field.default.clone() {
             Some(tokens) => {
-                let ctx = self.context_of(f);
+                // Default member initializers are evaluated in a complete-class
+                // context ([class.mem.general]/7), so look up in the enclosing
+                // record rather than stopping at the field's own position.
+                let scope = self.entity(f).parent.unwrap_or(f);
+                let ctx = Context::new(scope, self.env_of(f));
                 self.initialize(ty, tokens, &ctx)
             }
             None => self.zero(ty),
