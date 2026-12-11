@@ -75,9 +75,9 @@ impl FromStr for ConceptId {
                 byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
             });
         let valid_local = !local.is_empty()
-            && local.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
-            });
+            && local
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'));
         if !valid_namespace || !valid_local {
             return Err(LanguageError(format!(
                 "{value:?} is not a valid concept id"
@@ -128,7 +128,13 @@ mod tests {
 
     #[test]
     fn external_ontology_ids_validate_and_round_trip() {
-        for raw in ["uast:house", "wd:Q3947", "ili:i54935", "omw:03544360-n", "ns_1:a.b"] {
+        for raw in [
+            "uast:house",
+            "wd:Q3947",
+            "ili:i54935",
+            "omw:03544360-n",
+            "ns_1:a.b",
+        ] {
             let id: ConceptId = raw.parse().expect("a valid concept id");
             assert_eq!(id.as_str(), raw);
             let json = serde_json::to_string(&id).expect("serializes");
@@ -136,8 +142,20 @@ mod tests {
             let back: ConceptId = serde_json::from_str(&json).expect("deserializes");
             assert_eq!(back, id);
         }
-        for bad in ["", "house", ":house", "uast:", "UAST:house", "1ns:house", "uast:a b", "uast:a:b"] {
-            assert!(bad.parse::<ConceptId>().is_err(), "{bad:?} must be rejected");
+        for bad in [
+            "",
+            "house",
+            ":house",
+            "uast:",
+            "UAST:house",
+            "1ns:house",
+            "uast:a b",
+            "uast:a:b",
+        ] {
+            assert!(
+                bad.parse::<ConceptId>().is_err(),
+                "{bad:?} must be rejected"
+            );
         }
     }
 }

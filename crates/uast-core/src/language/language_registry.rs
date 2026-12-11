@@ -152,9 +152,7 @@ mod tests {
         assert!(zh_members.contains(&"yue"), "{zh_members:?}");
 
         let cyrl: ScriptCode = "Cyrl".parse().unwrap();
-        let cyrillic_langs: Vec<&str> = LanguageRegistry::by_script(cyrl)
-            .map(|r| r.code)
-            .collect();
+        let cyrillic_langs: Vec<&str> = LanguageRegistry::by_script(cyrl).map(|r| r.code).collect();
         assert!(cyrillic_langs.contains(&"ru"));
         assert!(cyrillic_langs.contains(&"uk"));
         assert!(cyrillic_langs.contains(&"kk"));

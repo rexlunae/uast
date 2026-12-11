@@ -3,9 +3,7 @@
 //! target omission, cross-family negation, real Korean *josa* splitting, and
 //! general affix morphological analysis.
 
-use uast_core::{
-    ConceptId, FeatureName, LanguageTag, MorphemeKind, UPos, UniversalRelation,
-};
+use uast_core::{ConceptId, FeatureName, LanguageTag, MorphemeKind, UPos, UniversalRelation};
 use uast_natural_language::{
     AffixMorphology, AffixRule, Catalog, Chunker, KoreanMorphology, LanguageProfile, Morphology,
     Piece, Realizer, SentenceAnalysis,
@@ -193,7 +191,14 @@ fn korean_morphology_splits_attached_josa_with_batchim_checking() {
         .collect();
     assert_eq!(
         lemmas,
-        vec![Some("아이"), Some("가"), Some("책"), Some("을"), Some("읽다"), None]
+        vec![
+            Some("아이"),
+            Some("가"),
+            Some("책"),
+            Some("을"),
+            Some("읽다"),
+            None
+        ]
     );
     assert!(
         analysis

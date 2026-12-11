@@ -570,20 +570,20 @@ impl<'a> Chunker<'a> {
         // the object.
         if with_subject && self.profile.clause_order == ClauseOrder::VerbInitial {
             // Pre-predicate adverbial or negation modifiers (such as Spanish *no*
-        // before *es*, or Russian *не* before *большая* / *видит*).
-        let mut pre_modifiers = Vec::new();
-        while words.get(*at).is_some_and(|word| {
-            word.upos == UPos::Adv
-                || (word.upos == UPos::Part
-                    && word
-                        .features
-                        .iter()
-                        .any(|feature| feature.name == FeatureName::POLARITY))
-        }) {
-            pre_modifiers.push(*at);
-            *at += 1;
-        }
-        let root = match words.get(*at).map(|word| word.upos) {
+            // before *es*, or Russian *не* before *большая* / *видит*).
+            let mut pre_modifiers = Vec::new();
+            while words.get(*at).is_some_and(|word| {
+                word.upos == UPos::Adv
+                    || (word.upos == UPos::Part
+                        && word
+                            .features
+                            .iter()
+                            .any(|feature| feature.name == FeatureName::POLARITY))
+            }) {
+                pre_modifiers.push(*at);
+                *at += 1;
+            }
+            let root = match words.get(*at).map(|word| word.upos) {
                 Some(UPos::Verb) => self.verbal(words, nodes, at, None, language)?,
                 Some(UPos::Aux) => self.copular(words, nodes, at, None, language)?,
                 Some(upos) => {

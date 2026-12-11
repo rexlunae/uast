@@ -519,10 +519,7 @@ impl Translator {
                     && out.words[at].concept.as_ref() == Some(&ConceptId::DEFINITE_ARTICLE);
                 let is_non_present_tense = word_features.iter().any(|feature| {
                     feature.name == FeatureName::TENSE
-                        && feature
-                            .values
-                            .iter()
-                            .any(|value| value.as_str() != "Pres")
+                        && feature.values.iter().any(|value| value.as_str() != "Pres")
                 });
                 let drop_present_copula = is_leaf_in_tree
                     && !target.predicate.needs_a_verb()
@@ -653,7 +650,10 @@ impl Translator {
         if !source_profile.predicate.needs_a_verb()
             && target.predicate.needs_a_verb()
             && let Some(root_idx) = out.words.iter().position(|word| word.head.is_none())
-            && matches!(out.words[root_idx].upos, UPos::Adj | UPos::Noun | UPos::Propn)
+            && matches!(
+                out.words[root_idx].upos,
+                UPos::Adj | UPos::Noun | UPos::Propn
+            )
             && let Some(subject_idx) = out.words.iter().position(|word| {
                 word.head == Some(root_idx)
                     && matches!(

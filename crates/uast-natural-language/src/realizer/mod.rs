@@ -249,7 +249,9 @@ impl<'a> Realizer<'a> {
                     .agreement
                     .from_dependent
                     .iter()
-                    .any(|(relation, upos)| *relation == dep.relation.relation && *upos == word.upos)
+                    .any(|(relation, upos)| {
+                        *relation == dep.relation.relation && *upos == word.upos
+                    })
                 {
                     continue;
                 }
@@ -271,7 +273,10 @@ impl<'a> Realizer<'a> {
                         continue;
                     }
                     let mut values = dep_lexeme.inflections.iter().filter_map(|inflection| {
-                        inflection.features.iter().find(|feature| &feature.name == name)
+                        inflection
+                            .features
+                            .iter()
+                            .find(|feature| &feature.name == name)
                     });
                     if let Some(first) = values.next()
                         && !dep_lexeme.inflections.is_empty()

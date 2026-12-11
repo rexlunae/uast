@@ -108,7 +108,10 @@ fn pack_built_from_unimorph_and_concepts_roundtrips_through_disk_and_translates(
     assert!(store.supports_pair(&fr, &tag("de")));
 
     // Detection now identifies French from the loaded pack.
-    assert_eq!(store.detect_language("La maison est grande."), Some(fr.clone()));
+    assert_eq!(
+        store.detect_language("La maison est grande."),
+        Some(fr.clone())
+    );
 
     // Bidirectional concept-mediated translation with zero pairwise tables.
     assert_eq!(

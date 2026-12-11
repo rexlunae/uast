@@ -143,7 +143,11 @@ impl PackStore {
         let profile = exact_pack
             .and_then(|pack| pack.profile.clone())
             .or_else(|| base_pack.and_then(|pack| pack.profile.clone()))
-            .or_else(|| self.use_builtins.then(|| LanguageProfile::for_language(language)).flatten())?;
+            .or_else(|| {
+                self.use_builtins
+                    .then(|| LanguageProfile::for_language(language))
+                    .flatten()
+            })?;
 
         let mut catalog = Catalog::default();
         if let Some(pack) = exact_pack {
