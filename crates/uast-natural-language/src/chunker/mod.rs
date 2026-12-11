@@ -928,7 +928,24 @@ impl<'a> Chunker<'a> {
                         "do" | "can" | "will" | "shall" | "may" | "must"
                     );
                 if licenses_bare_infinitive {
-                    if !words[verb].form.eq_ignore_ascii_case(&words[verb].lemma) {
+                    let entry = self.catalog.lexicon.get(words[verb].lexeme_index);
+                    let has_explicit_inf = entry.is_some_and(|lexeme| {
+                        lexeme.matching_inflections(&words[verb].form).any(|inf| {
+                            inf.features.iter().any(|feature| {
+                                feature.name == FeatureName::VERB_FORM
+                                    && feature.values.contains(&FeatureValue::INF)
+                            })
+                        })
+                    });
+                    let matches_citation_or_spelling =
+                        words[verb].form.eq_ignore_ascii_case(&words[verb].lemma)
+                            || entry.is_some_and(|lexeme| {
+                                lexeme
+                                    .spellings
+                                    .iter()
+                                    .any(|s| s.form.eq_ignore_ascii_case(&words[verb].form))
+                            });
+                    if !has_explicit_inf && !matches_citation_or_spelling {
                         return Err(LanguageError::new(format!(
                             "{:?} requires a bare infinitive, not inflected {:?}",
                             words[copula].form, words[verb].form

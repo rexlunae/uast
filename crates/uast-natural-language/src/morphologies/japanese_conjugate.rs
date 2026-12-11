@@ -658,10 +658,17 @@ fn push_verified(
     features: Vec<Feature>,
     stem_bytes: usize,
 ) {
-    // Allow informal ra-nuki Ichidan potential (`食べれる`/`食べれない`) in
-    // addition to standard `inflect` output.
+    // Allow informal ra-nuki Ichidan potential (`食べれる`/`食べれない`) and
+    // literary negative existential (`あらず` for `ある`) in addition to
+    // standard `inflect` output.
+    let is_literary_arazu = surface == "あらず"
+        && lemma == "ある"
+        && upos == UPos::Verb
+        && feature_has(&features, "Polarity", "Neg")
+        && feature_has(&features, "VerbForm", "Conv");
     let verified = inflect(&lemma, upos, &features).as_deref() == Some(surface)
-        || is_ranuki_potential(surface, &lemma, upos, &features);
+        || is_ranuki_potential(surface, &lemma, upos, &features)
+        || is_literary_arazu;
     if verified {
         out.push(Deinflected {
             lemma,
@@ -844,6 +851,7 @@ fn deinflect_irregular(surface: &str, out: &mut Vec<Deinflected>) {
         ("よかった", &["Tense=Past"]),
         ("よくなかった", &["Polarity=Neg", "Tense=Past"]),
         ("よくて", &["VerbForm=Conv"]),
+        ("よくなくて", &["Polarity=Neg", "VerbForm=Conv"]),
         ("よければ", &["Mood=Cnd"]),
         ("よくなければ", &["Mood=Cnd", "Polarity=Neg"]),
     ];
@@ -1489,6 +1497,12 @@ mod tests {
                 &["Polarity=Neg", "Tense=Pres"],
                 "よくない",
             ),
+            (
+                "いい",
+                UPos::Adj,
+                &["Polarity=Neg", "VerbForm=Conv"],
+                "よくなくて",
+            ),
             // Negative conditionals (Bug 4)
             (
                 "読む",
@@ -1580,6 +1594,19 @@ mod tests {
                 "deinflect({expected}) did not recover {lemma} ({upos:?}) with {specs:?}: {back:?}"
             );
         }
+
+        // Literary negative existential `あらず` still recovers `ある`
+        // (`Polarity=Neg|VerbForm=Conv`) alongside colloquial `なくて`.
+        let arazu = deinflect("あらず");
+        assert!(
+            arazu.iter().any(|c| {
+                c.lemma == "ある"
+                    && c.upos == UPos::Verb
+                    && c.features.contains(&feat("Polarity=Neg"))
+                    && c.features.contains(&feat("VerbForm=Conv"))
+            }),
+            "deinflect(あらず) must recover ある (Polarity=Neg|VerbForm=Conv): {arazu:?}"
+        );
 
         // Unsupported feature combinations must return `None` rather than
         // silently omitting a requested distinction.

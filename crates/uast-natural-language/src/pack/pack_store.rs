@@ -237,22 +237,27 @@ impl PackStore {
         let mut next_rank: u16 = 0;
 
         for tier_map in self.tiers.values() {
+            let tier_rank = next_rank;
+            let mut tier_contributed = false;
             if let Some(exact_pack) = tier_map.get(language) {
                 has_any_pack = true;
+                tier_contributed = true;
                 if profile.is_none() {
                     profile = exact_pack.profile.clone();
                 }
-                lexeme_tiers.push((next_rank, exact_pack.catalog.lexicon.clone()));
-                next_rank = next_rank.saturating_add(1);
+                lexeme_tiers.push((tier_rank, exact_pack.catalog.lexicon.clone()));
             }
             if base != *language
                 && let Some(base_pack) = tier_map.get(&base)
             {
                 has_any_pack = true;
+                tier_contributed = true;
                 if profile.is_none() {
                     profile = base_pack.profile.clone();
                 }
-                lexeme_tiers.push((next_rank, base_pack.catalog.lexicon.clone()));
+                lexeme_tiers.push((tier_rank, base_pack.catalog.lexicon.clone()));
+            }
+            if tier_contributed {
                 next_rank = next_rank.saturating_add(1);
             }
         }

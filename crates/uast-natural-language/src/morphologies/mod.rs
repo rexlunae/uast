@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use uast_core::{Feature, LanguageTag, Morpheme, MorphemeKind, Span, UPos};
+use uast_core::{ConceptId, Feature, LanguageTag, Morpheme, MorphemeKind, Span, UPos};
 
 mod affix;
 mod affix_rule;
@@ -53,6 +53,10 @@ pub struct JapaneseMorphology {
     /// Known `(lemma, UPos)` pairs from the catalog for O(1) reverse
     /// de-inflection verification of conjugated verbs and adjectives.
     known_lemmas: HashSet<(String, UPos)>,
+    /// Sorted unique concept IDs attached to each `(lemma, UPos)` in the
+    /// catalog, used to recognize orthographic variants of the same sense
+    /// (such as `いい` and `よい`) without falsely flagging ambiguity.
+    lemma_concepts: HashMap<(String, UPos), Vec<ConceptId>>,
     /// The particles that end a word, and what they say: は, が, を, に, の,
     /// と, へ.
     particles: Vec<Entry>,
@@ -70,6 +74,7 @@ impl JapaneseMorphology {
         let language = "ja".parse::<LanguageTag>().expect("a language tag");
         let mut entries: Vec<Entry> = Vec::new();
         let mut known_lemmas: HashSet<(String, UPos)> = HashSet::new();
+        let mut lemma_concepts: HashMap<(String, UPos), Vec<ConceptId>> = HashMap::new();
         for lexeme in catalog
             .lexicon
             .iter()
@@ -79,6 +84,17 @@ impl JapaneseMorphology {
                 continue;
             };
             known_lemmas.insert((lexeme.headword.clone(), upos));
+            if !lexeme.concepts.is_empty() {
+                let slot = lemma_concepts
+                    .entry((lexeme.headword.clone(), upos))
+                    .or_default();
+                for concept in &lexeme.concepts {
+                    if !slot.contains(concept) {
+                        slot.push(concept.clone());
+                    }
+                }
+                slot.sort();
+            }
             let forms = std::iter::once((&lexeme.headword, Vec::new())).chain(
                 lexeme
                     .inflections
@@ -131,6 +147,7 @@ impl JapaneseMorphology {
             entries,
             entry_index,
             known_lemmas,
+            lemma_concepts,
             particles,
             particle_index,
             max_word_chars,
@@ -170,6 +187,39 @@ impl JapaneseMorphology {
             feat_keys.dedup();
             if seen.insert((candidate.lemma.clone(), candidate.upos, feat_keys)) {
                 matches.push(candidate);
+            }
+        }
+        // Canonicalize orthographic variants of the exact same catalog sense
+        // and grammatical features (such as `いい` and `よい` both bound to the
+        // same ConceptId for `よかった`), while keeping distinct grammatical
+        // readings (`Mood=Pot` vs `Voice=Pass`) or distinct senses separate.
+        if matches.len() > 1 {
+            let first_upos = matches[0].upos;
+            let mut first_feats: Vec<String> =
+                matches[0].features.iter().map(Feature::to_string).collect();
+            first_feats.sort();
+            first_feats.dedup();
+            let first_concepts = self
+                .lemma_concepts
+                .get(&(matches[0].lemma.clone(), first_upos))
+                .filter(|concepts| !concepts.is_empty());
+            if let Some(first_concepts) = first_concepts
+                && matches[1..].iter().all(|other| {
+                    if other.upos != first_upos {
+                        return false;
+                    }
+                    let mut other_feats: Vec<String> =
+                        other.features.iter().map(Feature::to_string).collect();
+                    other_feats.sort();
+                    other_feats.dedup();
+                    other_feats == first_feats
+                        && self
+                            .lemma_concepts
+                            .get(&(other.lemma.clone(), other.upos))
+                            .is_some_and(|concepts| concepts == first_concepts)
+                })
+            {
+                matches.truncate(1);
             }
         }
         matches

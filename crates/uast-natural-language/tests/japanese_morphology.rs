@@ -425,4 +425,147 @@ fn review_regressions_interrogative_ambiguity_existential_punctuation_and_infini
             .expect("tiered translation"),
         "Child can not say word softly."
     );
+
+    // 7. Same-tier dialect vs base packs share one tier rank so corpus
+    // frequency decides between distinct synonyms (`en-GB` `softly` freq 10 vs
+    // `en` `quietly` freq 20 both in tier 0 -> `quietly`).
+    let en_gb = tag("en-GB");
+    let mut en_gb_pack = LanguagePack::new(PackMetadata {
+        name: "EN-GB Same Tier".to_string(),
+        language: en_gb.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_gb_pack
+        .import_omw_tab("01908923-a\teng:lemma\tsoftly\n")
+        .expect("en-gb omw");
+    for lexeme in &mut en_gb_pack.catalog.lexicon {
+        if lexeme.headword == "softly" {
+            lexeme.frequency = 10;
+        }
+    }
+    let mut same_tier = PackStore::with_builtins();
+    same_tier.add_in_tier(0, en_gb_pack);
+    same_tier.add_in_tier(0, {
+        let mut p = LanguagePack::new(PackMetadata {
+            name: "EN Base Same Tier".to_string(),
+            language: en.clone(),
+            version: "0.1.0".to_string(),
+            license: "MIT".to_string(),
+            source: None,
+        });
+        p.import_omw_tab(
+            "01009240-v\teng:lemma\tsay\n\
+             01908923-a\teng:lemma\tquietly\n\
+             06286395-n\teng:lemma\tword\n",
+        )
+        .expect("en base omw");
+        p.import_unimorph("word\tword\tN;SG\nword\twords\tN;PL\n")
+            .expect("word unimorph");
+        for lexeme in &mut p.catalog.lexicon {
+            if lexeme.headword == "quietly" {
+                lexeme.frequency = 20;
+            }
+        }
+        p
+    });
+    same_tier.add_in_tier(0, {
+        let mut p = LanguagePack::new(PackMetadata {
+            name: "JA Same Tier".to_string(),
+            language: ja.clone(),
+            version: "0.1.0".to_string(),
+            license: "MIT".to_string(),
+            source: None,
+        });
+        p.import_omw_tab(
+            "01009240-v\tjpn:lemma\t言う\n\
+             01908923-a\tjpn:lemma\t静か\n\
+             06286395-n\tjpn:lemma\t言葉\n",
+        )
+        .expect("ja omw");
+        p
+    });
+    assert_eq!(
+        same_tier
+            .translate_sentence("子供は静かに言葉を言えない。", &ja, &en_gb, &[])
+            .expect("same-tier dialect vs base uses frequency"),
+        "Child can not say word quietly."
+    );
+
+    // 8. Listed English alternate infinitive spelling (`analyze` with
+    // `VerbForm=Inf` under headword `analyse`) is accepted after `did`.
+    let mut en_spelling = LanguagePack::new(PackMetadata {
+        name: "EN Alternate Infinitive".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_spelling.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "analyse".to_string(),
+        language: en.clone(),
+        upos: Some(UPos::Verb),
+        inflections: vec![uast_core::Inflection {
+            form: "analyze".to_string(),
+            features: vec!["VerbForm=Inf".parse().expect("VerbForm=Inf")],
+            dialect: None,
+        }],
+        ..uast_core::Lexeme::default()
+    });
+    let mut spelling_store = PackStore::with_builtins();
+    spelling_store.add(en_spelling);
+    let analysed = spelling_store
+        .read_sentence("The child did not analyze the book.", &en)
+        .expect("accepts listed alternate bare infinitive spelling after did");
+    let verb = analysed
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form == "analyze")
+        .expect("analyze");
+    assert_eq!(verb.lemma.as_deref(), Some("analyse"));
+    assert!(
+        verb.features
+            .iter()
+            .any(|f| f.name == FeatureName::VERB_FORM && f.values.contains(&FeatureValue::INF)),
+        "analyze must carry VerbForm=Inf: {:?}",
+        verb.features
+    );
+
+    // 9. Orthographic variants of the same Japanese adjective sense (`いい` and
+    // `よい` both bound to the same WordNet concept) canonicalize cleanly
+    // instead of raising a false ambiguity error on `家はよかった。`.
+    let mut ja_good = LanguagePack::new(PackMetadata {
+        name: "JA Good Variants".to_string(),
+        language: ja.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    ja_good
+        .import_omw_tab(
+            "01123148-a\tjpn:lemma\tいい\n\
+             01123148-a\tjpn:lemma\tよい\n",
+        )
+        .expect("ja good omw");
+    let mut en_good = LanguagePack::new(PackMetadata {
+        name: "EN Good".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_good
+        .import_omw_tab("01123148-a\teng:lemma\tgood\n")
+        .expect("en good omw");
+    let mut good_store = PackStore::with_builtins();
+    good_store.add(ja_good);
+    good_store.add(en_good);
+    assert_eq!(
+        good_store
+            .translate_sentence("家はよかった。", &ja, &en, &[])
+            .expect("いい/よい variants of same sense do not falsely trigger ambiguity"),
+        "House was good."
+    );
 }
