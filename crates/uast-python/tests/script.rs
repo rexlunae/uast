@@ -6088,3 +6088,123 @@ print('abc'[FromClass()], (1, 2)[FromMethod()])
         "property 'int' object is not callable\n7 8\na 2\n"
     );
 }
+
+#[test]
+fn a_list_subclass_slice_converts_each_bound_once() {
+    let root = directory("list-subclass-slice-once");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Sub(list):
+    pass
+
+
+items = Sub([10, 20, 30])
+calls = []
+
+
+class Start:
+    def __index__(self):
+        calls.append('start')
+        items.pop()
+        return 0
+
+
+print(items[Start():], list(items), calls)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "[10, 20] [10, 20] ['start']\n");
+}
+
+#[test]
+fn a_custom_container_receives_raw_slice_bounds() {
+    let root = directory("custom-raw-slice");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Custom:
+    def __getitem__(self, key):
+        return (key.start, key.stop, key.step)
+
+
+c = Custom()
+print(c['first':'last'], c[::0])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "('first', 'last', None) (None, None, 0)\n");
+}
+
+#[test]
+fn slice_writes_and_deletes_convert_step_before_start_and_stop() {
+    let root = directory("slice-step-before-bounds");
+    std::fs::write(
+        root.join("main.py"),
+        r##"def run_case(kind):
+    log = []
+    begin = 0
+
+    class Start:
+        def __index__(self):
+            log.append(('start', begin))
+            return begin
+
+    class Step:
+        def __index__(self):
+            nonlocal begin
+            log.append(('step', begin))
+            begin = 1
+            return 1
+
+    def gen():
+        log.append(('rhs', begin))
+        yield 99
+
+    xs = [10, 20, 30]
+    if kind == 'del_slice':
+        del xs[slice(Start(), 2, Step())]
+    elif kind == 'del_colon':
+        del xs[Start():2:Step()]
+    elif kind == 'set_slice':
+        xs[slice(Start(), 2, Step())] = gen()
+    elif kind == 'set_colon':
+        xs[Start():2:Step()] = gen()
+    print(kind, xs, log)
+
+
+for k in ('del_slice', 'del_colon', 'set_slice', 'set_colon'):
+    run_case(k)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "del_slice [10, 30] [('step', 0), ('start', 1)]\n\
+         del_colon [10, 30] [('step', 0), ('start', 1)]\n\
+         set_slice [10, 99, 30] [('step', 0), ('start', 1), ('rhs', 1)]\n\
+         set_colon [10, 99, 30] [('step', 0), ('start', 1), ('rhs', 1)]\n"
+    );
+}

@@ -3327,13 +3327,9 @@ fn open(i: &mut Interpreter, a: Arguments) -> Outcome {
 fn set_slice(i: &mut Interpreter, a: &Arguments, setting: bool) -> Outcome {
     let target = arg(i, a, 0, "target")?;
     // A program's own object is given the bounds as one slice value, as
-    // its `__setitem__` or `__delitem__` takes them.
+    // its `__setitem__` or `__delitem__` takes them (falling back to any
+    // wrapped built-in sequence inside `set_index` / `remove`).
     if let Value::Object(_) = &target {
-        if let Some(inner) = i.host().unwrap(&target) {
-            let mut inner_args = a.clone();
-            inner_args.positional[0] = inner;
-            return set_slice(i, &inner_args, setting);
-        }
         let bounds = Value::Opaque(Rc::new(uast_eval::SliceValue {
             start: a.positional[1].clone(),
             stop: a.positional[2].clone(),
@@ -3353,19 +3349,14 @@ fn set_slice(i: &mut Interpreter, a: &Arguments, setting: bool) -> Outcome {
             format!("a {} does not support slice assignment", target.kind_name()),
         ));
     };
-    let values = if setting {
-        Some(i.elements(&a.positional[4])?)
-    } else {
-        None
-    };
-    let bounds: Vec<Value> = a.positional[1..4]
-        .iter()
-        .map(|v| match v {
-            Value::None => Ok(Value::None),
-            v => integer(i, v).map(Value::Int),
-        })
-        .collect::<Result<_, _>>()?;
-    i.store_slice(list, &bounds[0], &bounds[1], &bounds[2], values)?;
+    let values = setting.then(|| &a.positional[4]);
+    i.store_slice(
+        list,
+        &a.positional[1],
+        &a.positional[2],
+        &a.positional[3],
+        values,
+    )?;
     Ok(Value::None)
 }
 

@@ -90,13 +90,11 @@ impl Interpreter {
         start: &Value,
         stop: &Value,
         step: &Value,
-        values: Option<Vec<Value>>,
+        values: Option<&Value>,
     ) -> Result<(), Exception> {
-        // The bounds are converted before the list is looked at: a bound's
-        // `__index__` may run user code, which can change the list. The range
-        // is then worked out from the length it has afterwards.
-        let start = self.slice_bound_or_none(start)?;
-        let stop = self.slice_bound_or_none(stop)?;
+        // Convert step first, then start and stop, then materialize any
+        // replacement iterable, and only then read the list's length: any of
+        // those callbacks may mutate the list.
         let step = match step {
             Value::None => 1,
             v => self.slice_bound(v)?,
@@ -104,6 +102,12 @@ impl Interpreter {
         if step == 0 {
             return Err(self.error(ErrorKind::Value, "slice step cannot be zero"));
         }
+        let start = self.slice_bound_or_none(start)?;
+        let stop = self.slice_bound_or_none(stop)?;
+        let values = match values {
+            Some(v) => Some(self.elements(v)?),
+            None => None,
+        };
         let length = list.borrow().len();
         let (first, last, normalized, positions) =
             self.slice_positions(length, &start, &stop, &Value::Int(step))?;

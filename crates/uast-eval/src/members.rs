@@ -909,13 +909,12 @@ impl Interpreter {
         match target {
             Value::List(list) => {
                 if let Some(bounds) = index.opaque::<SliceValue>() {
-                    let values = self.elements(&value)?;
                     return self.store_slice(
                         list,
                         &bounds.start,
                         &bounds.stop,
                         &bounds.step,
-                        Some(values),
+                        Some(&value),
                     );
                 }
                 let at = self.position(target, index, None, Access::Set)?;
@@ -1150,7 +1149,30 @@ impl Interpreter {
         stop: Option<Value>,
         step: Option<Value>,
     ) -> Result<Value, Exception> {
-        // The bounds become integers before the sequence is looked at: a
+        // Resolve non-built-in targets before converting bounds: a program
+        // class's `__getitem__` receives the bounds as written (even strings
+        // or a zero step), and a built-in subclass unwraps once so each
+        // bound's `__index__` runs only once.
+        match value {
+            Value::List(_) | Value::Tuple(_) | Value::Str(_) | Value::Bytes(_) => {}
+            other => {
+                if matches!(other, Value::Object(_)) {
+                    let bounds = Value::Opaque(Rc::new(SliceValue {
+                        start: start.clone().unwrap_or(Value::None),
+                        stop: stop.clone().unwrap_or(Value::None),
+                        step: step.clone().unwrap_or(Value::None),
+                    }));
+                    if let Some(found) = self.protocol(other, Protocol::Index, vec![bounds])? {
+                        return Ok(found);
+                    }
+                }
+                if let Some(inner) = self.host().unwrap(other) {
+                    return self.slice(&inner, start, stop, step);
+                }
+                return Err(self.fault(Fault::NoSlice { of: other.clone() }));
+            }
+        }
+        // The bounds become integers before the sequence's length is read: a
         // bound's `__index__` runs user code, which may change it.
         let integer = |this: &mut Self, v: Option<Value>| -> Result<Option<i128>, Exception> {
             match v {
@@ -1164,10 +1186,6 @@ impl Interpreter {
                 },
             }
         };
-        // A sequence of the program's own takes the bounds as written, so
-        // they are kept until the value is known to be one of ours.
-        let (written_start, written_stop, written_step) =
-            (start.clone(), stop.clone(), step.clone());
         let step = integer(self, step)?.unwrap_or(1);
         if step == 0 {
             return Err(self.error(ErrorKind::Value, "a slice step of zero"));
@@ -1178,24 +1196,7 @@ impl Interpreter {
             Value::Tuple(tuple) => tuple.len(),
             Value::Str(text) => self.text_indexes.of(text).len(),
             Value::Bytes(bytes) => bytes.len(),
-            other => {
-                if let Some(inner) = self.host().unwrap(other) {
-                    return self.slice(&inner, written_start, written_stop, Some(Value::Int(step)));
-                }
-                // A value of the program's indexes as it says, given the
-                // bounds as one value.
-                if matches!(other, Value::Object(_)) {
-                    let bounds = Value::Opaque(Rc::new(SliceValue {
-                        start: written_start.unwrap_or(Value::None),
-                        stop: written_stop.unwrap_or(Value::None),
-                        step: written_step.unwrap_or(Value::None),
-                    }));
-                    if let Some(found) = self.protocol(other, Protocol::Index, vec![bounds])? {
-                        return Ok(found);
-                    }
-                }
-                return Err(self.fault(Fault::NoSlice { of: other.clone() }));
-            }
+            _ => unreachable!("non-built-in sequences returned above"),
         } as i128;
         let clamp = |i: i128, low: i128, high: i128| {
             let i = if i < 0 { i + length } else { i };
