@@ -487,15 +487,22 @@ fn merge_into_lexeme(existing: &mut Lexeme, incoming: Lexeme, prefer_existing_co
             .iter()
             .any(|seen| seen.form == inflection.form && seen.features == inflection.features)
         {
-            // Keep feature-bearing inflections ahead of featureless bare copies
-            // for the same surface form regardless of which row carried the concept.
-            if !inflection.features.is_empty()
-                && let Some(bare_pos) = existing
-                    .inflections
-                    .iter()
-                    .position(|seen| seen.form == inflection.form && seen.features.is_empty())
-            {
-                existing.inflections.insert(bare_pos, inflection);
+            if !inflection.features.is_empty() {
+                // Append the incoming marked form so existing marked forms keep
+                // their precedence, then move any bare copies of the same
+                // spelling behind it so `match_word` sees the features first.
+                let mut bare_copies = Vec::new();
+                let mut kept = Vec::with_capacity(existing.inflections.len());
+                for seen in existing.inflections.drain(..) {
+                    if seen.form == inflection.form && seen.features.is_empty() {
+                        bare_copies.push(seen);
+                    } else {
+                        kept.push(seen);
+                    }
+                }
+                existing.inflections = kept;
+                existing.inflections.push(inflection);
+                existing.inflections.extend(bare_copies);
             } else {
                 existing.inflections.push(inflection);
             }

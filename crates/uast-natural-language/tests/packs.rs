@@ -1330,4 +1330,95 @@ fn bare_unlinked_form_before_imperative_and_untyped_row_before_noun_preserve_rea
         .read_sentence("Capitals.", &tag("en-GB"))
         .expect("en-GB inherits capitals onto matching city sense");
     assert_eq!(gb_capitals.analysis.words[0].concept.as_ref(), Some(&city));
+
+    // 5. Moving a bare dialect copy behind an incoming marked base form must
+    // not jump the base form ahead of the dialect's own marked spelling.
+    let dwarf: ConceptId = "uast:dwarf_creature".parse().expect("concept");
+    let mut en_us = LanguagePack::new(PackMetadata {
+        name: "US Dwarf".to_string(),
+        language: tag("en-US"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_us.catalog.lexicon.push(Lexeme {
+        headword: "dwarf".to_string(),
+        language: tag("en-US"),
+        upos: Some(UPos::Noun),
+        concepts: vec![dwarf.clone()],
+        inflections: vec![
+            Inflection {
+                form: "dwarves".to_string(),
+                features: Vec::new(),
+                dialect: None,
+            },
+            Inflection {
+                form: "dwarfs".to_string(),
+                features: vec!["Number=Plur".parse().expect("feature")],
+                dialect: None,
+            },
+        ],
+        ..Lexeme::default()
+    });
+    let mut en_dwarf_base = LanguagePack::new(PackMetadata {
+        name: "Base Dwarf".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_dwarf_base.catalog.lexicon.push(Lexeme {
+        headword: "dwarf".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        concepts: vec![dwarf.clone()],
+        inflections: vec![Inflection {
+            form: "dwarves".to_string(),
+            features: vec!["Number=Plur".parse().expect("feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    let mut es_dwarf = LanguagePack::new(PackMetadata {
+        name: "Spanish Enano".to_string(),
+        language: tag("es"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    es_dwarf.catalog.lexicon.push(Lexeme {
+        headword: "enano".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Noun),
+        concepts: vec![dwarf],
+        inflections: vec![Inflection {
+            form: "enanos".to_string(),
+            features: vec![
+                "Gender=Masc".parse().expect("feature"),
+                "Number=Plur".parse().expect("feature"),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    let mut dwarf_store = PackStore::with_builtins();
+    dwarf_store.add(en_us);
+    dwarf_store.add(en_dwarf_base);
+    dwarf_store.add(es_dwarf);
+    let read_dwarves = dwarf_store
+        .read_sentence("Dwarves.", &tag("en-US"))
+        .expect("reading bare spelling recovers plural feature from base");
+    assert!(
+        read_dwarves.analysis.words[0]
+            .features
+            .contains(&"Number=Plur".parse().expect("feature")),
+        "expected Number=Plur when reading dwarves: {:?}",
+        read_dwarves.analysis.words[0].features
+    );
+    assert_eq!(
+        dwarf_store
+            .translate_sentence("Enanos.", &tag("es"), &tag("en-US"), &[])
+            .expect("realization selects dialect marked spelling"),
+        "Dwarfs."
+    );
 }
