@@ -280,6 +280,104 @@ pub(super) fn merge_lexemes(lexicon: &mut Vec<Lexeme>, incoming: impl IntoIterat
     }
 }
 
+/// Coalesces complementary rows within a single pack tier (for example, a
+/// paradigm-only row and a concept-only row loaded from JSON) while preserving
+/// distinct senses and avoiding row-order-dependent sense invention.
+///
+/// - Rows with disjoint explicit concepts are never merged, even when one row
+///   has no inflections.
+/// - An unlinked row (no explicit concepts) is attached to a concept-bearing
+///   row only when there is a **unique** compatible concept-bearing sense in
+///   the tier; when multiple senses exist, the unlinked row remains unlinked
+///   regardless of row order.
+pub(super) fn coalesce_tier_lexemes(tier: Vec<Lexeme>) -> Vec<Lexeme> {
+    let mut entries: Vec<Option<Lexeme>> = tier.into_iter().map(Some).collect();
+    let mut buckets: HashMap<(LanguageTag, String), Vec<usize>> = HashMap::new();
+    for (idx, slot) in entries.iter().enumerate() {
+        if let Some(entry) = slot {
+            buckets
+                .entry((entry.language.clone(), entry.headword.clone()))
+                .or_default()
+                .push(idx);
+        }
+    }
+
+    for slots in buckets.values() {
+        if slots.len() <= 1 {
+            continue;
+        }
+        // Phase 1: merge duplicate rows that share an explicit concept or are
+        // both unlinked (preserving the earliest slot index for each).
+        for pos in 1..slots.len() {
+            let idx = slots[pos];
+            let Some(incoming) = entries[idx].as_ref() else {
+                continue;
+            };
+            let incoming_unlinked = incoming.concepts.is_empty();
+            let target = slots[..pos].iter().copied().find(|&earlier| {
+                let Some(existing) = entries[earlier].as_ref() else {
+                    return false;
+                };
+                let upos_ok = existing.upos == incoming.upos
+                    || existing.upos.is_none()
+                    || incoming.upos.is_none();
+                if !upos_ok {
+                    return false;
+                }
+                if incoming_unlinked {
+                    existing.concepts.is_empty()
+                } else {
+                    !existing.concepts.is_empty()
+                        && existing
+                            .concepts
+                            .iter()
+                            .any(|concept| incoming.concepts.contains(concept))
+                }
+            });
+            if let Some(earlier) = target
+                && let Some(incoming) = entries[idx].take()
+                && let Some(existing) = entries[earlier].as_mut()
+            {
+                merge_into_lexeme(existing, incoming, false);
+            }
+        }
+
+        // Phase 2: attach each remaining unlinked row to a concept-bearing row
+        // only when there is a unique compatible concept-bearing sense in this
+        // bucket, independent of row order.
+        for &idx in slots {
+            let Some(unlinked_upos) = entries[idx]
+                .as_ref()
+                .filter(|entry| entry.concepts.is_empty())
+                .map(|entry| entry.upos)
+            else {
+                continue;
+            };
+            let compatible_annotated: Vec<usize> = slots
+                .iter()
+                .copied()
+                .filter(|&other| {
+                    other != idx
+                        && entries[other].as_ref().is_some_and(|existing| {
+                            !existing.concepts.is_empty()
+                                && (existing.upos == unlinked_upos
+                                    || existing.upos.is_none()
+                                    || unlinked_upos.is_none())
+                        })
+                })
+                .collect();
+            if let [target] = compatible_annotated.as_slice()
+                && let Some(incoming) = entries[idx].take()
+                && let Some(existing) = entries[*target].as_mut()
+            {
+                merge_into_lexeme(existing, incoming, false);
+            }
+        }
+    }
+
+    entries.into_iter().flatten().collect()
+}
+
 /// Merges a lower-priority tier (such as a base pack or built-in seed) into a
 /// higher-priority lexicon (such as an exact dialect pack).
 ///

@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use uast_core::{Dialect, LanguageError, LanguageTag, Spelling};
 
 use super::LanguagePack;
-use super::language_pack::{merge_lexemes, merge_lower_tier_lexemes};
+use super::language_pack::{coalesce_tier_lexemes, merge_lexemes, merge_lower_tier_lexemes};
 use crate::{
     Catalog, JapaneseMorphology, KoreanMorphology, LanguageProfile, LanguageResources,
     NaturalLanguageParser, SentenceAnalysis,
@@ -214,8 +214,7 @@ impl PackStore {
             for entry in &mut tier {
                 entry.language = language.clone();
             }
-            let mut coalesced = Vec::new();
-            merge_lexemes(&mut coalesced, tier);
+            let coalesced = coalesce_tier_lexemes(tier);
             if !has_any_tier {
                 catalog.lexicon = coalesced;
                 has_any_tier = true;

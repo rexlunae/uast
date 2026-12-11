@@ -807,3 +807,217 @@ fn complementary_json_pack_rows_coalesce_concept_and_paradigm() {
         "Esquifes."
     );
 }
+
+#[test]
+fn homograph_with_inflected_sense_and_concept_only_sense_stays_distinct() {
+    use uast_core::{ConceptId, Feature, FeatureName, FeatureValue, Inflection, Lexeme};
+
+    let city: ConceptId = "uast:capital_city".parse().expect("concept");
+    let finance: ConceptId = "uast:financial_assets".parse().expect("concept");
+
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "English Capital Split".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    // City sense carries plural `capitals`.
+    en_pack.catalog.lexicon.push(Lexeme {
+        headword: "capital".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        concepts: vec![city.clone()],
+        inflections: vec![Inflection {
+            form: "capitals".to_string(),
+            features: vec![Feature::new(FeatureName::NUMBER, FeatureValue::PLUR)],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    // Finance sense has a disjoint concept and no inflections.
+    en_pack.catalog.lexicon.push(Lexeme {
+        headword: "capital".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        concepts: vec![finance],
+        ..Lexeme::default()
+    });
+    let en_pack = LanguagePack::from_json(&en_pack.to_json().expect("to json")).expect("from json");
+
+    let mut es_pack = LanguagePack::new(PackMetadata {
+        name: "Spanish Capital City".to_string(),
+        language: tag("es"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "capital".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Noun),
+        concepts: vec![city],
+        inflections: vec![Inflection {
+            form: "capitales".to_string(),
+            features: vec![
+                "Gender=Fem".parse().expect("feature"),
+                Feature::new(FeatureName::NUMBER, FeatureValue::PLUR),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+
+    let mut store = PackStore::with_builtins();
+    store.add(en_pack);
+    store.add(es_pack);
+
+    assert_eq!(
+        store
+            .translate_sentence("Capitals.", &tag("en"), &tag("es"), &[])
+            .expect("inflected city sense must remain uniquely identifiable"),
+        "Capitales."
+    );
+}
+
+#[test]
+fn unlinked_paradigm_with_multiple_senses_never_invents_meaning_in_either_row_order() {
+    use uast_core::{ConceptId, Feature, FeatureName, FeatureValue, Inflection, Lexeme};
+
+    let coin: ConceptId = "uast:coin_unit".parse().expect("concept");
+    let value: ConceptId = "uast:monetary_value".parse().expect("concept");
+
+    let mut es_pack = LanguagePack::new(PackMetadata {
+        name: "Spanish Penny Targets".to_string(),
+        language: tag("es"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "moneda".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Noun),
+        concepts: vec![coin.clone()],
+        inflections: vec![Inflection {
+            form: "monedas".to_string(),
+            features: vec![
+                "Gender=Fem".parse().expect("feature"),
+                Feature::new(FeatureName::NUMBER, FeatureValue::PLUR),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+    es_pack.catalog.lexicon.push(Lexeme {
+        headword: "valor".to_string(),
+        language: tag("es"),
+        upos: Some(UPos::Noun),
+        concepts: vec![value.clone()],
+        inflections: vec![Inflection {
+            form: "valores".to_string(),
+            features: vec![
+                "Gender=Masc".parse().expect("feature"),
+                Feature::new(FeatureName::NUMBER, FeatureValue::PLUR),
+            ],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+
+    for coin_first in [true, false] {
+        let mut en_pack = LanguagePack::new(PackMetadata {
+            name: "English Penny Ambiguous".to_string(),
+            language: tag("en"),
+            version: "0.1.0".to_string(),
+            license: "MIT".to_string(),
+            source: None,
+        });
+        let coin_row = Lexeme {
+            headword: "penny".to_string(),
+            language: tag("en"),
+            upos: Some(UPos::Noun),
+            concepts: vec![coin.clone()],
+            ..Lexeme::default()
+        };
+        let value_row = Lexeme {
+            headword: "penny".to_string(),
+            language: tag("en"),
+            upos: Some(UPos::Noun),
+            concepts: vec![value.clone()],
+            ..Lexeme::default()
+        };
+        let unlinked_pence = Lexeme {
+            headword: "penny".to_string(),
+            language: tag("en"),
+            upos: Some(UPos::Noun),
+            inflections: vec![Inflection {
+                form: "pence".to_string(),
+                features: vec![Feature::new(FeatureName::NUMBER, FeatureValue::PLUR)],
+                dialect: None,
+            }],
+            ..Lexeme::default()
+        };
+        if coin_first {
+            en_pack.catalog.lexicon.push(coin_row);
+            en_pack.catalog.lexicon.push(value_row);
+        } else {
+            en_pack.catalog.lexicon.push(value_row);
+            en_pack.catalog.lexicon.push(coin_row);
+        }
+        en_pack.catalog.lexicon.push(unlinked_pence);
+        let en_pack =
+            LanguagePack::from_json(&en_pack.to_json().expect("to json")).expect("from json");
+
+        let mut store = PackStore::with_builtins();
+        store.add(en_pack);
+        store.add(es_pack.clone());
+
+        assert!(
+            store
+                .translate_sentence("Pence.", &tag("en"), &tag("es"), &[])
+                .is_err(),
+            "unlinked paradigm with multiple senses must not invent a sense (coin_first={coin_first})"
+        );
+    }
+}
+
+#[test]
+fn one_word_imperative_command_keeps_verb_reading_despite_pack_noun() {
+    use uast_core::{Inflection, Lexeme};
+
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "English Run Noun".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_pack.catalog.lexicon.push(Lexeme {
+        headword: "run".to_string(),
+        language: tag("en"),
+        upos: Some(UPos::Noun),
+        inflections: vec![Inflection {
+            form: "run".to_string(),
+            features: vec!["Number=Sing".parse().expect("feature")],
+            dialect: None,
+        }],
+        ..Lexeme::default()
+    });
+
+    let mut store = PackStore::with_builtins();
+    store.add(en_pack);
+
+    let (en_cat, en_prof) = store.language_resources(&tag("en")).expect("en resources");
+    let analysis = uast_natural_language::Chunker::new(&en_cat, &en_prof)
+        .analyse("Run!", &tag("en"))
+        .expect("explicit imperative verb must still parse for one-word command");
+    assert_eq!(analysis.words[0].upos, UPos::Verb);
+    assert!(
+        analysis.words[0]
+            .features
+            .contains(&"Mood=Imp".parse().expect("feature")),
+        "expected Mood=Imp on imperative root: {:?}",
+        analysis.words[0].features
+    );
+}
