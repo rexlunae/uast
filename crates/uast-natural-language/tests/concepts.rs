@@ -437,3 +437,276 @@ fn company_designation_records_shared_concepts_and_missing_categories_still_fail
     assert!(translation::supports_pair(&tag("es"), &tag("de")));
     assert!(!translation::supports_pair(&tag("en"), &tag("en-US")));
 }
+
+#[test]
+fn separate_polysemous_entries_stay_ambiguous_in_both_orders() {
+    let en = tag("en");
+    let es = tag("es");
+    let en_profile = LanguageProfile::english();
+    let es_profile = LanguageProfile::spanish();
+
+    let river = lexeme(
+        "en",
+        UPos::Noun,
+        "bank",
+        &[("bank", &["Number=Sing"])],
+        &["uast:bank_river"],
+    );
+    let finance = lexeme(
+        "en",
+        UPos::Noun,
+        "bank",
+        &[("bank", &["Number=Sing"])],
+        &["uast:bank_financial"],
+    );
+
+    let mut es_catalog = Catalog::seed_spanish();
+    es_catalog.lexicon.push(lexeme(
+        "es",
+        UPos::Noun,
+        "orilla",
+        &[("orilla", &["Gender=Fem", "Number=Sing"])],
+        &["uast:bank_river"],
+    ));
+    es_catalog.lexicon.push(lexeme(
+        "es",
+        UPos::Noun,
+        "banco",
+        &[("banco", &["Gender=Masc", "Number=Sing"])],
+        &["uast:bank_financial"],
+    ));
+
+    for entries in [
+        vec![river.clone(), finance.clone()],
+        vec![finance.clone(), river.clone()],
+    ] {
+        let mut en_catalog = Catalog::seed_english();
+        en_catalog.lexicon.extend(entries);
+        let en_resources = LanguageResources {
+            language: &en,
+            catalog: &en_catalog,
+            profile: &en_profile,
+        };
+        let es_resources = LanguageResources {
+            language: &es,
+            catalog: &es_catalog,
+            profile: &es_profile,
+        };
+
+        // Clause analysis must leave `bank`'s concept unset regardless of order.
+        let clause = SentenceAnalysis::read_with_language_data("The bank is big.", en_resources)
+            .expect("reads clause");
+        assert_eq!(clause.analysis.words[1].concept, None);
+        assert!(
+            clause
+                .realize_with_language_data(en_resources, es_resources, &[])
+                .is_err(),
+            "separate polysemous noun entries must not pick a sense by dictionary order"
+        );
+
+        // Single-word analysis must also leave `bank`'s concept unset.
+        let single =
+            SentenceAnalysis::read_with_language_data("bank", en_resources).expect("reads word");
+        assert_eq!(single.analysis.words[0].concept, None);
+        assert!(
+            single
+                .realize_with_language_data(en_resources, es_resources, &[])
+                .is_err()
+        );
+    }
+
+    // Morphological analysis (`Chunker::analyse_with`) must apply the same rule
+    // across separate entries in both orders (e.g., homonymous Japanese nouns).
+    let ja = tag("ja");
+    let ja_profile = LanguageProfile::japanese();
+    let bridge = lexeme("ja", UPos::Noun, "はし", &[("はし", &[])], &["uast:bridge"]);
+    let chopsticks = lexeme(
+        "ja",
+        UPos::Noun,
+        "はし",
+        &[("はし", &[])],
+        &["uast:chopsticks"],
+    );
+    for entries in [
+        vec![bridge.clone(), chopsticks.clone()],
+        vec![chopsticks.clone(), bridge.clone()],
+    ] {
+        let mut ja_catalog = Catalog::seed_japanese();
+        ja_catalog.lexicon.extend(entries);
+        let morph =
+            uast_natural_language::JapaneseMorphology::new(&ja_catalog, &ja_profile.case_marking);
+        let analysis = uast_natural_language::Chunker::new(&ja_catalog, &ja_profile)
+            .analyse_with("はしは活火山だ。", &ja, &morph)
+            .expect("reads Japanese clause");
+        let noun = analysis
+            .words
+            .iter()
+            .find(|w| w.lemma.as_deref() == Some("はし"))
+            .expect("finds noun");
+        assert_eq!(
+            noun.concept, None,
+            "morphological analysis must leave ambiguous separate entries unset"
+        );
+    }
+}
+
+#[test]
+fn japanese_copula_refuses_adjectival_predicate_and_places_nominal_copula_after_head() {
+    let es = tag("es");
+    let ja = tag("ja");
+
+    // Spanish "Es grande." has `ser` (`Cop`) on `grande` (`Adj`). Japanese plain
+    // i-adjectives (`大きい`) do not take `だ`, so transfer must refuse rather
+    // than emit ungrammatical `だ大きい`.
+    let adj_clause = SentenceAnalysis::read("Es grande.", &es).expect("reads Spanish");
+    assert!(
+        adj_clause.realize(&es, &ja, &[]).is_err(),
+        "must not attach Japanese copula `だ` to an i-adjective predicate"
+    );
+
+    // Nominal predicates in Japanese (`家だ`) place `だ` after the nominal head.
+    let mut nominal = DependencyAnalysis::from_conllu(
+        "1\t家\t家\tNOUN\t_\t_\t0\troot\t_\t_\n\
+         2\tだ\tだ\tVERB\t_\tTense=Pres\t1\tcop\t_\t_\n",
+    )
+    .expect("nominal predicate tree");
+    nominal.words[0].concept = Some("uast:house".parse().unwrap());
+    nominal.words[1].concept = Some(ConceptId::COPULA);
+    let realized = Realizer::new(&Catalog::seed_japanese())
+        .realize(&nominal, &ja, &LanguageProfile::japanese())
+        .expect("realizes Japanese nominal predicate");
+    assert_eq!(realized.text, "家だ");
+}
+
+#[test]
+fn target_homographs_realize_using_the_resolved_concepts_entry() {
+    let en = tag("en");
+    let es = tag("es");
+    let en_profile = LanguageProfile::english();
+    let es_profile = LanguageProfile::spanish();
+
+    let mut en_catalog = Catalog::seed_english();
+    en_catalog.lexicon.push(lexeme(
+        "en",
+        UPos::Noun,
+        "capital",
+        &[("capital", &["Number=Sing"])],
+        &["uast:capital_city"],
+    ));
+
+    // Spanish lists masculine `capital` (financial assets) BEFORE feminine
+    // `capital` (capital city). Both share lemma `capital` and `UPos::Noun`.
+    let mut es_catalog = Catalog::seed_spanish();
+    es_catalog.lexicon.push(lexeme(
+        "es",
+        UPos::Noun,
+        "capital",
+        &[("capital", &["Gender=Masc", "Number=Sing"])],
+        &["uast:capital_finance"],
+    ));
+    es_catalog.lexicon.push(lexeme(
+        "es",
+        UPos::Noun,
+        "capital",
+        &[("capital", &["Gender=Fem", "Number=Sing"])],
+        &["uast:capital_city"],
+    ));
+
+    let en_resources = LanguageResources {
+        language: &en,
+        catalog: &en_catalog,
+        profile: &en_profile,
+    };
+    let es_resources = LanguageResources {
+        language: &es,
+        catalog: &es_catalog,
+        profile: &es_profile,
+    };
+
+    let analysis = SentenceAnalysis::read_with_language_data("The capital is big.", en_resources)
+        .expect("reads English");
+    let spanish = analysis
+        .realize_with_language_data(en_resources, es_resources, &[])
+        .expect("realizes feminine Spanish capital");
+    assert_eq!(spanish, "La capital es grande.");
+}
+
+#[test]
+fn writable_synonym_outranks_higher_frequency_non_writable_synonym() {
+    let es = tag("es");
+    let fr = tag("fr");
+    let es_profile = LanguageProfile::spanish();
+    let fr_profile = french_profile();
+
+    // Spanish plural feminine noun `casas`.
+    let mut es_catalog = Catalog::seed_spanish();
+    es_catalog.lexicon.push(lexeme(
+        "es",
+        UPos::Noun,
+        "vivienda",
+        &[
+            ("vivienda", &["Gender=Fem", "Number=Sing"]),
+            ("viviendas", &["Gender=Fem", "Number=Plur"]),
+        ],
+        &["uast:dwelling"],
+    ));
+
+    // French catalog has two masculine synonyms for `uast:dwelling`:
+    // - `logement` is much more frequent (100) but only lists singular;
+    // - `bâtiment` is less frequent (10) but lists both singular and plural.
+    // Neither matches Spanish `Gender=Fem`, yet `bâtiment` satisfies the
+    // required `Number=Plur` and must outrank `logement`.
+    let mut fr_catalog = french_catalog();
+    let mut common_sg_only = lexeme(
+        "fr",
+        UPos::Noun,
+        "logement",
+        &[("logement", &["Gender=Masc", "Number=Sing"])],
+        &["uast:dwelling"],
+    );
+    common_sg_only.frequency = 100;
+    let mut rarer_with_plur = lexeme(
+        "fr",
+        UPos::Noun,
+        "bâtiment",
+        &[
+            ("bâtiment", &["Gender=Masc", "Number=Sing"]),
+            ("bâtiments", &["Gender=Masc", "Number=Plur"]),
+        ],
+        &["uast:dwelling"],
+    );
+    rarer_with_plur.frequency = 10;
+    fr_catalog.lexicon.push(common_sg_only);
+    fr_catalog.lexicon.push(rarer_with_plur);
+    fr_catalog.lexicon.push(lexeme(
+        "fr",
+        UPos::Det,
+        "le",
+        &[
+            ("le", &["Gender=Masc", "Number=Sing"]),
+            ("la", &["Gender=Fem", "Number=Sing"]),
+            ("les", &["Gender=Masc", "Number=Plur"]),
+            ("les", &["Gender=Fem", "Number=Plur"]),
+        ],
+        &["uast:definite_article"],
+    ));
+
+    let es_resources = LanguageResources {
+        language: &es,
+        catalog: &es_catalog,
+        profile: &es_profile,
+    };
+    let fr_resources = LanguageResources {
+        language: &fr,
+        catalog: &fr_catalog,
+        profile: &fr_profile,
+    };
+
+    let analysis =
+        SentenceAnalysis::read_with_language_data("viviendas", es_resources).expect("reads plural");
+
+    let realized = analysis
+        .realize_with_language_data(es_resources, fr_resources, &[])
+        .expect("selects plural-capable synonym over singular-only high-frequency synonym");
+    assert_eq!(realized, "Bâtiments");
+}

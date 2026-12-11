@@ -374,15 +374,20 @@ impl SentenceAnalysis {
                 .find(|feature| feature.has(&FeatureName::NUM_TYPE, &FeatureValue::ORD))
             {
                 let has_form = word.lemma.as_ref().is_some_and(|lemma| {
-                    target_catalog.lexicon.iter().any(|entry| {
-                        entry.language == target_tag
-                            && entry.headword == *lemma
-                            && entry.inflections.iter().any(|inflection| {
-                                inflection
-                                    .features
-                                    .iter()
-                                    .any(|feature| feature.covers(ordinal))
-                            })
+                    crate::translate::lexicon_entry_for_word(
+                        &target_catalog.lexicon,
+                        &target_tag,
+                        lemma,
+                        Some(word.upos),
+                        word.concept.as_ref(),
+                    )
+                    .is_some_and(|entry| {
+                        entry.inflections.iter().any(|inflection| {
+                            inflection
+                                .features
+                                .iter()
+                                .any(|feature| feature.covers(ordinal))
+                        })
                     })
                 });
                 if !word.features.contains(ordinal) || !has_form {
@@ -546,6 +551,7 @@ fn single_word_analysis(text: &str, catalog: &Catalog) -> Option<DependencyAnaly
         .lexicon
         .iter()
         .find_map(|entry| entry.match_word(word).map(|matched| (entry, matched)))?;
+    let concept = crate::translate::unique_concept_for_forms(&catalog.lexicon, None, &[word], None);
     let analysis = DependencyAnalysis {
         words: vec![SyntacticWord {
             form: word.to_string(),
@@ -560,7 +566,7 @@ fn single_word_analysis(text: &str, catalog: &Catalog) -> Option<DependencyAnaly
             },
             span: None,
             misc: None,
-            concept: entry.unique_concept().cloned(),
+            concept,
             morphemes: Vec::new(),
         }],
         multiword_tokens: Vec::new(),

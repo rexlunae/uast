@@ -456,6 +456,12 @@ impl<'a> Chunker<'a> {
                 "the lexicon does not say what part of speech {form:?} is"
             ))
         })?;
+        let concept = crate::translate::unique_concept_for_forms(
+            &self.catalog.lexicon,
+            Some(language),
+            &[form],
+            Some(upos),
+        );
         Ok(Word {
             form: form.to_string(),
             lemma: matched.headword,
@@ -463,7 +469,7 @@ impl<'a> Chunker<'a> {
             features: matched.features,
             morphology_features: Vec::new(),
             span,
-            concept: lexeme.unique_concept().cloned(),
+            concept,
             morphemes: Vec::new(),
         })
     }
@@ -543,6 +549,12 @@ impl<'a> Chunker<'a> {
                 first
             }
         };
+        let concept = crate::translate::unique_concept_for_forms(
+            &self.catalog.lexicon,
+            Some(language),
+            &[&lemma, &units.form],
+            Some(upos),
+        );
         Ok(Word {
             form: units.form.clone(),
             lemma,
@@ -550,7 +562,7 @@ impl<'a> Chunker<'a> {
             features,
             morphology_features,
             span: Some(units.span),
-            concept: lexeme.unique_concept().cloned(),
+            concept,
             morphemes: units.morphemes.clone(),
         })
     }
