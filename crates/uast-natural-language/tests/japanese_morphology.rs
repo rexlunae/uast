@@ -568,4 +568,31 @@ fn review_regressions_interrogative_ambiguity_existential_punctuation_and_infini
             .expect("いい/よい variants of same sense do not falsely trigger ambiguity"),
         "House was good."
     );
+
+    // 10. `よい` / `いい` irregular forms preserve their `よ` stem and suffix
+    // morpheme boundary (`0..3` root, `3..15` suffix `くなくて`).
+    let mut yoi_catalog = uast_natural_language::Catalog::default();
+    yoi_catalog.lexicon.push(uast_core::Lexeme {
+        headword: "よい".to_string(),
+        language: ja.clone(),
+        upos: Some(UPos::Adj),
+        ..uast_core::Lexeme::default()
+    });
+    let yoi_morph = uast_natural_language::JapaneseMorphology::new(
+        &yoi_catalog,
+        &uast_natural_language::LanguageProfile::japanese().case_marking,
+    );
+    let piece = uast_natural_language::Piece {
+        text: "よくなくて".to_string(),
+        span: uast_core::Span::new(0, "よくなくて".len() as u64).expect("span"),
+    };
+    let units = yoi_morph.read(&[piece]);
+    assert_eq!(units.len(), 1);
+    assert_eq!(units[0].morphemes.len(), 2);
+    assert_eq!(units[0].morphemes[0].form, "よい");
+    assert_eq!(units[0].morphemes[0].segments.len(), 1);
+    assert_eq!(units[0].morphemes[0].segments[0], 0..3);
+    assert_eq!(units[0].morphemes[1].form, "くなくて");
+    assert_eq!(units[0].morphemes[1].segments.len(), 1);
+    assert_eq!(units[0].morphemes[1].segments[0], 3..15);
 }

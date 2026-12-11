@@ -858,6 +858,7 @@ fn deinflect_irregular(surface: &str, out: &mut Vec<Deinflected>) {
     for &(form, specs) in II_FORMS {
         if surface == form {
             let features: Vec<Feature> = specs.iter().map(|s| feat(s)).collect();
+            let stem_bytes = 'よ'.len_utf8();
             for lemma in ["いい", "よい"] {
                 push_verified(
                     out,
@@ -865,7 +866,7 @@ fn deinflect_irregular(surface: &str, out: &mut Vec<Deinflected>) {
                     lemma.to_string(),
                     UPos::Adj,
                     features.clone(),
-                    0,
+                    stem_bytes,
                 );
             }
         }
