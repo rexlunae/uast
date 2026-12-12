@@ -700,6 +700,20 @@ impl Translator {
             }
         }
         let mut drop_quotative_marks = std::collections::HashSet::new();
+        let def_feature: Feature = "Definite=Def".parse().expect("Definite=Def");
+        let source_definite_noun_origins: std::collections::HashSet<usize> = source
+            .words
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, word)| {
+                (word.upos == UPos::Noun
+                    && word.features.contains(&def_feature)
+                    && !source.words.iter().any(|dep| {
+                        dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Det
+                    }))
+                .then_some(idx)
+            })
+            .collect();
         if from_base == "ja" && target.case_marking == CaseMarking::None {
             for (idx, word) in out.words.iter().enumerate() {
                 let lemma = word.lemma.as_deref().unwrap_or(&word.form);
@@ -1256,12 +1270,26 @@ impl Translator {
                             feature.name == FeatureName::TENSE
                                 && feature.values.iter().any(|value| value.as_str() != "Pres")
                         });
+                    let drop_chinese_wh_q_particle = to_base == "zh"
+                        && concept == q_particle_concept
+                        && out.words[at].relation.relation == UniversalRelation::Discourse
+                        && out.words[at].head.is_some_and(|head| {
+                            source.words.iter().any(|dep| {
+                                dep.head == Some(head)
+                                    && dep.relation.relation == UniversalRelation::Advmod
+                                    && dep.features.iter().any(|f| {
+                                        f.name == FeatureName::PRON_TYPE
+                                            && f.values.iter().any(|v| v.as_str() == "Int")
+                                    })
+                            })
+                        });
                     if head_is_japanese_nara_na_adj {
                         drop_nara_copula = true;
                     }
                     if !head_is_japanese_i_adj
                         && !head_is_japanese_nara_na_adj
                         && !is_bare_present_copula
+                        && !drop_chinese_wh_q_particle
                         && let Some(target_expr) = self.choose_concept(
                             to,
                             &concept,
@@ -1327,28 +1355,26 @@ impl Translator {
                                 && matches!(lemma.as_str(), "は" | "よ" | "ね" | "の" | "わ")))));
                 let drop_question_particle = is_leaf_in_tree
                     && target.case_marking == CaseMarking::None
-                    && from_base == "ja"
+                    && matches!(from_base, "ja" | "zh")
                     && out.words[at].relation.relation == UniversalRelation::Discourse
-                    && (lemma == "か"
+                    && (matches!(lemma.as_str(), "か" | "吗")
                         || out.words[at].concept.as_ref() == Some(&q_particle_concept))
                     && out.words[at].head.is_some_and(|head| {
-                        source_interrogative_origins.contains(&head)
-                            && (order_uses(target, &int_feature)
-                                || source.words.iter().any(|dep| {
-                                    dep.head == Some(head)
-                                        && ((dep.upos == UPos::Punct
-                                            && matches!(
-                                                dep.form.as_str(),
-                                                "。" | "？" | "." | "?"
-                                            ))
-                                            || (dep.relation.relation == UniversalRelation::Advmod
-                                                && dep.features.iter().any(|f| {
-                                                    f.name == FeatureName::PRON_TYPE
-                                                        && f.values
-                                                            .iter()
-                                                            .any(|v| v.as_str() == "Int")
-                                                })))
-                                }))
+                        let head_has_wh = source.words.iter().any(|dep| {
+                            dep.head == Some(head)
+                                && dep.relation.relation == UniversalRelation::Advmod
+                                && dep.features.iter().any(|f| {
+                                    f.name == FeatureName::PRON_TYPE
+                                        && f.values.iter().any(|v| v.as_str() == "Int")
+                                })
+                        });
+                        // Chinese wh-questions (`为什么…？`) never take `吗`;
+                        // polar questions drop `か`/`吗` whenever the target
+                        // has no question particle of its own (interrogative
+                        // mood is then realized by inversion, wh-word, or
+                        // target question punctuation inserted below).
+                        (to_base == "zh" && head_has_wh)
+                            || (to_base != "zh" && source_interrogative_origins.contains(&head))
                     });
                 let drop_quotative_mark = is_leaf_in_tree
                     && target.case_marking == CaseMarking::None
@@ -1582,7 +1608,17 @@ impl Translator {
                         ("." | "。", _) if head_is_question => Some("？"),
                         (".", _) => Some("。"),
                         ("!", _) => Some("！"),
-                        ("?", _) => Some("？"),
+                        ("?" | "؟", _) => Some("？"),
+                        _ => None,
+                    }
+                } else if to_base == "ar" {
+                    match (out.words[at].form.as_str(), punct_side) {
+                        ("「" | "『", _) => Some("\""),
+                        ("」" | "』", _) => Some("\""),
+                        ("。" | ".", _) if head_is_question => Some("؟"),
+                        ("。", _) => Some("."),
+                        ("！", _) => Some("!"),
+                        ("？" | "?", _) => Some("؟"),
                         _ => None,
                     }
                 } else {
@@ -1592,7 +1628,7 @@ impl Translator {
                         ("。" | ".", _) if head_is_question => Some("?"),
                         ("。", _) => Some("."),
                         ("！", _) => Some("!"),
-                        ("？", _) => Some("?"),
+                        ("？" | "؟", _) => Some("?"),
                         _ => None,
                     }
                 };
@@ -2090,6 +2126,81 @@ impl Translator {
             }
         }
 
+        // Structural normalization 3a-pre: when a source clause already has an
+        // analytic modal auxiliary (`uast:can_modal`, e.g. Chinese `能`,
+        // Indonesian `bisa`, English `can`), uninflected source languages do
+        // not mark `VerbForm=Inf` on the lexical verb or `Tense=Pres` on the
+        // modal. Normalize both for targets that inflect for `VerbForm` (or
+        // English, which uses bare infinitives after modals).
+        {
+            let inf_feature: Feature = "VerbForm=Inf".parse().expect("VerbForm=Inf");
+            let needs_inf = to_base == "en" || target.inflects.contains(&FeatureName::VERB_FORM);
+            let modal_pairs: Vec<(usize, usize)> = (0..out.words.len())
+                .filter_map(|aux_idx| {
+                    let aux = &out.words[aux_idx];
+                    if aux.relation.relation == UniversalRelation::Aux
+                        && aux.concept.as_ref() == Some(&can_modal_concept)
+                        && let Some(verb_idx) = aux.head
+                        && out
+                            .words
+                            .get(verb_idx)
+                            .is_some_and(|v| v.upos == UPos::Verb)
+                    {
+                        Some((aux_idx, verb_idx))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for (aux_idx, verb_idx) in modal_pairs {
+                if !out.words[aux_idx]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::TENSE)
+                {
+                    let carried_tense = out.words[verb_idx]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::TENSE)
+                        .cloned()
+                        .unwrap_or_else(|| pres_feature.clone());
+                    let aux_says = Says {
+                        profile: target,
+                        lexicon,
+                        language: to,
+                        lemma: out.words[aux_idx]
+                            .lemma
+                            .as_deref()
+                            .unwrap_or(&out.words[aux_idx].form),
+                        upos: Some(out.words[aux_idx].upos),
+                        concept: out.words[aux_idx].concept.as_ref(),
+                        entry: None,
+                    };
+                    if aux_says.states(std::slice::from_ref(&carried_tense)) {
+                        out.words[aux_idx].features.push(carried_tense);
+                    }
+                }
+                let clause_is_interrogative = origins[verb_idx]
+                    .is_some_and(|orig| source_interrogative_origins.contains(&orig))
+                    || out.words[verb_idx].features.contains(&int_feature);
+                if clause_is_interrogative
+                    && order_uses(target, &int_feature)
+                    && !out.words[verb_idx].features.contains(&int_feature)
+                {
+                    out.words[verb_idx].features.push(int_feature.clone());
+                }
+                if needs_inf {
+                    out.words[verb_idx].features.retain(|f| {
+                        !matches!(
+                            f.name.as_str(),
+                            "Person" | "Number" | "Tense" | "Gender" | "VerbForm"
+                        )
+                    });
+                    out.words[verb_idx].features.push(inf_feature.clone());
+                }
+            }
+        }
+
         // Structural insertion 3a: cross-lingual modal `uast:can_modal`
         // lowering for source `Mood=Pot` (e.g. Japanese *読める* / *読めない* ->
         // English *can read*, Russian *может читать*, German *kann ... sehen*,
@@ -2156,7 +2267,10 @@ impl Translator {
                     concept: out.words[verb_idx].concept.as_ref(),
                     entry: None,
                 };
-                if to_base != "en" && !verb_says.states(std::slice::from_ref(&inf_feature)) {
+                if to_base != "en"
+                    && target.inflects.contains(&FeatureName::VERB_FORM)
+                    && !verb_says.states(std::slice::from_ref(&inf_feature))
+                {
                     continue;
                 }
                 let mut req_features = vec![tense.clone()];
@@ -2199,7 +2313,11 @@ impl Translator {
                     } else {
                         writeable
                     };
-                    let mut verb_features = vec![inf_feature.clone()];
+                    let mut verb_features = if target.inflects.contains(&FeatureName::VERB_FORM) {
+                        vec![inf_feature.clone()]
+                    } else {
+                        Vec::new()
+                    };
                     if is_interrogative {
                         verb_features.push(int_feature.clone());
                     }
@@ -2390,7 +2508,11 @@ impl Translator {
                     if !features.iter().any(|f| f.name == FeatureName::TENSE) {
                         features.push(tense);
                     }
-                    let mut verb_features = vec![inf_feature.clone()];
+                    let mut verb_features = if target.inflects.contains(&FeatureName::VERB_FORM) {
+                        vec![inf_feature.clone()]
+                    } else {
+                        Vec::new()
+                    };
                     if is_interrogative {
                         verb_features.push(int_feature.clone());
                     }
@@ -2728,6 +2850,178 @@ impl Translator {
                         span: None,
                         misc: None,
                         concept: None,
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
+        }
+        if to_base == "zh" {
+            // Polar yes/no interrogative root and direct-quoted clauses lowered
+            // into Chinese take sentence-final `吗` when listed in the target
+            // catalog, not already present, and not a wh-question (which in
+            // Chinese does not combine with `吗`).
+            let zh_q_heads: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    let is_clause_head = out.words[idx].head.is_none()
+                        || out.words[idx].relation.relation == UniversalRelation::Ccomp;
+                    let has_wh = out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Advmod
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::PRON_TYPE
+                                    && f.values.iter().any(|v| v.as_str() == "Int")
+                            })
+                    });
+                    is_clause_head
+                        && !has_wh
+                        && origins[idx]
+                            .is_some_and(|orig| source_interrogative_origins.contains(&orig))
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Discourse
+                                && (dep.lemma.as_deref() == Some("吗")
+                                    || dep.concept.as_ref() == Some(&q_particle_concept))
+                        })
+                })
+                .collect();
+            if !zh_q_heads.is_empty()
+                && lexicon
+                    .iter()
+                    .any(|lex| lex.language.is_compatible_with(to) && lex.headword == "吗")
+            {
+                for q_head in zh_q_heads {
+                    out.words.push(SyntacticWord {
+                        form: "吗".to_string(),
+                        lemma: Some("吗".to_string()),
+                        upos: UPos::Part,
+                        xpos: None,
+                        features: vec!["PronType=Int".parse().expect("PronType=Int")],
+                        head: Some(q_head),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Discourse,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(q_particle_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
+        }
+        // When a particle-marked unpunctuated polar question (e.g. Chinese
+        // `我喜欢猫吗` or `我能读书吗`) is lowered into a target language that
+        // has no question particle and no subject-auxiliary inversion (such as
+        // Russian or Indonesian), realize interrogative mood via the target's
+        // question punctuation so the question force is never lost.
+        if to_base != "ja" && to_base != "zh" && !source_interrogative_origins.is_empty() {
+            let punct_mark = if to_base == "ar" { "؟" } else { "?" };
+            let unpunctuated_q_heads: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    let is_clause_head = out.words[idx].head.is_none()
+                        || out.words[idx].relation.relation == UniversalRelation::Ccomp;
+                    let has_punct = out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.upos == UPos::Punct
+                            && matches!(dep.form.as_str(), "?" | "？" | "؟")
+                    });
+                    let has_q_particle = out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Discourse
+                            && (matches!(dep.lemma.as_deref(), Some("か" | "吗"))
+                                || dep.concept.as_ref() == Some(&q_particle_concept))
+                    });
+                    let has_wh = out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Advmod
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::PRON_TYPE
+                                    && f.values.iter().any(|v| v.as_str() == "Int")
+                            })
+                    });
+                    is_clause_head
+                        && !has_punct
+                        && !has_q_particle
+                        && !has_wh
+                        && !order_uses(target, &int_feature)
+                        && origins[idx]
+                            .is_some_and(|orig| source_interrogative_origins.contains(&orig))
+                })
+                .collect();
+            for q_head in unpunctuated_q_heads {
+                out.words.push(SyntacticWord {
+                    form: punct_mark.to_string(),
+                    lemma: Some(punct_mark.to_string()),
+                    upos: UPos::Punct,
+                    xpos: None,
+                    features: Vec::new(),
+                    head: Some(q_head),
+                    relation: DependencyRelation {
+                        relation: UniversalRelation::Punct,
+                        subtype: None,
+                    },
+                    span: None,
+                    misc: None,
+                    concept: None,
+                    morphemes: Vec::new(),
+                });
+                origins.push(None);
+            }
+        }
+        // Morphological definiteness (`Definite=Def` on a bare source noun, e.g.
+        // Arabic `ال-` prefixed nouns, Scandinavian/Romanian/Bulgarian suffixed
+        // nouns) lowers into an analytic definite article (`ConceptId::DEFINITE_ARTICLE`)
+        // when the target language uses grammatical articles and the target noun
+        // does not already carry a `Det` dependent.
+        if target.articles.has_articles() && !source_definite_noun_origins.is_empty() {
+            let def_art = lexicon
+                .iter()
+                .find(|lex| {
+                    lex.language.is_compatible_with(to)
+                        && lex.upos == Some(UPos::Det)
+                        && lex.concepts.contains(&ConceptId::DEFINITE_ARTICLE)
+                })
+                .map(|lex| {
+                    let marks_definite = lex.inflections.iter().any(|infl| {
+                        infl.features
+                            .iter()
+                            .any(|f| f.name == FeatureName::DEFINITE)
+                    });
+                    (lex.headword.clone(), marks_definite)
+                });
+            if let Some((art_lemma, marks_definite)) = def_art {
+                let def_nouns: Vec<usize> = (0..out.words.len())
+                    .filter(|&idx| {
+                        out.words[idx].upos == UPos::Noun
+                            && origins[idx]
+                                .is_some_and(|orig| source_definite_noun_origins.contains(&orig))
+                            && !out.words.iter().any(|dep| {
+                                dep.head == Some(idx)
+                                    && dep.relation.relation == UniversalRelation::Det
+                            })
+                    })
+                    .collect();
+                for noun_idx in def_nouns {
+                    out.words.push(SyntacticWord {
+                        form: art_lemma.clone(),
+                        lemma: Some(art_lemma.clone()),
+                        upos: UPos::Det,
+                        xpos: None,
+                        features: if marks_definite {
+                            vec![def_feature.clone()]
+                        } else {
+                            Vec::new()
+                        },
+                        head: Some(noun_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Det,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(ConceptId::DEFINITE_ARTICLE),
                         morphemes: Vec::new(),
                     });
                     origins.push(None);
