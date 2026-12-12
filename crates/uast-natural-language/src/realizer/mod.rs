@@ -255,6 +255,84 @@ impl<'a> Realizer<'a> {
                     }
                 }
             }
+            // In Russian indirect polar questions (`Ребёнок спрашивает, видит
+            // ли собака дом.`, `Ребёнок спрашивает, большой ли дом.`, `Ребёнок
+            // спрашивает, был ли дом большой.`), front the predicate (or copula,
+            // preceded by `не` when negated) followed immediately by Wackernagel
+            // second-position `ли` (`uast:whether`) at the start of the `Ccomp`
+            // subtree.
+            let li_clauses: Vec<(usize, usize, usize, Option<usize>)> = analysis
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(li_idx, w)| {
+                    if w.relation.relation != UniversalRelation::Mark
+                        || w.concept
+                            .as_ref()
+                            .is_none_or(|c| c.as_str() != "uast:whether")
+                    {
+                        return None;
+                    }
+                    let ccomp_idx = w.head?;
+                    if analysis.words[ccomp_idx].relation.relation != UniversalRelation::Ccomp {
+                        return None;
+                    }
+                    let focus_idx = analysis
+                        .words
+                        .iter()
+                        .position(|dep| {
+                            dep.head == Some(ccomp_idx)
+                                && dep.relation.relation == UniversalRelation::Cop
+                        })
+                        .unwrap_or(ccomp_idx);
+                    let neg_idx = analysis.words.iter().position(|dep| {
+                        dep.head == Some(ccomp_idx)
+                            && dep.relation.relation == UniversalRelation::Advmod
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::POLARITY
+                                    && f.values.iter().any(|v| v.as_str() == "Neg")
+                            })
+                    });
+                    Some((ccomp_idx, focus_idx, li_idx, neg_idx))
+                })
+                .collect();
+            for (ccomp_idx, focus_idx, li_idx, neg_idx) in li_clauses {
+                let in_subtree = |idx: usize| -> bool {
+                    let mut curr = idx;
+                    let mut steps = 0;
+                    while steps < analysis.words.len() {
+                        if curr == ccomp_idx {
+                            return true;
+                        }
+                        let Some(h) = analysis.words[curr].head else {
+                            return false;
+                        };
+                        curr = h;
+                        steps += 1;
+                    }
+                    false
+                };
+                if let Some(sub_start) = order.iter().position(|&idx| in_subtree(idx)) {
+                    let mut fronted = Vec::new();
+                    if let Some(n) = neg_idx {
+                        fronted.push(n);
+                    }
+                    fronted.push(focus_idx);
+                    fronted.push(li_idx);
+                    let mut insert_at = sub_start;
+                    for &tok in &fronted {
+                        if let Some(pos) = order.iter().position(|&idx| idx == tok) {
+                            order.remove(pos);
+                            if pos < insert_at {
+                                insert_at -= 1;
+                            }
+                        }
+                    }
+                    for (offset, tok) in fronted.into_iter().enumerate() {
+                        order.insert(insert_at + offset, tok);
+                    }
+                }
+            }
         }
 
         // In German V2 clauses with an infinitival `Xcomp` (`Der Hund will das
@@ -1111,15 +1189,19 @@ impl<'a> Realizer<'a> {
                                     })
                             });
                             v.upos == UPos::Verb
-                                && !v_neg
-                                && v.lemma.as_deref() != Some("иметь")
-                                && !v.features.iter().any(|f| {
-                                    f.name == FeatureName::VERB_FORM
-                                        && f.values.iter().any(|val| val.as_str() == "Inf")
-                                })
-                                && v.concept
-                                    .as_ref()
-                                    .is_some_and(|c| c.as_str() == "uast:have")
+                                && ((!v_neg
+                                    && v.lemma.as_deref() != Some("иметь")
+                                    && !v.features.iter().any(|f| {
+                                        f.name == FeatureName::VERB_FORM
+                                            && f.values.iter().any(|val| val.as_str() == "Inf")
+                                    })
+                                    && v.concept
+                                        .as_ref()
+                                        .is_some_and(|c| c.as_str() == "uast:have"))
+                                    || v.concept
+                                        .as_ref()
+                                        .is_some_and(|c| c.as_str() == "uast:like")
+                                    || v.lemma.as_deref() == Some("нравиться"))
                         });
                     let head_governed_by_ru_dat_verb =
                         analysis.words[role_head].head.is_some_and(|v_idx| {
@@ -1425,6 +1507,73 @@ impl<'a> Realizer<'a> {
                 }
             }
         }
+        let is_ru_like_verb = language.as_str().split('-').next() == Some("ru")
+            && word.upos == UPos::Verb
+            && (word
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:like")
+                || word.lemma.as_deref() == Some("нравиться"));
+        if is_ru_like_verb {
+            features.retain(|f| !matches!(f.name.as_str(), "Person" | "Number" | "Gender"));
+            let is_past = features.iter().any(|f| {
+                f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")
+            });
+            if let Some(obj_at) = analysis.words.iter().position(|dep| {
+                dep.head == Some(at) && dep.relation.relation == UniversalRelation::Obj
+            }) {
+                let obj_num = coordinated_subject_number(analysis, obj_at).or_else(|| {
+                    analysis.words[obj_at]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::NUMBER)
+                        .cloned()
+                });
+                let is_plur = obj_num
+                    .as_ref()
+                    .is_some_and(|n| n.values.iter().any(|v| v.as_str() == "Plur"));
+                if let Some(num) = obj_num {
+                    features.push(num);
+                } else {
+                    features.push("Number=Sing".parse().expect("Number=Sing"));
+                }
+                if is_past && !is_plur {
+                    let obj_gender = analysis.words[obj_at]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::GENDER)
+                        .cloned()
+                        .or_else(|| {
+                            analysis.words[obj_at]
+                                .lemma
+                                .as_deref()
+                                .and_then(|lemma| {
+                                    lexicon_entry_for_word(
+                                        &self.catalog.lexicon,
+                                        language,
+                                        lemma,
+                                        Some(analysis.words[obj_at].upos),
+                                        analysis.words[obj_at].concept.as_ref(),
+                                    )
+                                })
+                                .and_then(|lex| {
+                                    lex.inflections.iter().find_map(|inf| {
+                                        inf.features
+                                            .iter()
+                                            .find(|f| f.name == FeatureName::GENDER)
+                                            .cloned()
+                                    })
+                                })
+                        });
+                    if let Some(g) = obj_gender {
+                        features.push(g);
+                    }
+                }
+                if !is_past {
+                    features.push("Person=3".parse().expect("Person=3"));
+                }
+            }
+        }
         // Russian 3rd-person pronouns (`он`/`она`/`они`) governed by a
         // preposition take epenthetic `н-` (`у него`, `у неё`, `у них`, `с ним`).
         if language.as_str().split('-').next() == Some("ru")
@@ -1439,7 +1588,7 @@ impl<'a> Realizer<'a> {
         {
             features.push("PrepCase=Pre".parse().expect("PrepCase=Pre"));
         }
-        if finite && !is_invariant_cmp_adj && !is_ru_have_verb {
+        if finite && !is_invariant_cmp_adj && !is_ru_have_verb && !is_ru_like_verb {
             let mut agreement = profile.agreement.of_dependents(at, analysis);
             for (relation, upos) in &profile.agreement.from_dependent {
                 if *upos != word.upos {
@@ -2068,7 +2217,7 @@ impl<'a> Realizer<'a> {
             //   its separate negator.
             if matches!(
                 language.as_str().split('-').next(),
-                Some("fi" | "et" | "se" | "ga" | "gd" | "gv" | "br")
+                Some("fi" | "et" | "krl" | "se" | "ga" | "gd" | "gv" | "br")
             ) && is_verbal
                 && !features.iter().any(|own| own.name == FeatureName::POLARITY)
             {
@@ -3497,7 +3646,7 @@ fn assign_case(
                                         && f.values.iter().any(|val| val.as_str() == "Neg")
                                 })
                         });
-                        !v_neg
+                        (!v_neg
                             && v.lemma.as_deref() != Some("иметь")
                             && !v.features.iter().any(|f| {
                                 f.name == FeatureName::VERB_FORM
@@ -3505,10 +3654,25 @@ fn assign_case(
                             })
                             && v.concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:have")
+                                .is_some_and(|c| c.as_str() == "uast:have"))
+                            || v.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:like")
+                            || v.lemma.as_deref() == Some("нравиться")
                     })
                 {
                     return Some("Case=Nom".parse().expect("Case=Nom"));
+                }
+                if analysis.words[role_node].relation.relation == UniversalRelation::Nsubj
+                    && analysis.words[role_node].head.is_some_and(|h| {
+                        analysis.words[h].lemma.as_deref() == Some("нравиться")
+                            || analysis.words[h]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:like")
+                    })
+                {
+                    return Some("Case=Dat".parse().expect("Case=Dat"));
                 }
                 if analysis.words[role_node].relation.relation == UniversalRelation::Obj
                     && analysis.words[role_node].head.is_some_and(|h| {

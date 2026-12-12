@@ -646,9 +646,17 @@ impl<'a> Chunker<'a> {
                     let starts_sconj = self
                         .sconj_candidate(&tokens[i + 1].0, tokens[i + 1].2, language)
                         .is_some();
+                    let starts_ru_li_ccomp = language.as_str().split('-').next() == Some("ru")
+                        && (tokens
+                            .get(i + 2)
+                            .is_some_and(|t| t.0.eq_ignore_ascii_case("ли"))
+                            || (tokens[i + 1].0.eq_ignore_ascii_case("не")
+                                && tokens
+                                    .get(i + 3)
+                                    .is_some_and(|t| t.0.eq_ignore_ascii_case("ли"))));
                     let starts_cconj = self.is_cconj_token(&tokens[i + 1].0, language);
                     let starts_rel = self.is_relative_marker_token(&tokens[i + 1].0, language);
-                    if starts_sconj || starts_cconj {
+                    if starts_sconj || starts_ru_li_ccomp || starts_cconj {
                         i += 1;
                         continue;
                     }
@@ -3924,6 +3932,17 @@ impl<'a> Chunker<'a> {
         for modifier in post_copula_modifiers {
             self.attach(nodes, modifier, predicate, UniversalRelation::Advmod);
         }
+        // Post-predicate negation particle in SubjectFirst copular languages
+        // (e.g. Sango `Da ayeke kota pepe.`).
+        if words.get(*at).is_some_and(|w| {
+            w.upos == UPos::Part
+                && w.features.iter().any(|f| {
+                    f.name == FeatureName::POLARITY && f.values.iter().any(|v| v.as_str() == "Neg")
+                })
+        }) {
+            self.attach(nodes, *at, predicate, UniversalRelation::Advmod);
+            *at += 1;
+        }
         Ok(predicate)
     }
 
@@ -4087,6 +4106,124 @@ impl<'a> Chunker<'a> {
                             continue;
                         }
                     }
+                }
+            }
+            // Russian Wackernagel `ли` indirect polar question (`Ребёнок
+            // спрашивает, видит ли собака дом.`, `Ребёнок спрашивает, большой ли
+            // дом.`, `Ребёнок спрашивает, был ли дом большой.`, `Ребёнок
+            // спрашивает, не видит ли собака дом.`).
+            if language.as_str().split('-').next() == Some("ru") && object.is_none() {
+                let is_ru_li = |w: &Word| {
+                    w.upos == UPos::Sconj
+                        && w.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:whether")
+                };
+                let neg_then_li = words.get(*at).is_some_and(is_neg_word)
+                    && words.get(*at + 2).is_some_and(is_ru_li);
+                let direct_li = words.get(*at + 1).is_some_and(is_ru_li);
+                if neg_then_li || direct_li {
+                    let saved_at = *at;
+                    let saved_nodes = nodes.to_vec();
+                    let neg_opt = if neg_then_li {
+                        let n = *at;
+                        *at += 1;
+                        Some(n)
+                    } else {
+                        None
+                    };
+                    let parsed_ccomp: Result<usize, LanguageError> = match words
+                        .get(*at)
+                        .map(|w| w.upos)
+                    {
+                        Some(UPos::Verb) => {
+                            let sub_verb = *at;
+                            let li_idx = *at + 1;
+                            *at += 2;
+                            nodes[sub_verb].head = None;
+                            nodes[sub_verb].relation = "root".parse().expect("a relation");
+                            if let Some(neg) = neg_opt {
+                                self.attach(nodes, neg, sub_verb, UniversalRelation::Advmod);
+                            }
+                            self.attach(nodes, li_idx, sub_verb, UniversalRelation::Mark);
+                            let mut sub_subj = None;
+                            let mut sub_obj = None;
+                            while *at < words.len() {
+                                if words[*at].upos == UPos::Adp {
+                                    let obl = self.adpositional_phrase_after_predicate(
+                                        words, nodes, at, language,
+                                    )?;
+                                    self.attach(nodes, obl, sub_verb, UniversalRelation::Obl);
+                                } else if self.starts_noun_phrase(words, *at)
+                                    && (sub_subj.is_none() || sub_obj.is_none())
+                                {
+                                    let np = self
+                                        .noun_phrase_after_predicate(words, nodes, at, language)?;
+                                    if sub_subj.is_none() {
+                                        self.attach(nodes, np, sub_verb, UniversalRelation::Nsubj);
+                                        sub_subj = Some(np);
+                                    } else {
+                                        self.attach(nodes, np, sub_verb, UniversalRelation::Obj);
+                                        sub_obj = Some(np);
+                                    }
+                                } else {
+                                    break;
+                                }
+                            }
+                            Ok(sub_verb)
+                        }
+                        Some(UPos::Adj) => {
+                            let sub_adj = *at;
+                            let li_idx = *at + 1;
+                            *at += 2;
+                            let sub_subj = self.noun_phrase(words, nodes, at, language)?;
+                            nodes[sub_adj].head = None;
+                            nodes[sub_adj].relation = "root".parse().expect("a relation");
+                            if let Some(neg) = neg_opt {
+                                self.attach(nodes, neg, sub_adj, UniversalRelation::Advmod);
+                            }
+                            self.attach(nodes, li_idx, sub_adj, UniversalRelation::Mark);
+                            self.attach(nodes, sub_subj, sub_adj, UniversalRelation::Nsubj);
+                            Ok(sub_adj)
+                        }
+                        Some(UPos::Aux) if is_copula_aux_word(&words[*at]) => {
+                            let sub_cop = *at;
+                            let li_idx = *at + 1;
+                            *at += 2;
+                            let sub_subj = self.noun_phrase(words, nodes, at, language)?;
+                            let pred = if words.get(*at).is_some_and(|w| w.upos == UPos::Adj) {
+                                let a = *at;
+                                *at += 1;
+                                a
+                            } else if words.get(*at).is_some_and(|w| w.upos == UPos::Adp) {
+                                self.adpositional_phrase_after_predicate(
+                                    words, nodes, at, language,
+                                )?
+                            } else {
+                                return Err(LanguageError::new(
+                                    "expected a predicate after Russian `был ли` subject",
+                                ));
+                            };
+                            nodes[pred].head = None;
+                            nodes[pred].relation = "root".parse().expect("a relation");
+                            if let Some(neg) = neg_opt {
+                                self.attach(nodes, neg, pred, UniversalRelation::Advmod);
+                            }
+                            self.attach(nodes, sub_cop, pred, UniversalRelation::Cop);
+                            self.attach(nodes, li_idx, pred, UniversalRelation::Mark);
+                            self.attach(nodes, sub_subj, pred, UniversalRelation::Nsubj);
+                            Ok(pred)
+                        }
+                        _ => Err(LanguageError::new("unexpected Russian `ли` focus")),
+                    };
+                    if let Ok(reported) = parsed_ccomp {
+                        self.predicate_agreement(words, nodes, reported, language)?;
+                        self.attach(nodes, reported, verb, UniversalRelation::Ccomp);
+                        object = Some(reported);
+                        continue;
+                    }
+                    *at = saved_at;
+                    nodes.clone_from_slice(&saved_nodes);
                 }
             }
             match words.get(*at).map(|word| word.upos) {
@@ -6257,6 +6394,24 @@ impl<'a> Chunker<'a> {
                 });
             let is_ru_have_neg_obj = is_ru_have_head && head_is_negated;
             let is_ru_have_aff_obj = is_ru_have_head && !head_is_negated;
+            let is_ru_like_subj = base_lang == Some("ru")
+                && nodes[role_node].relation.relation == UniversalRelation::Nsubj
+                && nodes[role_node].head.is_some_and(|head| {
+                    nodes[head]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:like")
+                        || nodes[head].lemma.as_deref() == Some("нравиться")
+                });
+            let is_ru_like_obj = base_lang == Some("ru")
+                && nodes[role_node].relation.relation == UniversalRelation::Obj
+                && nodes[role_node].head.is_some_and(|head| {
+                    nodes[head]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:like")
+                        || nodes[head].lemma.as_deref() == Some("нравиться")
+                });
             let is_dat_obj_verb = matches!(base_lang, Some("ru" | "de"))
                 && nodes[role_node].relation.relation == UniversalRelation::Obj
                 && nodes[role_node].head.is_some_and(|head| {
@@ -6339,6 +6494,7 @@ impl<'a> Chunker<'a> {
             let ru_num_dep = (base_lang == Some("ru")
                 && !has_case_adp
                 && !is_ru_dative_experiencer_subj
+                && !is_ru_like_subj
                 && !is_ru_gen_obj_verb
                 && !is_ru_have_neg_obj
                 && !is_dat_obj_verb
@@ -6382,7 +6538,11 @@ impl<'a> Chunker<'a> {
                 || is_ru_have_neg_obj
             {
                 Some(&gen_case)
-            } else if is_ru_dative_experiencer_subj || is_dat_obj_verb || is_ce_dat_subj {
+            } else if is_ru_dative_experiencer_subj
+                || is_ru_like_subj
+                || is_dat_obj_verb
+                || is_ce_dat_subj
+            {
                 Some(&dat_case)
             } else if is_par_negated_obj {
                 Some(&par_case)
@@ -6395,6 +6555,7 @@ impl<'a> Chunker<'a> {
                 || is_turkish_unmarked_obj
                 || is_de_als_obl
                 || is_ru_have_aff_obj
+                || is_ru_like_obj
             {
                 Some(&nom_case)
             } else if let Some(ref governed) = adp_case {
@@ -7037,10 +7198,17 @@ impl<'a> Chunker<'a> {
                 return Ok(());
             }
         }
+        let is_ru_like = language.as_str().split('-').next() == Some("ru")
+            && (nodes[predicate]
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:like")
+                || nodes[predicate].lemma.as_deref() == Some("нравиться"));
+        let agrees_with_obj = is_ru_have || is_ru_like;
         let Some(subject) = nodes.iter().position(|word| {
             word.head == Some(predicate)
                 && word.relation.relation
-                    == if is_ru_have {
+                    == if agrees_with_obj {
                         UniversalRelation::Obj
                     } else {
                         UniversalRelation::Nsubj
@@ -7268,7 +7436,7 @@ impl<'a> Chunker<'a> {
             Some(&dat_case)
         } else if is_ru_num_subject {
             Some(&gen_case)
-        } else if is_ru_have {
+        } else if agrees_with_obj {
             Some(&nom_case)
         } else if is_georgian_past_verb || is_ergative_verb {
             Some(&erg_case)
