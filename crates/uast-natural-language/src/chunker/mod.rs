@@ -3101,6 +3101,17 @@ impl<'a> Chunker<'a> {
                 self.attach(nodes, cop, predicate, UniversalRelation::Cop);
                 predicate
             }
+            // A bare locative/adpositional predicate (`Собака в доме.`): the
+            // governed noun is root with its `Case` adposition and subject.
+            Some(UPos::Adp) if !self.profile.predicate.needs_a_verb() => {
+                let predicate = self.adpositional_phrase(words, nodes, at, language)?;
+                nodes[predicate].head = None;
+                nodes[predicate].relation = "root".parse().expect("a relation");
+                if let Some(subject) = subject {
+                    self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
+                }
+                predicate
+            }
             // A bare predicate: the adjective that closed the subject's phrase
             // says what the subject is, and is the clause's root with the
             // subject hanging from it. There is no verb because the language
@@ -3331,10 +3342,9 @@ impl<'a> Chunker<'a> {
                 return Ok(verb);
             }
             Some(UPos::Aux)
-                if words[*at]
-                    .concept
-                    .as_ref()
-                    .is_some_and(|c| *c == uast_core::ConceptId::COPULA) =>
+                if words[*at].concept.as_ref().is_some_and(|c| {
+                    *c == uast_core::ConceptId::COPULA || c.as_str() == "uast:loc_copula"
+                }) =>
             {
                 // Modal/future auxiliary + infinitive copula + predicate
                 // (e.g. English *will be big*, *will not be big*, *can be big*).
@@ -3385,6 +3395,12 @@ impl<'a> Chunker<'a> {
                     && is_non_copula_aux(&words[copula])) =>
             {
                 self.noun_phrase(words, nodes, at, language)?
+            }
+            Some(UPos::Adp)
+                if !(self.profile.predicate.needs_a_verb()
+                    && is_non_copula_aux(&words[copula])) =>
+            {
+                self.adpositional_phrase(words, nodes, at, language)?
             }
             _ => {
                 return Err(LanguageError::new(format!(
@@ -4282,9 +4298,21 @@ impl<'a> Chunker<'a> {
     ) -> Result<(bool, NominalCandidates), LanguageError> {
         let mut marked = false;
         let mut candidates = Vec::new();
+        let is_ru_paucal_gen = _language.as_str().split('-').next() == Some("ru")
+            && case.is_some_and(|c| {
+                c.name == FeatureName::CASE && c.values.iter().any(|v| v.as_str() == "Gen")
+            })
+            && nodes.iter().any(|dep| {
+                dep.head == Some(noun)
+                    && dep.relation.relation == UniversalRelation::Nummod
+                    && dep.concept.as_ref().is_some_and(|c| {
+                        matches!(c.as_str(), "uast:two" | "uast:three" | "uast:four")
+                    })
+            });
         for index in std::iter::once(noun).chain((0..nodes.len()).filter(|index| {
             nodes[*index].head == Some(noun)
                 && self.profile.agreement.agrees(&nodes[*index].relation)
+                && !(is_ru_paucal_gen && nodes[*index].relation.relation == UniversalRelation::Amod)
         })) {
             let word = &nodes[index];
             let entry = self
@@ -5082,7 +5110,27 @@ impl<'a> Chunker<'a> {
                             .as_ref()
                             .is_some_and(|c| c.as_str() == "uast:than")
                 });
-            let case = if is_gen_negated_obj || is_ru_cmp_gen_obl {
+            let ru_num_dep = (base_lang == Some("ru")
+                && matches!(
+                    nodes[noun].relation.relation,
+                    UniversalRelation::Nsubj | UniversalRelation::Obj
+                ))
+            .then(|| {
+                nodes.iter().enumerate().find_map(|(dep_idx, dep)| {
+                    (dep.head == Some(noun)
+                        && dep.relation.relation == UniversalRelation::Nummod
+                        && dep.concept.as_ref().is_some_and(|c| {
+                            matches!(
+                                c.as_str(),
+                                "uast:two" | "uast:three" | "uast:four" | "uast:five"
+                            )
+                        }))
+                    .then_some(dep_idx)
+                })
+            })
+            .flatten();
+            let is_ru_num_gen = ru_num_dep.is_some();
+            let case = if is_gen_negated_obj || is_ru_cmp_gen_obl || is_ru_num_gen {
                 Some(&gen_case)
             } else if is_par_negated_obj {
                 Some(&par_case)
@@ -5131,6 +5179,136 @@ impl<'a> Chunker<'a> {
                 Err(error) => return Err(error),
             };
             reading.apply(nodes, words);
+            if let Some(num_idx) = ru_num_dep {
+                let num_concept = nodes[num_idx]
+                    .concept
+                    .as_ref()
+                    .map(|c| c.as_str())
+                    .unwrap_or("");
+                let is_paucal = matches!(num_concept, "uast:two" | "uast:three" | "uast:four");
+                let noun_entry = self.catalog.lexicon.get(words[noun].lexeme_index);
+                let noun_has_gen_sing = noun_entry.is_some_and(|entry| {
+                    entry.matching_inflections(&nodes[noun].form).any(|inf| {
+                        inf.features.iter().any(|f| f.covers(&gen_case))
+                            && inf.features.iter().any(|f| {
+                                f.name == FeatureName::NUMBER
+                                    && f.values.contains(&FeatureValue::SING)
+                            })
+                    })
+                });
+                let noun_has_gen_plur = noun_entry.is_some_and(|entry| {
+                    entry.matching_inflections(&nodes[noun].form).any(|inf| {
+                        inf.features.iter().any(|f| f.covers(&gen_case))
+                            && inf.features.iter().any(|f| {
+                                f.name == FeatureName::NUMBER
+                                    && f.values.contains(&FeatureValue::PLUR)
+                            })
+                    })
+                });
+                if is_paucal {
+                    if !noun_has_gen_sing {
+                        return Err(LanguageError::new(format!(
+                            "Russian paucal numeral {:?} requires genitive singular, not {:?}",
+                            nodes[num_idx].form, nodes[noun].form
+                        )));
+                    }
+                    let noun_is_animate = nodes[noun].features.iter().any(|f| {
+                        f.name == FeatureName::ANIMACY
+                            && f.values.iter().any(|v| v.as_str() == "Anim")
+                    }) || noun_entry.is_some_and(|entry| {
+                        entry.inflections.iter().any(|inf| {
+                            inf.features.iter().any(|f| {
+                                f.name == FeatureName::ANIMACY
+                                    && f.values.iter().any(|v| v.as_str() == "Anim")
+                            })
+                        })
+                    });
+                    if nodes[noun].relation.relation == UniversalRelation::Obj && noun_is_animate {
+                        return Err(LanguageError::new(format!(
+                            "Russian animate accusative {:?} with paucal numeral {:?} requires genitive numeral forms",
+                            nodes[noun].form, nodes[num_idx].form
+                        )));
+                    }
+                    // Validate attributive adjectives modifying a Russian paucal
+                    // counted noun (`два больших дома`, `две большие/больших книги`):
+                    // they take plural genitive (or plural nominative for feminine).
+                    let noun_is_fem = nodes[noun].features.iter().any(|f| {
+                        f.name == FeatureName::GENDER
+                            && f.values.iter().any(|v| v.as_str() == "Fem")
+                    });
+                    for amod_idx in 0..nodes.len() {
+                        if nodes[amod_idx].head == Some(noun)
+                            && nodes[amod_idx].relation.relation == UniversalRelation::Amod
+                        {
+                            let amod_valid = self
+                                .catalog
+                                .lexicon
+                                .get(words[amod_idx].lexeme_index)
+                                .is_some_and(|entry| {
+                                    entry
+                                        .matching_inflections(&nodes[amod_idx].form)
+                                        .any(|inf| {
+                                            let is_plur = inf.features.iter().any(|f| {
+                                                f.name == FeatureName::NUMBER
+                                                    && f.values.contains(&FeatureValue::PLUR)
+                                            });
+                                            let ok_case = inf.features.iter().any(|f| {
+                                                f.covers(&gen_case)
+                                                    || (noun_is_fem && f.covers(&nom_case))
+                                            });
+                                            is_plur && ok_case
+                                        })
+                                });
+                            if !amod_valid {
+                                return Err(LanguageError::new(format!(
+                                    "Russian paucal modifier {:?} must be plural genitive for {:?}",
+                                    nodes[amod_idx].form, nodes[noun].form
+                                )));
+                            }
+                            nodes[amod_idx]
+                                .features
+                                .retain(|f| f.name != FeatureName::NUMBER);
+                            nodes[amod_idx]
+                                .features
+                                .push(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR));
+                        }
+                    }
+                    if let Some(num_lex) = self.catalog.lexicon.get(words[num_idx].lexeme_index)
+                        && let Some(noun_gender) = nodes[noun]
+                            .features
+                            .iter()
+                            .find(|f| f.name == FeatureName::GENDER)
+                    {
+                        let num_marks_gender = num_lex
+                            .inflections
+                            .iter()
+                            .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::GENDER));
+                        if num_marks_gender
+                            && !num_lex
+                                .matching_inflections(&nodes[num_idx].form)
+                                .any(|inf| inf.features.iter().any(|f| f.covers(noun_gender)))
+                        {
+                            return Err(LanguageError::new(format!(
+                                "Russian numeral {:?} does not agree in gender with {:?}",
+                                nodes[num_idx].form, nodes[noun].form
+                            )));
+                        }
+                    }
+                    // Semantically, `два дома` / `две книги` is plural even though
+                    // Russian spells the counted noun in genitive singular.
+                    nodes[noun]
+                        .features
+                        .retain(|f| f.name != FeatureName::NUMBER);
+                    nodes[noun]
+                        .features
+                        .push(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR));
+                } else if !noun_has_gen_plur {
+                    return Err(LanguageError::new(format!(
+                        "Russian numeral {:?} requires genitive plural, not {:?}",
+                        nodes[num_idx].form, nodes[noun].form
+                    )));
+                }
+            }
             if is_turkish_unmarked_obj
                 && !nodes[noun]
                     .features
@@ -5209,6 +5387,18 @@ impl<'a> Chunker<'a> {
             return Ok(());
         }
         let erg_case: Feature = "Case=Erg".parse().expect("Case=Erg");
+        let gen_case: Feature = "Case=Gen".parse().expect("Case=Gen");
+        let is_ru_num_subject = language.as_str().split('-').next() == Some("ru")
+            && nodes.iter().any(|dep| {
+                dep.head == Some(subject)
+                    && dep.relation.relation == UniversalRelation::Nummod
+                    && dep.concept.as_ref().is_some_and(|c| {
+                        matches!(
+                            c.as_str(),
+                            "uast:two" | "uast:three" | "uast:four" | "uast:five"
+                        )
+                    })
+            });
         let is_georgian_past_verb =
             matches!(language.as_str().split('-').next(), Some("ka" | "ne"))
                 && nodes[predicate].upos == UPos::Verb
@@ -5217,7 +5407,9 @@ impl<'a> Chunker<'a> {
                 });
         let is_basque_verb = language.as_str().split('-').next() == Some("eu")
             && nodes[predicate].upos == UPos::Verb;
-        let subject_case = if is_georgian_past_verb || is_basque_verb {
+        let subject_case = if is_ru_num_subject {
+            Some(&gen_case)
+        } else if is_georgian_past_verb || is_basque_verb {
             Some(&erg_case)
         } else {
             self.profile
@@ -5228,6 +5420,14 @@ impl<'a> Chunker<'a> {
         };
         let (_, mut candidates) =
             self.nominal_readings(words, nodes, subject, language, subject_case)?;
+        if is_ru_num_subject
+            && let Some((_, subj_readings)) = candidates.iter_mut().find(|(idx, _)| *idx == subject)
+        {
+            for reading in subj_readings.iter_mut() {
+                reading.retain(|f| f.name != FeatureName::NUMBER);
+                reading.push(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR));
+            }
+        }
         let entry = self
             .catalog
             .lexicon
@@ -5398,13 +5598,27 @@ impl<'a> Chunker<'a> {
                 }
             }
         }
+        if is_ru_num_subject && !explicit_copula && nodes[target].upos == UPos::Adj {
+            let nom_case = Feature::new(FeatureName::CASE, FeatureValue::NOM);
+            readings.retain(|reading| {
+                reading
+                    .iter()
+                    .find(|feature| feature.name == FeatureName::CASE)
+                    .is_none_or(|case| case.covers(&nom_case))
+            });
+            if readings.is_empty() {
+                return Err(LanguageError::new(
+                    "the predicate has no nominative reading agreeing with its numeral subject",
+                ));
+            }
+        }
         candidates.push((target, readings));
         let agreement_features: Vec<_> = self
             .profile
             .agreement
             .marked
             .iter()
-            .filter(|name| !explicit_copula || **name != FeatureName::CASE)
+            .filter(|name| (!explicit_copula && !is_ru_num_subject) || **name != FeatureName::CASE)
             .cloned()
             .collect();
         let reading =
