@@ -328,6 +328,27 @@ impl Catalog {
                 concept(entry(UPos::Adp, "on", &[("on", &[])]), seed_concept("on")),
                 concept(entry(UPos::Adp, "of", &[("of", &[])]), seed_concept("of")),
                 concept(entry(UPos::Adp, "in", &[("in", &[])]), seed_concept("in")),
+                concept(
+                    entry(UPos::Adp, "into", &[("into", &[])]),
+                    seed_concept("into"),
+                ),
+                concept(
+                    intransitive(entry(
+                        UPos::Verb,
+                        "go",
+                        &[
+                            ("go", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("go", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
+                            ("go", &["Number=Plur", "Tense=Pres"]),
+                            ("goes", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("went", &["Tense=Past"]),
+                            ("going", &["Tense=Pres", "VerbForm=Part"]),
+                            ("gone", &["Tense=Past", "VerbForm=Part"]),
+                            ("go", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("go"),
+                ),
                 concept(entry(UPos::Adp, "to", &[("to", &[])]), seed_concept("to")),
                 concept(
                     entry(UPos::Cconj, "and", &[("and", &[])]),
@@ -1829,9 +1850,31 @@ impl Catalog {
                     ),
                     seed_concept("what"),
                 ),
+                {
+                    let mut dans = entry_in(fr, UPos::Adp, "dans", &[("dans", &[])]);
+                    dans.concepts.push(seed_concept("in"));
+                    dans.concepts.push(seed_concept("into"));
+                    dans
+                },
                 concept(
-                    entry_in(fr, UPos::Adp, "dans", &[("dans", &[])]),
-                    seed_concept("in"),
+                    intransitive(entry_in(
+                        fr,
+                        UPos::Verb,
+                        "aller",
+                        &[
+                            ("vais", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("vas", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("va", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("allons", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("allez", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("vont", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("allais", &["Number=Sing", "Person=1,2", "Tense=Past"]),
+                            ("allait", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("allaient", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("aller", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("go"),
                 ),
                 concept(
                     entry_in(fr, UPos::Cconj, "et", &[("et", &[])]),
@@ -2406,10 +2449,13 @@ impl Catalog {
                     entry_in(es, UPos::Adp, "de", &[("de", &[])]),
                     seed_concept("of"),
                 ),
-                concept(
-                    entry_in(es, UPos::Adp, "a", &[("a", &["Case=Acc"])]),
-                    seed_concept("personal_a"),
-                ),
+                {
+                    let mut a_adp =
+                        entry_in(es, UPos::Adp, "a", &[("a", &["Case=Acc"]), ("a", &[])]);
+                    a_adp.concepts.push(seed_concept("personal_a"));
+                    a_adp.concepts.push(seed_concept("to"));
+                    a_adp
+                },
                 concept(
                     entry_in(
                         es,
@@ -3024,6 +3070,29 @@ impl Catalog {
                 concept(
                     entry_in(es, UPos::Adv, "dónde", &[("dónde", &["PronType=Int"])]),
                     seed_concept("where"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adv, "adónde", &[("adónde", &["PronType=Int"])]),
+                    seed_concept("whither"),
+                ),
+                concept(
+                    intransitive(entry_in(
+                        es,
+                        UPos::Verb,
+                        "ir",
+                        &[
+                            ("voy", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("vas", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("va", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("vamos", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("vais", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("van", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("iba", &["Number=Sing", "Person=1,3", "Tense=Past"]),
+                            ("iban", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("ir", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("go"),
                 ),
                 concept(
                     entry_in(es, UPos::Adv, "cuándo", &[("cuándo", &["PronType=Int"])]),
@@ -3671,9 +3740,33 @@ impl Catalog {
                     )),
                     seed_concept("give"),
                 ),
+                {
+                    let mut de_in = entry_in(de, UPos::Adp, "in", &[("in", &[])]);
+                    de_in.concepts.push(seed_concept("in"));
+                    de_in.concepts.push(seed_concept("into"));
+                    de_in
+                },
                 concept(
-                    entry_in(de, UPos::Adp, "in", &[("in", &[])]),
-                    seed_concept("in"),
+                    entry_in(de, UPos::Adv, "wohin", &[("wohin", &["PronType=Int"])]),
+                    seed_concept("whither"),
+                ),
+                concept(
+                    intransitive(entry_in(
+                        de,
+                        UPos::Verb,
+                        "gehen",
+                        &[
+                            ("gehe", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("gehst", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("geht", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("gehen", &["Number=Plur", "Person=1,3", "Tense=Pres"]),
+                            ("geht", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("ging", &["Number=Sing", "Person=1,3", "Tense=Past"]),
+                            ("gingen", &["Number=Plur", "Person=1,3", "Tense=Past"]),
+                            ("gehen", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("go"),
                 ),
                 concept(
                     entry_in(de, UPos::Cconj, "und", &[("und", &[])]),
@@ -6357,9 +6450,36 @@ impl Catalog {
                     entry_in(ru, UPos::Adp, "с", &[("с", &[])]),
                     seed_concept("with"),
                 ),
+                {
+                    let mut ru_v = entry_in(ru, UPos::Adp, "в", &[("в", &[])]);
+                    ru_v.concepts.push(seed_concept("in"));
+                    ru_v.concepts.push(seed_concept("into"));
+                    ru_v
+                },
                 concept(
-                    entry_in(ru, UPos::Adp, "в", &[("в", &[])]),
-                    seed_concept("in"),
+                    entry_in(ru, UPos::Adv, "куда", &[("куда", &["PronType=Int"])]),
+                    seed_concept("whither"),
+                ),
+                concept(
+                    intransitive(entry_in(
+                        ru,
+                        UPos::Verb,
+                        "идти",
+                        &[
+                            ("иду", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("идёшь", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("идёт", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("идём", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("идёте", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("идут", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("шёл", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
+                            ("шла", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("шло", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
+                            ("шли", &["Number=Plur", "Tense=Past"]),
+                            ("идти", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("go"),
                 ),
                 concept(
                     entry_in(ru, UPos::Cconj, "и", &[("и", &[])]),
@@ -11917,9 +12037,30 @@ impl Catalog {
                     entry_in(eo, UPos::Adp, "ol", &[("ol", &[])]),
                     seed_concept("than"),
                 ),
+                {
+                    let mut eo_en = entry_in(eo, UPos::Adp, "en", &[("en", &[])]);
+                    eo_en.concepts.push(seed_concept("in"));
+                    eo_en.concepts.push(seed_concept("into"));
+                    eo_en
+                },
                 concept(
-                    entry_in(eo, UPos::Adp, "en", &[("en", &[])]),
-                    seed_concept("in"),
+                    entry_in(eo, UPos::Adv, "kien", &[("kien", &["PronType=Int"])]),
+                    seed_concept("whither"),
+                ),
+                concept(
+                    intransitive(entry_in(
+                        eo,
+                        UPos::Verb,
+                        "iri",
+                        &[
+                            ("iri", &["VerbForm=Inf"]),
+                            ("iras", &["Tense=Pres"]),
+                            ("iris", &["Tense=Past"]),
+                            ("iros", &["Tense=Fut"]),
+                            ("irus", &["Mood=Cnd"]),
+                        ],
+                    )),
+                    seed_concept("go"),
                 ),
                 concept(
                     entry_in(eo, UPos::Cconj, "kaj", &[("kaj", &[])]),
@@ -21993,6 +22134,612 @@ impl Catalog {
         }
     }
 
+    /// The Santali seed catalog (Munda Austroasiatic Ol Chiki-script SOV with bare predicates and `ᱵᱟᱝ`).
+    pub fn seed_santali() -> Self {
+        let sat = "sat";
+        Self {
+            languages: vec![language_record(sat).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(sat, UPos::Part, "ᱵᱟᱝ", &[("ᱵᱟᱝ", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(sat, UPos::Noun, "ᱚᱲᱟᱜ", &[("ᱚᱲᱟᱜ", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(sat, UPos::Adj, "ᱢᱟᱨᱟᱝ", &[("ᱢᱟᱨᱟᱝ", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(sat, UPos::Noun, "ᱥᱮᱛᱟ", &[("ᱥᱮᱛᱟ", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(sat, UPos::Noun, "ᱯᱚᱛᱚᱵ", &[("ᱯᱚᱛᱚᱵ", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(sat, UPos::Noun, "ᱜᱤᱫᱽᱨᱟᱹ", &[("ᱜᱤᱫᱽᱨᱟᱹ", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        sat,
+                        UPos::Verb,
+                        "ᱧᱮᱞ",
+                        &[("ᱧᱮᱞᱟ", &["Tense=Pres"]), ("ᱧᱮᱞᱠᱮᱫᱟ", &["Tense=Past"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        sat,
+                        UPos::Verb,
+                        "ᱯᱟᱲᱦᱟᱣ",
+                        &[
+                            ("ᱯᱟᱲᱦᱟᱣᱟ", &["Tense=Pres"]),
+                            ("ᱯᱟᱲᱦᱟᱣᱠᱮᱫᱟ", &["Tense=Past"]),
+                        ],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Standard Moroccan Tamazight seed catalog (Berber Tifinagh-script VSO with bare predicates and `ⵓⵔ`).
+    pub fn seed_tamazight() -> Self {
+        let zgh = "zgh";
+        Self {
+            languages: vec![language_record(zgh).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(zgh, UPos::Part, "ⵓⵔ", &[("ⵓⵔ", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(zgh, UPos::Noun, "ⵜⴰⴷⴷⴰⵔⵜ", &[("ⵜⴰⴷⴷⴰⵔⵜ", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(zgh, UPos::Adj, "ⵜⴰⵎⵇⵇⵔⴰⵏⵜ", &[("ⵜⴰⵎⵇⵇⵔⴰⵏⵜ", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(zgh, UPos::Noun, "ⴰⵢⴷⵉ", &[("ⴰⵢⴷⵉ", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(zgh, UPos::Noun, "ⴰⴷⵍⵉⵙ", &[("ⴰⴷⵍⵉⵙ", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(zgh, UPos::Noun, "ⴰⵔⴱⴰ", &[("ⴰⵔⴱⴰ", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        zgh,
+                        UPos::Verb,
+                        "ⵥⵕ",
+                        &[("ⵉⵥⵕⴰ", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        zgh,
+                        UPos::Verb,
+                        "ⵖⵕ",
+                        &[("ⵉⵖⵕⴰ", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Tswana seed catalog (Southern Bantu SVO with disjunctive subject concord `e`/`o`, copula `e`, and pre-copula `ga`).
+    pub fn seed_tswana() -> Self {
+        let tn = "tn";
+        Self {
+            languages: vec![language_record(tn).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(tn, UPos::Part, "ga", &[("ga", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(tn, UPos::Aux, "e", &[("e", &["Tense=Pres"])]),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(
+                        tn,
+                        UPos::Aux,
+                        "e",
+                        &[
+                            ("e", &["NounClass=Bantu9", "Tense=Pres"]),
+                            ("o", &["NounClass=Bantu1", "Tense=Pres"]),
+                        ],
+                    ),
+                    seed_concept("subj_concord"),
+                ),
+                concept(
+                    entry_in(tn, UPos::Noun, "ntlo", &[("ntlo", &["NounClass=Bantu9"])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(tn, UPos::Adj, "kgolo", &[("kgolo", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(tn, UPos::Noun, "ntša", &[("ntša", &["NounClass=Bantu9"])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(tn, UPos::Noun, "buka", &[("buka", &["NounClass=Bantu9"])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(
+                        tn,
+                        UPos::Noun,
+                        "ngwana",
+                        &[("ngwana", &["NounClass=Bantu1"])],
+                    ),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        tn,
+                        UPos::Verb,
+                        "bona",
+                        &[("bona", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        tn,
+                        UPos::Verb,
+                        "bala",
+                        &[("bala", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Southern Sotho (Sesotho) seed catalog (Southern Bantu SVO with disjunctive subject concord `e`/`o`, copula `e`, and pre-copula `ha`).
+    pub fn seed_southern_sotho() -> Self {
+        let st = "st";
+        Self {
+            languages: vec![language_record(st).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(st, UPos::Part, "ha", &[("ha", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(st, UPos::Aux, "e", &[("e", &["Tense=Pres"])]),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(
+                        st,
+                        UPos::Aux,
+                        "e",
+                        &[
+                            ("e", &["NounClass=Bantu9", "Tense=Pres"]),
+                            ("o", &["NounClass=Bantu1", "Tense=Pres"]),
+                        ],
+                    ),
+                    seed_concept("subj_concord"),
+                ),
+                concept(
+                    entry_in(st, UPos::Noun, "ntlo", &[("ntlo", &["NounClass=Bantu9"])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(st, UPos::Adj, "kholo", &[("kholo", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(st, UPos::Noun, "ntja", &[("ntja", &["NounClass=Bantu9"])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(st, UPos::Noun, "buka", &[("buka", &["NounClass=Bantu9"])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(
+                        st,
+                        UPos::Noun,
+                        "ngwana",
+                        &[("ngwana", &["NounClass=Bantu1"])],
+                    ),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        st,
+                        UPos::Verb,
+                        "bona",
+                        &[("bona", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        st,
+                        UPos::Verb,
+                        "bala",
+                        &[("bala", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Venda seed catalog (Southern Bantu SVO with disjunctive subject concord `i`/`u` and `ndi`/`asi` copula).
+    pub fn seed_venda() -> Self {
+        let ve = "ve";
+        Self {
+            languages: vec![language_record(ve).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(
+                        ve,
+                        UPos::Aux,
+                        "ndi",
+                        &[
+                            ("ndi", &["Tense=Pres"]),
+                            ("asi", &["Polarity=Neg", "Tense=Pres"]),
+                        ],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(
+                        ve,
+                        UPos::Aux,
+                        "i",
+                        &[
+                            ("i", &["NounClass=Bantu9", "Tense=Pres"]),
+                            ("u", &["NounClass=Bantu1", "Tense=Pres"]),
+                        ],
+                    ),
+                    seed_concept("subj_concord"),
+                ),
+                concept(
+                    entry_in(ve, UPos::Noun, "nndu", &[("nndu", &["NounClass=Bantu9"])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ve, UPos::Adj, "khulwane", &[("khulwane", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(ve, UPos::Noun, "mmbwa", &[("mmbwa", &["NounClass=Bantu9"])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(ve, UPos::Noun, "bugu", &[("bugu", &["NounClass=Bantu9"])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(ve, UPos::Noun, "nwana", &[("nwana", &["NounClass=Bantu1"])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ve,
+                        UPos::Verb,
+                        "vhona",
+                        &[("vhona", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ve,
+                        UPos::Verb,
+                        "vhala",
+                        &[("vhala", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Efik seed catalog (Cross River Niger-Congo SVO with bare predicates and `idighe`).
+    pub fn seed_efik() -> Self {
+        let efi = "efi";
+        Self {
+            languages: vec![language_record(efi).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(efi, UPos::Part, "idighe", &[("idighe", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(efi, UPos::Noun, "ufọk", &[("ufọk", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(efi, UPos::Adj, "okpon", &[("okpon", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(efi, UPos::Noun, "ebua", &[("ebua", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(efi, UPos::Noun, "ŋwed", &[("ŋwed", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(efi, UPos::Noun, "eyen", &[("eyen", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        efi,
+                        UPos::Verb,
+                        "kụt",
+                        &[("okụt", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        efi,
+                        UPos::Verb,
+                        "kot",
+                        &[("okot", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Mossi (Mooré) seed catalog (Gur Niger-Congo SVO with `yaa`/`ka` copula).
+    pub fn seed_mossi() -> Self {
+        let mos = "mos";
+        Self {
+            languages: vec![language_record(mos).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(
+                        mos,
+                        UPos::Aux,
+                        "yaa",
+                        &[
+                            ("yaa", &["Tense=Pres"]),
+                            ("ka", &["Polarity=Neg", "Tense=Pres"]),
+                        ],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(mos, UPos::Noun, "roogo", &[("roogo", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(mos, UPos::Adj, "bedr", &[("bedr", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(mos, UPos::Noun, "baaga", &[("baaga", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(mos, UPos::Noun, "sebre", &[("sebre", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(mos, UPos::Noun, "biiga", &[("biiga", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mos,
+                        UPos::Verb,
+                        "yãa",
+                        &[("yãa", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mos,
+                        UPos::Verb,
+                        "karme",
+                        &[("karme", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Fon (Fongbe) seed catalog (Gbe Niger-Congo SVO with bare predicates and `ma`).
+    pub fn seed_fon() -> Self {
+        let fon = "fon";
+        Self {
+            languages: vec![language_record(fon).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(fon, UPos::Part, "ma", &[("ma", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(fon, UPos::Noun, "xwé", &[("xwé", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(fon, UPos::Adj, "kló", &[("kló", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(fon, UPos::Noun, "avǔn", &[("avǔn", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(fon, UPos::Noun, "wěma", &[("wěma", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(fon, UPos::Noun, "vǐ", &[("vǐ", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(fon, UPos::Verb, "mɔ", &[("mɔ", &["Tense=Pres"])])),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(fon, UPos::Verb, "xa", &[("xa", &["Tense=Pres"])])),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Buginese seed catalog (South Sulawesi Austronesian SVO with bare predicates and `deq`).
+    pub fn seed_buginese() -> Self {
+        let bug = "bug";
+        Self {
+            languages: vec![language_record(bug).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(bug, UPos::Part, "deq", &[("deq", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(bug, UPos::Noun, "bola", &[("bola", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(bug, UPos::Adj, "loppo", &[("loppo", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(bug, UPos::Noun, "asu", &[("asu", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(bug, UPos::Noun, "boku", &[("boku", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(bug, UPos::Noun, "anaq", &[("anaq", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bug,
+                        UPos::Verb,
+                        "mita",
+                        &[("mita", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bug,
+                        UPos::Verb,
+                        "mabbaca",
+                        &[("mabbaca", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Ligurian seed catalog (Gallo-Italic Romance SVO with `o`/`a`, `é`, `no`).
+    pub fn seed_ligurian() -> Self {
+        let lij = "lij";
+        Self {
+            languages: vec![language_record(lij).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(
+                        lij,
+                        UPos::Det,
+                        "o",
+                        &[("o", &["Gender=Masc"]), ("a", &["Gender=Fem"])],
+                    ),
+                    ConceptId::DEFINITE_ARTICLE,
+                ),
+                concept(
+                    entry_in(lij, UPos::Part, "no", &[("no", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(
+                        lij,
+                        UPos::Aux,
+                        "êse",
+                        &[("é", &["Tense=Pres"]), ("ea", &["Tense=Past"])],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(lij, UPos::Noun, "câ", &[("câ", &["Gender=Fem"])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(
+                        lij,
+                        UPos::Adj,
+                        "grande",
+                        &[("grande", &["Gender=Masc,Fem"])],
+                    ),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(lij, UPos::Noun, "can", &[("can", &["Gender=Masc"])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(lij, UPos::Noun, "libbro", &[("libbro", &["Gender=Masc"])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(lij, UPos::Noun, "fìggio", &[("fìggio", &["Gender=Masc"])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        lij,
+                        UPos::Verb,
+                        "vedde",
+                        &[("vedde", &["Tense=Pres"]), ("veddeiva", &["Tense=Past"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        lij,
+                        UPos::Verb,
+                        "lêze",
+                        &[("lêze", &["Tense=Pres"]), ("lezeiva", &["Tense=Past"])],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
     /// The demonstration lexicon for a profiled language or dialect.
     ///
     /// Seed data is deliberately small; an absent catalog is not an empty
@@ -22177,6 +22924,16 @@ impl Catalog {
             "lmo" => Self::seed_lombard(),
             "bm" => Self::seed_bambara(),
             "ts" => Self::seed_tsonga(),
+            "sat" => Self::seed_santali(),
+            "zgh" => Self::seed_tamazight(),
+            "tn" => Self::seed_tswana(),
+            "st" => Self::seed_southern_sotho(),
+            "ve" => Self::seed_venda(),
+            "efi" => Self::seed_efik(),
+            "mos" => Self::seed_mossi(),
+            "fon" => Self::seed_fon(),
+            "bug" => Self::seed_buginese(),
+            "lij" => Self::seed_ligurian(),
             "ha" => Self::seed_hausa(),
             "eo" => Self::seed_esperanto(),
             _ => return None,
