@@ -2064,7 +2064,8 @@ impl<'a> Chunker<'a> {
                     continue;
                 }
             }
-            words.push(self.word_candidates(form, language, Some(*span))?);
+            let is_first = words.is_empty();
+            words.push(self.word_candidates_at(form, language, Some(*span), is_first)?);
         }
         Ok((words, multiword))
     }
@@ -2092,6 +2093,16 @@ impl<'a> Chunker<'a> {
         form: &str,
         language: &LanguageTag,
         span: Option<Span>,
+    ) -> Result<Vec<Word>, LanguageError> {
+        self.word_candidates_at(form, language, span, span.is_none_or(|s| s.start == 0))
+    }
+
+    fn word_candidates_at(
+        &self,
+        form: &str,
+        language: &LanguageTag,
+        span: Option<Span>,
+        at_sentence_start: bool,
     ) -> Result<Vec<Word>, LanguageError> {
         let mut readings = Vec::new();
         let mut saw_match = false;
@@ -2126,7 +2137,6 @@ impl<'a> Chunker<'a> {
             // plural verb agreement admits both `Sie` and `sie`.
             if language.as_str().split('-').next() == Some("de") && upos == UPos::Pron {
                 let starts_upper = form.chars().next().is_some_and(char::is_uppercase);
-                let at_sentence_start = span.is_none_or(|s| s.start == 0);
                 let is_formal_sie = lexeme_concept
                     .as_ref()
                     .is_some_and(|c| c.as_str() == "uast:you_formal");
@@ -2561,6 +2571,42 @@ impl<'a> Chunker<'a> {
         with_subject: bool,
         language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
+        self.clause_inner(words, nodes, at, with_subject, false, language)
+    }
+
+    fn clitic_inflection(&self, word: &Word) -> Option<Vec<Feature>> {
+        if word.upos != UPos::Pron {
+            return None;
+        }
+        if word
+            .features
+            .iter()
+            .any(|feature| feature.name == FeatureName::CLITIC)
+        {
+            return Some(word.features.clone());
+        }
+        self.catalog
+            .lexicon
+            .get(word.lexeme_index)
+            .and_then(|entry| {
+                entry.matching_inflections(&word.form).find(|inf| {
+                    inf.features
+                        .iter()
+                        .any(|feature| feature.name == FeatureName::CLITIC)
+                })
+            })
+            .map(|inf| inf.features.clone())
+    }
+
+    fn clause_inner(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        at: &mut usize,
+        with_subject: bool,
+        is_question: bool,
+        language: &LanguageTag,
+    ) -> Result<usize, LanguageError> {
         // A verb-initial clause opens with its predicate: there is no subject
         // to read before it, and the phrases after it are the subject and then
         // the object.
@@ -2581,7 +2627,66 @@ impl<'a> Chunker<'a> {
             }
             let root = match words.get(*at).map(|word| word.upos) {
                 Some(UPos::Verb) => self.verbal(words, nodes, at, None, language)?,
-                Some(UPos::Aux) => self.copular(words, nodes, at, None, language)?,
+                Some(UPos::Aux) => {
+                    // VSO copular/auxiliary clause (e.g. Irish `Tá an teach mór.`,
+                    // `Níl an teach mór.`): the auxiliary/copula opens the clause,
+                    // followed by the subject NP and then the predicate.
+                    let cop = *at;
+                    *at += 1;
+                    let subject = if self.starts_noun_phrase(words, *at) {
+                        Some(self.noun_phrase_inner(words, nodes, at, language, true)?)
+                    } else {
+                        None
+                    };
+                    match words.get(*at).map(|w| w.upos) {
+                        Some(UPos::Adj) => {
+                            let adj = *at;
+                            *at += 1;
+                            nodes[adj].head = None;
+                            nodes[adj].relation = "root".parse().expect("a relation");
+                            if let Some(subj) = subject {
+                                self.attach(nodes, subj, adj, UniversalRelation::Nsubj);
+                            }
+                            self.attach(nodes, cop, adj, UniversalRelation::Cop);
+                            adj
+                        }
+                        Some(UPos::Verb) => {
+                            let verb = self.verbal(words, nodes, at, subject, language)?;
+                            self.license_aux_complement(words, nodes, cop, verb, language)?;
+                            self.attach(nodes, cop, verb, UniversalRelation::Aux);
+                            verb
+                        }
+                        Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
+                            let pred = self.noun_phrase(words, nodes, at, language)?;
+                            nodes[pred].head = None;
+                            nodes[pred].relation = "root".parse().expect("a relation");
+                            if let Some(subj) = subject {
+                                self.attach(nodes, subj, pred, UniversalRelation::Nsubj);
+                            }
+                            self.attach(nodes, cop, pred, UniversalRelation::Cop);
+                            pred
+                        }
+                        None => {
+                            if let Some(pred) = subject {
+                                nodes[pred].head = None;
+                                nodes[pred].relation = "root".parse().expect("a relation");
+                                self.attach(nodes, cop, pred, UniversalRelation::Cop);
+                                pred
+                            } else {
+                                return Err(LanguageError::new(format!(
+                                    "{:?} is followed by nothing that can be said of the subject",
+                                    words[cop].form
+                                )));
+                            }
+                        }
+                        Some(other) => {
+                            return Err(LanguageError::new(format!(
+                                "{:?} ({other:?}) cannot serve as a VSO predicate after {:?}",
+                                words[*at].form, words[cop].form
+                            )));
+                        }
+                    }
+                }
                 Some(UPos::Adj) if !self.profile.predicate.needs_a_verb() => {
                     let pred = *at;
                     *at += 1;
@@ -2756,9 +2861,10 @@ impl<'a> Chunker<'a> {
         }
         // Verb-first polar questions in V2 languages (e.g. German
         // `Sieht der Hund das Haus?`, `Lesen sie das Buch?`, `Lesen Sie das Buch?`):
-        // the finite non-imperative lexical verb opens the clause before its
-        // overt subject and object.
+        // require an explicit question mark (`is_question`) so formal V1
+        // imperatives (`Lesen Sie das Buch.`) are never misclassified as questions.
         if with_subject
+            && is_question
             && self.profile.order.verb_second
             && words.get(*at).is_some_and(|word| {
                 word.upos == UPos::Verb
@@ -2917,17 +3023,15 @@ impl<'a> Chunker<'a> {
             *at += 1;
         }
         // Pre-verbal object clitics (e.g. French `L'enfant le voit.`,
-        // `L'enfant ne le voit pas.`, `Ne le vois pas!`).
-        let mut pre_clitics = Vec::new();
-        while words.get(*at).is_some_and(|word| {
-            word.upos == UPos::Pron
-                && word
-                    .features
-                    .iter()
-                    .any(|feature| feature.name == FeatureName::CLITIC)
-        }) {
-            pre_clitics.push(*at);
-            *at += 1;
+        // `L'enfant nous voit.`, `L'enfant ne le voit pas.`, `Ne le vois pas!`).
+        let mut pre_clitics: Vec<(usize, Vec<Feature>)> = Vec::new();
+        while let Some(word) = words.get(*at) {
+            if let Some(clitic_feats) = self.clitic_inflection(word) {
+                pre_clitics.push((*at, clitic_feats));
+                *at += 1;
+            } else {
+                break;
+            }
         }
         let root = match words.get(*at).map(|word| word.upos) {
             Some(UPos::Aux) => {
@@ -2965,8 +3069,10 @@ impl<'a> Chunker<'a> {
                             words[verb].form
                         )));
                     }
-                    for (pos, &clitic) in pre_clitics.iter().enumerate() {
-                        let rel = if pre_clitics.len() > 1 && pos == 0 {
+                    let count = pre_clitics.len();
+                    for (pos, (clitic, clitic_feats)) in pre_clitics.into_iter().enumerate() {
+                        nodes[clitic].features = clitic_feats;
+                        let rel = if count > 1 && pos == 0 {
                             UniversalRelation::Iobj
                         } else {
                             UniversalRelation::Obj
@@ -3124,18 +3230,17 @@ impl<'a> Chunker<'a> {
             return Ok(verb);
         }
         // Pre-infinitive object clitics after a modal (e.g. French
-        // `L'enfant peut le voir.`, `L'enfant ne peut pas le voir.`).
-        let mut pre_inf_clitics = Vec::new();
+        // `L'enfant peut le voir.`, `L'enfant peut nous voir.`,
+        // `L'enfant ne peut pas le voir.`).
+        let mut pre_inf_clitics: Vec<(usize, Vec<Feature>)> = Vec::new();
         let saved_before_clitics = *at;
-        while words.get(*at).is_some_and(|word| {
-            word.upos == UPos::Pron
-                && word
-                    .features
-                    .iter()
-                    .any(|feature| feature.name == FeatureName::CLITIC)
-        }) {
-            pre_inf_clitics.push(*at);
-            *at += 1;
+        while let Some(word) = words.get(*at) {
+            if let Some(clitic_feats) = self.clitic_inflection(word) {
+                pre_inf_clitics.push((*at, clitic_feats));
+                *at += 1;
+            } else {
+                break;
+            }
         }
         if !pre_inf_clitics.is_empty() && words.get(*at).map(|w| w.upos) != Some(UPos::Verb) {
             pre_inf_clitics.clear();
@@ -3183,8 +3288,10 @@ impl<'a> Chunker<'a> {
                             words[verb].form
                         )));
                     }
-                    for (pos, &clitic) in pre_inf_clitics.iter().enumerate() {
-                        let rel = if pre_inf_clitics.len() > 1 && pos == 0 {
+                    let count = pre_inf_clitics.len();
+                    for (pos, (clitic, clitic_feats)) in pre_inf_clitics.into_iter().enumerate() {
+                        nodes[clitic].features = clitic_feats;
+                        let rel = if count > 1 && pos == 0 {
                             UniversalRelation::Iobj
                         } else {
                             UniversalRelation::Obj
@@ -4572,8 +4679,11 @@ impl<'a> Chunker<'a> {
             })
             .collect();
 
+        let is_question = punctuation
+            .iter()
+            .any(|(mark, _)| matches!(mark.as_str(), "?" | "？" | "؟"));
         let mut at = 0;
-        let root = self.clause(&words, &mut nodes, &mut at, true, language)?;
+        let root = self.clause_inner(&words, &mut nodes, &mut at, true, is_question, language)?;
         self.predicate_agreement(&words, &mut nodes, root, language)?;
         while words.get(at).is_some_and(|word| word.upos == UPos::Sconj) {
             let mark = at;
@@ -5221,12 +5331,39 @@ impl<'a> Chunker<'a> {
                 }
             }
             [only] => {
-                let is_acc_only = nodes[*only].features.iter().any(|f| {
-                    f.name == FeatureName::CASE
-                        && f.values.iter().any(|v| v.as_str() == "Acc")
-                        && !f.values.iter().any(|v| v.as_str() == "Nom")
-                });
-                if is_acc_only
+                let base_lang = language.as_str().split('-').next();
+                let is_ka_past = base_lang == Some("ka")
+                    && words[root].upos == UPos::Verb
+                    && nodes[root].features.iter().any(|f| {
+                        f.name == FeatureName::TENSE
+                            && f.values.iter().any(|v| v.as_str() == "Past")
+                    });
+                let is_obj_only = if base_lang == Some("eu") && words[root].upos == UPos::Verb {
+                    nodes[*only].features.iter().any(|f| {
+                        f.name == FeatureName::CASE
+                            && f.values.iter().any(|v| v.as_str() == "Abs")
+                            && !f.values.iter().any(|v| v.as_str() == "Erg")
+                    })
+                } else if is_ka_past {
+                    nodes[*only].features.iter().any(|f| {
+                        f.name == FeatureName::CASE
+                            && f.values.iter().any(|v| v.as_str() == "Nom")
+                            && !f.values.iter().any(|v| v.as_str() == "Erg")
+                    })
+                } else if base_lang == Some("ka") && words[root].upos == UPos::Verb {
+                    nodes[*only].features.iter().any(|f| {
+                        f.name == FeatureName::CASE
+                            && f.values.iter().any(|v| v.as_str() == "Dat")
+                            && !f.values.iter().any(|v| v.as_str() == "Nom")
+                    })
+                } else {
+                    nodes[*only].features.iter().any(|f| {
+                        f.name == FeatureName::CASE
+                            && f.values.iter().any(|v| v.as_str() == "Acc")
+                            && !f.values.iter().any(|v| v.as_str() == "Nom")
+                    })
+                };
+                if is_obj_only
                     && words[root].upos == UPos::Verb
                     && self.profile.null_subject.allows(&nodes[root].features)
                 {

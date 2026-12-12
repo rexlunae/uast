@@ -211,7 +211,7 @@ impl Catalog {
                     entry(
                         UPos::Pron,
                         "it",
-                        &[("it", &["Number=Sing", "Person=3", "Case=Nom"])],
+                        &[("it", &["Case=Acc,Nom", "Number=Sing", "Person=3"])],
                     ),
                     seed_concept("it"),
                 ),
@@ -956,8 +956,8 @@ impl Catalog {
                     ),
                     seed_concept("you_sg"),
                 ),
-                concept(
-                    entry_in(
+                {
+                    let mut il = entry_in(
                         fr,
                         UPos::Pron,
                         "il",
@@ -977,11 +977,13 @@ impl Catalog {
                                 ],
                             ),
                         ],
-                    ),
-                    seed_concept("he"),
-                ),
-                concept(
-                    entry_in(
+                    );
+                    il.concepts.push(seed_concept("he"));
+                    il.concepts.push(seed_concept("it"));
+                    il
+                },
+                {
+                    let mut elle = entry_in(
                         fr,
                         UPos::Pron,
                         "elle",
@@ -1001,9 +1003,11 @@ impl Catalog {
                                 ],
                             ),
                         ],
-                    ),
-                    seed_concept("she"),
-                ),
+                    );
+                    elle.concepts.push(seed_concept("she"));
+                    elle.concepts.push(seed_concept("it"));
+                    elle
+                },
                 concept(
                     entry_in(
                         fr,
@@ -1159,8 +1163,8 @@ impl Catalog {
                     entry_in(fr, UPos::Adp, "que", &[("que", &[])]),
                     seed_concept("than"),
                 ),
-                concept(
-                    entry_in(
+                {
+                    let mut ce = entry_in(
                         fr,
                         UPos::Det,
                         "ce",
@@ -1171,9 +1175,11 @@ impl Catalog {
                             ("ces", &["Gender=Masc", "Number=Plur", "PronType=Dem"]),
                             ("ces", &["Gender=Fem", "Number=Plur", "PronType=Dem"]),
                         ],
-                    ),
-                    seed_concept("this_det"),
-                ),
+                    );
+                    ce.concepts.push(seed_concept("this_det"));
+                    ce.concepts.push(seed_concept("that_det"));
+                    ce
+                },
                 {
                     let mut son = entry_in(
                         fr,

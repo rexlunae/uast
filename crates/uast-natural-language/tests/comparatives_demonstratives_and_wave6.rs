@@ -24,17 +24,22 @@ fn french_clitics_elisions_imperative_enclitics_polarity_cases_and_pack_merge() 
     let fi = tag("fi");
     let lt = tag("lt");
 
-    // 1. French pre-verbal object clitics round-trip cleanly across affirmative,
-    //    negated, and modal clauses.
+    // 1. Unambiguous French pre-verbal object clitics (`me`, `nous`, `les`) round-trip
+    //    cleanly across affirmative, negated, and modal clauses, while 3sg `le`/`la`
+    //    (which cover both animate `him`/`her` and inanimate `it`) realize cleanly from
+    //    English `him`/`her` and honestly refuse to guess animacy in reverse.
     for (french, english) in [
-        ("L'enfant le voit.", "The child sees him."),
-        ("L'enfant la voit.", "The child sees her."),
-        ("L'enfant ne le voit pas.", "The child does not see him."),
-        ("L'enfant peut le voir.", "The child can see him."),
+        ("L'enfant me voit.", "The child sees me."),
+        ("L'enfant ne me voit pas.", "The child does not see me."),
+        ("L'enfant peut me voir.", "The child can see me."),
+        ("L'enfant nous voit.", "The child sees us."),
+        ("L'enfant ne nous voit pas.", "The child does not see us."),
+        ("L'enfant peut nous voir.", "The child can see us."),
         (
-            "L'enfant ne peut pas le voir.",
-            "The child can not see him.",
+            "L'enfant ne peut pas nous voir.",
+            "The child can not see us.",
         ),
+        ("L'enfant les voit.", "The child sees them."),
     ] {
         assert_eq!(
             SentenceAnalysis::read(french, &fr)
@@ -43,7 +48,46 @@ fn french_clitics_elisions_imperative_enclitics_polarity_cases_and_pack_merge() 
                 .unwrap_or_else(|e| panic!("failed to realize {french:?} -> en: {e}")),
             english
         );
+        assert_eq!(
+            SentenceAnalysis::read(english, &en)
+                .unwrap_or_else(|e| panic!("failed to read {english:?}: {e}"))
+                .realize(&en, &fr, &[])
+                .unwrap_or_else(|e| panic!("failed to realize {english:?} -> fr: {e}")),
+            french
+        );
     }
+    for (english, french) in [
+        ("The child sees him.", "L'enfant le voit."),
+        ("The child sees her.", "L'enfant la voit."),
+        ("The child does not see him.", "L'enfant ne le voit pas."),
+        ("The child can see him.", "L'enfant peut le voir."),
+        (
+            "The child can not see him.",
+            "L'enfant ne peut pas le voir.",
+        ),
+    ] {
+        assert_eq!(
+            SentenceAnalysis::read(english, &en)
+                .unwrap()
+                .realize(&en, &fr, &[])
+                .unwrap_or_else(|e| panic!("en->fr {english:?}: {e}")),
+            french
+        );
+        assert!(
+            SentenceAnalysis::read(french, &fr)
+                .expect("reads French 3sg clitic")
+                .realize(&fr, &en, &[])
+                .is_err(),
+            "French 3sg clitic {french:?} must not guess him/her vs it"
+        );
+    }
+    assert!(
+        SentenceAnalysis::read("The child sees it.", &en)
+            .expect("reads English accusative it")
+            .realize(&en, &fr, &[])
+            .is_err(),
+        "English `it` must not guess masculine `le` vs feminine `la` in French"
+    );
 
     // 2. French `j'` elision reverse expansion (`J'étais un homme.`).
     assert_eq!(
@@ -55,12 +99,12 @@ fn french_clitics_elisions_imperative_enclitics_polarity_cases_and_pack_merge() 
     );
 
     // 3. French affirmative imperative object pronouns use hyphenated enclitics
-    //    (`Vois-le!`, `Vois-la!`, `Vois-les!`, `Vois-moi!`) bidirectionally.
+    //    (`Vois-les!`, `Vois-moi!`, `Vois-nous!` bidirectionally; `Vois-le!`/`Vois-la!`
+    //    forward from English and refusing to invent animacy in reverse).
     for (english, french) in [
-        ("See him!", "Vois-le!"),
-        ("See her!", "Vois-la!"),
         ("See them!", "Vois-les!"),
         ("See me!", "Vois-moi!"),
+        ("See us!", "Vois-nous!"),
     ] {
         assert_eq!(
             SentenceAnalysis::read(english, &en)
@@ -75,6 +119,22 @@ fn french_clitics_elisions_imperative_enclitics_polarity_cases_and_pack_merge() 
                 .realize(&fr, &en, &[])
                 .unwrap_or_else(|e| panic!("fr->en {french:?}: {e}")),
             english
+        );
+    }
+    for (english, french) in [("See him!", "Vois-le!"), ("See her!", "Vois-la!")] {
+        assert_eq!(
+            SentenceAnalysis::read(english, &en)
+                .unwrap()
+                .realize(&en, &fr, &[])
+                .unwrap_or_else(|e| panic!("en->fr {english:?}: {e}")),
+            french
+        );
+        assert!(
+            SentenceAnalysis::read(french, &fr)
+                .expect("reads French 3sg imperative enclitic")
+                .realize(&fr, &en, &[])
+                .is_err(),
+            "French imperative enclitic {french:?} must not guess him/her vs it"
         );
     }
 
@@ -233,20 +293,28 @@ fn comparatives_demonstratives_and_all_person_possessives_cross_translate_honest
         this_house.realize(&en, &es, &[]).expect("en->es this"),
         "Esta casa es grande."
     );
-    // French prevocalic `cet` (`Cet enfant est grand.`).
+    // French prevocalic `cet` covers both proximal (`this`) and distal (`that`),
+    // so English -> French realizes cleanly and French -> English preserves ambiguity.
     assert_eq!(
         SentenceAnalysis::read("This child is big.", &en)
             .unwrap()
             .realize(&en, &fr, &[])
-            .expect("en->fr cet enfant"),
+            .expect("en->fr this cet enfant"),
         "Cet enfant est grand."
     );
     assert_eq!(
+        SentenceAnalysis::read("That child is big.", &en)
+            .unwrap()
+            .realize(&en, &fr, &[])
+            .expect("en->fr that cet enfant"),
+        "Cet enfant est grand."
+    );
+    assert!(
         SentenceAnalysis::read("Cet enfant est grand.", &fr)
             .expect("reads French cet")
             .realize(&fr, &en, &[])
-            .expect("fr->en cet"),
-        "This child is big."
+            .is_err(),
+        "unqualified French `cet` must not guess proximal `this` vs distal `that`"
     );
     let that_book =
         SentenceAnalysis::read("The child reads that book.", &en).expect("reads that book");
@@ -589,5 +657,90 @@ fn wave6_world_languages_bring_builtin_profiles_to_60() {
             .realize(&am, &en, &[])
             .expect("am->en verb"),
         "The dog sees the house."
+    );
+}
+
+#[test]
+fn review_fixes_comparative_loss_german_v1_irish_vso_basque_obj_whitespace_and_french_nous() {
+    let en = tag("en");
+    let de = tag("de");
+    let fr = tag("fr");
+    let ga = tag("ga");
+    let eu = tag("eu");
+
+    // 1. Comparative meaning must never be silently dropped into a positive target.
+    assert!(
+        SentenceAnalysis::read("The house is bigger.", &en)
+            .unwrap()
+            .realize(&en, &ga, &[])
+            .is_err(),
+        "Irish lacks comparative forms and must refuse instead of emitting positive `Tá an teach mór.`"
+    );
+
+    // 2. German V1 formal commands (`Lesen Sie das Buch.`) must not be misread as questions.
+    assert!(
+        SentenceAnalysis::read("Lesen Sie das Buch.", &de)
+            .and_then(|a| a.realize(&de, &en, &[]))
+            .is_err(),
+        "period-terminated German `Lesen Sie das Buch.` must not become `Do you read the book?`"
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Lesen Sie das Buch?", &de)
+            .expect("reads German V1 polar question")
+            .realize(&de, &en, &[])
+            .expect("de->en formal polar q"),
+        "Do you read the book?"
+    );
+
+    // 3. Irish VSO copular sentences round-trip with overt post-copular subjects.
+    assert_eq!(
+        SentenceAnalysis::read("Tá an teach mór.", &ga)
+            .expect("reads Irish affirmative VSO copular")
+            .realize(&ga, &en, &[])
+            .expect("ga->en cop"),
+        "The house is big."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Níl an teach mór.", &ga)
+            .expect("reads Irish negative VSO copular")
+            .realize(&ga, &en, &[])
+            .expect("ga->en neg cop"),
+        "The house is not big."
+    );
+
+    // 4. Basque omitted-subject transitive clause parses its lone absolutive phrase as `Obj`.
+    let eu_obj_only = SentenceAnalysis::read("Etxea dakusa.", &eu)
+        .expect("reads Basque omitted-subject absolutive object clause");
+    assert!(
+        eu_obj_only.analysis.words.iter().any(|w| {
+            w.form.eq_ignore_ascii_case("etxea")
+                && w.relation.relation == uast_core::UniversalRelation::Obj
+        }),
+        "lone Basque absolutive `Etxea` before transitive `dakusa` must attach as Obj"
+    );
+
+    // 5. Leading whitespace must not break German sentence-initial pronoun `Sie`.
+    assert_eq!(
+        SentenceAnalysis::read("  Sie liest das Buch.", &de)
+            .expect("reads leading-whitespace German Sie")
+            .realize(&de, &en, &[])
+            .expect("de->en leading whitespace Sie"),
+        "She reads the book."
+    );
+
+    // 6. French clitic `nous` parses cleanly before finite verbs and modal infinitives.
+    assert_eq!(
+        SentenceAnalysis::read("L'enfant nous voit.", &fr)
+            .expect("reads French pre-verbal clitic nous")
+            .realize(&fr, &en, &[])
+            .expect("fr->en nous"),
+        "The child sees us."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("L'enfant peut nous voir.", &fr)
+            .expect("reads French pre-infinitive clitic nous")
+            .realize(&fr, &en, &[])
+            .expect("fr->en modal nous"),
+        "The child can see us."
     );
 }

@@ -391,9 +391,9 @@ impl Translator {
                 ));
             }
         }
-        candidates
+        let mut ranked: Vec<_> = candidates
             .into_iter()
-            .max_by_key(|(is_explicit, index, candidate_entry, expression)| {
+            .map(|(is_explicit, index, candidate_entry, expression)| {
                 let exact_upos = expression.upos == Some(source_upos);
                 let (satisfies_required, matched_required, exact_all) = match self.profile(to) {
                     None => (true, features.len(), true),
@@ -405,7 +405,7 @@ impl Translator {
                             lemma: &expression.lemma,
                             upos: expression.upos.or(Some(source_upos)),
                             concept: Some(concept),
-                            entry: *candidate_entry,
+                            entry: candidate_entry,
                         };
                         // Rank against features the target actually requires:
                         // skip features the target never grammaticalises and
@@ -436,27 +436,45 @@ impl Translator {
                         (satisfies_required, matched_required, exact_all)
                     }
                 };
-                let tier = if *is_explicit {
+                let tier = if is_explicit {
                     0
                 } else {
-                    self.target_lexeme_tiers.get(*index).copied().unwrap_or(0)
+                    self.target_lexeme_tiers.get(index).copied().unwrap_or(0)
                 };
                 let freq = candidate_entry.map_or_else(
                     || frequent(lexicon, to, &expression.lemma),
                     |entry| entry.frequency,
                 );
-                (
+                let rank = (
                     satisfies_required,
                     matched_required,
-                    *is_explicit,
+                    is_explicit,
                     exact_upos,
                     exact_all,
                     std::cmp::Reverse(tier),
                     freq,
-                    std::cmp::Reverse(*index),
-                )
+                );
+                (rank, std::cmp::Reverse(index), expression)
             })
-            .map(|(_, _, _, expression)| expression)
+            .collect();
+        let best_rank = ranked.iter().map(|(rank, _, _)| *rank).max()?;
+        // Never break a tie by dictionary index between competing pronoun
+        // lemmas (for example French masculine `il`/`le` vs. feminine
+        // `elle`/`la` when translating gender-neutral English `it`).
+        if source_upos == UPos::Pron {
+            let mut tied_lemmas: Vec<&str> = ranked
+                .iter()
+                .filter(|(rank, _, _)| *rank == best_rank)
+                .map(|(_, _, expr)| expr.lemma.as_str())
+                .collect();
+            tied_lemmas.sort_unstable();
+            tied_lemmas.dedup();
+            if tied_lemmas.len() > 1 {
+                return None;
+            }
+        }
+        ranked.sort_by(|(r1, i1, _), (r2, i2, _)| r1.cmp(r2).then_with(|| i1.cmp(i2)));
+        ranked.pop().map(|(_, _, expression)| expression)
     }
 }
 
@@ -3888,42 +3906,46 @@ impl Translator {
                         && (dep.concept.as_ref() == Some(&more_concept)
                             || dep.features.contains(&cmp_feature))
                 });
-                if !target_has_synth_cmp
-                    && !has_more_dep
-                    && let Some(more_expr) = self.choose_concept(
+                if !target_has_synth_cmp && !has_more_dep {
+                    if let Some(more_expr) = self.choose_concept(
                         to,
                         &more_concept,
                         UPos::Adv,
                         UniversalRelation::Advmod,
                         std::slice::from_ref(&cmp_feature),
                         lexicon,
-                    )
-                {
-                    out.words[adj_idx]
-                        .features
-                        .retain(|f| f.name != FeatureName::DEGREE);
-                    let mut more_feats = more_expr.features;
-                    if !more_feats.contains(&cmp_feature) {
-                        more_feats.push(cmp_feature.clone());
+                    ) {
+                        out.words[adj_idx]
+                            .features
+                            .retain(|f| f.name != FeatureName::DEGREE);
+                        let mut more_feats = more_expr.features;
+                        if !more_feats.contains(&cmp_feature) {
+                            more_feats.push(cmp_feature.clone());
+                        }
+                        out.words.push(SyntacticWord {
+                            form: more_expr.lemma.clone(),
+                            lemma: Some(more_expr.lemma),
+                            upos: more_expr.upos.unwrap_or(UPos::Adv),
+                            xpos: None,
+                            features: more_feats,
+                            head: Some(adj_idx),
+                            relation: DependencyRelation {
+                                relation: UniversalRelation::Advmod,
+                                subtype: None,
+                            },
+                            span: None,
+                            misc: None,
+                            concept: Some(more_concept.clone()),
+                            morphemes: Vec::new(),
+                        });
+                        origins.push(None);
+                        decrement_loss(&mut losses, &FeatureName::DEGREE);
+                    } else {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} cannot express comparative degree for {:?}",
+                            out.words[adj_idx].form
+                        )));
                     }
-                    out.words.push(SyntacticWord {
-                        form: more_expr.lemma.clone(),
-                        lemma: Some(more_expr.lemma),
-                        upos: more_expr.upos.unwrap_or(UPos::Adv),
-                        xpos: None,
-                        features: more_feats,
-                        head: Some(adj_idx),
-                        relation: DependencyRelation {
-                            relation: UniversalRelation::Advmod,
-                            subtype: None,
-                        },
-                        span: None,
-                        misc: None,
-                        concept: Some(more_concept.clone()),
-                        morphemes: Vec::new(),
-                    });
-                    origins.push(None);
-                    decrement_loss(&mut losses, &FeatureName::DEGREE);
                 }
                 if to_base != "ru" {
                     let bare_standards: Vec<usize> = (0..out.words.len())
