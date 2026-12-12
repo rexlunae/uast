@@ -556,6 +556,20 @@ fn wave6_world_languages_bring_builtin_profiles_to_60() {
 
     // 10. Amharic (Ethiopic Semitic SOV ending in `።`, suffixed definite & accusative `-ን`).
     assert_eq!(
+        uast_natural_language::translation::detected_language("घर बड़ा नहीं है।")
+            .as_ref()
+            .map(|l| l.as_str()),
+        Some("hi"),
+        "Hindi sentence sharing `घर` with Marathi must still be detected as Hindi"
+    );
+    assert_eq!(
+        uast_natural_language::translation::detected_language("घर मोठे आहे.")
+            .as_ref()
+            .map(|l| l.as_str()),
+        Some("mr"),
+        "Marathi sentence sharing `घर` with Hindi must be detected as Marathi"
+    );
+    assert_eq!(
         SentenceAnalysis::read("The house is big.", &en)
             .unwrap()
             .realize(&en, &am, &[])
