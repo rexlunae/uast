@@ -181,6 +181,14 @@ impl Lexeme {
         }
         let mut best: Option<(usize, &str)> = None;
         for inflection in &self.inflections {
+            if inflection.features.iter().any(|listed| {
+                matches!(
+                    listed.name.as_str(),
+                    "Degree" | "Aspect" | "Voice" | "Polarity"
+                ) && !features.iter().any(|wanted| wanted.name == listed.name)
+            }) {
+                continue;
+            }
             if !features.iter().all(|wanted| {
                 inflection
                     .features

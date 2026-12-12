@@ -651,10 +651,10 @@ impl SentenceAnalysis {
                         && (dep
                             .concept
                             .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:more")
+                            .is_some_and(|c| matches!(c.as_str(), "uast:more" | "uast:most"))
                             || dep.features.iter().any(|f| {
                                 f.name == FeatureName::DEGREE
-                                    && f.values.iter().any(|v| v.as_str() == "Cmp")
+                                    && f.values.iter().any(|v| matches!(v.as_str(), "Cmp" | "Sup"))
                             }))
                 })
             })
@@ -822,6 +822,10 @@ impl SentenceAnalysis {
                             .is_some_and(|c| c.as_str() == "uast:you_formal")
                         && matches!(feature.name.as_str(), "Person" | "Number" | "Polite"))
                     || (feature.name == FeatureName::DEGREE && has_cmp_more[word_idx])
+                    || (matches!(
+                        feature.name.as_str(),
+                        "Gender" | "Number" | "Case" | "Animacy"
+                    ) && word.upos == UPos::Adv)
                     || (matches!(feature.name.as_str(), "Gender" | "Number" | "Case")
                         && word.upos == UPos::Adj
                         && word.features.iter().any(|f| {

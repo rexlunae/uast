@@ -109,6 +109,7 @@ impl Catalog {
                             ("gives", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("gave", &["Tense=Past"]),
                             ("given", &["Tense=Past", "VerbForm=Part", "Voice=Pass"]),
+                            ("given", &["Tense=Past", "VerbForm=Part"]),
                             ("give", &["VerbForm=Inf"]),
                             ("give", &["Mood=Imp", "Number=Sing", "Person=2"]),
                             ("give", &["Mood=Imp", "Number=Plur", "Person=2"]),
@@ -145,6 +146,7 @@ impl Catalog {
                             ("big", &["Number=Sing"]),
                             ("big", &["Number=Plur"]),
                             ("bigger", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("biggest", &["Degree=Sup", "Number=Plur,Sing"]),
                         ],
                     ),
                     seed_concept("big"),
@@ -484,6 +486,7 @@ impl Catalog {
                             ("sees", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("saw", &["Tense=Past"]),
                             ("seen", &["Tense=Past", "VerbForm=Part", "Voice=Pass"]),
+                            ("seen", &["Tense=Past", "VerbForm=Part"]),
                             ("seeing", &["Tense=Pres", "VerbForm=Part"]),
                             ("see", &["VerbForm=Inf"]),
                             ("see", &["Mood=Imp", "Number=Sing", "Person=2"]),
@@ -510,6 +513,7 @@ impl Catalog {
                             ("reads", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("read", &["Tense=Past"]),
                             ("read", &["Tense=Past", "VerbForm=Part", "Voice=Pass"]),
+                            ("read", &["Tense=Past", "VerbForm=Part"]),
                             ("reading", &["Tense=Pres", "VerbForm=Part"]),
                             ("read", &["VerbForm=Inf"]),
                             ("read", &["Mood=Imp", "Number=Sing", "Person=2"]),
@@ -564,6 +568,27 @@ impl Catalog {
                 concept(
                     entry(UPos::Adv, "more", &[("more", &["Degree=Cmp"])]),
                     seed_concept("more"),
+                ),
+                concept(
+                    entry(UPos::Adv, "most", &[("most", &["Degree=Sup"])]),
+                    seed_concept("most"),
+                ),
+                concept(
+                    entry(
+                        UPos::Aux,
+                        "have",
+                        &[
+                            ("have", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("have", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
+                            ("has", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("have", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("have", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("have", &["Number=Plur", "Tense=Pres"]),
+                            ("had", &["Number=Plur,Sing", "Person=1,2,3", "Tense=Past"]),
+                            ("have", &["VerbForm=Inf"]),
+                        ],
+                    ),
+                    seed_concept("have_aux"),
                 ),
                 concept(
                     entry(UPos::Sconj, "because", &[("because", &[])]),
@@ -883,6 +908,7 @@ impl Catalog {
                                     "Voice=Pass",
                                 ],
                             ),
+                            ("vu", &["Tense=Past", "VerbForm=Part"]),
                             ("voir", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -1134,6 +1160,7 @@ impl Catalog {
                                     "Voice=Pass",
                                 ],
                             ),
+                            ("lu", &["Tense=Past", "VerbForm=Part"]),
                             ("lire", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -1158,6 +1185,27 @@ impl Catalog {
                 concept(
                     entry_in(fr, UPos::Adv, "plus", &[("plus", &["Degree=Cmp"])]),
                     seed_concept("more"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Aux,
+                        "avoir",
+                        &[
+                            ("ai", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("as", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("a", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("avons", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("ont", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("avais", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("avais", &["Number=Sing", "Person=2", "Tense=Past"]),
+                            ("avait", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("avions", &["Number=Plur", "Person=1", "Tense=Past"]),
+                            ("avaient", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("avoir", &["VerbForm=Inf"]),
+                        ],
+                    ),
+                    seed_concept("have_aux"),
                 ),
                 concept(
                     entry_in(fr, UPos::Adp, "que", &[("que", &[])]),
@@ -1657,6 +1705,7 @@ impl Catalog {
                                     "Voice=Pass",
                                 ],
                             ),
+                            ("visto", &["Tense=Past", "VerbForm=Part"]),
                             ("ver", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -1960,6 +2009,7 @@ impl Catalog {
                                     "Voice=Pass",
                                 ],
                             ),
+                            ("leído", &["Tense=Past", "VerbForm=Part"]),
                             ("leer", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -2020,6 +2070,27 @@ impl Catalog {
                 concept(
                     entry_in(es, UPos::Adv, "más", &[("más", &["Degree=Cmp"])]),
                     seed_concept("more"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Aux,
+                        "haber",
+                        &[
+                            ("he", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("has", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("ha", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("hemos", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("han", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("había", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("habías", &["Number=Sing", "Person=2", "Tense=Past"]),
+                            ("había", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("habíamos", &["Number=Plur", "Person=1", "Tense=Past"]),
+                            ("habían", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("haber", &["VerbForm=Inf"]),
+                        ],
+                    ),
+                    seed_concept("have_aux"),
                 ),
                 concept(
                     entry_in(es, UPos::Sconj, "porque", &[("porque", &[])]),
@@ -2624,6 +2695,7 @@ impl Catalog {
                             ("lasen", &["Number=Plur", "Person=3", "Tense=Past"]),
                             ("lies", &["Mood=Imp", "Number=Sing", "Person=2"]),
                             ("gelesen", &["Tense=Past", "VerbForm=Part", "Voice=Pass"]),
+                            ("gelesen", &["Tense=Past", "VerbForm=Part"]),
                             ("lesen", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -2670,6 +2742,7 @@ impl Catalog {
                             ("sahen", &["Number=Plur", "Person=3", "Tense=Past"]),
                             ("sieh", &["Mood=Imp", "Number=Sing", "Person=2"]),
                             ("gesehen", &["Tense=Past", "VerbForm=Part", "Voice=Pass"]),
+                            ("gesehen", &["Tense=Past", "VerbForm=Part"]),
                             ("sehen", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -2959,9 +3032,122 @@ impl Catalog {
                         de,
                         UPos::Adj,
                         "groß",
-                        &[("groß", &["Number=Sing"]), ("größer", &["Degree=Cmp"])],
+                        &[
+                            ("groß", &["Number=Sing"]),
+                            ("größer", &["Degree=Cmp"]),
+                            (
+                                "größte",
+                                &[
+                                    "Case=Nom",
+                                    "Definite=Def",
+                                    "Degree=Sup",
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                ],
+                            ),
+                            (
+                                "größte",
+                                &[
+                                    "Case=Acc,Nom",
+                                    "Definite=Def",
+                                    "Degree=Sup",
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                ],
+                            ),
+                            (
+                                "größte",
+                                &[
+                                    "Case=Acc,Nom",
+                                    "Definite=Def",
+                                    "Degree=Sup",
+                                    "Gender=Neut",
+                                    "Number=Sing",
+                                ],
+                            ),
+                            (
+                                "größten",
+                                &[
+                                    "Case=Acc",
+                                    "Definite=Def",
+                                    "Degree=Sup",
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                ],
+                            ),
+                            (
+                                "größten",
+                                &["Case=Dat", "Definite=Def", "Degree=Sup", "Number=Sing"],
+                            ),
+                            ("größten", &["Definite=Def", "Degree=Sup", "Number=Plur"]),
+                            (
+                                "größter",
+                                &[
+                                    "Case=Nom",
+                                    "Definite=Ind",
+                                    "Degree=Sup",
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                ],
+                            ),
+                            (
+                                "größten",
+                                &[
+                                    "Case=Acc",
+                                    "Definite=Ind",
+                                    "Degree=Sup",
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                ],
+                            ),
+                            (
+                                "größte",
+                                &[
+                                    "Case=Acc,Nom",
+                                    "Definite=Ind",
+                                    "Degree=Sup",
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                ],
+                            ),
+                            (
+                                "größtes",
+                                &[
+                                    "Case=Acc,Nom",
+                                    "Definite=Ind",
+                                    "Degree=Sup",
+                                    "Gender=Neut",
+                                    "Number=Sing",
+                                ],
+                            ),
+                            (
+                                "größte",
+                                &["Case=Acc,Nom", "Definite=Ind", "Degree=Sup", "Number=Plur"],
+                            ),
+                        ],
                     ),
                     seed_concept("big"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Aux,
+                        "haben",
+                        &[
+                            ("habe", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("hast", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("hat", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("haben", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("haben", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("hatte", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("hattest", &["Number=Sing", "Person=2", "Tense=Past"]),
+                            ("hatte", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("hatten", &["Number=Plur", "Person=1", "Tense=Past"]),
+                            ("hatten", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("haben", &["VerbForm=Inf"]),
+                        ],
+                    ),
+                    seed_concept("have_aux"),
                 ),
                 concept(
                     entry_in(
@@ -3880,7 +4066,21 @@ impl Catalog {
                             ("видят", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             ("видел", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
                             ("видела", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("видело", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
                             ("видели", &["Number=Plur", "Tense=Past"]),
+                            (
+                                "увидел",
+                                &["Aspect=Perf", "Gender=Masc", "Number=Sing", "Tense=Past"],
+                            ),
+                            (
+                                "увидела",
+                                &["Aspect=Perf", "Gender=Fem", "Number=Sing", "Tense=Past"],
+                            ),
+                            (
+                                "увидело",
+                                &["Aspect=Perf", "Gender=Neut", "Number=Sing", "Tense=Past"],
+                            ),
+                            ("увидели", &["Aspect=Perf", "Number=Plur", "Tense=Past"]),
                             ("видь", &["Mood=Imp", "Number=Sing", "Person=2"]),
                             (
                                 "видится",
@@ -3985,7 +4185,21 @@ impl Catalog {
                             ("читают", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             ("читал", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
                             ("читала", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("читало", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
                             ("читали", &["Number=Plur", "Tense=Past"]),
+                            (
+                                "прочитал",
+                                &["Aspect=Perf", "Gender=Masc", "Number=Sing", "Tense=Past"],
+                            ),
+                            (
+                                "прочитала",
+                                &["Aspect=Perf", "Gender=Fem", "Number=Sing", "Tense=Past"],
+                            ),
+                            (
+                                "прочитало",
+                                &["Aspect=Perf", "Gender=Neut", "Number=Sing", "Tense=Past"],
+                            ),
+                            ("прочитали", &["Aspect=Perf", "Number=Plur", "Tense=Past"]),
                             ("читай", &["Mood=Imp", "Number=Sing", "Person=2"]),
                             (
                                 "читается",
@@ -4196,6 +4410,93 @@ impl Catalog {
                 concept(
                     entry_in(ru, UPos::Adv, "более", &[("более", &["Degree=Cmp"])]),
                     seed_concept("more"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adv,
+                        "самый",
+                        &[
+                            (
+                                "самый",
+                                &["Case=Nom", "Degree=Sup", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
+                                "самый",
+                                &[
+                                    "Animacy=Inan",
+                                    "Case=Acc",
+                                    "Degree=Sup",
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                ],
+                            ),
+                            (
+                                "самого",
+                                &[
+                                    "Animacy=Anim",
+                                    "Case=Acc",
+                                    "Degree=Sup",
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                ],
+                            ),
+                            (
+                                "самая",
+                                &["Case=Nom", "Degree=Sup", "Gender=Fem", "Number=Sing"],
+                            ),
+                            (
+                                "самую",
+                                &["Case=Acc", "Degree=Sup", "Gender=Fem", "Number=Sing"],
+                            ),
+                            (
+                                "самое",
+                                &["Case=Acc,Nom", "Degree=Sup", "Gender=Neut", "Number=Sing"],
+                            ),
+                            ("самые", &["Case=Nom", "Degree=Sup", "Number=Plur"]),
+                            (
+                                "самые",
+                                &["Animacy=Inan", "Case=Acc", "Degree=Sup", "Number=Plur"],
+                            ),
+                            (
+                                "самых",
+                                &["Animacy=Anim", "Case=Acc", "Degree=Sup", "Number=Plur"],
+                            ),
+                            (
+                                "самого",
+                                &["Case=Gen", "Degree=Sup", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
+                                "самой",
+                                &[
+                                    "Case=Dat,Gen,Ins,Loc",
+                                    "Degree=Sup",
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                ],
+                            ),
+                            (
+                                "самому",
+                                &["Case=Dat", "Degree=Sup", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
+                                "самом",
+                                &["Case=Loc", "Degree=Sup", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
+                                "самым",
+                                &["Case=Ins", "Degree=Sup", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
+                                "самым",
+                                &["Case=Ins", "Degree=Sup", "Gender=Neut", "Number=Sing"],
+                            ),
+                            ("самых", &["Case=Gen,Loc", "Degree=Sup", "Number=Plur"]),
+                            ("самым", &["Case=Dat", "Degree=Sup", "Number=Plur"]),
+                            ("самыми", &["Case=Ins", "Degree=Sup", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("most"),
                 ),
                 concept(
                     entry_in(ru, UPos::Sconj, "ибо", &[("ибо", &[])]),
@@ -4687,6 +4988,7 @@ impl Catalog {
                             ("verei", &["Number=Sing", "Person=1", "Tense=Fut"]),
                             ("verá", &["Number=Sing", "Person=3", "Tense=Fut"]),
                             ("verão", &["Number=Plur", "Person=3", "Tense=Fut"]),
+                            ("visto", &["Tense=Past", "VerbForm=Part"]),
                             ("ver", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -9503,6 +9805,10 @@ impl Catalog {
                     seed_concept("more"),
                 ),
                 concept(
+                    entry_in(eo, UPos::Adv, "plej", &[("plej", &["Degree=Sup"])]),
+                    seed_concept("most"),
+                ),
+                concept(
                     entry_in(eo, UPos::Adp, "ol", &[("ol", &[])]),
                     seed_concept("than"),
                 ),
@@ -10723,6 +11029,852 @@ impl Catalog {
         }
     }
 
+    /// The Gujarati seed catalog (Indo-Aryan Gujarati-script SOV, 3-gender agreement,
+    /// clause-final copula `છે` and fused negative copula `નથી`).
+    pub fn seed_gujarati() -> Self {
+        let gu = "gu";
+        Self {
+            languages: vec![language_record(gu).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(
+                        gu,
+                        UPos::Aux,
+                        "હોવું",
+                        &[
+                            ("છે", &["Number=Plur,Sing", "Person=3", "Tense=Pres"]),
+                            (
+                                "નથી",
+                                &["Number=Plur,Sing", "Person=3", "Polarity=Neg", "Tense=Pres"],
+                            ),
+                            (
+                                "હતો",
+                                &["Gender=Masc", "Number=Sing", "Person=3", "Tense=Past"],
+                            ),
+                            (
+                                "હતી",
+                                &["Gender=Fem", "Number=Sing", "Person=3", "Tense=Past"],
+                            ),
+                            (
+                                "હતું",
+                                &["Gender=Neut", "Number=Sing", "Person=3", "Tense=Past"],
+                            ),
+                        ],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(gu, UPos::Part, "નહીં", &[("નહીં", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(
+                        gu,
+                        UPos::Noun,
+                        "ઘર",
+                        &[("ઘર", &["Gender=Neut", "Number=Sing"])],
+                    ),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(
+                        gu,
+                        UPos::Adj,
+                        "મોટું",
+                        &[
+                            ("મોટો", &["Gender=Masc", "Number=Sing"]),
+                            ("મોટી", &["Gender=Fem", "Number=Sing"]),
+                            ("મોટું", &["Gender=Neut", "Number=Sing"]),
+                            ("મોટાં", &["Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(
+                        gu,
+                        UPos::Noun,
+                        "કૂતરો",
+                        &[("કૂતરો", &["Gender=Masc", "Number=Sing"])],
+                    ),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(
+                        gu,
+                        UPos::Noun,
+                        "પુસ્તક",
+                        &[("પુસ્તક", &["Gender=Neut", "Number=Sing"])],
+                    ),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(
+                        gu,
+                        UPos::Noun,
+                        "બાળક",
+                        &[("બાળક", &["Gender=Neut", "Number=Sing"])],
+                    ),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        gu,
+                        UPos::Verb,
+                        "જોવું",
+                        &[
+                            ("જુએ", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("જોશે", &["Number=Sing", "Person=3", "Tense=Fut"]),
+                        ],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        gu,
+                        UPos::Verb,
+                        "વાંચવું",
+                        &[
+                            ("વાંચે", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("વાંચશે", &["Number=Sing", "Person=3", "Tense=Fut"]),
+                        ],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Punjabi seed catalog (Indo-Aryan Gurmukhi SOV ending in `।`, 2-gender
+    /// agreement, copula `ਹੈ`/`ਸੀ`, pre-copular negation `ਨਹੀਂ`, synthetic future).
+    pub fn seed_punjabi() -> Self {
+        let pa = "pa";
+        Self {
+            languages: vec![language_record(pa).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(
+                        pa,
+                        UPos::Aux,
+                        "ਹੋਣਾ",
+                        &[
+                            ("ਹੈ", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("ਹਨ", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("ਸੀ", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("ਸਨ", &["Number=Plur", "Person=3", "Tense=Past"]),
+                        ],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(pa, UPos::Part, "ਨਹੀਂ", &[("ਨਹੀਂ", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(
+                        pa,
+                        UPos::Noun,
+                        "ਘਰ",
+                        &[("ਘਰ", &["Gender=Masc", "Number=Sing"])],
+                    ),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(
+                        pa,
+                        UPos::Adj,
+                        "ਵੱਡਾ",
+                        &[
+                            ("ਵੱਡਾ", &["Gender=Masc", "Number=Sing"]),
+                            ("ਵੱਡੀ", &["Gender=Fem", "Number=Sing"]),
+                            ("ਵੱਡੇ", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(
+                        pa,
+                        UPos::Noun,
+                        "ਕੁੱਤਾ",
+                        &[("ਕੁੱਤਾ", &["Gender=Masc", "Number=Sing"])],
+                    ),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(
+                        pa,
+                        UPos::Noun,
+                        "ਕਿਤਾਬ",
+                        &[("ਕਿਤਾਬ", &["Gender=Fem", "Number=Sing"])],
+                    ),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(
+                        pa,
+                        UPos::Noun,
+                        "ਬੱਚਾ",
+                        &[("ਬੱਚਾ", &["Gender=Masc", "Number=Sing"])],
+                    ),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        pa,
+                        UPos::Verb,
+                        "ਦੇਖਣਾ",
+                        &[
+                            (
+                                "ਦੇਖੇਗਾ",
+                                &["Gender=Masc", "Number=Sing", "Person=3", "Tense=Fut"],
+                            ),
+                            (
+                                "ਦੇਖਿਆ",
+                                &["Gender=Masc", "Number=Sing", "Person=3", "Tense=Past"],
+                            ),
+                        ],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        pa,
+                        UPos::Verb,
+                        "ਪੜ੍ਹਨਾ",
+                        &[
+                            (
+                                "ਪੜ੍ਹੇਗਾ",
+                                &["Gender=Masc", "Number=Sing", "Person=3", "Tense=Fut"],
+                            ),
+                            (
+                                "ਪੜ੍ਹਿਆ",
+                                &["Gender=Masc", "Number=Sing", "Person=3", "Tense=Past"],
+                            ),
+                        ],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Malayalam seed catalog (Dravidian agglutinative SOV, accusative `-നെ`/`-ത്തെ`,
+    /// non-agreeing synthetic present/past/future verbs, copula `ആണ്`/`അല്ല`).
+    pub fn seed_malayalam() -> Self {
+        let ml = "ml";
+        Self {
+            languages: vec![language_record(ml).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(
+                        ml,
+                        UPos::Aux,
+                        "ആകുക",
+                        &[
+                            ("ആണ്", &["Tense=Pres"]),
+                            ("അല്ല", &["Polarity=Neg", "Tense=Pres"]),
+                            ("ആയിരുന്നു", &["Tense=Past"]),
+                        ],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(
+                        ml,
+                        UPos::Noun,
+                        "വീട്",
+                        &[
+                            ("വീട്", &["Case=Nom", "Number=Sing"]),
+                            ("വീടിനെ", &["Case=Acc", "Number=Sing"]),
+                        ],
+                    ),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ml, UPos::Adj, "വലുത്", &[("വലുത്", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(
+                        ml,
+                        UPos::Noun,
+                        "നായ",
+                        &[
+                            ("നായ", &["Case=Nom", "Number=Sing"]),
+                            ("നായയെ", &["Case=Acc", "Number=Sing"]),
+                        ],
+                    ),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(
+                        ml,
+                        UPos::Noun,
+                        "പുസ്തകം",
+                        &[
+                            ("പുസ്തകം", &["Case=Nom", "Number=Sing"]),
+                            ("പുസ്തകത്തെ", &["Case=Acc", "Number=Sing"]),
+                        ],
+                    ),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(
+                        ml,
+                        UPos::Noun,
+                        "കുട്ടി",
+                        &[
+                            ("കുട്ടി", &["Case=Nom", "Number=Sing"]),
+                            ("കുട്ടിയെ", &["Case=Acc", "Number=Sing"]),
+                        ],
+                    ),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ml,
+                        UPos::Verb,
+                        "കാണുക",
+                        &[
+                            ("കാണുന്നു", &["Tense=Pres"]),
+                            ("കണ്ടു", &["Tense=Past"]),
+                            ("കാണും", &["Tense=Fut"]),
+                        ],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ml,
+                        UPos::Verb,
+                        "വായിക്കുക",
+                        &[
+                            ("വായിക്കുന്നു", &["Tense=Pres"]),
+                            ("വായിച്ചു", &["Tense=Past"]),
+                            ("വായിക്കും", &["Tense=Fut"]),
+                        ],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Kannada seed catalog (Dravidian agglutinative SOV, accusative `-ಅನ್ನು`,
+    /// copula `ಇದೆ`/`ಅಲ್ಲ`, synthetic present/past/future verbs).
+    pub fn seed_kannada() -> Self {
+        let kn = "kn";
+        Self {
+            languages: vec![language_record(kn).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(
+                        kn,
+                        UPos::Aux,
+                        "ಇರು",
+                        &[
+                            ("ಇದೆ", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            (
+                                "ಅಲ್ಲ",
+                                &["Number=Plur,Sing", "Person=3", "Polarity=Neg", "Tense=Pres"],
+                            ),
+                            ("ಇತ್ತು", &["Number=Sing", "Person=3", "Tense=Past"]),
+                        ],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(
+                        kn,
+                        UPos::Noun,
+                        "ಮನೆ",
+                        &[
+                            ("ಮನೆ", &["Case=Nom", "Number=Sing"]),
+                            ("ಮನೆಯನ್ನು", &["Case=Acc", "Number=Sing"]),
+                        ],
+                    ),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(kn, UPos::Adj, "ದೊಡ್ಡದು", &[("ದೊಡ್ಡದು", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(
+                        kn,
+                        UPos::Noun,
+                        "ನಾಯಿ",
+                        &[
+                            ("ನಾಯಿ", &["Case=Nom", "Number=Sing"]),
+                            ("ನಾಯಿಯನ್ನು", &["Case=Acc", "Number=Sing"]),
+                        ],
+                    ),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(
+                        kn,
+                        UPos::Noun,
+                        "ಪುಸ್ತಕ",
+                        &[
+                            ("ಪುಸ್ತಕ", &["Case=Nom", "Number=Sing"]),
+                            ("ಪುಸ್ತಕವನ್ನು", &["Case=Acc", "Number=Sing"]),
+                        ],
+                    ),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(
+                        kn,
+                        UPos::Noun,
+                        "ಮಗು",
+                        &[
+                            ("ಮಗು", &["Case=Nom", "Number=Sing"]),
+                            ("ಮಗುವನ್ನು", &["Case=Acc", "Number=Sing"]),
+                        ],
+                    ),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kn,
+                        UPos::Verb,
+                        "ನೋಡು",
+                        &[
+                            ("ನೋಡುತ್ತದೆ", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("ನೋಡಿತು", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("ನೋಡುವುದು", &["Number=Sing", "Person=3", "Tense=Fut"]),
+                        ],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kn,
+                        UPos::Verb,
+                        "ಓದು",
+                        &[
+                            ("ಓದುತ್ತದೆ", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("ಓದಿತು", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("ಓದುವುದು", &["Number=Sing", "Person=3", "Tense=Fut"]),
+                        ],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Nepali seed catalog (Indo-Aryan Devanagari SOV ending in `।`,
+    /// split-ergative `-ले` on past transitive subjects, fused negative copula `छैन`).
+    pub fn seed_nepali() -> Self {
+        let ne = "ne";
+        Self {
+            languages: vec![language_record(ne).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(
+                        ne,
+                        UPos::Aux,
+                        "हुनु",
+                        &[
+                            ("छ", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            (
+                                "छैन",
+                                &["Number=Sing", "Person=3", "Polarity=Neg", "Tense=Pres"],
+                            ),
+                            ("थियो", &["Number=Sing", "Person=3", "Tense=Past"]),
+                        ],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(
+                        ne,
+                        UPos::Noun,
+                        "घर",
+                        &[("घर", &["Case=Nom", "Number=Sing"])],
+                    ),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ne, UPos::Adj, "ठूलो", &[("ठूलो", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(
+                        ne,
+                        UPos::Noun,
+                        "कुकुर",
+                        &[
+                            ("कुकुर", &["Case=Nom", "Number=Sing"]),
+                            ("कुकुरले", &["Case=Erg", "Number=Sing"]),
+                        ],
+                    ),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(
+                        ne,
+                        UPos::Noun,
+                        "किताब",
+                        &[("किताब", &["Case=Nom", "Number=Sing"])],
+                    ),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(
+                        ne,
+                        UPos::Noun,
+                        "बच्चा",
+                        &[
+                            ("बच्चा", &["Case=Nom", "Number=Sing"]),
+                            ("बच्चाले", &["Case=Erg", "Number=Sing"]),
+                        ],
+                    ),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ne,
+                        UPos::Verb,
+                        "देख्नु",
+                        &[
+                            ("देख्छ", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("देख्यो", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("देख्नेछ", &["Number=Sing", "Person=3", "Tense=Fut"]),
+                        ],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ne,
+                        UPos::Verb,
+                        "पढ्नु",
+                        &[
+                            ("पढ्छ", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("पढ्यो", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("पढ्नेछ", &["Number=Sing", "Person=3", "Tense=Fut"]),
+                        ],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Sinhala seed catalog (Insular Indo-Aryan SOV in Sinhala script,
+    /// copula `වේ` and synthetic non-agreeing present/past verbs).
+    pub fn seed_sinhala() -> Self {
+        let si = "si";
+        Self {
+            languages: vec![language_record(si).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(si, UPos::Aux, "වේ", &[("වේ", &["Tense=Pres"])]),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(si, UPos::Noun, "ගෙදර", &[("ගෙදර", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(si, UPos::Adj, "ලොකු", &[("ලොකු", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(si, UPos::Noun, "බල්ලා", &[("බල්ලා", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(si, UPos::Noun, "පොත", &[("පොත", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(si, UPos::Noun, "ළමයා", &[("ළමයා", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        si,
+                        UPos::Verb,
+                        "දකිනවා",
+                        &[("දකිනවා", &["Tense=Pres"]), ("දැක්කා", &["Tense=Past"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        si,
+                        UPos::Verb,
+                        "කියවනවා",
+                        &[("කියවනවා", &["Tense=Pres"]), ("කියෙව්වා", &["Tense=Past"])],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Burmese seed catalog (Sino-Tibetan SOV in unspaced Myanmar script
+    /// segmented by `LexiconMorphology`, ending in `။`).
+    pub fn seed_burmese() -> Self {
+        let my = "my";
+        Self {
+            languages: vec![language_record(my).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(
+                        my,
+                        UPos::Aux,
+                        "တယ်",
+                        &[("တယ်", &["Tense=Pres"]), ("ခဲ့တယ်", &["Tense=Past"])],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(my, UPos::Noun, "အိမ်", &[("အိမ်", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(my, UPos::Adj, "ကြီး", &[("ကြီး", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(my, UPos::Noun, "ခွေး", &[("ခွေး", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(my, UPos::Noun, "စာအုပ်", &[("စာအုပ်", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(my, UPos::Noun, "ကလေး", &[("ကလေး", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        my,
+                        UPos::Verb,
+                        "မြင်တယ်",
+                        &[
+                            ("မြင်တယ်", &["Tense=Pres"]),
+                            ("မြင်ခဲ့တယ်", &["Tense=Past"]),
+                            ("မြင်မယ်", &["Tense=Fut"]),
+                        ],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        my,
+                        UPos::Verb,
+                        "ဖတ်တယ်",
+                        &[
+                            ("ဖတ်တယ်", &["Tense=Pres"]),
+                            ("ဖတ်ခဲ့တယ်", &["Tense=Past"]),
+                            ("ဖတ်မယ်", &["Tense=Fut"]),
+                        ],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Khmer seed catalog (Austroasiatic analytic SVO in unspaced Khmer
+    /// script segmented by `LexiconMorphology`, ending in `។`).
+    pub fn seed_khmer() -> Self {
+        let km = "km";
+        Self {
+            languages: vec![language_record(km).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(km, UPos::Aux, "នឹង", &[("នឹង", &["Tense=Fut"])]),
+                    seed_concept("will_aux"),
+                ),
+                concept(
+                    entry_in(km, UPos::Aux, "អាច", &[("អាច", &[])]),
+                    seed_concept("can_modal"),
+                ),
+                concept(
+                    entry_in(km, UPos::Noun, "ផ្ទះ", &[("ផ្ទះ", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(km, UPos::Adj, "ធំ", &[("ធំ", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(km, UPos::Noun, "ឆ្កែ", &[("ឆ្កែ", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(km, UPos::Noun, "សៀវភៅ", &[("សៀវភៅ", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(km, UPos::Noun, "ក្មេង", &[("ក្មេង", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(km, UPos::Verb, "ឃើញ", &[("ឃើញ", &[])])),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(km, UPos::Verb, "អាន", &[("អាន", &[])])),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Lao seed catalog (Kra-Dai analytic SVO in unspaced Lao script
+    /// segmented by `LexiconMorphology`, with bare predicates, `ບໍ່` negation,
+    /// and `ຈະ` future auxiliary).
+    pub fn seed_lao() -> Self {
+        let lo = "lo";
+        Self {
+            languages: vec![language_record(lo).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(lo, UPos::Part, "ບໍ່", &[("ບໍ່", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(lo, UPos::Aux, "ຈະ", &[("ຈະ", &["Tense=Fut"])]),
+                    seed_concept("will_aux"),
+                ),
+                concept(
+                    entry_in(lo, UPos::Noun, "ເຮືອນ", &[("ເຮືອນ", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(lo, UPos::Adj, "ໃຫຍ່", &[("ໃຫຍ່", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(lo, UPos::Noun, "ໝາ", &[("ໝາ", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(lo, UPos::Noun, "ປຶ້ມ", &[("ປຶ້ມ", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(lo, UPos::Noun, "ເດັກນ້ອຍ", &[("ເດັກນ້ອຍ", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(lo, UPos::Verb, "ເຫັນ", &[("ເຫັນ", &[])])),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(lo, UPos::Verb, "ອ່ານ", &[("ອ່ານ", &[])])),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// The Hausa seed catalog (Afroasiatic Chadic SVO in Latin script with
+    /// clause-final gender-agreeing copula `ne`/`ce` and pre-verbal future
+    /// auxiliary `zai`).
+    pub fn seed_hausa() -> Self {
+        let ha = "ha";
+        Self {
+            languages: vec![language_record(ha).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(
+                        ha,
+                        UPos::Aux,
+                        "ne",
+                        &[
+                            ("ne", &["Gender=Masc", "Number=Sing", "Tense=Pres"]),
+                            ("ce", &["Gender=Fem", "Number=Sing", "Tense=Pres"]),
+                            ("ne", &["Number=Plur", "Tense=Pres"]),
+                        ],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(
+                        ha,
+                        UPos::Aux,
+                        "zai",
+                        &[
+                            (
+                                "zai",
+                                &["Gender=Masc", "Number=Sing", "Person=3", "Tense=Fut"],
+                            ),
+                            (
+                                "za",
+                                &["Gender=Fem", "Number=Sing", "Person=3", "Tense=Fut"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("will_aux"),
+                ),
+                concept(
+                    entry_in(
+                        ha,
+                        UPos::Noun,
+                        "gida",
+                        &[("gida", &["Gender=Masc", "Number=Sing"])],
+                    ),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ha, UPos::Adj, "babba", &[("babba", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(
+                        ha,
+                        UPos::Noun,
+                        "kare",
+                        &[("kare", &["Gender=Masc", "Number=Sing"])],
+                    ),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(
+                        ha,
+                        UPos::Noun,
+                        "littafi",
+                        &[("littafi", &["Gender=Masc", "Number=Sing"])],
+                    ),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(
+                        ha,
+                        UPos::Noun,
+                        "yaro",
+                        &[("yaro", &["Gender=Masc", "Number=Sing"])],
+                    ),
+                    seed_concept("child"),
+                ),
+                concept(
+                    transitive(entry_in(ha, UPos::Verb, "ga", &[("ga", &["VerbForm=Inf"])])),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ha,
+                        UPos::Verb,
+                        "karanta",
+                        &[("karanta", &["VerbForm=Inf"])],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
     /// The demonstration lexicon for a profiled language or dialect.
     ///
     /// Seed data is deliberately small; an absent catalog is not an empty
@@ -10771,10 +11923,16 @@ impl Catalog {
             "uz" => Self::seed_uzbek(),
             "hi" => Self::seed_hindi(),
             "mr" => Self::seed_marathi(),
+            "gu" => Self::seed_gujarati(),
+            "pa" => Self::seed_punjabi(),
+            "ne" => Self::seed_nepali(),
             "ur" => Self::seed_urdu(),
             "bn" => Self::seed_bengali(),
+            "si" => Self::seed_sinhala(),
             "ta" => Self::seed_tamil(),
             "te" => Self::seed_telugu(),
+            "ml" => Self::seed_malayalam(),
+            "kn" => Self::seed_kannada(),
             "fa" => Self::seed_persian(),
             "ar" => Self::seed_arabic(),
             "he" => Self::seed_hebrew(),
@@ -10782,12 +11940,16 @@ impl Catalog {
             "ja" => Self::seed_japanese(),
             "zh" => Self::seed_chinese(),
             "ko" => Self::seed_korean(),
+            "my" => Self::seed_burmese(),
             "th" => Self::seed_thai(),
+            "lo" => Self::seed_lao(),
+            "km" => Self::seed_khmer(),
             "vi" => Self::seed_vietnamese(),
             "id" => Self::seed_indonesian(),
             "ms" => Self::seed_malay(),
             "tl" => Self::seed_tagalog(),
             "sw" => Self::seed_swahili(),
+            "ha" => Self::seed_hausa(),
             "eo" => Self::seed_esperanto(),
             _ => return None,
         })

@@ -1,0 +1,544 @@
+//! Milestone 17 integration tests:
+//! - Part A: Perfect aspect (`Aspect=Perf`, `uast:have_aux` + active past
+//!   participle <-> synthetic Russian perfective past `увидел`/`прочитал`),
+//!   pluperfect (`had`/`hatte`/`avait`/`había`) distinctness and honest Russian
+//!   pluperfect refusal.
+//! - Part B: Synthetic <-> analytic superlatives (`Degree=Sup`, `uast:most`,
+//!   Russian agreeing `самый`, French repeated-article `la plus`, Spanish
+//!   definite `más`, Esperanto `plej`) with honest refusal when unsupported.
+
+use uast_core::LanguageTag;
+use uast_natural_language::{LanguageProfile, PackStore, SentenceAnalysis};
+
+fn tag(code: &str) -> LanguageTag {
+    code.parse().expect("valid language tag")
+}
+
+#[test]
+fn perfect_aspect_and_pluperfect_cross_translate_honestly() {
+    let en = tag("en");
+    let de = tag("de");
+    let fr = tag("fr");
+    let es = tag("es");
+    let ru = tag("ru");
+    let az = tag("az");
+
+    // 1. One English present-perfect analysis lowers to analytic DE/FR/ES and
+    //    synthetic Russian perfective past without reparsing.
+    let pres_perf =
+        SentenceAnalysis::read("The dog has seen the house.", &en).expect("reads en present perf");
+    assert_eq!(
+        pres_perf.realize(&en, &de, &[]).expect("en->de perf"),
+        "Der Hund hat das Haus gesehen."
+    );
+    assert_eq!(
+        pres_perf.realize(&en, &fr, &[]).expect("en->fr perf"),
+        "Le chien a vu la maison."
+    );
+    assert_eq!(
+        pres_perf.realize(&en, &es, &[]).expect("en->es perf"),
+        "El perro ha visto la casa."
+    );
+    assert_eq!(
+        pres_perf.realize(&en, &ru, &[]).expect("en->ru perf"),
+        "Собака увидела дом."
+    );
+    assert!(
+        pres_perf.realize(&en, &az, &[]).is_err(),
+        "target without perfect aspect must refuse instead of silently flattening"
+    );
+
+    // 2. Negated present perfect across all 5 languages.
+    let neg_perf =
+        SentenceAnalysis::read("The dog has not seen the house.", &en).expect("reads en neg perf");
+    assert_eq!(
+        neg_perf.realize(&en, &de, &[]).expect("en->de neg perf"),
+        "Der Hund hat das Haus nicht gesehen."
+    );
+    assert_eq!(
+        neg_perf.realize(&en, &fr, &[]).expect("en->fr neg perf"),
+        "Le chien n'a pas vu la maison."
+    );
+    assert_eq!(
+        neg_perf.realize(&en, &es, &[]).expect("en->es neg perf"),
+        "El perro no ha visto la casa."
+    );
+    assert_eq!(
+        neg_perf.realize(&en, &ru, &[]).expect("en->ru neg perf"),
+        "Собака не увидела дом."
+    );
+
+    // 3. Synthetic Russian perfective past lowers into analytic perfect across
+    //    EN, DE, FR, ES while imperfective Russian past stays simple past.
+    let ru_perf = SentenceAnalysis::read("Собака увидела дом.", &ru).expect("reads ru perf");
+    assert_eq!(
+        ru_perf.realize(&ru, &en, &[]).expect("ru->en perf"),
+        "Dog has seen house."
+    );
+    assert_eq!(
+        ru_perf.realize(&ru, &de, &[]).expect("ru->de perf"),
+        "Hund hat Haus gesehen."
+    );
+    assert_eq!(
+        ru_perf.realize(&ru, &fr, &[]).expect("ru->fr perf"),
+        "Chien a vu maison."
+    );
+    assert_eq!(
+        ru_perf.realize(&ru, &es, &[]).expect("ru->es perf"),
+        "Perro ha visto casa."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собака видела дом.", &ru)
+            .expect("reads ru impf past")
+            .realize(&ru, &en, &[])
+            .expect("ru->en impf past"),
+        "Dog saw house."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собака не увидела дом.", &ru)
+            .expect("reads ru neg perf")
+            .realize(&ru, &en, &[])
+            .expect("ru->en neg perf"),
+        "Dog has not seen house."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собака не увидела дом.", &ru)
+            .expect("reads ru neg perf")
+            .realize(&ru, &fr, &[])
+            .expect("ru->fr neg perf"),
+        "Chien n'a pas vu maison."
+    );
+    let ru_read = SentenceAnalysis::read("Ребёнок прочитал книгу.", &ru).expect("reads ru read");
+    assert_eq!(
+        ru_read.realize(&ru, &en, &[]).expect("ru->en read perf"),
+        "Child has read book."
+    );
+    assert_eq!(
+        ru_read.realize(&ru, &de, &[]).expect("ru->de read perf"),
+        "Kind hat Buch gelesen."
+    );
+    assert_eq!(
+        ru_read.realize(&ru, &fr, &[]).expect("ru->fr read perf"),
+        "Enfant a lu livre."
+    );
+    assert_eq!(
+        ru_read.realize(&ru, &es, &[]).expect("ru->es read perf"),
+        "Niño ha leído libro."
+    );
+
+    // 4. Reverse from DE/FR/ES analytic perfect -> EN & RU.
+    assert_eq!(
+        SentenceAnalysis::read("Der Hund hat das Haus gesehen.", &de)
+            .expect("reads de perf")
+            .realize(&de, &en, &[])
+            .expect("de->en perf"),
+        "The dog has seen the house."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Der Hund hat das Haus gesehen.", &de)
+            .expect("reads de perf")
+            .realize(&de, &ru, &[])
+            .expect("de->ru perf"),
+        "Собака увидела дом."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Le chien n'a pas vu la maison.", &fr)
+            .expect("reads fr neg perf")
+            .realize(&fr, &en, &[])
+            .expect("fr->en neg perf"),
+        "The dog has not seen the house."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("El perro ha visto la casa.", &es)
+            .expect("reads es perf")
+            .realize(&es, &ru, &[])
+            .expect("es->ru perf"),
+        "Собака увидела дом."
+    );
+
+    // 5. Pluperfect (`had`/`hatte`/`avait`/`había`) stays distinct from present
+    //    perfect and honestly refuses in Russian (which has no distinct pluperfect).
+    let pluperf =
+        SentenceAnalysis::read("The dog had seen the house.", &en).expect("reads en pluperf");
+    assert_eq!(
+        pluperf.realize(&en, &de, &[]).expect("en->de pluperf"),
+        "Der Hund hatte das Haus gesehen."
+    );
+    assert_eq!(
+        pluperf.realize(&en, &fr, &[]).expect("en->fr pluperf"),
+        "Le chien avait vu la maison."
+    );
+    assert_eq!(
+        pluperf.realize(&en, &es, &[]).expect("en->es pluperf"),
+        "El perro había visto la casa."
+    );
+    assert!(
+        pluperf.realize(&en, &ru, &[]).is_err(),
+        "pluperfect must not silently flatten into Russian simple perfective past"
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Der Hund hatte das Haus gesehen.", &de)
+            .expect("reads de pluperf")
+            .realize(&de, &en, &[])
+            .expect("de->en pluperf"),
+        "The dog had seen the house."
+    );
+}
+
+#[test]
+fn synthetic_and_analytic_superlatives_cross_translate_honestly() {
+    let en = tag("en");
+    let de = tag("de");
+    let ru = tag("ru");
+    let fr = tag("fr");
+    let es = tag("es");
+    let eo = tag("eo");
+    let az = tag("az");
+
+    // 1. One English attributive superlative lowers across synthetic (DE) and
+    //    analytic (RU agreeing `самый`, FR `la plus`, ES `más`, EO `plej`).
+    let sup = SentenceAnalysis::read("The dog sees the biggest house.", &en)
+        .expect("reads en superlative");
+    assert_eq!(
+        sup.realize(&en, &de, &[]).expect("en->de sup"),
+        "Der Hund sieht das größte Haus."
+    );
+    assert_eq!(
+        sup.realize(&en, &ru, &[]).expect("en->ru sup"),
+        "Собака видит самый большой дом."
+    );
+    assert_eq!(
+        sup.realize(&en, &fr, &[]).expect("en->fr sup"),
+        "Le chien voit la maison la plus grande."
+    );
+    assert_eq!(
+        sup.realize(&en, &es, &[]).expect("en->es sup"),
+        "El perro ve la casa más grande."
+    );
+    assert_eq!(
+        sup.realize(&en, &eo, &[]).expect("en->eo sup"),
+        "La hundo vidas la plej grandan domon."
+    );
+    assert!(
+        sup.realize(&en, &az, &[]).is_err(),
+        "target without superlative must refuse instead of dropping Degree=Sup"
+    );
+
+    // 2. Russian agreeing `самый` across feminine, animate masculine, plural,
+    //    and predicative superlatives.
+    assert_eq!(
+        SentenceAnalysis::read("The dog sees the biggest book.", &en)
+            .unwrap()
+            .realize(&en, &ru, &[])
+            .expect("en->ru fem acc sup"),
+        "Собака видит самую большую книгу."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog sees the biggest child.", &en)
+            .unwrap()
+            .realize(&en, &ru, &[])
+            .expect("en->ru masc anim acc sup"),
+        "Собака видит самого большого ребёнка."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog sees the biggest houses.", &en)
+            .unwrap()
+            .realize(&en, &ru, &[])
+            .expect("en->ru plur acc sup"),
+        "Собака видит самые большие дома."
+    );
+    let pred_sup =
+        SentenceAnalysis::read("The house is biggest.", &en).expect("reads pred superlative");
+    assert_eq!(
+        pred_sup.realize(&en, &ru, &[]).expect("en->ru pred sup"),
+        "Дом самый большой."
+    );
+    assert_eq!(
+        pred_sup.realize(&en, &eo, &[]).expect("en->eo pred sup"),
+        "La domo estas plej granda."
+    );
+    assert!(
+        pred_sup.realize(&en, &de, &[]).is_err(),
+        "German bare predicative superlative requires `am größten` and must refuse"
+    );
+
+    // 3. Reverse from DE, RU, FR, EO superlatives.
+    let de_sup = SentenceAnalysis::read("Der Hund sieht das größte Haus.", &de)
+        .expect("reads de superlative");
+    assert_eq!(
+        de_sup.realize(&de, &en, &[]).expect("de->en sup"),
+        "The dog sees the biggest house."
+    );
+    assert_eq!(
+        de_sup.realize(&de, &ru, &[]).expect("de->ru sup"),
+        "Собака видит самый большой дом."
+    );
+    assert_eq!(
+        de_sup.realize(&de, &fr, &[]).expect("de->fr sup"),
+        "Le chien voit la maison la plus grande."
+    );
+    assert_eq!(
+        de_sup.realize(&de, &es, &[]).expect("de->es sup"),
+        "El perro ve la casa más grande."
+    );
+    assert_eq!(
+        de_sup.realize(&de, &eo, &[]).expect("de->eo sup"),
+        "La hundo vidas la plej grandan domon."
+    );
+
+    let ru_sup = SentenceAnalysis::read("Собака видит самый большой дом.", &ru)
+        .expect("reads ru superlative");
+    assert_eq!(
+        ru_sup.realize(&ru, &en, &[]).expect("ru->en sup"),
+        "Dog sees biggest house."
+    );
+    assert_eq!(
+        ru_sup.realize(&ru, &de, &[]).expect("ru->de sup"),
+        "Hund sieht größtes Haus."
+    );
+    assert_eq!(
+        ru_sup.realize(&ru, &eo, &[]).expect("ru->eo sup"),
+        "Hundo vidas plej grandan domon."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Дом самый большой.", &ru)
+            .expect("reads ru pred sup")
+            .realize(&ru, &en, &[])
+            .expect("ru->en pred sup"),
+        "House is biggest."
+    );
+
+    let fr_sup = SentenceAnalysis::read("Le chien voit la maison la plus grande.", &fr)
+        .expect("reads fr repeated-article superlative");
+    assert_eq!(
+        fr_sup.realize(&fr, &en, &[]).expect("fr->en sup"),
+        "The dog sees the biggest house."
+    );
+    assert_eq!(
+        fr_sup.realize(&fr, &de, &[]).expect("fr->de sup"),
+        "Der Hund sieht das größte Haus."
+    );
+    assert_eq!(
+        fr_sup.realize(&fr, &ru, &[]).expect("fr->ru sup"),
+        "Собака видит самый большой дом."
+    );
+
+    let eo_sup = SentenceAnalysis::read("La hundo vidas la plej grandan domon.", &eo)
+        .expect("reads eo superlative");
+    assert_eq!(
+        eo_sup.realize(&eo, &en, &[]).expect("eo->en sup"),
+        "The dog sees the biggest house."
+    );
+    assert_eq!(
+        eo_sup.realize(&eo, &de, &[]).expect("eo->de sup"),
+        "Der Hund sieht das größte Haus."
+    );
+    assert_eq!(
+        eo_sup.realize(&eo, &ru, &[]).expect("eo->ru sup"),
+        "Собака видит самый большой дом."
+    );
+}
+
+#[test]
+fn wave7_world_languages_bring_builtin_profiles_to_70() {
+    let en = tag("en");
+    let languages = LanguageProfile::languages();
+    assert_eq!(languages.len(), 70, "expected 70 built-in languages");
+
+    let cases: &[(&str, &str, &str, &str)] = &[
+        // Gujarati (gu) — 3-gender SOV, fused negative copula `નથી`, synthetic future.
+        ("gu", "The house is big.", "ઘર મોટું છે.", "House is big."),
+        (
+            "gu",
+            "The house is not big.",
+            "ઘર મોટું નથી.",
+            "House is not big.",
+        ),
+        (
+            "gu",
+            "The dog will see the house.",
+            "કૂતરો ઘર જોશે.",
+            "Dog will see house.",
+        ),
+        // Punjabi (pa) — Gurmukhi SOV ending in danda `।`, pre-copular negation `ਨਹੀਂ`.
+        ("pa", "The house is big.", "ਘਰ ਵੱਡਾ ਹੈ।", "House is big."),
+        (
+            "pa",
+            "The house is not big.",
+            "ਘਰ ਵੱਡਾ ਨਹੀਂ ਹੈ।",
+            "House is not big.",
+        ),
+        (
+            "pa",
+            "The dog will see the house.",
+            "ਕੁੱਤਾ ਘਰ ਦੇਖੇਗਾ।",
+            "Dog will see house.",
+        ),
+        // Malayalam (ml) — Dravidian SOV, accusative `-നെ`, fused negative copula `അല്ല`.
+        ("ml", "The house is big.", "വീട് വലുത് ആണ്.", "House is big."),
+        (
+            "ml",
+            "The house is not big.",
+            "വീട് വലുത് അല്ല.",
+            "House is not big.",
+        ),
+        (
+            "ml",
+            "The dog sees the house.",
+            "നായ വീടിനെ കാണുന്നു.",
+            "Dog sees house.",
+        ),
+        (
+            "ml",
+            "The dog saw the house.",
+            "നായ വീടിനെ കണ്ടു.",
+            "Dog saw house.",
+        ),
+        // Kannada (kn) — Dravidian SOV, accusative `-ಅನ್ನು`, fused negative copula `ಅಲ್ಲ`.
+        ("kn", "The house is big.", "ಮನೆ ದೊಡ್ಡದು ಇದೆ.", "House is big."),
+        (
+            "kn",
+            "The house is not big.",
+            "ಮನೆ ದೊಡ್ಡದು ಅಲ್ಲ.",
+            "House is not big.",
+        ),
+        (
+            "kn",
+            "The dog sees the house.",
+            "ನಾಯಿ ಮನೆಯನ್ನು ನೋಡುತ್ತದೆ.",
+            "Dog sees house.",
+        ),
+        // Nepali (ne) — Devanagari SOV ending in `।`, split-ergative `-ले` in past transitive.
+        ("ne", "The house is big.", "घर ठूलो छ।", "House is big."),
+        (
+            "ne",
+            "The house is not big.",
+            "घर ठूलो छैन।",
+            "House is not big.",
+        ),
+        (
+            "ne",
+            "The dog sees the house.",
+            "कुकुर घर देख्छ।",
+            "Dog sees house.",
+        ),
+        (
+            "ne",
+            "The dog saw the house.",
+            "कुकुरले घर देख्यो।",
+            "Dog saw house.",
+        ),
+        // Sinhala (si) — Insular Indo-Aryan SOV, non-agreeing synthetic present/past verbs.
+        ("si", "The house is big.", "ගෙදර ලොකු වේ.", "House is big."),
+        (
+            "si",
+            "The dog sees the house.",
+            "බල්ලා ගෙදර දකිනවා.",
+            "Dog sees house.",
+        ),
+        (
+            "si",
+            "The dog saw the house.",
+            "බල්ලා ගෙදර දැක්කා.",
+            "Dog saw house.",
+        ),
+        // Burmese (my) — Sino-Tibetan unspaced SOV ending in `။`.
+        ("my", "The house is big.", "အိမ်ကြီးတယ်။", "House is big."),
+        (
+            "my",
+            "The dog sees the house.",
+            "ခွေးအိမ်မြင်တယ်။",
+            "Dog sees house.",
+        ),
+        (
+            "my",
+            "The child reads the book.",
+            "ကလေးစာအုပ်ဖတ်တယ်။",
+            "Child reads book.",
+        ),
+        // Khmer (km) — Austroasiatic analytic unspaced SVO ending in `។`.
+        ("km", "The house is big.", "ផ្ទះធំ។", "House is big."),
+        (
+            "km",
+            "The dog will see the house.",
+            "ឆ្កែនឹងឃើញផ្ទះ។",
+            "Dog will see house.",
+        ),
+        (
+            "km",
+            "The child can read the book.",
+            "ក្មេងអាចអានសៀវភៅ។",
+            "Child can read book.",
+        ),
+        // Lao (lo) — Kra-Dai analytic unspaced SVO with bare predicates & `ບໍ່`/`ຈະ`.
+        ("lo", "The house is big.", "ເຮືອນໃຫຍ່.", "House is big."),
+        (
+            "lo",
+            "The house is not big.",
+            "ເຮືອນບໍ່ໃຫຍ່.",
+            "House is not big.",
+        ),
+        (
+            "lo",
+            "The dog will see the house.",
+            "ໝາຈະເຫັນເຮືອນ.",
+            "Dog will see house.",
+        ),
+        // Hausa (ha) — Chadic SVO with clause-final gender-agreeing copula `ne` & future `zai`.
+        ("ha", "The house is big.", "Gida babba ne.", "House is big."),
+        (
+            "ha",
+            "The dog will see the house.",
+            "Kare zai ga gida.",
+            "Dog will see house.",
+        ),
+        (
+            "ha",
+            "The child will read the book.",
+            "Yaro zai karanta littafi.",
+            "Child will read book.",
+        ),
+    ];
+
+    for &(code, english_in, target_expected, english_back) in cases {
+        let lang = tag(code);
+        let forward = SentenceAnalysis::read(english_in, &en)
+            .unwrap_or_else(|e| panic!("failed to read {english_in:?}: {e}"))
+            .realize(&en, &lang, &[])
+            .unwrap_or_else(|e| panic!("failed en -> {code} on {english_in:?}: {e}"));
+        assert_eq!(forward, target_expected, "en -> {code} on {english_in:?}");
+
+        let reverse = SentenceAnalysis::read(target_expected, &lang)
+            .unwrap_or_else(|e| panic!("failed to read {code} {target_expected:?}: {e}"))
+            .realize(&lang, &en, &[])
+            .unwrap_or_else(|e| panic!("failed {code} -> en on {target_expected:?}: {e}"));
+        assert_eq!(reverse, english_back, "{code} -> en on {target_expected:?}");
+    }
+
+    // Devanagari 3-way detection across Hindi, Marathi, and Nepali, plus unique-script
+    // and Hausa lexical detection via the full 70-language `PackStore::with_builtins()`.
+    let store = PackStore::with_builtins();
+    for (sample, expected) in [
+        ("घर बड़ा है।", "hi"),
+        ("घर मोठे आहे.", "mr"),
+        ("घर ठूलो छ।", "ne"),
+        ("ઘર મોટું છે.", "gu"),
+        ("ਘਰ ਵੱਡਾ ਹੈ।", "pa"),
+        ("വീട് വലുത് ആണ്.", "ml"),
+        ("ಮನೆ ದೊಡ್ಡದು ಇದೆ.", "kn"),
+        ("ගෙදර ලොකු වේ.", "si"),
+        ("အိမ်ကြီးတယ်။", "my"),
+        ("ផ្ទះធំ។", "km"),
+        ("ເຮືອນໃຫຍ່.", "lo"),
+        ("Gida babba ne.", "ha"),
+    ] {
+        let detected = store
+            .detect_language(sample)
+            .unwrap_or_else(|| panic!("expected detection for {sample:?} ({expected})"));
+        assert_eq!(
+            detected.as_str(),
+            expected,
+            "wrong detection for {sample:?}"
+        );
+    }
+}
