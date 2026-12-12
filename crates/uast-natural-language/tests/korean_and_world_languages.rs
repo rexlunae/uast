@@ -267,4 +267,15 @@ fn turkish_and_hindi_sov_clauses_cross_translate_through_concepts() {
         translate_seed("The book was big.", "en", "hi"),
         "किताब बड़ी थी।"
     );
+
+    // Seeded detection does not let single shared demo words (`casa`, `猫`) in
+    // `Catalog::builtin()` hijack multi-word Portuguese or Chinese sentences.
+    assert_eq!(
+        uast_natural_language::translation::detected_language("O cão não pode ver a casa."),
+        Some(tag("pt"))
+    );
+    assert_eq!(
+        uast_natural_language::translation::detected_language("我不喜欢猫。"),
+        Some(tag("zh"))
+    );
 }
