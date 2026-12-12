@@ -465,3 +465,156 @@ fn wave15_world_languages_bring_builtin_profiles_to_150() {
         );
     }
 }
+
+#[test]
+fn review_fixes_modal_li_adverb_scope_person_stimulus_counts_and_karelian_connegative() {
+    let en = tag("en");
+    let ru = tag("ru");
+    let de = tag("de");
+    let krl = tag("krl");
+
+    // 1. Russian indirect modal polar questions front the finite modal before `ли`
+    //    (`может ли собака видеть дом`), both directions.
+    let en_modal_li =
+        SentenceAnalysis::read("The child asks whether the dog can see the house.", &en)
+            .expect("reads en modal whether");
+    assert_eq!(
+        en_modal_li
+            .realize(&en, &ru, &[])
+            .expect("en->ru может ли собака видеть дом"),
+        "Ребёнок спрашивает, может ли собака видеть дом."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Ребёнок спрашивает, может ли собака видеть дом.", &ru)
+            .expect("reads ru может ли собака видеть дом")
+            .realize(&ru, &en, &[])
+            .expect("ru->en может ли собака видеть дом"),
+        "Child asks whether dog can see house."
+    );
+
+    // 2. Trailing adverb inside a Russian `ли` complement attaches to the embedded
+    //    verb (`видит`), never escaping onto the matrix verb (`спрашивает`).
+    let ru_li_adv = SentenceAnalysis::read("Ребёнок спрашивает, видит ли собака дом тоже.", &ru)
+        .expect("reads ru видит ли собака дом тоже");
+    let vidit_idx = ru_li_adv
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.lemma.as_deref() == Some("видеть"))
+        .expect("видеть node");
+    let tozhe_node = ru_li_adv
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form.eq_ignore_ascii_case("тоже"))
+        .expect("тоже node");
+    assert_eq!(
+        tozhe_node.head,
+        Some(vidit_idx),
+        "`тоже` must attach to embedded `видит`, not matrix `спрашивает`"
+    );
+
+    // 3. First- and second-person stimuli on Russian `нравиться` inflect for
+    //    stimulus person (`нравлюсь`, `нравишься`), not hardcoded 3rd person.
+    assert_eq!(
+        SentenceAnalysis::read("The child likes me.", &en)
+            .expect("reads en child likes me")
+            .realize(&en, &ru, &[])
+            .expect("en->ru Ребёнку нравлюсь я."),
+        "Ребёнку нравлюсь я."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Ребёнку нравлюсь я.", &ru)
+            .expect("reads ru Ребёнку нравлюсь я.")
+            .realize(&ru, &en, &[])
+            .expect("ru->en child likes me"),
+        "Child likes me."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Das Kind mag dich.", &de)
+            .expect("reads de child likes dich")
+            .realize(&de, &ru, &[])
+            .expect("de->ru Ребёнку нравишься ты."),
+        "Ребёнку нравишься ты."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Ребёнку нравишься ты.", &ru)
+            .expect("reads ru Ребёнку нравишься ты.")
+            .realize(&ru, &en, &[])
+            .expect("ru->en child likes you"),
+        "Child likes you."
+    );
+
+    // 4. Object-first Russian indirect polar question (`читает ли книгу собака`).
+    assert_eq!(
+        SentenceAnalysis::read("Ребёнок спрашивает, читает ли книгу собака.", &ru)
+            .expect("reads ru object-first ли clause")
+            .realize(&ru, &en, &[])
+            .expect("ru->en читает ли книгу собака"),
+        "Child asks whether dog reads book."
+    );
+
+    // 5. Stimulus-first Russian `нравиться` (`Книга нравится ребёнку.`, `Я нравлюсь ребёнку.`).
+    assert_eq!(
+        SentenceAnalysis::read("Книга нравится ребёнку.", &ru)
+            .expect("reads ru stimulus-first Книга нравится ребёнку.")
+            .realize(&ru, &en, &[])
+            .expect("ru->en Книга нравится ребёнку."),
+        "Child likes book."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Я нравлюсь ребёнку.", &ru)
+            .expect("reads ru stimulus-first Я нравлюсь ребёнку.")
+            .realize(&ru, &en, &[])
+            .expect("ru->en Я нравлюсь ребёнку."),
+        "Child likes me."
+    );
+
+    // 6. Counted animate stimuli on Russian `нравиться` take nominative numeral
+    //    (`Мне нравятся две собаки.`), not animate accusative `*двух собак`.
+    assert_eq!(
+        SentenceAnalysis::read("Мне нравятся две собаки.", &ru)
+            .expect("reads ru Мне нравятся две собаки.")
+            .realize(&ru, &en, &[])
+            .expect("ru->en Мне нравятся две собаки."),
+        "I like two dogs."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Мне нравятся две собаки.", &ru)
+            .expect("reads ru Мне нравятся две собаки.")
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru Мне нравятся две собаки."),
+        "Мне нравятся две собаки."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("I like two dogs.", &en)
+            .expect("reads en I like two dogs.")
+            .realize(&en, &ru, &[])
+            .expect("en->ru Мне нравятся две собаки."),
+        "Мне нравятся две собаки."
+    );
+
+    // 7. Karelian verbal negation uses connegative (`ei näge`) and refuses tenses
+    //    without a listed connegative form rather than emitting affirmative `nägi`.
+    assert_eq!(
+        SentenceAnalysis::read("The dog does not see the house.", &en)
+            .expect("reads en negated see")
+            .realize(&en, &krl, &[])
+            .expect("en->krl Koiru ei näge kodii."),
+        "Koiru ei näge kodii."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Koiru ei näge kodii.", &krl)
+            .expect("reads krl Koiru ei näge kodii.")
+            .realize(&krl, &en, &[])
+            .expect("krl->en Koiru ei näge kodii."),
+        "Dog does not see house."
+    );
+    let krl_past_neg = SentenceAnalysis::read("The dog did not see the house.", &en)
+        .expect("reads en past negated see")
+        .realize(&en, &krl, &[]);
+    assert!(
+        krl_past_neg.is_err(),
+        "Karelian must refuse past verbal negation when no past connegative form is listed, got: {krl_past_neg:?}"
+    );
+}

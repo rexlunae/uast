@@ -4146,29 +4146,63 @@ impl<'a> Chunker<'a> {
                                 self.attach(nodes, neg, sub_verb, UniversalRelation::Advmod);
                             }
                             self.attach(nodes, li_idx, sub_verb, UniversalRelation::Mark);
-                            let mut sub_subj = None;
-                            let mut sub_obj = None;
+                            let mut sub_nps: Vec<usize> = Vec::new();
                             while *at < words.len() {
                                 if words[*at].upos == UPos::Adp {
                                     let obl = self.adpositional_phrase_after_predicate(
                                         words, nodes, at, language,
                                     )?;
                                     self.attach(nodes, obl, sub_verb, UniversalRelation::Obl);
-                                } else if self.starts_noun_phrase(words, *at)
-                                    && (sub_subj.is_none() || sub_obj.is_none())
-                                {
+                                } else if words[*at].upos == UPos::Adv {
+                                    let adv = *at;
+                                    *at += 1;
+                                    self.attach(nodes, adv, sub_verb, UniversalRelation::Advmod);
+                                } else if sub_nps.len() < 2 && self.starts_noun_phrase(words, *at) {
                                     let np = self
                                         .noun_phrase_after_predicate(words, nodes, at, language)?;
-                                    if sub_subj.is_none() {
-                                        self.attach(nodes, np, sub_verb, UniversalRelation::Nsubj);
-                                        sub_subj = Some(np);
-                                    } else {
-                                        self.attach(nodes, np, sub_verb, UniversalRelation::Obj);
-                                        sub_obj = Some(np);
-                                    }
+                                    sub_nps.push(np);
                                 } else {
                                     break;
                                 }
+                            }
+                            match sub_nps.as_slice() {
+                                [np1] => {
+                                    self.attach(nodes, *np1, sub_verb, UniversalRelation::Nsubj);
+                                }
+                                [np1, np2] => {
+                                    let np1_cannot_be_subj = self.nominal_case(
+                                        words,
+                                        nodes,
+                                        *np1,
+                                        UniversalRelation::Nsubj,
+                                        language,
+                                    )? == Some(false);
+                                    let np2_can_be_subj = self.nominal_case(
+                                        words,
+                                        nodes,
+                                        *np2,
+                                        UniversalRelation::Nsubj,
+                                        language,
+                                    )? != Some(false);
+                                    if np1_cannot_be_subj && np2_can_be_subj {
+                                        self.attach(
+                                            nodes,
+                                            *np2,
+                                            sub_verb,
+                                            UniversalRelation::Nsubj,
+                                        );
+                                        self.attach(nodes, *np1, sub_verb, UniversalRelation::Obj);
+                                    } else {
+                                        self.attach(
+                                            nodes,
+                                            *np1,
+                                            sub_verb,
+                                            UniversalRelation::Nsubj,
+                                        );
+                                        self.attach(nodes, *np2, sub_verb, UniversalRelation::Obj);
+                                    }
+                                }
+                                _ => {}
                             }
                             Ok(sub_verb)
                         }
@@ -4184,6 +4218,11 @@ impl<'a> Chunker<'a> {
                             }
                             self.attach(nodes, li_idx, sub_adj, UniversalRelation::Mark);
                             self.attach(nodes, sub_subj, sub_adj, UniversalRelation::Nsubj);
+                            while *at < words.len() && words[*at].upos == UPos::Adv {
+                                let adv = *at;
+                                *at += 1;
+                                self.attach(nodes, adv, sub_adj, UniversalRelation::Advmod);
+                            }
                             Ok(sub_adj)
                         }
                         Some(UPos::Aux) if is_copula_aux_word(&words[*at]) => {
@@ -4212,7 +4251,55 @@ impl<'a> Chunker<'a> {
                             self.attach(nodes, sub_cop, pred, UniversalRelation::Cop);
                             self.attach(nodes, li_idx, pred, UniversalRelation::Mark);
                             self.attach(nodes, sub_subj, pred, UniversalRelation::Nsubj);
+                            while *at < words.len() && words[*at].upos == UPos::Adv {
+                                let adv = *at;
+                                *at += 1;
+                                self.attach(nodes, adv, pred, UniversalRelation::Advmod);
+                            }
                             Ok(pred)
+                        }
+                        Some(UPos::Aux) => {
+                            let sub_aux = *at;
+                            let li_idx = *at + 1;
+                            *at += 2;
+                            let sub_subj = self.noun_phrase(words, nodes, at, language)?;
+                            if !words.get(*at).is_some_and(|w| w.upos == UPos::Verb) {
+                                return Err(LanguageError::new(
+                                    "expected an infinitive verb after Russian modal `ли` subject",
+                                ));
+                            }
+                            let sub_verb = *at;
+                            *at += 1;
+                            nodes[sub_verb].head = None;
+                            nodes[sub_verb].relation = "root".parse().expect("a relation");
+                            self.license_aux_complement(words, nodes, sub_aux, sub_verb, language)?;
+                            if let Some(neg) = neg_opt {
+                                self.attach(nodes, neg, sub_verb, UniversalRelation::Advmod);
+                            }
+                            self.attach(nodes, sub_aux, sub_verb, UniversalRelation::Aux);
+                            self.attach(nodes, li_idx, sub_verb, UniversalRelation::Mark);
+                            self.attach(nodes, sub_subj, sub_verb, UniversalRelation::Nsubj);
+                            let mut sub_obj = None;
+                            while *at < words.len() {
+                                if words[*at].upos == UPos::Adp {
+                                    let obl = self.adpositional_phrase_after_predicate(
+                                        words, nodes, at, language,
+                                    )?;
+                                    self.attach(nodes, obl, sub_verb, UniversalRelation::Obl);
+                                } else if words[*at].upos == UPos::Adv {
+                                    let adv = *at;
+                                    *at += 1;
+                                    self.attach(nodes, adv, sub_verb, UniversalRelation::Advmod);
+                                } else if sub_obj.is_none() && self.starts_noun_phrase(words, *at) {
+                                    let np = self
+                                        .noun_phrase_after_predicate(words, nodes, at, language)?;
+                                    self.attach(nodes, np, sub_verb, UniversalRelation::Obj);
+                                    sub_obj = Some(np);
+                                } else {
+                                    break;
+                                }
+                            }
+                            Ok(sub_verb)
                         }
                         _ => Err(LanguageError::new("unexpected Russian `ли` focus")),
                     };
@@ -4912,6 +4999,30 @@ impl<'a> Chunker<'a> {
                 "predicate adjective {:?} under control verb requires a following infinitive copula",
                 words[adj].form
             )));
+        }
+        // Russian stimulus-first `нравиться` (`Книга нравится ребёнку.`,
+        // `Я нравлюсь ребёнку.`): normalize both surface orders to the shared
+        // semantic tree (`Nsubj` = dative experiencer, `Obj` = nominative stimulus).
+        if language.as_str().split('-').next() == Some("ru")
+            && (words[verb].lemma.as_str() == "нравиться"
+                || words[verb]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:like"))
+            && let (Some(subj), Some(obj)) = (subject, object)
+            && self.nominal_case(words, nodes, subj, UniversalRelation::Iobj, language)?
+                == Some(false)
+            && self.nominal_case(words, nodes, obj, UniversalRelation::Iobj, language)?
+                != Some(false)
+        {
+            nodes[subj].relation = DependencyRelation {
+                relation: UniversalRelation::Obj,
+                subtype: None,
+            };
+            nodes[obj].relation = DependencyRelation {
+                relation: UniversalRelation::Nsubj,
+                subtype: None,
+            };
         }
         Ok(verb)
     }
@@ -6623,8 +6734,9 @@ impl<'a> Chunker<'a> {
                             })
                     })
                 });
-                let is_direct_obj =
-                    nodes[noun].relation.relation == UniversalRelation::Obj && !is_ru_have_aff_obj;
+                let is_direct_obj = nodes[noun].relation.relation == UniversalRelation::Obj
+                    && !is_ru_have_aff_obj
+                    && !is_ru_like_obj;
                 let required_num_case = if is_direct_obj { &acc_case } else { &nom_case };
                 let is_gen_of_neg_count = is_direct_obj
                     && head_is_negated

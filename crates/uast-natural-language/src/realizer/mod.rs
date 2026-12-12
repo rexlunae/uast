@@ -282,7 +282,10 @@ impl<'a> Realizer<'a> {
                         .iter()
                         .position(|dep| {
                             dep.head == Some(ccomp_idx)
-                                && dep.relation.relation == UniversalRelation::Cop
+                                && matches!(
+                                    dep.relation.relation,
+                                    UniversalRelation::Cop | UniversalRelation::Aux
+                                )
                         })
                         .unwrap_or(ccomp_idx);
                     let neg_idx = analysis.words.iter().position(|dep| {
@@ -1570,7 +1573,35 @@ impl<'a> Realizer<'a> {
                     }
                 }
                 if !is_past {
-                    features.push("Person=3".parse().expect("Person=3"));
+                    let obj_person = analysis.words[obj_at]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::PERSON)
+                        .cloned()
+                        .or_else(|| {
+                            analysis.words[obj_at]
+                                .lemma
+                                .as_deref()
+                                .and_then(|lemma| {
+                                    lexicon_entry_for_word(
+                                        &self.catalog.lexicon,
+                                        language,
+                                        lemma,
+                                        Some(analysis.words[obj_at].upos),
+                                        analysis.words[obj_at].concept.as_ref(),
+                                    )
+                                })
+                                .and_then(|lex| {
+                                    lex.inflections.iter().find_map(|inf| {
+                                        inf.features
+                                            .iter()
+                                            .find(|f| f.name == FeatureName::PERSON)
+                                            .cloned()
+                                    })
+                                })
+                        });
+                    features
+                        .push(obj_person.unwrap_or_else(|| "Person=3".parse().expect("Person=3")));
                 }
             }
         }
@@ -2235,7 +2266,10 @@ impl<'a> Realizer<'a> {
                         })
                 });
                 let neg_feat: uast_core::Feature = "Polarity=Neg".parse().expect("Polarity=Neg");
-                let is_finnic = matches!(language.as_str().split('-').next(), Some("fi" | "et"));
+                let is_finnic = matches!(
+                    language.as_str().split('-').next(),
+                    Some("fi" | "et" | "krl")
+                );
                 let lexeme_has_neg_for_tense = is_finnic
                     || lexeme.inflections.iter().any(|inf| {
                         inf.features.contains(&neg_feat)
@@ -2608,15 +2642,19 @@ impl<'a> Realizer<'a> {
                             })
                     });
                     v.upos == UPos::Verb
-                        && !v_neg
-                        && v.lemma.as_deref() != Some("иметь")
-                        && !v.features.iter().any(|f| {
-                            f.name == FeatureName::VERB_FORM
-                                && f.values.iter().any(|val| val.as_str() == "Inf")
-                        })
-                        && v.concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:have")
+                        && ((!v_neg
+                            && v.lemma.as_deref() != Some("иметь")
+                            && !v.features.iter().any(|f| {
+                                f.name == FeatureName::VERB_FORM
+                                    && f.values.iter().any(|val| val.as_str() == "Inf")
+                            })
+                            && v.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:have"))
+                            || v.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:like")
+                            || v.lemma.as_deref() == Some("нравиться"))
                 });
             let num_is_gen_obj = analysis.words[role_node].relation.relation
                 == UniversalRelation::Obj
@@ -2960,8 +2998,12 @@ impl<'a> Realizer<'a> {
         // still needs its article. The word's own features are the fallback,
         // never a different word's -- and never the very bundle that failed,
         // which would write the citation form for a form the language has.
+        let requires_connegative_polarity = own_features
+            .iter()
+            .any(|f| f.name == FeatureName::POLARITY && !word.features.contains(f));
         if features.len() != word.features.len()
             && features != word.features
+            && !requires_connegative_polarity
             && let Some(form) = self.write(lexeme, lemma, &word.features, word.upos, profile)
             && !form_contradicts_features(lexeme, &form, &features)
         {
