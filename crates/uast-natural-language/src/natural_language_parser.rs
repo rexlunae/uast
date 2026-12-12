@@ -83,6 +83,55 @@ impl NaturalLanguageParser {
                 }
             }
         }
+        // Tibetan script (`bo`, `dz`) writes inter-syllable tsheg (`་`, U+0F0B)
+        // between syllables, so word-like piece splitting separates multi-syllable
+        // words and drops trailing tsheg. Scan contiguous Tibetan text spans
+        // (preserving tsheg, stopping at shad `།`/`༎` or non-Tibetan characters)
+        // so Tibetan and Dzongkha distinguish cleanly from lexicon matches.
+        let tibetan_tags: Vec<&LanguageTag> = catalog
+            .languages
+            .iter()
+            .filter(|language| {
+                language
+                    .scripts
+                    .iter()
+                    .any(|s| s.system == WritingSystem::Tibetan)
+            })
+            .map(|language| &language.code)
+            .collect();
+        if !tibetan_tags.is_empty()
+            && source
+                .chars()
+                .any(|c| ('\u{0F00}'..='\u{0FFF}').contains(&c))
+        {
+            let mut span_start: Option<usize> = None;
+            let mut span_index = 0usize;
+            for (byte_idx, ch) in source.char_indices() {
+                let is_tibt_word_char = ('\u{0F00}'..='\u{0FFF}').contains(&ch)
+                    && !matches!(ch, '།' | '༎' | '༏' | '༐' | '༑' | '༔');
+                if is_tibt_word_char {
+                    if span_start.is_none() {
+                        span_start = Some(byte_idx);
+                    }
+                } else if let Some(start) = span_start.take() {
+                    let span = &source[start..byte_idx];
+                    for tag in &tibetan_tags {
+                        if let Some(matches) = catalog.words_in(span, tag) {
+                            add_vote(&mut language_votes, tag, span_index, matches);
+                        }
+                    }
+                    span_index += 1;
+                }
+            }
+            if let Some(start) = span_start {
+                let span = &source[start..];
+                for tag in &tibetan_tags {
+                    if let Some(matches) = catalog.words_in(span, tag) {
+                        add_vote(&mut language_votes, tag, span_index, matches);
+                    }
+                }
+            }
+        }
 
         let hypotheses = rank_hypotheses(catalog, &words, &language_votes, &source);
         let path = hypotheses.first().map(|h| h.path.clone());
@@ -713,6 +762,8 @@ fn writes_words_together(language: &uast_core::Language) -> bool {
                 | WritingSystem::Lao
                 | WritingSystem::Khmer
                 | WritingSystem::Myanmar
+                | WritingSystem::Tibetan
+                | WritingSystem::Yi
         )
     })
 }

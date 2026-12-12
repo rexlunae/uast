@@ -154,6 +154,7 @@ fn is_function(word: &SyntacticWord) -> bool {
             | UniversalRelation::Cop
             | UniversalRelation::Case
             | UniversalRelation::Aux
+            | UniversalRelation::Expl
             | UniversalRelation::Discourse
             | UniversalRelation::Mark
     ) || (word.relation.relation == UniversalRelation::Advmod

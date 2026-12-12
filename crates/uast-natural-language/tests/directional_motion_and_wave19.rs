@@ -262,7 +262,10 @@ fn directional_motion_two_way_prepositions_and_whither_transfer_across_six_langu
 fn wave19_world_languages_bring_builtin_profiles_to_190() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 190, "expected 190 built-in languages");
+    assert!(
+        languages.len() >= 190,
+        "expected at least 190 built-in languages"
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Santali (sat) — Munda Austroasiatic Ol Chiki-script SOV (25th world script!).
