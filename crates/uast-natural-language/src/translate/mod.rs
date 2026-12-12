@@ -1122,7 +1122,8 @@ impl Translator {
         let mut source_perf_origins = std::collections::HashSet::new();
         for (idx, word) in out.words.iter().enumerate() {
             if word.upos == UPos::Verb
-                && (word.features.contains(&aspect_perf_feature)
+                && ((word.features.contains(&aspect_perf_feature)
+                    && word.features.contains(&past_feature))
                     || out.words.iter().any(|dep| {
                         dep.head == Some(idx)
                             && dep.relation.relation == UniversalRelation::Aux
@@ -1245,7 +1246,10 @@ impl Translator {
                     }
                 }
             }
-            if target_has_synth_sup || !target_has_most_adv {
+            if target_has_synth_sup
+                || !target_has_most_adv
+                || (matches!(from_base, "fr" | "es") && from_base != to_base)
+            {
                 for (adv_idx, dep) in out.words.iter().enumerate() {
                     if dep.head == Some(adj_idx)
                         && dep.relation.relation == UniversalRelation::Advmod
@@ -1265,6 +1269,7 @@ impl Translator {
                     || out.words.iter().any(|dep| {
                         dep.head == Some(idx)
                             && dep.relation.relation == UniversalRelation::Advmod
+                            && !dep.features.contains(&sup_feature)
                             && (dep.concept.as_ref() == Some(&more_concept)
                                 || dep.features.contains(&cmp_feature))
                     }))
@@ -4464,7 +4469,7 @@ impl Translator {
                         lemma: Some(more_expr.lemma),
                         upos: more_expr.upos.unwrap_or(UPos::Adv),
                         xpos: None,
-                        features: vec![cmp_feature.clone()],
+                        features: vec![sup_feature.clone()],
                         head: Some(adj_idx),
                         relation: DependencyRelation {
                             relation: UniversalRelation::Advmod,

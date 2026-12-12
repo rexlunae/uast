@@ -1183,7 +1183,12 @@ impl Catalog {
                     seed_concept("by_agent"),
                 ),
                 concept(
-                    entry_in(fr, UPos::Adv, "plus", &[("plus", &["Degree=Cmp"])]),
+                    entry_in(
+                        fr,
+                        UPos::Adv,
+                        "plus",
+                        &[("plus", &["Degree=Cmp"]), ("plus", &["Degree=Sup"])],
+                    ),
                     seed_concept("more"),
                 ),
                 concept(
@@ -2068,7 +2073,12 @@ impl Catalog {
                     seed_concept("how"),
                 ),
                 concept(
-                    entry_in(es, UPos::Adv, "más", &[("más", &["Degree=Cmp"])]),
+                    entry_in(
+                        es,
+                        UPos::Adv,
+                        "más",
+                        &[("más", &["Degree=Cmp"]), ("más", &["Degree=Sup"])],
+                    ),
                     seed_concept("more"),
                 ),
                 concept(

@@ -3993,26 +3993,41 @@ impl<'a> Chunker<'a> {
         {
             let entry = self.catalog.lexicon.get(words[verb].lexeme_index);
             let perf_part = entry.and_then(|lexeme| {
+                let is_part = |inf: &&uast_core::Inflection| {
+                    inf.features.iter().any(|f| {
+                        f.name == FeatureName::VERB_FORM && f.values.contains(&FeatureValue::PART)
+                    })
+                };
+                let has_voice = |inf: &&uast_core::Inflection| {
+                    inf.features.iter().any(|f| f.name == FeatureName::VOICE)
+                };
                 lexeme
                     .matching_inflections(&words[verb].form)
                     .find(|inf| {
-                        inf.features.iter().any(|f| {
-                            f.name == FeatureName::VERB_FORM
-                                && f.values.contains(&FeatureValue::PART)
-                        }) && inf.features.iter().any(|f| {
-                            f.name == FeatureName::ASPECT
-                                && f.values.iter().any(|v| v.as_str() == "Perf")
+                        is_part(inf)
+                            && !has_voice(inf)
+                            && inf.features.iter().any(|f| {
+                                f.name == FeatureName::ASPECT
+                                    && f.values.iter().any(|v| v.as_str() == "Perf")
+                            })
+                    })
+                    .or_else(|| {
+                        lexeme.matching_inflections(&words[verb].form).find(|inf| {
+                            is_part(inf)
+                                && !has_voice(inf)
+                                && inf.features.iter().any(|f| {
+                                    f.name == FeatureName::TENSE
+                                        && f.values.iter().any(|v| v.as_str() == "Past")
+                                })
                         })
                     })
                     .or_else(|| {
                         lexeme.matching_inflections(&words[verb].form).find(|inf| {
-                            inf.features.iter().any(|f| {
-                                f.name == FeatureName::VERB_FORM
-                                    && f.values.contains(&FeatureValue::PART)
-                            }) && inf.features.iter().any(|f| {
-                                f.name == FeatureName::TENSE
-                                    && f.values.iter().any(|v| v.as_str() == "Past")
-                            })
+                            is_part(inf)
+                                && inf.features.iter().any(|f| {
+                                    f.name == FeatureName::TENSE
+                                        && f.values.iter().any(|v| v.as_str() == "Past")
+                                })
                         })
                     })
             });
@@ -4022,10 +4037,18 @@ impl<'a> Chunker<'a> {
                     words[aux].form, words[verb].form
                 )));
             };
+            let fell_back_to_passive = part_inf
+                .features
+                .iter()
+                .any(|f| f.name == FeatureName::VOICE);
             let mut feats: Vec<Feature> = part_inf
                 .features
                 .iter()
-                .filter(|f| f.name != FeatureName::VOICE)
+                .filter(|f| {
+                    f.name != FeatureName::VOICE
+                        && (!fell_back_to_passive
+                            || !matches!(f.name.as_str(), "Gender" | "Number"))
+                })
                 .cloned()
                 .collect();
             let perf: Feature = "Aspect=Perf".parse().expect("Aspect=Perf");
@@ -4434,7 +4457,10 @@ impl<'a> Chunker<'a> {
             }
             // Post-nominal French repeated-article superlative (`la maison la
             // plus grande`): definite article + `plus` + adjective forms an
-            // unambiguous superlative modifier on the preceding noun.
+            // unambiguous superlative modifier on the preceding noun. Keep
+            // `plus`'s lexicon concept (`uast:more`) with `Degree=Sup` so both
+            // same-language realization (`fr->fr`) and cross-lingual transfer
+            // preserve the superlative reading cleanly.
             if self.follows_its_head(UniversalRelation::Amod)
                 && word.upos == UPos::Det
                 && word.concept.as_ref() == Some(&uast_core::ConceptId::DEFINITE_ARTICLE)
@@ -4455,11 +4481,59 @@ impl<'a> Chunker<'a> {
                     .features
                     .retain(|f| f.name != FeatureName::DEGREE);
                 nodes[adv].features.push(sup_feat);
-                nodes[adv].concept = Some("uast:most".parse().expect("uast:most"));
                 self.attach(nodes, adj, noun, UniversalRelation::Amod);
                 self.attach(nodes, det, adj, UniversalRelation::Det);
                 self.attach(nodes, adv, adj, UniversalRelation::Advmod);
                 *at += 3;
+                continue;
+            }
+            // Post-nominal Romance degree modifier + adjective (e.g. Spanish
+            // `la casa más grande`, `una casa más grande`, `la casa más grande
+            // que el libro`). An explicit `uast:than` standard or indefinite
+            // determiner marks `Degree=Cmp`; a definite Spanish NP with no
+            // comparative standard marks `Degree=Sup`.
+            if self.follows_its_head(UniversalRelation::Amod)
+                && word.upos == UPos::Adv
+                && word
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:more")
+                && words.get(*at + 1).is_some_and(|adj| adj.upos == UPos::Adj)
+            {
+                let adv = *at;
+                let adj = *at + 1;
+                *at += 2;
+                let has_than = words.get(*at).is_some_and(|w| {
+                    w.upos == UPos::Adp
+                        && w.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:than")
+                });
+                let noun_has_def_det = nodes.iter().any(|dep| {
+                    dep.head == Some(noun)
+                        && dep.relation.relation == UniversalRelation::Det
+                        && (dep.concept.as_ref() == Some(&uast_core::ConceptId::DEFINITE_ARTICLE)
+                            || dep.features.iter().any(|f| {
+                                f.name == FeatureName::DEFINITE
+                                    && f.values.iter().any(|v| v.as_str() == "Def")
+                            }))
+                });
+                let lang_base = language.as_str().split('-').next().unwrap_or("");
+                let deg_feat: Feature = if !has_than && noun_has_def_det && lang_base == "es" {
+                    "Degree=Sup".parse().expect("Degree=Sup")
+                } else {
+                    "Degree=Cmp".parse().expect("Degree=Cmp")
+                };
+                nodes[adv]
+                    .features
+                    .retain(|f| f.name != FeatureName::DEGREE);
+                nodes[adv].features.push(deg_feat);
+                self.attach(nodes, adj, noun, UniversalRelation::Amod);
+                self.attach(nodes, adv, adj, UniversalRelation::Advmod);
+                if has_than {
+                    let std_np = self.adpositional_phrase(words, nodes, at, language)?;
+                    self.attach(nodes, std_np, adj, UniversalRelation::Obl);
+                }
                 continue;
             }
             let relation = match word.upos {

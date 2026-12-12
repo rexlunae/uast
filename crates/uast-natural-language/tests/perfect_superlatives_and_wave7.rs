@@ -542,3 +542,123 @@ fn wave7_world_languages_bring_builtin_profiles_to_70() {
         );
     }
 }
+
+#[test]
+fn review_fixes_romance_superlatives_chained_hops_same_lang_perfect_and_ja_completives() {
+    let en = tag("en");
+    let fr = tag("fr");
+    let es = tag("es");
+    let ja = tag("ja");
+    let ru = tag("ru");
+
+    // 1. French superlative same-language round-trip (`fr -> fr`) succeeds.
+    assert_eq!(
+        SentenceAnalysis::read("Le chien voit la maison la plus grande.", &fr)
+            .expect("reads French superlative")
+            .realize(&fr, &fr, &[])
+            .expect("fr->fr superlative round-trip"),
+        "Le chien voit la maison la plus grande."
+    );
+
+    // 2. Spanish generated superlative (`El perro ve la casa más grande.`)
+    //    reads cleanly and round-trips both `es -> es` and `es -> en` / `es -> ru`,
+    //    while indefinite `una casa más grande` stays comparative (`a bigger house`).
+    let es_sup = SentenceAnalysis::read("El perro ve la casa más grande.", &es)
+        .expect("reads Spanish superlative");
+    assert_eq!(
+        es_sup.realize(&es, &es, &[]).expect("es->es superlative"),
+        "El perro ve la casa más grande."
+    );
+    assert_eq!(
+        es_sup.realize(&es, &en, &[]).expect("es->en superlative"),
+        "The dog sees the biggest house."
+    );
+    assert_eq!(
+        es_sup.realize(&es, &ru, &[]).expect("es->ru superlative"),
+        "Собака видит самый большой дом."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("El perro ve una casa más grande.", &es)
+            .expect("reads Spanish indefinite comparative")
+            .realize(&es, &en, &[])
+            .expect("es->en indefinite comparative"),
+        "The dog sees a bigger house."
+    );
+
+    // 3. French & Spanish perfect same-language round-trips (`fr -> fr`, `es -> es`)
+    //    keep the active invariant participle reading cleanly.
+    assert_eq!(
+        SentenceAnalysis::read("El perro ha visto la casa.", &es)
+            .expect("reads Spanish perfect")
+            .realize(&es, &es, &[])
+            .expect("es->es perfect round-trip"),
+        "El perro ha visto la casa."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Le chien a vu la maison.", &fr)
+            .expect("reads French perfect")
+            .realize(&fr, &fr, &[])
+            .expect("fr->fr perfect round-trip"),
+        "Le chien a vu la maison."
+    );
+
+    // 4. Chained hops (`en -> es -> en` and `en -> fr -> en` via `Translator::translate`
+    //    with NO intervening reparse) preserve `Degree=Sup` (`biggest`, not `bigger`).
+    let mut en_es_catalog = uast_natural_language::Catalog::seed_english();
+    en_es_catalog
+        .lexicon
+        .extend(uast_natural_language::Catalog::seed_spanish().lexicon);
+    en_es_catalog
+        .lexicon
+        .extend(uast_natural_language::Catalog::seed_french().lexicon);
+    let translator = uast_natural_language::Translator::new()
+        .in_profile(&en, LanguageProfile::english())
+        .in_profile(&es, LanguageProfile::spanish())
+        .in_profile(&fr, LanguageProfile::french())
+        .with_lexicon(&en_es_catalog);
+
+    let en_tree = uast_natural_language::Chunker::new(
+        &uast_natural_language::Catalog::seed_english(),
+        &LanguageProfile::english(),
+    )
+    .analyse("The dog sees the biggest house.", &en)
+    .expect("analyses en superlative");
+
+    let es_tree = translator
+        .translate(&en_tree, &en, &es)
+        .expect("en->es superlative tree");
+    let back_from_es = translator
+        .realize(
+            &uast_natural_language::Catalog::seed_english(),
+            &es_tree,
+            &es,
+            &en,
+        )
+        .expect("chained es->en superlative");
+    assert_eq!(back_from_es.text, "The dog sees the biggest house.");
+
+    let fr_tree = translator
+        .translate(&en_tree, &en, &fr)
+        .expect("en->fr superlative tree");
+    let back_from_fr = translator
+        .realize(
+            &uast_natural_language::Catalog::seed_english(),
+            &fr_tree,
+            &fr,
+            &en,
+        )
+        .expect("chained fr->en superlative");
+    assert_eq!(back_from_fr.text, "The dog sees the biggest house.");
+
+    // 5. Japanese nonpast completive (`子供は本を読んじゃう。`, `Aspect=Perf, Tense=Pres`)
+    //    must NOT be shifted into English past-completed present perfect (`has read`).
+    let ja_completive = SentenceAnalysis::read("子供は本を読んじゃう。", &ja)
+        .expect("reads Japanese nonpast completive");
+    let ja_en = ja_completive.realize(&ja, &en, &[]);
+    if let Ok(ref text) = ja_en {
+        assert!(
+            !text.contains("has read"),
+            "Japanese nonpast completive must not shift into past perfect: got {text:?}"
+        );
+    }
+}
