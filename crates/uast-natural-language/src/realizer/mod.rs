@@ -577,6 +577,9 @@ impl<'a> Realizer<'a> {
                         return None;
                     }
                     let head = w.head?;
+                    if analysis.words[head].upos != UPos::Verb {
+                        return None;
+                    }
                     let xcomp_idx = analysis.words.iter().position(|dep| {
                         dep.head == Some(head)
                             && dep.relation.relation == UniversalRelation::Xcomp
@@ -592,6 +595,37 @@ impl<'a> Realizer<'a> {
                         order.insert(xcomp_pos, neg_idx);
                     } else {
                         order.insert(neg_pos, neg_idx);
+                    }
+                }
+            }
+            // In German extraposed `zu`-infinitives (`Das Kind ist bereit, das
+            // Buch zu lesen.`), place `zu` (`uast:inf_to`) directly before the
+            // infinitive verb rather than before the clause-initial object
+            // (keeping subordinating conjunctions `falls`/`dass`/`weil` clause-initial).
+            let de_zu_pairs: Vec<(usize, usize)> = analysis
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(mark_idx, w)| {
+                    if w.relation.relation == UniversalRelation::Mark
+                        && w.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:inf_to")
+                    {
+                        let head = w.head?;
+                        Some((mark_idx, head))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for (mark_idx, head_idx) in de_zu_pairs {
+                if let Some(mark_pos) = order.iter().position(|&idx| idx == mark_idx) {
+                    order.remove(mark_pos);
+                    if let Some(head_pos) = order.iter().position(|&idx| idx == head_idx) {
+                        order.insert(head_pos, mark_idx);
+                    } else {
+                        order.insert(mark_pos, mark_idx);
                     }
                 }
             }
@@ -830,7 +864,18 @@ impl<'a> Realizer<'a> {
                                 && dep.relation.relation == UniversalRelation::Cc
                                 && dep.concept.as_ref().map(|c| c.as_str()) == Some("uast:but")
                         });
-                    (is_marked_advcl || is_comma_rel || is_but_conj).then_some(idx)
+                    let is_de_zu_xcomp = lang_base == "de"
+                        && word.relation.relation == UniversalRelation::Xcomp
+                        && analysis.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Mark
+                                && dep
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:inf_to")
+                        });
+                    (is_marked_advcl || is_comma_rel || is_but_conj || is_de_zu_xcomp)
+                        .then_some(idx)
                 })
                 .collect();
             if marked_advcls.is_empty() {
@@ -2678,6 +2723,7 @@ impl<'a> Realizer<'a> {
             features.retain(|f| {
                 f.name != FeatureName::GENDER
                     && f.name != FeatureName::NUMBER
+                    && f.name != FeatureName::CASE
                     && f.name != FeatureName::DEFINITE
             });
             let short_feat: uast_core::Feature = "Variant=Short".parse().expect("Variant=Short");
