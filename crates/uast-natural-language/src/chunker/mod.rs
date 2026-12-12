@@ -512,8 +512,9 @@ impl<'a> Chunker<'a> {
                     let starts_sconj = self
                         .sconj_candidate(&tokens[i + 1].0, tokens[i + 1].2, language)
                         .is_some();
+                    let starts_cconj = self.is_cconj_token(&tokens[i + 1].0, language);
                     let starts_rel = self.is_relative_marker_token(&tokens[i + 1].0, language);
-                    if starts_sconj {
+                    if starts_sconj || starts_cconj {
                         i += 1;
                         continue;
                     }
@@ -1343,6 +1344,20 @@ impl<'a> Chunker<'a> {
             &combined,
             &self.profile.agreement.marked,
         ))
+    }
+
+    fn is_cconj_token(&self, surface: &str, language: &LanguageTag) -> bool {
+        let lower = surface.to_lowercase();
+        self.catalog.lexicon.iter().any(|entry| {
+            entry.language.is_compatible_with(language)
+                && entry.upos == Some(UPos::Cconj)
+                && (entry.headword.eq_ignore_ascii_case(surface)
+                    || entry.headword == lower
+                    || entry
+                        .inflections
+                        .iter()
+                        .any(|infl| infl.form.eq_ignore_ascii_case(surface) || infl.form == lower))
+        })
     }
 
     fn sconj_candidate(&self, surface: &str, span: Span, language: &LanguageTag) -> Option<Word> {
@@ -2176,6 +2191,22 @@ impl<'a> Chunker<'a> {
                 span,
                 concept,
                 morphemes: Vec::new(),
+            });
+        }
+        // When a 1st/2nd-person pronoun form (e.g. German `mich`/`uns`, French
+        // `me`/`nous`, Spanish `me`/`nos`, Esperanto `min`/`nin`) matches both
+        // a personal pronoun and the reflexive `uast:self` paradigm, keep the
+        // personal reading during lexical lookup and let `resolve_reflexive_binding`
+        // promote it to `uast:self` + `Reflex=Yes` when bound by a co-indexed
+        // local clause subject.
+        if readings.iter().any(|w| {
+            w.upos == UPos::Pron
+                && w.concept.as_ref().map(|c| c.as_str()) != Some("uast:self")
+                && !w.features.iter().any(|f| f.name == FeatureName::REFLEX)
+        }) {
+            readings.retain(|w| {
+                !(w.upos == UPos::Pron
+                    && w.concept.as_ref().map(|c| c.as_str()) == Some("uast:self"))
             });
         }
         // Fallback: deterministic reverse `SuffixRule` analysis for productive
@@ -3628,22 +3659,51 @@ impl<'a> Chunker<'a> {
                         None
                     };
                     let nominal = self.noun_phrase(words, nodes, at, language)?;
+                    let verb_initial = self.profile.clause_order == ClauseOrder::VerbInitial;
+                    let verb_object_subject = verb_initial && {
+                        let obj_rank = self
+                            .profile
+                            .order
+                            .rules
+                            .iter()
+                            .find(|r| {
+                                r.relation == UniversalRelation::Obj
+                                    && r.side == uast_core::Side::After
+                                    && r.when.is_empty()
+                                    && r.when_head.is_empty()
+                            })
+                            .map(|r| r.rank);
+                        let subj_rank = self
+                            .profile
+                            .order
+                            .rules
+                            .iter()
+                            .find(|r| {
+                                r.relation == UniversalRelation::Nsubj
+                                    && r.side == uast_core::Side::After
+                                    && r.when.is_empty()
+                                    && r.when_head.is_empty()
+                            })
+                            .map(|r| r.rank);
+                        matches!((obj_rank, subj_rank), (Some(o), Some(s)) if o < s)
+                    };
                     if object.is_some() {
                         if subject.is_none()
-                            && self.nominal_case(
-                                words,
-                                nodes,
-                                nominal,
-                                UniversalRelation::Nsubj,
-                                language,
-                            )? == Some(true)
-                            && self.nominal_case(
-                                words,
-                                nodes,
-                                nominal,
-                                UniversalRelation::Obj,
-                                language,
-                            )? != Some(true)
+                            && (verb_object_subject
+                                || (self.nominal_case(
+                                    words,
+                                    nodes,
+                                    nominal,
+                                    UniversalRelation::Nsubj,
+                                    language,
+                                )? == Some(true)
+                                    && self.nominal_case(
+                                        words,
+                                        nodes,
+                                        nominal,
+                                        UniversalRelation::Obj,
+                                        language,
+                                    )? != Some(true)))
                         {
                             self.attach(nodes, nominal, verb, UniversalRelation::Nsubj);
                             subject = Some(nominal);
@@ -3687,7 +3747,6 @@ impl<'a> Chunker<'a> {
                     // the first of them in a language that opens with the verb
                     // (Arabic *يقرأ الطفل الكتاب*) and the object comes first in
                     // one that does not, as in English and Spanish.
-                    let verb_initial = self.profile.clause_order == ClauseOrder::VerbInitial;
                     // A verb-initial language may drop its subject, and a lone
                     // phrase after the verb could then be either a subject that
                     // came after it or the object of the dropped subject.
@@ -3730,6 +3789,7 @@ impl<'a> Chunker<'a> {
                         && !verb_is_imperative
                         && !dropped_subject
                         && !non_nominative
+                        && !(verb_object_subject && object.is_none() && more_follows)
                         && (verb_initial || nominative)
                     {
                         self.attach(nodes, nominal, verb, UniversalRelation::Nsubj);
@@ -4886,9 +4946,11 @@ impl<'a> Chunker<'a> {
             // `Cconj` as NP coordination when another noun phrase follows
             // (`山梨県と静岡県`); otherwise leave `と` to `particle_clause_inner`
             // so comitative `犬と走る` parses as `Obl` + `Case` (`uast:with`).
-            if words.get(*at).is_some_and(|word| word.upos == UPos::Cconj)
-                && (ClauseOrder::of(self.profile) != ClauseOrder::VerbLast
-                    || self.starts_noun_phrase(words, *at + 1))
+            if words.get(*at).is_some_and(|word| {
+                word.upos == UPos::Cconj
+                    && word.concept.as_ref().map(|c| c.as_str()) != Some("uast:but")
+            }) && (ClauseOrder::of(self.profile) != ClauseOrder::VerbLast
+                || self.starts_noun_phrase(words, *at + 1))
             {
                 let conjunction = *at;
                 *at += 1;
@@ -5004,6 +5066,7 @@ impl<'a> Chunker<'a> {
             add_mood_int(&mut nodes[root].features);
         }
         self.case_from_relation(&words, &mut nodes, language)?;
+        self.resolve_reflexive_binding(&mut nodes)?;
         self.finish(
             &forms,
             words.len(),
@@ -5145,10 +5208,19 @@ impl<'a> Chunker<'a> {
             {
                 Some(&nom_case)
             } else {
+                // A coordinated nominal (`Conj`) inherits the syntactic case role
+                // of its coordination head (`Nsubj`, `Obj`, `Iobj`, `Obl`).
+                let mut role_node = noun;
+                while nodes[role_node].relation.relation == UniversalRelation::Conj
+                    && let Some(h) = nodes[role_node].head
+                    && matches!(nodes[h].upos, UPos::Noun | UPos::Propn | UPos::Pron)
+                {
+                    role_node = h;
+                }
                 self.profile
                     .case
                     .iter()
-                    .find(|(relation, _)| *relation == nodes[noun].relation.relation)
+                    .find(|(relation, _)| *relation == nodes[role_node].relation.relation)
                     .map(|(_, case)| case)
             };
             if case.is_none() && !matches!(nodes[noun].upos, UPos::Noun | UPos::Propn | UPos::Pron)
@@ -5321,6 +5393,118 @@ impl<'a> Chunker<'a> {
         Ok(())
     }
 
+    /// Principle A/B reflexive binding: promotes 1st/2nd-person object pronouns
+    /// coreferent with their local clause subject (`Ich sehe mich.`, `Je me vois.`,
+    /// `Yo me veo.`, `Mi vidas min.`, `Wir sehen uns.`) to `uast:self` + `Reflex=Yes`,
+    /// and validates that explicit reflexive pronouns agree in Person/Number with
+    /// their local subject (`*I see himself.`, `*The dog sees myself.`).
+    fn resolve_reflexive_binding(&self, nodes: &mut [SyntacticWord]) -> Result<(), LanguageError> {
+        let reflex_feat: Feature = "Reflex=Yes".parse().expect("Reflex=Yes");
+        let self_concept: uast_core::ConceptId = "uast:self".parse().expect("uast:self");
+        for idx in 0..nodes.len() {
+            if nodes[idx].upos != UPos::Pron
+                || !matches!(
+                    nodes[idx].relation.relation,
+                    UniversalRelation::Obj | UniversalRelation::Iobj | UniversalRelation::Obl
+                )
+            {
+                continue;
+            }
+            let Some(verb_idx) = nodes[idx].head else {
+                continue;
+            };
+            let Some(subj_idx) = nodes.iter().position(|dep| {
+                dep.head == Some(verb_idx) && dep.relation.relation == UniversalRelation::Nsubj
+            }) else {
+                continue;
+            };
+            let subj_person = if matches!(nodes[subj_idx].upos, UPos::Noun | UPos::Propn) {
+                Some(Feature::new(FeatureName::PERSON, FeatureValue::THIRD))
+            } else {
+                nodes[subj_idx]
+                    .features
+                    .iter()
+                    .find(|f| f.name == FeatureName::PERSON && f.values.len() == 1)
+                    .cloned()
+            };
+            let subj_has_and_conj = nodes.iter().any(|dep| {
+                dep.head == Some(subj_idx)
+                    && dep.relation.relation == UniversalRelation::Conj
+                    && nodes.iter().any(|cc| {
+                        cc.head == Some(dep.head.unwrap_or(subj_idx))
+                            || (cc.relation.relation == UniversalRelation::Cc
+                                && cc.concept.as_ref().map(|c| c.as_str()) == Some("uast:and"))
+                    })
+            });
+            let subj_number = if subj_has_and_conj {
+                Some(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR))
+            } else {
+                nodes[subj_idx]
+                    .features
+                    .iter()
+                    .find(|f| f.name == FeatureName::NUMBER && f.values.len() == 1)
+                    .cloned()
+            };
+            let is_reflex = nodes[idx].concept.as_ref() == Some(&self_concept)
+                || nodes[idx]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::REFLEX);
+            if is_reflex {
+                if let Some(ref sp) = subj_person
+                    && let Some(rp) = nodes[idx]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::PERSON)
+                    && rp.intersection(sp).is_none()
+                {
+                    return Err(LanguageError::new(format!(
+                        "reflexive pronoun {:?} disagrees in Person with clause subject {:?}",
+                        nodes[idx].form, nodes[subj_idx].form
+                    )));
+                }
+                if let Some(ref sn) = subj_number
+                    && let Some(rn) = nodes[idx]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::NUMBER)
+                    && rn.intersection(sn).is_none()
+                {
+                    return Err(LanguageError::new(format!(
+                        "reflexive pronoun {:?} disagrees in Number with clause subject {:?}",
+                        nodes[idx].form, nodes[subj_idx].form
+                    )));
+                }
+                continue;
+            }
+            // Promote 1st/2nd-person non-reflexive object pronoun to reflexive
+            // when its (Person, Number) matches the local clause subject.
+            let obj_person = nodes[idx]
+                .features
+                .iter()
+                .find(|f| f.name == FeatureName::PERSON && f.values.len() == 1)
+                .cloned();
+            let obj_number = nodes[idx]
+                .features
+                .iter()
+                .find(|f| f.name == FeatureName::NUMBER && f.values.len() == 1)
+                .cloned();
+            let is_1st_or_2nd = obj_person
+                .as_ref()
+                .is_some_and(|p| p.values.iter().any(|v| matches!(v.as_str(), "1" | "2")));
+            if is_1st_or_2nd
+                && obj_person == subj_person
+                && (obj_number == subj_number || obj_number.is_none())
+            {
+                nodes[idx].concept = Some(self_concept.clone());
+                if !nodes[idx].features.contains(&reflex_feat) {
+                    nodes[idx].features.push(reflex_feat.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Resolves predicate features against the subject they agree with.
     fn predicate_agreement(
         &self,
@@ -5384,6 +5568,152 @@ impl<'a> Chunker<'a> {
         if nodes.iter().any(|word| {
             word.head == Some(subject) && word.relation.relation == UniversalRelation::Conj
         }) {
+            // Coordinated subjects still validate predicate number agreement:
+            // additive coordination (`and`/`и`/`und`/`et`/`y`/`kaj`) requires
+            // plural (`Number=Plur`), while disjunctive coordination (`or`/...)
+            // between uniformly singular conjuncts requires `Number=Sing`.
+            let mut conjuncts = Vec::new();
+            let mut stack = vec![subject];
+            while let Some(curr) = stack.pop() {
+                for (idx, dep) in nodes.iter().enumerate() {
+                    if dep.head == Some(curr)
+                        && dep.relation.relation == UniversalRelation::Conj
+                        && !conjuncts.contains(&idx)
+                    {
+                        conjuncts.push(idx);
+                        stack.push(idx);
+                    }
+                }
+            }
+            let saw_additive = conjuncts.iter().any(|&c_idx| {
+                nodes.iter().any(|dep| {
+                    dep.head == Some(c_idx)
+                        && dep.relation.relation == UniversalRelation::Cc
+                        && (dep.concept.as_ref().map(|c| c.as_str()) == Some("uast:and")
+                            || matches!(
+                                dep.lemma
+                                    .as_deref()
+                                    .unwrap_or(&dep.form)
+                                    .to_lowercase()
+                                    .as_str(),
+                                "and" | "und" | "y" | "e" | "et" | "и" | "kaj"
+                            ))
+                })
+            });
+            let saw_disjunctive = !saw_additive
+                && conjuncts.iter().any(|&c_idx| {
+                    nodes.iter().any(|dep| {
+                        dep.head == Some(c_idx)
+                            && dep.relation.relation == UniversalRelation::Cc
+                            && (dep.concept.as_ref().map(|c| c.as_str()) == Some("uast:or")
+                                || matches!(
+                                    dep.lemma
+                                        .as_deref()
+                                        .unwrap_or(&dep.form)
+                                        .to_lowercase()
+                                        .as_str(),
+                                    "or" | "oder" | "o" | "ou" | "или" | "aŭ"
+                                ))
+                    })
+                });
+            let expected_number = if saw_additive {
+                Some(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR))
+            } else if saw_disjunctive {
+                let mut common: Option<Feature> = None;
+                let mut uniform = true;
+                for idx in std::iter::once(subject).chain(conjuncts.iter().copied()) {
+                    let num = nodes[idx]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::NUMBER && f.values.len() == 1)
+                        .cloned();
+                    match (&common, num) {
+                        (_, None) => {
+                            uniform = false;
+                            break;
+                        }
+                        (None, Some(n)) => common = Some(n),
+                        (Some(c), Some(n)) if c != &n => {
+                            uniform = false;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if uniform { common } else { None }
+            } else {
+                None
+            };
+            let mut highest_person: Option<u8> = None;
+            for idx in std::iter::once(subject).chain(conjuncts.iter().copied()) {
+                let p = if matches!(nodes[idx].upos, UPos::Noun | UPos::Propn) {
+                    Some(3)
+                } else {
+                    nodes[idx]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::PERSON && f.values.len() == 1)
+                        .and_then(|f| f.values.first())
+                        .and_then(|v| match v.as_str() {
+                            "1" => Some(1),
+                            "2" => Some(2),
+                            "3" => Some(3),
+                            _ => None,
+                        })
+                };
+                if let Some(rank) = p {
+                    highest_person = Some(highest_person.map_or(rank, |best| best.min(rank)));
+                }
+            }
+            let expected_person: Option<Feature> = highest_person.map(|rank| match rank {
+                1 => Feature::new(FeatureName::PERSON, FeatureValue::FIRST),
+                2 => Feature::new(FeatureName::PERSON, FeatureValue::SECOND),
+                _ => Feature::new(FeatureName::PERSON, FeatureValue::THIRD),
+            });
+            if let Some(expected_number) = expected_number
+                && self.profile.agreement.marked.contains(&FeatureName::NUMBER)
+                && let Some(entry) = self.catalog.lexicon.get(words[target].lexeme_index)
+            {
+                let mut matching: Vec<_> = entry
+                    .matching_inflections(&words[target].form)
+                    .filter(|inf| {
+                        inf.features
+                            .iter()
+                            .find(|f| f.name == FeatureName::NUMBER)
+                            .is_none_or(|num| num.covers(&expected_number))
+                            && expected_person.as_ref().is_none_or(|ep| {
+                                inf.features
+                                    .iter()
+                                    .find(|f| f.name == FeatureName::PERSON)
+                                    .is_none_or(|p| p.covers(ep))
+                            })
+                    })
+                    .map(|inf| inf.features.clone())
+                    .collect();
+                let has_surface_entries = entry
+                    .matching_inflections(&words[target].form)
+                    .next()
+                    .is_some();
+                if matching.is_empty() && has_surface_entries {
+                    return Err(LanguageError::new(format!(
+                        "predicate {:?} does not agree in {expected_number} with coordinated subject",
+                        words[target].form
+                    )));
+                }
+                if let Some(best) = matching.drain(..).find(|feats| {
+                    feats.iter().any(|f| f.covers(&expected_number))
+                        && !feats.iter().any(|f| {
+                            (f.name == FeatureName::VERB_FORM
+                                && f.values
+                                    .iter()
+                                    .any(|v| matches!(v.as_str(), "Inf" | "Part")))
+                                || (f.name == FeatureName::MOOD
+                                    && f.values.iter().any(|v| v.as_str() == "Imp"))
+                        })
+                }) {
+                    nodes[target].features = best;
+                }
+            }
             return Ok(());
         }
         let erg_case: Feature = "Case=Erg".parse().expect("Case=Erg");
@@ -5870,6 +6200,7 @@ impl<'a> Chunker<'a> {
         nodes[root].relation = "root".parse().expect("a relation");
         self.predicate_agreement(&words, &mut nodes, root, language)?;
         self.case_from_relation(&words, &mut nodes, language)?;
+        self.resolve_reflexive_binding(&mut nodes)?;
         self.finish(
             &forms,
             words.len(),

@@ -731,6 +731,17 @@ impl SentenceAnalysis {
                         .any(|v| matches!(v.as_str(), "Inf" | "Conv" | "Part"))
             });
             for feature in &source.features {
+                let is_reflex_pron = word.upos == UPos::Pron
+                    && (word.concept.as_ref().map(|c| c.as_str()) == Some("uast:self")
+                        || word.features.iter().any(|f| f.name == FeatureName::REFLEX));
+                if is_reflex_pron
+                    && matches!(
+                        feature.name.as_str(),
+                        "Person" | "Number" | "Gender" | "Clitic"
+                    )
+                {
+                    continue;
+                }
                 // Agreement gender belongs to the target noun and its
                 // grammatical agreement, not to the referent: masculine `дом`
                 // becomes feminine `casa`, and Russian past-verb gender
