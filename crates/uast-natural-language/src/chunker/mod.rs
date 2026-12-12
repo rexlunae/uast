@@ -83,15 +83,15 @@ fn attach_quoted_ccomps(
         mark,
     } in quoted_ccomps
     {
-        // Locate the governing clause-level reporting verb by source position:
-        // - Restrict candidates to clause-level predicates (`Root`, `Advcl`,
-        //   `Ccomp`, `Conj`) so a nested relative clause (`Acl`) describing an
-        //   addressee (`the man who bought the book`) never captures the
-        //   reporting verb's quotation.
-        // - In verb-last clauses (Japanese `「...」と言う`, German subordinate
-        //   `weil das Kind "..." sagt`), prefer the closest following verb; in
-        //   SVO/V2 matrix clauses (`... says "..."`), prefer the closest
-        //   preceding verb.
+        // Locate the governing reporting verb by source position:
+        // - Prefer clause-level predicates (`Root`, `Advcl`, `Ccomp`, `Conj`).
+        // - Also allow a relative-clause predicate (`Acl`) when it immediately
+        //   precedes the quote (no intervening words after it before the quote)
+        //   AND does not already govern a nominal direct object (`Obj`), so
+        //   `The book which says "the house is quiet" is big.` attaches to
+        //   `says`, while `The child says on the book which the man bought
+        //   "the house is quiet".` skips `bought` (which already has `Obj`
+        //   `which`) and attaches to `says`.
         let is_clause_verb = |i: usize| {
             analysis.words[i].upos == UPos::Verb
                 && matches!(
@@ -102,15 +102,25 @@ fn attach_quoted_ccomps(
                         | UniversalRelation::Conj
                 )
         };
+        let has_nominal_obj = |i: usize| {
+            analysis.words[..outer_count]
+                .iter()
+                .any(|w| w.head == Some(i) && w.relation.relation == UniversalRelation::Obj)
+        };
+        let is_open_acl_verb = |i: usize| {
+            analysis.words[i].upos == UPos::Verb
+                && analysis.words[i].relation.relation == UniversalRelation::Acl
+                && !has_nominal_obj(i)
+        };
         let following_verb = (0..outer_count)
             .filter(|&i| {
-                is_clause_verb(i)
+                (is_clause_verb(i) || is_open_acl_verb(i))
                     && analysis.words[i]
                         .span
                         .is_some_and(|s| s.start >= close_span.end)
             })
             .min_by_key(|&i| analysis.words[i].span.map(|s| s.start).unwrap_or(u64::MAX));
-        let preceding_verb = (0..outer_count)
+        let preceding_clause_verb = (0..outer_count)
             .filter(|&i| {
                 is_clause_verb(i)
                     && analysis.words[i]
@@ -118,6 +128,17 @@ fn attach_quoted_ccomps(
                         .is_some_and(|s| s.end <= open_span.start)
             })
             .max_by_key(|&i| analysis.words[i].span.map(|s| s.end).unwrap_or(0));
+        let preceding_word = (0..outer_count)
+            .filter(|&i| {
+                analysis.words[i]
+                    .span
+                    .is_some_and(|s| s.end <= open_span.start)
+            })
+            .max_by_key(|&i| analysis.words[i].span.map(|s| s.end).unwrap_or(0));
+        let preceding_verb = match preceding_word {
+            Some(w) if is_open_acl_verb(w) => Some(w),
+            _ => preceding_clause_verb,
+        };
         let governor = if verb_last {
             following_verb.or(preceding_verb).or_else(|| {
                 analysis
@@ -438,7 +459,111 @@ impl<'a> Chunker<'a> {
             }
         })?;
         attach_quoted_ccomps(&mut analysis, quoted_ccomps, false)?;
+        self.reject_ambiguous_polar_if(&analysis, language)?;
         Ok(analysis)
+    }
+
+    /// Rejects a trailing polar-question-ambiguous subordinator (`en` `if`,
+    /// `es`/`fr` `si`, `de` `ob` — NOT German `falls`) immediately after a
+    /// verb that has neither a direct object (`Obj`) nor a clausal complement
+    /// (`Ccomp`, including attached direct quotes), unless the verb is known
+    /// intransitive or non-complement-taking (`read`, `eat`, `buy`, etc.).
+    fn reject_ambiguous_polar_if(
+        &self,
+        analysis: &DependencyAnalysis,
+        language: &LanguageTag,
+    ) -> Result<(), LanguageError> {
+        let lang_base = language.as_str().split('-').next().unwrap_or("");
+        for (advcl_idx, word) in analysis.words.iter().enumerate() {
+            if word.relation.relation != UniversalRelation::Advcl {
+                continue;
+            }
+            let Some(verb_idx) = word.head else {
+                continue;
+            };
+            let verb = &analysis.words[verb_idx];
+            if verb.upos != UPos::Verb {
+                continue;
+            }
+            let Some(mark) = analysis.words.iter().find(|dep| {
+                dep.head == Some(advcl_idx) && dep.relation.relation == UniversalRelation::Mark
+            }) else {
+                continue;
+            };
+            let mark_lemma = mark.lemma.as_deref().unwrap_or(&mark.form).to_lowercase();
+            let is_polar_ccomp_marker = (lang_base == "en" && mark_lemma == "if")
+                || (matches!(lang_base, "es" | "fr") && mark_lemma == "si")
+                || (lang_base == "de" && mark_lemma == "ob");
+            if !is_polar_ccomp_marker {
+                continue;
+            }
+            // Only trailing `if` (after the governing verb) is ambiguous with
+            // an embedded polar question; fronted `If ..., I know.` is always
+            // conditional.
+            let trails_verb = match (verb.span, mark.span) {
+                (Some(vs), Some(ms)) => ms.start >= vs.end,
+                _ => true,
+            };
+            if !trails_verb {
+                continue;
+            }
+            // A verb that already governs an `Obj` or `Ccomp` (including an
+            // attached direct quote such as `says "the house is quiet" if ...`)
+            // is unambiguous.
+            let has_complement = analysis.words.iter().any(|dep| {
+                dep.head == Some(verb_idx)
+                    && matches!(
+                        dep.relation.relation,
+                        UniversalRelation::Obj | UniversalRelation::Ccomp
+                    )
+            });
+            if has_complement {
+                continue;
+            }
+            let verb_lemma = verb.lemma.as_deref().unwrap_or(&verb.form).to_lowercase();
+            let lex_valency = self
+                .catalog
+                .lexicon
+                .iter()
+                .find(|entry| {
+                    entry.language.is_compatible_with(language)
+                        && entry.upos == Some(UPos::Verb)
+                        && entry.headword.eq_ignore_ascii_case(&verb_lemma)
+                })
+                .and_then(|entry| entry.valency.takes_an_object());
+            let never_polar_ccomp = lex_valency == Some(false)
+                || matches!(
+                    verb_lemma.as_str(),
+                    "read"
+                        | "eat"
+                        | "write"
+                        | "buy"
+                        | "sleep"
+                        | "run"
+                        | "sit"
+                        | "walk"
+                        | "swim"
+                        | "lesen"
+                        | "essen"
+                        | "kaufen"
+                        | "schlafen"
+                        | "laufen"
+                        | "leer"
+                        | "comer"
+                        | "comprar"
+                        | "dormir"
+                        | "lire"
+                        | "manger"
+                        | "acheter"
+                );
+            if !never_polar_ccomp {
+                return Err(LanguageError::new(format!(
+                    "{:?} after {:?} without a complement is ambiguous between an embedded question and a conditional clause",
+                    mark.form, verb.form
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Extracts balanced direct quotations (`"..."`, `“...”`, `«...»`) from
@@ -648,6 +773,7 @@ impl<'a> Chunker<'a> {
             )
         })?;
         attach_quoted_ccomps(&mut analysis, quoted_ccomps, false)?;
+        self.reject_ambiguous_polar_if(&analysis, language)?;
         Ok(analysis)
     }
 
@@ -1885,67 +2011,11 @@ impl<'a> Chunker<'a> {
                     self.attach(nodes, phrase, verb, UniversalRelation::Obl);
                 }
                 Some(UPos::Sconj) => {
-                    // Only refuse an objectless verb + conditional subordinator
-                    // when BOTH:
-                    // 1. the source subordinator itself also introduces embedded
-                    //    polar questions in this language (`en` `if`, `es`/`fr`
-                    //    `si`, `de` `ob` — NOT German `falls`, which is purely
-                    //    conditional), AND
-                    // 2. the governing verb licenses an embedded polar question
-                    //    complement (`know`, `ask`, `wonder`, `see`, `tell`,
-                    //    `say`, etc.), so valid conditionals like `I read if
-                    //    the house is quiet.` are preserved.
-                    let lang_base = language.as_str().split('-').next().unwrap_or("");
-                    let sconj_lemma = words[*at].lemma.to_lowercase();
-                    let is_polar_ccomp_marker = (lang_base == "en" && sconj_lemma == "if")
-                        || (matches!(lang_base, "es" | "fr") && sconj_lemma == "si")
-                        || (lang_base == "de" && sconj_lemma == "ob");
-                    let verb_lemma = words[verb].lemma.to_lowercase();
-                    let verb_takes_polar_ccomp = words[verb].concept.as_ref().is_some_and(|c| {
-                        matches!(
-                            c.as_str(),
-                            "uast:know"
-                                | "uast:see"
-                                | "uast:say"
-                                | "uast:ask"
-                                | "uast:wonder"
-                                | "uast:tell"
-                        )
-                    }) || matches!(
-                        verb_lemma.as_str(),
-                        "know"
-                            | "ask"
-                            | "wonder"
-                            | "see"
-                            | "tell"
-                            | "say"
-                            | "check"
-                            | "forget"
-                            | "remember"
-                            | "decide"
-                            | "doubt"
-                            | "saber"
-                            | "preguntar"
-                            | "ver"
-                            | "decir"
-                            | "savoir"
-                            | "demander"
-                            | "voir"
-                            | "dire"
-                            | "wissen"
-                            | "fragen"
-                            | "sehen"
-                            | "sagen"
-                    );
-                    if is_polar_ccomp_marker && object.is_none() && verb_takes_polar_ccomp {
-                        return Err(LanguageError::new(format!(
-                            "{:?} after {:?} without an object is ambiguous between an embedded question and a conditional clause",
-                            words[*at].form, words[verb].form
-                        )));
-                    }
                     // Adverbial subordinators (`because`, `when`, `if`, `after`)
                     // attach as `advcl` at clause level rather than as a verb's
-                    // reported `ccomp` complement (`that`).
+                    // reported `ccomp` complement (`that`). Polar-question `if`
+                    // ambiguity is checked after quote attachment in
+                    // `reject_ambiguous_polar_if`.
                     let is_adverbial = words[*at].concept.as_ref().is_some_and(|c| {
                         matches!(
                             c.as_str(),

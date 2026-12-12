@@ -88,7 +88,76 @@ impl<'a> Realizer<'a> {
         assign_case(&mut analysis, profile);
         let analysis = &analysis;
 
-        let order = profile.order.order(analysis)?;
+        let mut order = profile.order.order(analysis)?;
+
+        // In English, a trailing `if`-marked conditional `Advcl` immediately
+        // after an objectless verb that can take an embedded polar `if`
+        // question (e.g. German `Der Hund sieht, falls das Haus groß ist.` ->
+        // `see` + `if`) would become ambiguous with `see whether ...` if left
+        // trailing. Front the conditional clause with a comma (`If the house is
+        // big, the dog sees.`) so the realization stays unambiguous and
+        // round-trips cleanly.
+        let mut fronted_en_if_comma_at: Option<usize> = None;
+        if language.as_str().split('-').next() == Some("en")
+            && let Some(root_idx) = analysis.root()
+            && analysis.words[root_idx].upos == UPos::Verb
+        {
+            let root_lemma = analysis.words[root_idx]
+                .lemma
+                .as_deref()
+                .unwrap_or(&analysis.words[root_idx].form)
+                .to_lowercase();
+            let has_obj_or_ccomp = analysis.words.iter().any(|w| {
+                w.head == Some(root_idx)
+                    && matches!(
+                        w.relation.relation,
+                        UniversalRelation::Obj | UniversalRelation::Ccomp
+                    )
+            });
+            let never_polar_ccomp = matches!(
+                root_lemma.as_str(),
+                "read" | "eat" | "write" | "buy" | "sleep" | "run" | "sit" | "walk" | "swim"
+            );
+            if !has_obj_or_ccomp
+                && !never_polar_ccomp
+                && let Some(advcl_idx) = analysis.words.iter().enumerate().find_map(|(i, w)| {
+                    (w.head == Some(root_idx)
+                        && w.relation.relation == UniversalRelation::Advcl
+                        && analysis.words.iter().any(|dep| {
+                            dep.head == Some(i)
+                                && dep.relation.relation == UniversalRelation::Mark
+                                && (dep
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:if")
+                                    || dep
+                                        .lemma
+                                        .as_deref()
+                                        .unwrap_or(&dep.form)
+                                        .eq_ignore_ascii_case("if"))
+                        }))
+                    .then_some(i)
+                })
+            {
+                let in_advcl = |idx: usize| -> bool {
+                    let mut curr = Some(idx);
+                    while let Some(node) = curr {
+                        if node == advcl_idx {
+                            return true;
+                        }
+                        curr = analysis.words[node].head;
+                    }
+                    false
+                };
+                let (advcl_words, rest): (Vec<usize>, Vec<usize>) =
+                    order.iter().copied().partition(|&idx| in_advcl(idx));
+                if !advcl_words.is_empty() && !rest.is_empty() {
+                    fronted_en_if_comma_at = Some(advcl_words.len());
+                    order = advcl_words;
+                    order.extend(rest);
+                }
+            }
+        }
 
         // Every word's form first: whether two of them fuse is decided on the
         // forms written, not on their lemmas ("de el" is "del", "de la" is not).
@@ -173,10 +242,12 @@ impl<'a> Realizer<'a> {
                 Vec::new()
             };
         while at < emit_len {
-            if profile.orthography.separates_subordinate_clauses_with_comma
-                && at > 0
-                && !marked_advcl_owner.is_empty()
-                && marked_advcl_owner[order[at]] != marked_advcl_owner[order[at - 1]]
+            let needs_advcl_comma = at > 0
+                && (fronted_en_if_comma_at == Some(at)
+                    || (profile.orthography.separates_subordinate_clauses_with_comma
+                        && !marked_advcl_owner.is_empty()
+                        && marked_advcl_owner[order[at]] != marked_advcl_owner[order[at - 1]]));
+            if needs_advcl_comma
                 && !matches!(forms[at - 1].as_str(), "," | ";" | ":" | "." | "!" | "?")
                 && !matches!(forms[at].as_str(), "," | ";" | ":" | "." | "!" | "?")
             {

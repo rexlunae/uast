@@ -401,12 +401,56 @@ fn subordinate_adverbial_clauses_transfer_across_verb_last_and_svo_languages() {
             .expect("objectless read + if conditional succeeds"),
         "家が静かなら私が読む。"
     );
-    assert_eq!(
-        SentenceAnalysis::read("Der Hund sieht, falls das Haus groß ist.", &de)
-            .expect("German unambiguous falls conditional succeeds")
-            .realize(&de, &en, &[])
-            .expect("de falls -> en"),
-        "The dog sees if the house is big."
+    let de_falls_en = SentenceAnalysis::read("Der Hund sieht, falls das Haus groß ist.", &de)
+        .expect("German unambiguous falls conditional succeeds")
+        .realize(&de, &en, &[])
+        .expect("de falls -> en");
+    assert_eq!(de_falls_en, "If the house is big, the dog sees.");
+    assert!(
+        SentenceAnalysis::read(&de_falls_en, &en).is_ok(),
+        "fronted English conditional from German `falls` must remain unambiguous on re-parse"
+    );
+    // Trailing `if` after a direct-quoted complement (`says "..." if ...`) is
+    // unambiguous because the quote already satisfies `say`'s complement.
+    let quote_then_if = store
+        .read_sentence(
+            "The child says \"the house is quiet\" if the dog sees the man.",
+            &en,
+        )
+        .expect("trailing `if` after quoted complement must succeed");
+    assert!(
+        quote_then_if
+            .analysis
+            .words
+            .iter()
+            .any(|w| w.relation.relation == UniversalRelation::Advcl),
+        "trailing `if` after direct quote must attach as Advcl"
+    );
+    // Pack-defined transitive verb outside built-in list (`confirm`) + trailing
+    // `if` without an object must still be refused conservatively.
+    let mut en_confirm = LanguagePack::new(PackMetadata {
+        name: "Confirm En".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    let mut confirm_lex = lexeme(
+        &en,
+        "confirm",
+        UPos::Verb,
+        "wn:00665886-v",
+        &[("confirm", &["Tense=Pres"])],
+    );
+    confirm_lex.valency = uast_core::Valency::Transitive;
+    en_confirm.catalog.lexicon.push(confirm_lex);
+    let mut confirm_store = PackStore::with_builtins();
+    confirm_store.add(en_confirm);
+    assert!(
+        confirm_store
+            .read_sentence("I confirm if the house is big.", &en)
+            .is_err(),
+        "pack-defined transitive verb `confirm` + bare `if` must be refused as ambiguous"
     );
 
     // 4. English trailing & leading subordinate clauses -> Japanese.
@@ -694,6 +738,25 @@ fn additive_focus_bidirectional_quotes_and_japanese_progressive_aspect() {
             .and_then(|h| rel_clause_quote.analysis.words[h].lemma.as_deref()),
         Some("say"),
         "quote must attach to clause-level `say`, not relative-clause `buy`"
+    );
+    // Conversely, when the relative-clause verb itself is the speaker directly
+    // introducing the quote (`The book which says "the house is quiet" is big.`),
+    // the quote attaches to that relative-clause `say`.
+    let rel_speaker_quote = store
+        .read_sentence("The book which says \"the house is quiet\" is big.", &en)
+        .expect("reads quote governed by relative-clause speaker");
+    let rel_speaker_ccomp = rel_speaker_quote
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.relation.relation == UniversalRelation::Ccomp)
+        .expect("quoted ccomp on relative-clause speaker");
+    assert_eq!(
+        rel_speaker_ccomp
+            .head
+            .and_then(|h| rel_speaker_quote.analysis.words[h].lemma.as_deref()),
+        Some("say"),
+        "quote introduced by relative-clause `says` must attach to `say`"
     );
     // Bare participles cannot head an independent finite sentence without an auxiliary.
     assert!(
