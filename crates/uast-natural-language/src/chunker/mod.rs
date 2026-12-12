@@ -4342,20 +4342,37 @@ impl<'a> Chunker<'a> {
                     verb
                 }
                 // A clause-final copula in a subject-first language (e.g. Hausa
-                // `Gida babba ne.`): predicate precedes its `Cop` auxiliary.
+                // `Gida babba ne.`, Coptic `Ⲡⲓ ⲏⲓ ⲛⲓϣϯ ⲡⲉ.` / `Ⲡⲓ ⲏⲓ ⲛⲓϣϯ ⲁⲛ ⲡⲉ.`):
+                // predicate precedes its optional post-predicate negator and `Cop` auxiliary.
                 Some(UPos::Adj | UPos::Noun | UPos::Propn)
                     if self.follows_its_head(UniversalRelation::Cop)
-                        && words.get(*at + 1).is_some_and(|next| {
+                        && (words.get(*at + 1).is_some_and(|next| {
                             next.upos == UPos::Aux && !is_non_copula_aux(next)
-                        }) =>
+                        }) || (words.get(*at + 1).is_some_and(|next| {
+                            next.upos == UPos::Part
+                                && next
+                                    .features
+                                    .iter()
+                                    .any(|f| f.name == FeatureName::POLARITY)
+                        }) && words.get(*at + 2).is_some_and(|next| {
+                            next.upos == UPos::Aux && !is_non_copula_aux(next)
+                        }))) =>
                 {
                     let predicate = *at;
-                    let cop = *at + 1;
-                    *at += 2;
+                    let neg_opt = if words[*at + 1].upos == UPos::Part {
+                        Some(*at + 1)
+                    } else {
+                        None
+                    };
+                    let cop = if neg_opt.is_some() { *at + 2 } else { *at + 1 };
+                    *at = cop + 1;
                     nodes[predicate].head = None;
                     nodes[predicate].relation = "root".parse().expect("a relation");
                     if let Some(subject) = subject {
                         self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
+                    }
+                    if let Some(neg) = neg_opt {
+                        self.attach(nodes, neg, predicate, UniversalRelation::Advmod);
                     }
                     self.attach(nodes, cop, predicate, UniversalRelation::Cop);
                     predicate
@@ -6704,9 +6721,17 @@ impl<'a> Chunker<'a> {
                         )
                     }))
                     || (self.follows_its_head(UniversalRelation::Cop)
-                        && words.get(*at + 1).is_some_and(|next| {
+                        && (words.get(*at + 1).is_some_and(|next| {
                             next.upos == UPos::Aux && !is_non_copula_aux(next)
-                        }))
+                        }) || (words.get(*at + 1).is_some_and(|next| {
+                            next.upos == UPos::Part
+                                && next
+                                    .features
+                                    .iter()
+                                    .any(|f| f.name == FeatureName::POLARITY)
+                        }) && words.get(*at + 2).is_some_and(|next| {
+                            next.upos == UPos::Aux && !is_non_copula_aux(next)
+                        }))))
                     || (stop_before_predicative_adj
                         && (!self.follows_its_head(UniversalRelation::Amod)
                             || !words.get(*at + 1).is_some_and(|next| {
@@ -7482,6 +7507,84 @@ impl<'a> Chunker<'a> {
                     && nodes[owner].relation.relation == UniversalRelation::Obl
                 {
                     nodes[idx].concept = Some("uast:to".parse().expect("uast:to"));
+                } else if (lang_base == "de" && adp_lemma == "über")
+                    || (lang_base == "es" && adp_lemma == "sobre")
+                {
+                    // Only assign topic `uast:about` when `über` (+ Acc in German)
+                    // or `sobre` governs an `Obl` on a topic-taking predicate
+                    // (`speak`/`think`/`know`/`read`/`ask`/`learn`/`say`).
+                    // Spatial/copular uses (`El gato está sobre el libro.`,
+                    // `Das Kind ist über dem Hund.`) keep spatial meaning or
+                    // stay unresolved rather than becoming speech topics.
+                    let on_topic_verb = nodes[owner].relation.relation == UniversalRelation::Obl
+                        && nodes[owner].head.is_some_and(|h| {
+                            nodes[h].concept.as_ref().is_some_and(|c| {
+                                matches!(
+                                    c.as_str(),
+                                    "uast:speak"
+                                        | "uast:think"
+                                        | "uast:know"
+                                        | "uast:read"
+                                        | "uast:ask"
+                                        | "uast:learn"
+                                        | "uast:say"
+                                )
+                            })
+                        });
+                    if lang_base == "de" {
+                        let mut acc_possible = true;
+                        let mut dat_possible = true;
+                        let mut saw_case = false;
+                        for (j, dep) in nodes.iter().enumerate() {
+                            let in_np = j == owner
+                                || (dep.head == Some(owner)
+                                    && matches!(
+                                        dep.relation.relation,
+                                        UniversalRelation::Det | UniversalRelation::Amod
+                                    ));
+                            if !in_np {
+                                continue;
+                            }
+                            if let Some(cf) =
+                                dep.features.iter().find(|f| f.name == FeatureName::CASE)
+                            {
+                                saw_case = true;
+                                if !cf.values.iter().any(|v| v.as_str() == "Acc") {
+                                    acc_possible = false;
+                                }
+                                if !cf.values.iter().any(|v| v.as_str() == "Dat") {
+                                    dat_possible = false;
+                                }
+                            }
+                        }
+                        if on_topic_verb && (!saw_case || acc_possible) {
+                            nodes[idx].concept = Some("uast:about".parse().expect("uast:about"));
+                        } else if saw_case && dat_possible && !acc_possible {
+                            nodes[idx].concept = Some("uast:over".parse().expect("uast:over"));
+                        }
+                    } else if on_topic_verb {
+                        nodes[idx].concept = Some("uast:about".parse().expect("uast:about"));
+                    } else if nodes[owner].relation.relation == UniversalRelation::Root
+                        || nodes[owner].head.is_none()
+                        || nodes.iter().any(|dep| {
+                            dep.head == Some(owner)
+                                && dep.relation.relation == UniversalRelation::Cop
+                        })
+                    {
+                        nodes[idx].concept = Some("uast:on".parse().expect("uast:on"));
+                    }
+                } else if matches!(lang_base, "fr" | "es") && adp_lemma == "de" {
+                    if nodes[owner].relation.relation == UniversalRelation::Nmod {
+                        nodes[idx].concept = Some("uast:of".parse().expect("uast:of"));
+                    } else if nodes[owner].relation.relation == UniversalRelation::Obl
+                        && nodes[owner].head.is_some_and(|h| {
+                            nodes[h].concept.as_ref().is_some_and(|c| {
+                                matches!(c.as_str(), "uast:go" | "uast:come" | "uast:run")
+                            })
+                        })
+                    {
+                        nodes[idx].concept = Some("uast:from".parse().expect("uast:from"));
+                    }
                 }
             }
         }
@@ -9747,6 +9850,41 @@ impl<'a> Chunker<'a> {
                     .marker
                     .as_ref()
                     .and_then(|(_, marker)| phrase_role(marker))
+                    .or_else(|| {
+                        // In case-inflecting SOV languages without postpositional
+                        // case particles (e.g. Turkic `Юйню кёреди.`), a noun
+                        // explicitly inflected for `Case=Acc` (and not `Case=Nom`)
+                        // marks `Obj` directly even when the subject is dropped.
+                        if words[predicate].upos == UPos::Verb
+                            && words[predicate].lemma != "だ"
+                            && self
+                                .nominal_case(
+                                    words,
+                                    nodes,
+                                    phrase.noun,
+                                    UniversalRelation::Nsubj,
+                                    language,
+                                )
+                                .ok()
+                                .flatten()
+                                == Some(false)
+                            && self
+                                .nominal_case(
+                                    words,
+                                    nodes,
+                                    phrase.noun,
+                                    UniversalRelation::Obj,
+                                    language,
+                                )
+                                .ok()
+                                .flatten()
+                                != Some(false)
+                        {
+                            Some(UniversalRelation::Obj)
+                        } else {
+                            None
+                        }
+                    })
             })
             .collect();
         let unnamed_count = named.iter().filter(|role| role.is_none()).count();
