@@ -76,6 +76,8 @@ fn is_non_copula_aux(word: &Word) -> bool {
         matches!(
             c.as_str(),
             "uast:will_aux"
+                | "uast:would_aux"
+                | "uast:cnd_part"
                 | "uast:can_modal"
                 | "uast:must_modal"
                 | "uast:may_modal"
@@ -90,12 +92,23 @@ fn is_modal_or_future_aux(word: &Word) -> bool {
     word.concept.as_ref().is_some_and(|c| {
         matches!(
             c.as_str(),
-            "uast:can_modal" | "uast:must_modal" | "uast:may_modal" | "uast:will_aux"
+            "uast:can_modal"
+                | "uast:must_modal"
+                | "uast:may_modal"
+                | "uast:will_aux"
+                | "uast:would_aux"
         ) || (*c == uast_core::ConceptId::COPULA
             && word.features.iter().any(|f| {
                 f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Fut")
             }))
     })
+}
+
+/// Whether `word` is an analytic conditional particle (`uast:cnd_part`, e.g. Russian `бы`).
+fn is_cnd_part(word: &Word) -> bool {
+    word.concept
+        .as_ref()
+        .is_some_and(|c| c.as_str() == "uast:cnd_part")
 }
 
 /// Returns the index of the first `,` token outside any balanced quotation.
@@ -2816,18 +2829,19 @@ impl<'a> Chunker<'a> {
             // so postpositive adjectives on the subject (*Can the child present
             // read the book?*) remain part of the subject NP.
             let is_copular_aux = words[aux].concept.as_ref() == Some(&uast_core::ConceptId::COPULA)
-                || !matches!(
-                    words[aux].lemma.as_str(),
-                    "do" | "can"
-                        | "could"
-                        | "will"
-                        | "would"
-                        | "shall"
-                        | "should"
-                        | "may"
-                        | "might"
-                        | "must"
-                );
+                || (!is_non_copula_aux(&words[aux])
+                    && !matches!(
+                        words[aux].lemma.as_str(),
+                        "do" | "can"
+                            | "could"
+                            | "will"
+                            | "would"
+                            | "shall"
+                            | "should"
+                            | "may"
+                            | "might"
+                            | "must"
+                    ));
             let subject =
                 self.noun_phrase_inner(words, nodes, at, language, is_copular_aux, false)?;
             let mut post_subject_modifiers = Vec::new();
@@ -3080,18 +3094,25 @@ impl<'a> Chunker<'a> {
             None
         };
         // Pre-predicate adverbial or negation modifiers (such as Spanish *no*
-        // before *es*, or Russian *не* before *большая* / *видит*).
+        // before *es*, or Russian *не* / *бы* before *большая* / *видела*).
         let mut pre_modifiers = Vec::new();
-        while words.get(*at).is_some_and(|word| {
-            word.upos == UPos::Adv
+        let mut pre_cnd: Option<usize> = None;
+        while let Some(word) = words.get(*at) {
+            if is_cnd_part(word) && pre_cnd.is_none() {
+                pre_cnd = Some(*at);
+                *at += 1;
+            } else if word.upos == UPos::Adv
                 || (word.upos == UPos::Part
                     && word
                         .features
                         .iter()
                         .any(|feature| feature.name == FeatureName::POLARITY))
-        }) {
-            pre_modifiers.push(*at);
-            *at += 1;
+            {
+                pre_modifiers.push(*at);
+                *at += 1;
+            } else {
+                break;
+            }
         }
         // Pre-verbal object clitics (e.g. French `L'enfant le voit.`,
         // `L'enfant nous voit.`, `L'enfant ne le voit pas.`, `Ne le vois pas!`).
@@ -3262,6 +3283,41 @@ impl<'a> Chunker<'a> {
                 self.attach(nodes, modifier, root, UniversalRelation::Advmod);
             }
         }
+        if let Some(cnd_idx) = pre_cnd {
+            let already_has_cnd = nodes.iter().any(|dep| {
+                dep.head == Some(root)
+                    && dep.relation.relation == UniversalRelation::Aux
+                    && dep
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:cnd_part")
+            });
+            if already_has_cnd {
+                return Err(LanguageError::new(format!(
+                    "duplicate conditional particle {:?}",
+                    words[cnd_idx].form
+                )));
+            }
+            let has_past_carrier = (nodes[root].upos == UPos::Verb
+                && nodes[root].features.iter().any(|f| {
+                    f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")
+                }))
+                || nodes.iter().any(|dep| {
+                    dep.head == Some(root)
+                        && dep.relation.relation == UniversalRelation::Cop
+                        && dep.features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() == "Past")
+                        })
+                });
+            if !has_past_carrier {
+                return Err(LanguageError::new(format!(
+                    "conditional particle {:?} requires a past-tense verb or copula",
+                    words[cnd_idx].form
+                )));
+            }
+            self.attach(nodes, cnd_idx, root, UniversalRelation::Aux);
+        }
 
         // Coordination: a conjunction joins another clause to this one, and
         // the later clause hangs from the first as `conj`.
@@ -3311,6 +3367,24 @@ impl<'a> Chunker<'a> {
     ) -> Result<usize, LanguageError> {
         let copula = *at;
         *at += 1;
+        // Post-copula conditional particle (Russian `Дом был бы большой.`,
+        // `Собака была бы в доме.`): requires a past-tense copula.
+        let post_copula_cnd = if words.get(*at).is_some_and(is_cnd_part) {
+            let cop_is_past = words[copula].features.iter().any(|f| {
+                f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")
+            });
+            if !cop_is_past {
+                return Err(LanguageError::new(format!(
+                    "conditional particle {:?} requires a past-tense copula, not {:?}",
+                    words[*at].form, words[copula].form
+                )));
+            }
+            let cnd = *at;
+            *at += 1;
+            Some(cnd)
+        } else {
+            None
+        };
         // Post-copula adverbial or negation modifiers (such as English *not* in
         // *is not big*, or German *nicht* in *ist nicht groß*).
         let mut post_copula_modifiers = Vec::new();
@@ -3403,6 +3477,9 @@ impl<'a> Chunker<'a> {
                 }
                 self.license_aux_complement(words, nodes, copula, verb, language)?;
                 self.attach(nodes, copula, verb, UniversalRelation::Aux);
+                if let Some(cnd_idx) = post_copula_cnd {
+                    self.attach(nodes, cnd_idx, verb, UniversalRelation::Aux);
+                }
                 for modifier in post_copula_modifiers {
                     self.attach(nodes, modifier, verb, UniversalRelation::Advmod);
                 }
@@ -3419,6 +3496,9 @@ impl<'a> Chunker<'a> {
                 let pred = self.copular(words, nodes, at, subject, language)?;
                 self.license_aux_complement(words, nodes, copula, inner_cop, language)?;
                 self.attach(nodes, copula, pred, UniversalRelation::Aux);
+                if let Some(cnd_idx) = post_copula_cnd {
+                    self.attach(nodes, cnd_idx, pred, UniversalRelation::Aux);
+                }
                 for modifier in post_copula_modifiers {
                     self.attach(nodes, modifier, pred, UniversalRelation::Advmod);
                 }
@@ -3491,6 +3571,9 @@ impl<'a> Chunker<'a> {
             UniversalRelation::Cop
         };
         self.attach(nodes, copula, predicate, aux_relation);
+        if let Some(cnd_idx) = post_copula_cnd {
+            self.attach(nodes, cnd_idx, predicate, UniversalRelation::Aux);
+        }
         for modifier in post_copula_modifiers {
             self.attach(nodes, modifier, predicate, UniversalRelation::Advmod);
         }
@@ -3513,6 +3596,22 @@ impl<'a> Chunker<'a> {
         nodes[verb].relation = "root".parse().expect("a relation");
         if let Some(subject) = subject {
             self.attach(nodes, subject, verb, UniversalRelation::Nsubj);
+        }
+        // Post-verbal conditional particle (Russian `Собака видела бы дом.`,
+        // `Собака не видела бы дом.`): requires a past-tense verb.
+        if words.get(*at).is_some_and(is_cnd_part) {
+            let verb_is_past = words[verb].features.iter().any(|f| {
+                f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")
+            });
+            if !verb_is_past {
+                return Err(LanguageError::new(format!(
+                    "conditional particle {:?} requires a past-tense verb, not {:?}",
+                    words[*at].form, words[verb].form
+                )));
+            }
+            let cnd = *at;
+            *at += 1;
+            self.attach(nodes, cnd, verb, UniversalRelation::Aux);
         }
         // A verb-initial clause has no subject before the verb, so the one it
         // finds after it fills this slot and the phrase after that is the
@@ -4343,8 +4442,16 @@ impl<'a> Chunker<'a> {
         }
         let licenses_inf = matches!(
             words[aux].lemma.as_str(),
-            "do" | "can" | "will" | "shall" | "may" | "must"
-        );
+            "do" | "can"
+                | "could"
+                | "will"
+                | "would"
+                | "shall"
+                | "should"
+                | "may"
+                | "might"
+                | "must"
+        ) || is_modal_or_future_aux(&words[aux]);
         if !licenses_inf {
             return Ok(());
         }
@@ -5196,10 +5303,22 @@ impl<'a> Chunker<'a> {
             if self.profile.agreement.agrees(&nodes[noun].relation) {
                 continue;
             }
-            let is_basque_verb = base_lang == Some("eu")
+            let is_ergative_verb = (base_lang == Some("eu")
                 && nodes[noun]
                     .head
-                    .is_some_and(|head| nodes[head].upos == UPos::Verb);
+                    .is_some_and(|head| nodes[head].upos == UPos::Verb))
+                || (base_lang == Some("kl")
+                    && nodes[noun].head.is_some_and(|head| {
+                        nodes[head].upos == UPos::Verb
+                            && (nodes.iter().any(|dep| {
+                                dep.head == Some(head)
+                                    && dep.relation.relation == UniversalRelation::Obj
+                            }) || self
+                                .catalog
+                                .lexicon
+                                .get(words[head].lexeme_index)
+                                .is_some_and(|lex| lex.valency == uast_core::Valency::Transitive))
+                    }));
             let is_georgian_past_verb = matches!(base_lang, Some("ka" | "ne"))
                 && nodes[noun].head.is_some_and(|head| {
                     nodes[head].upos == UPos::Verb
@@ -5310,7 +5429,7 @@ impl<'a> Chunker<'a> {
                 Some(&gen_case)
             } else if is_par_negated_obj {
                 Some(&par_case)
-            } else if (is_georgian_past_verb || is_basque_verb)
+            } else if (is_georgian_past_verb || is_ergative_verb)
                 && nodes[noun].relation.relation == UniversalRelation::Nsubj
             {
                 Some(&erg_case)
@@ -6151,11 +6270,16 @@ impl<'a> Chunker<'a> {
                 && nodes[predicate].features.iter().any(|f| {
                     f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")
                 });
-        let is_basque_verb = language.as_str().split('-').next() == Some("eu")
-            && nodes[predicate].upos == UPos::Verb;
+        let is_ergative_verb = (language.as_str().split('-').next() == Some("eu")
+            && nodes[predicate].upos == UPos::Verb)
+            || (language.as_str().split('-').next() == Some("kl")
+                && nodes[predicate].upos == UPos::Verb
+                && nodes.iter().any(|dep| {
+                    dep.head == Some(predicate) && dep.relation.relation == UniversalRelation::Obj
+                }));
         let subject_case = if is_ru_num_subject {
             Some(&gen_case)
-        } else if is_georgian_past_verb || is_basque_verb {
+        } else if is_georgian_past_verb || is_ergative_verb {
             Some(&erg_case)
         } else {
             self.profile
@@ -6538,31 +6662,32 @@ impl<'a> Chunker<'a> {
                         f.name == FeatureName::TENSE
                             && f.values.iter().any(|v| v.as_str() == "Past")
                     });
-                let is_obj_only = if base_lang == Some("eu") && words[root].upos == UPos::Verb {
-                    nodes[*only].features.iter().any(|f| {
-                        f.name == FeatureName::CASE
-                            && f.values.iter().any(|v| v.as_str() == "Abs")
-                            && !f.values.iter().any(|v| v.as_str() == "Erg")
-                    })
-                } else if is_ka_past {
-                    nodes[*only].features.iter().any(|f| {
-                        f.name == FeatureName::CASE
-                            && f.values.iter().any(|v| v.as_str() == "Nom")
-                            && !f.values.iter().any(|v| v.as_str() == "Erg")
-                    })
-                } else if base_lang == Some("ka") && words[root].upos == UPos::Verb {
-                    nodes[*only].features.iter().any(|f| {
-                        f.name == FeatureName::CASE
-                            && f.values.iter().any(|v| v.as_str() == "Dat")
-                            && !f.values.iter().any(|v| v.as_str() == "Nom")
-                    })
-                } else {
-                    nodes[*only].features.iter().any(|f| {
-                        f.name == FeatureName::CASE
-                            && f.values.iter().any(|v| v.as_str() == "Acc")
-                            && !f.values.iter().any(|v| v.as_str() == "Nom")
-                    })
-                };
+                let is_obj_only =
+                    if matches!(base_lang, Some("eu" | "kl")) && words[root].upos == UPos::Verb {
+                        nodes[*only].features.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Abs")
+                                && !f.values.iter().any(|v| v.as_str() == "Erg")
+                        })
+                    } else if is_ka_past {
+                        nodes[*only].features.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Nom")
+                                && !f.values.iter().any(|v| v.as_str() == "Erg")
+                        })
+                    } else if base_lang == Some("ka") && words[root].upos == UPos::Verb {
+                        nodes[*only].features.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Dat")
+                                && !f.values.iter().any(|v| v.as_str() == "Nom")
+                        })
+                    } else {
+                        nodes[*only].features.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Acc")
+                                && !f.values.iter().any(|v| v.as_str() == "Nom")
+                        })
+                    };
                 if is_obj_only
                     && words[root].upos == UPos::Verb
                     && self.profile.null_subject.allows(&nodes[root].features)
@@ -7111,7 +7236,7 @@ impl<'a> Chunker<'a> {
 
         if matches!(
             language.as_str().split('-').next(),
-            Some("ka" | "ne" | "eu")
+            Some("ka" | "ne" | "eu" | "kl")
         ) {
             self.case_from_relation(&words, &mut nodes, language)?;
         }

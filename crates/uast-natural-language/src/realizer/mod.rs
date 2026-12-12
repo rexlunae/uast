@@ -85,7 +85,7 @@ impl<'a> Realizer<'a> {
         // Case belongs to the relation, and a determiner agrees in it, so it
         // is assigned before anything is ordered or inflected.
         let mut analysis = analysis.clone();
-        assign_case(&mut analysis, language, profile);
+        assign_case(&mut analysis, language, profile, &self.catalog.lexicon);
         // Mark object pronouns as `Clitic=Yes` before linearization when the
         // target language's lexeme realizes that case as a pre-verbal clitic
         // (e.g. French `L'enfant le voit.`, `L'enfant ne le voit pas.`).
@@ -1368,7 +1368,17 @@ impl<'a> Realizer<'a> {
                                     || infl.features.iter().any(|listed| listed.covers(known))
                             })
                     });
-                    if !compatible {
+                    let marks_category_in_tense = lexeme.inflections.iter().any(|infl| {
+                        infl.features.iter().any(|f| f.name == feature.name)
+                            && features.iter().all(|known| {
+                                !lexeme
+                                    .inflections
+                                    .iter()
+                                    .any(|i| i.features.iter().any(|f| f.name == known.name))
+                                    || infl.features.iter().any(|listed| listed.covers(known))
+                            })
+                    });
+                    if !compatible && !marks_category_in_tense {
                         continue;
                     }
                 }
@@ -1645,13 +1655,15 @@ impl<'a> Realizer<'a> {
                 }
             }
 
-            // Finnic (`fi`, `et`) connegative verb/copula agreement: under
-            // negative auxiliary `ei`, the copula (`ole`/`ollut`/`olnud`) and
-            // main verb (`näe`/`nähnyt`/`näinud`, `lue`/`lukenut`/`lugenud`)
-            // MUST take a connegative form rather than falling back to an
-            // affirmative finite form (`on`, `oli`, `näkee`, `näeb`).
-            if matches!(language.as_str().split('-').next(), Some("fi" | "et"))
-                && is_verbal
+            // Dependent negative polarity agreement:
+            // - Finnic (`fi`, `et`) connegative verb/copula under `ei`
+            // - Celtic (`ga` lenited verb `fheiceann` under `ní`, `br` negative
+            //   copula `n'eo`/`n'oa` under `ket`) whenever the lexeme lists a
+            //   matching `Polarity=Neg` form alongside its separate negator.
+            if matches!(
+                language.as_str().split('-').next(),
+                Some("fi" | "et" | "ga" | "br")
+            ) && is_verbal
                 && !features.iter().any(|own| own.name == FeatureName::POLARITY)
             {
                 let clause_head = if word.relation.relation == UniversalRelation::Cop {
@@ -1667,23 +1679,34 @@ impl<'a> Realizer<'a> {
                                 && f.values.iter().any(|v| v.as_str() == "Neg")
                         })
                 });
-                if clause_has_neg {
-                    let is_finnish_past = language.as_str().split('-').next() == Some("fi")
-                        && features.iter().any(|f| {
-                            f.name == FeatureName::TENSE
-                                && f.values.iter().any(|v| v.as_str() == "Past")
+                let neg_feat: uast_core::Feature = "Polarity=Neg".parse().expect("Polarity=Neg");
+                let is_finnic = matches!(language.as_str().split('-').next(), Some("fi" | "et"));
+                let lexeme_has_neg_for_tense = is_finnic
+                    || lexeme.inflections.iter().any(|inf| {
+                        inf.features.contains(&neg_feat)
+                            && features
+                                .iter()
+                                .find(|f| f.name == FeatureName::TENSE)
+                                .is_none_or(|t| inf.features.iter().any(|f| f.covers(t)))
+                    });
+                if clause_has_neg && lexeme_has_neg_for_tense {
+                    if is_finnic {
+                        let is_finnish_past = language.as_str().split('-').next() == Some("fi")
+                            && features.iter().any(|f| {
+                                f.name == FeatureName::TENSE
+                                    && f.values.iter().any(|v| v.as_str() == "Past")
+                            });
+                        features.retain(|f| {
+                            f.name != FeatureName::PERSON
+                                && (is_finnish_past || f.name != FeatureName::NUMBER)
                         });
-                    features.retain(|f| {
-                        f.name != FeatureName::PERSON
-                            && (is_finnish_past || f.name != FeatureName::NUMBER)
-                    });
-                    own_features.retain(|f| {
-                        f.name != FeatureName::PERSON
-                            && (is_finnish_past || f.name != FeatureName::NUMBER)
-                    });
-                    let neg: uast_core::Feature = "Polarity=Neg".parse().expect("Polarity=Neg");
-                    features.push(neg.clone());
-                    own_features.push(neg);
+                        own_features.retain(|f| {
+                            f.name != FeatureName::PERSON
+                                && (is_finnish_past || f.name != FeatureName::NUMBER)
+                        });
+                    }
+                    features.push(neg_feat.clone());
+                    own_features.push(neg_feat);
                 }
             }
 
@@ -1896,15 +1919,23 @@ impl<'a> Realizer<'a> {
                                 && f.values.iter().any(|v| v.as_str() == "Past")
                         })
                 });
-            let is_basque_verb = lang_base == Some("eu")
+            let is_ergative_verb = (lang_base == Some("eu")
                 && word
                     .head
-                    .is_some_and(|head| analysis.words[head].upos == UPos::Verb);
+                    .is_some_and(|head| analysis.words[head].upos == UPos::Verb))
+                || (lang_base == Some("kl")
+                    && word.head.is_some_and(|head| {
+                        analysis.words[head].upos == UPos::Verb
+                            && analysis.words.iter().any(|dep| {
+                                dep.head == Some(head)
+                                    && dep.relation.relation == UniversalRelation::Obj
+                            })
+                    }));
             if is_gen_negated_obj {
                 features.push("Case=Gen".parse().expect("Case=Gen"));
             } else if is_par_negated_obj {
                 features.push("Case=Par".parse().expect("Case=Par"));
-            } else if (is_basque_verb || is_georgian_past_verb)
+            } else if (is_ergative_verb || is_georgian_past_verb)
                 && word.relation.relation == UniversalRelation::Nsubj
             {
                 features.push("Case=Erg".parse().expect("Case=Erg"));
@@ -2189,7 +2220,9 @@ impl<'a> Realizer<'a> {
                 .cloned()
                 .collect()
         };
-        if let Some(form) = self.write(lexeme, lemma, &spellable, word.upos, profile) {
+        if let Some(form) = self.write(lexeme, lemma, &spellable, word.upos, profile)
+            && !form_contradicts_features(lexeme, &form, &features)
+        {
             return Ok(form);
         }
         // A feature no inflection of this entry expresses, and that is not one
@@ -2301,6 +2334,7 @@ impl<'a> Realizer<'a> {
         if features.len() != word.features.len()
             && features != word.features
             && let Some(form) = self.write(lexeme, lemma, &word.features, word.upos, profile)
+            && !form_contradicts_features(lexeme, &form, &features)
         {
             return Ok(form);
         }
@@ -2343,6 +2377,25 @@ impl<'a> Realizer<'a> {
     ) -> Option<String> {
         select_form(lexeme, lemma, features, Some(upos), profile)
     }
+}
+
+/// Whether every paradigm reading of `form` in `lexeme` explicitly contradicts
+/// at least one requested feature in `requested` (for example, returning a
+/// `NounClass=Bantu1` verb form when `NounClass=Bantu9` was requested).
+fn form_contradicts_features(
+    lexeme: &uast_core::Lexeme,
+    form: &str,
+    requested: &[uast_core::Feature],
+) -> bool {
+    lexeme.inflections.iter().any(|inf| inf.form == form)
+        && lexeme.matching_inflections(form).all(|inf| {
+            requested.iter().any(|req| {
+                inf.features
+                    .iter()
+                    .find(|listed| listed.name == req.name)
+                    .is_some_and(|listed| !listed.covers(req))
+            })
+        })
 }
 
 fn surface_features(lexeme: &uast_core::Lexeme, form: &str) -> Vec<uast_core::Feature> {
@@ -2818,6 +2871,7 @@ fn assign_case(
     analysis: &mut DependencyAnalysis,
     language: &LanguageTag,
     profile: &LanguageProfile,
+    lexicon: &[uast_core::Lexeme],
 ) {
     let lang_base = language.as_str().split('-').next().unwrap_or("");
     let adp_cases: Vec<Option<uast_core::Feature>> = (0..analysis.words.len())
@@ -2860,11 +2914,32 @@ fn assign_case(
                     .expect("negated object case"),
                 );
             }
-            if lang_base == "eu"
+            if (lang_base == "eu"
                 && word.relation.relation == UniversalRelation::Nsubj
                 && word
                     .head
-                    .is_some_and(|h| analysis.words[h].upos == UPos::Verb)
+                    .is_some_and(|h| analysis.words[h].upos == UPos::Verb))
+                || (lang_base == "kl"
+                    && word.relation.relation == UniversalRelation::Nsubj
+                    && word.head.is_some_and(|h| {
+                        analysis.words[h].upos == UPos::Verb
+                            && (analysis.words.iter().any(|dep| {
+                                dep.head == Some(h)
+                                    && dep.relation.relation == UniversalRelation::Obj
+                            }) || analysis.words[h]
+                                .lemma
+                                .as_deref()
+                                .and_then(|lemma| {
+                                    lexicon_entry_for_word(
+                                        lexicon,
+                                        language,
+                                        lemma,
+                                        Some(analysis.words[h].upos),
+                                        analysis.words[h].concept.as_ref(),
+                                    )
+                                })
+                                .is_some_and(|lex| lex.valency == uast_core::Valency::Transitive))
+                    }))
             {
                 return Some("Case=Erg".parse().expect("Case=Erg"));
             }
