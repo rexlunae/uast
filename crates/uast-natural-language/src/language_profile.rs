@@ -315,8 +315,8 @@ impl LanguageProfile {
     /// imperative may stand without a subject, and pronouns show case.
     pub fn english() -> Self {
         let mut rules = vec![
-            Rule::before(UniversalRelation::Nsubj, 0).only(&["PronType=Int"]),
-            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Nsubj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Aux, 9).only(&["VerbForm=Inf"]),
@@ -422,7 +422,7 @@ impl LanguageProfile {
     /// morphology remain incomplete.
     pub fn french() -> Self {
         let mut rules = vec![
-            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::after(UniversalRelation::Amod, 1),
             // French bipartite negation: clitic `ne` precedes the finite
@@ -509,7 +509,7 @@ impl LanguageProfile {
     pub fn spanish() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Case, 0),
-            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::after(UniversalRelation::Amod, 1),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
@@ -628,8 +628,8 @@ impl LanguageProfile {
     /// cases.
     pub fn german() -> Self {
         let mut rules = vec![
-            Rule::before(UniversalRelation::Nsubj, 0).only(&["PronType=Int"]),
-            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Nsubj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Iobj, 4).when_head(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Obj, 5).when_head(&["VerbForm=Inf"]),
@@ -735,8 +735,8 @@ impl LanguageProfile {
     /// ```
     pub fn russian() -> Self {
         let mut rules = vec![
-            Rule::before(UniversalRelation::Nsubj, 0).only(&["PronType=Int"]),
-            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Nsubj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Nsubj, 2),
@@ -3203,7 +3203,7 @@ impl LanguageProfile {
     /// and analytic passive (`estas -ata de`).
     pub fn esperanto() -> Self {
         let mut rules = vec![
-            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),

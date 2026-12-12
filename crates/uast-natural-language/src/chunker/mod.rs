@@ -3393,7 +3393,36 @@ impl<'a> Chunker<'a> {
                     if let Ok(post_np) =
                         self.noun_phrase_after_predicate(words, nodes, at, language)
                     {
-                        let wh_is_obj = if adp_opt.is_some() {
+                        let verb_requires_plur = self
+                            .catalog
+                            .lexicon
+                            .get(words[verb_idx].lexeme_index)
+                            .is_some_and(|entry| {
+                                let matching: Vec<_> = entry
+                                    .matching_inflections(&words[verb_idx].form)
+                                    .filter(|inf| {
+                                        !inf.features.iter().any(|f| {
+                                            f.name == FeatureName::VERB_FORM
+                                                && f.values.iter().any(|v| v.as_str() == "Inf")
+                                        })
+                                    })
+                                    .collect();
+                                !matching.is_empty()
+                                    && matching.iter().all(|inf| {
+                                        inf.features.iter().any(|f| {
+                                            f.name == FeatureName::NUMBER
+                                                && f.values.contains(&FeatureValue::PLUR)
+                                                && !f.values.contains(&FeatureValue::SING)
+                                        })
+                                    })
+                            });
+                        let wh_is_sing_only = words[wh_idx].features.iter().any(|f| {
+                            f.name == FeatureName::NUMBER
+                                && f.values.contains(&FeatureValue::SING)
+                                && !f.values.contains(&FeatureValue::PLUR)
+                        });
+                        let agreement_forces_obj = verb_requires_plur && wh_is_sing_only;
+                        let wh_is_obj = if adp_opt.is_some() || agreement_forces_obj {
                             true
                         } else if matches!(lang_base, "fr" | "es") {
                             words[wh_idx]

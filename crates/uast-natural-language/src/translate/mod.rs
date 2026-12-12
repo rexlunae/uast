@@ -1416,6 +1416,19 @@ impl Translator {
                 }
             }
         }
+        if to_base == "fr"
+            && out.words.iter().any(|word| {
+                word.relation.relation == UniversalRelation::Nsubj
+                    && word
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:what")
+            })
+        {
+            return Err(LanguageError::new(
+                "French subject interrogative `what` (`qu'est-ce qui`) is not yet supported",
+            ));
+        }
         if to_base != "es" {
             for (idx, word) in out.words.iter().enumerate() {
                 if word.upos == UPos::Punct

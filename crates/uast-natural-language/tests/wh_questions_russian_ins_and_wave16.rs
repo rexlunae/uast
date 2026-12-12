@@ -195,6 +195,60 @@ fn wh_subject_and_object_questions_cross_translate_across_six_languages() {
         SentenceAnalysis::read("What does the dog see the house?", &en).is_err(),
         "fronted `wh` object must reject an explicit duplicate direct object"
     );
+
+    // 6. Review fixes: negative French/Spanish object `wh`-questions keep
+    //    negators with the verb, plural verbs disambiguate object `wh`-questions
+    //    (`Was sehen die Hunde?`, `Qui voient les chiens?`), French subject `what`
+    //    is honestly refused instead of reversed, and Spanish `¿` stays before `Qué`.
+    let en_what_neg = SentenceAnalysis::read("What does the dog not see?", &en)
+        .expect("reads en What does the dog not see?");
+    assert_eq!(
+        en_what_neg
+            .realize(&en, &fr, &[])
+            .expect("en->fr Que ne voit pas le chien?"),
+        "Que ne voit pas le chien?"
+    );
+    assert_eq!(
+        en_what_neg
+            .realize(&en, &es, &[])
+            .expect("en->es Qué no ve el perro?"),
+        "Qué no ve el perro?"
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Was sehen die Hunde?", &de)
+            .expect("reads de Was sehen die Hunde?")
+            .realize(&de, &en, &[])
+            .expect("de->en What do the dogs see?"),
+        "What do the dogs see?"
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Qui voient les chiens?", &fr)
+            .expect("reads fr Qui voient les chiens?")
+            .realize(&fr, &en, &[])
+            .expect("fr->en Who do the dogs see?"),
+        "Who do the dogs see?"
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Что видят собаки?", &ru)
+            .expect("reads ru Что видят собаки?")
+            .realize(&ru, &en, &[])
+            .expect("ru->en What do dogs see?"),
+        "What do dogs see?"
+    );
+    assert!(
+        SentenceAnalysis::read("What sees the dog?", &en)
+            .expect("reads en What sees the dog?")
+            .realize(&en, &fr, &[])
+            .is_err(),
+        "French must refuse subject `what` (`qu'est-ce qui`) rather than reversing it to `Que voit le chien?`"
+    );
+    assert_eq!(
+        SentenceAnalysis::read("¿Qué ve el perro?", &es)
+            .expect("reads es ¿Qué ve el perro?")
+            .realize(&es, &es, &[])
+            .expect("es->es preserves opening ¿ before Qué"),
+        "¿Qué ve el perro?"
+    );
 }
 
 #[test]

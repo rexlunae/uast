@@ -391,8 +391,33 @@ impl<'a> Realizer<'a> {
                     order.iter().position(|&idx| idx == v_idx),
                 ) && subj_start < v_pos
                 {
-                    order.remove(v_pos);
-                    order.insert(subj_start, v_idx);
+                    let subj_tokens: Vec<usize> =
+                        order.iter().copied().filter(|&idx| in_subj(idx)).collect();
+                    order.retain(|&idx| !in_subj(idx));
+                    // Place the subject subtree after the finite verb and any
+                    // post-verbal negator (`pas`), keeping preverbal `ne`/`no`
+                    // attached directly before the verb (`Que ne voit pas le
+                    // chien?`, `Qué no ve el perro?`).
+                    if let Some(new_v_pos) = order.iter().position(|&idx| idx == v_idx) {
+                        let mut insert_at = new_v_pos + 1;
+                        while let Some(&tok) = order.get(insert_at) {
+                            let w = &analysis.words[tok];
+                            if w.head == Some(v_idx)
+                                && w.relation.relation == UniversalRelation::Advmod
+                                && w.features.iter().any(|f| {
+                                    f.name == FeatureName::POLARITY
+                                        && f.values.iter().any(|v| v.as_str() == "Neg")
+                                })
+                            {
+                                insert_at += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        for (offset, tok) in subj_tokens.into_iter().enumerate() {
+                            order.insert(insert_at + offset, tok);
+                        }
+                    }
                 }
             }
         }
@@ -896,7 +921,14 @@ impl<'a> Realizer<'a> {
             // known: a fused run is one token, and its first word may not be
             // the one that opens it ("da me lo" is "dámelo"). A script without
             // case has no capital to put there.
-            if at == 0 && profile.orthography.cased {
+            let first_word_at = order
+                .iter()
+                .position(|&idx| {
+                    !(analysis.words[idx].upos == UPos::Punct
+                        && matches!(analysis.words[idx].form.as_str(), "¿" | "¡"))
+                })
+                .unwrap_or(0);
+            if at == first_word_at && profile.orthography.cased {
                 token = capitalized_for(&token, lang_base);
             }
             let punct_side = if width == 1 {
