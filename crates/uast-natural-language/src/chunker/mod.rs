@@ -66,6 +66,7 @@ fn is_ditransitive_verb(word: &Word) -> bool {
                 | "dávat"
                 | "dar"
                 | "donner"
+                | "doni"
         )
 }
 
@@ -4322,21 +4323,41 @@ impl<'a> Chunker<'a> {
                             dep.head == Some(verb)
                                 && dep.relation.relation == UniversalRelation::Obj
                         });
+                        let already_has_iobj = nodes.iter().any(|dep| {
+                            dep.head == Some(verb)
+                                && dep.relation.relation == UniversalRelation::Iobj
+                        });
                         if already_has_obj {
-                            return Err(LanguageError::new(format!(
-                                "verb {:?} already governs a direct object alongside a pre-verbal clitic",
-                                words[verb].form
-                            )));
-                        }
-                        let count = pre_clitics.len();
-                        for (pos, (clitic, clitic_feats)) in pre_clitics.into_iter().enumerate() {
-                            nodes[clitic].features = clitic_feats;
-                            let rel = if count > 1 && pos == 0 {
-                                UniversalRelation::Iobj
+                            let single_dat_clitic = pre_clitics.len() == 1
+                                && is_ditransitive_verb(&words[verb])
+                                && !already_has_iobj
+                                && pre_clitics[0].1.iter().any(|f| {
+                                    f.name == FeatureName::CASE
+                                        && f.values.iter().any(|v| v.as_str() == "Dat")
+                                });
+                            if single_dat_clitic {
+                                let (clitic, clitic_feats) =
+                                    pre_clitics.into_iter().next().unwrap();
+                                nodes[clitic].features = clitic_feats;
+                                self.attach(nodes, clitic, verb, UniversalRelation::Iobj);
                             } else {
-                                UniversalRelation::Obj
-                            };
-                            self.attach(nodes, clitic, verb, rel);
+                                return Err(LanguageError::new(format!(
+                                    "verb {:?} already governs a direct object alongside a pre-verbal clitic",
+                                    words[verb].form
+                                )));
+                            }
+                        } else {
+                            let count = pre_clitics.len();
+                            for (pos, (clitic, clitic_feats)) in pre_clitics.into_iter().enumerate()
+                            {
+                                nodes[clitic].features = clitic_feats;
+                                let rel = if count > 1 && pos == 0 {
+                                    UniversalRelation::Iobj
+                                } else {
+                                    UniversalRelation::Obj
+                                };
+                                self.attach(nodes, clitic, verb, rel);
+                            }
                         }
                     }
                     verb
@@ -5277,6 +5298,8 @@ impl<'a> Chunker<'a> {
                         && object.is_none()
                         && self.valency_of(&words[verb], language) == Some(true)
                         && words[adp_idx].lemma.eq_ignore_ascii_case("a")
+                        && !(is_ditransitive_verb(&words[verb])
+                            && self.starts_noun_phrase(words, *at))
                         && words[phrase].features.iter().any(|f| {
                             f.name.as_str() == "Animacy"
                                 && f.values.iter().any(|v| v.as_str() == "Hum")
@@ -5890,6 +5913,10 @@ impl<'a> Chunker<'a> {
                         object = Some(nominal);
                     } else if more_follows
                         && indirect_object.is_none()
+                        && !matches!(
+                            language.as_str().split('-').next(),
+                            Some("eo" | "fr" | "es")
+                        )
                         && (is_ditransitive_verb(&words[verb])
                             || self.nominal_case(
                                 words,
@@ -7589,6 +7616,44 @@ impl<'a> Chunker<'a> {
                 }
             }
         }
+        // Normalize prepositional recipients (`to the child`, `à l'enfant`,
+        // `al niño`, `al la infano`) on ditransitive verbs (`uast:give`) from
+        // `Obl` to `Iobj` so double-object (`gives the child the book`,
+        // `даёт ребёнку книгу`, `gibt dem Kind das Buch`) and prepositional
+        // ditransitives share a single canonical semantic frame.
+        {
+            let recipient_promotes: Vec<usize> = (0..nodes.len())
+                .filter(|&owner| {
+                    if nodes[owner].relation.relation != UniversalRelation::Obl {
+                        return false;
+                    }
+                    let Some(verb_idx) = nodes[owner].head else {
+                        return false;
+                    };
+                    if !is_ditransitive_verb(&words[verb_idx]) {
+                        return false;
+                    }
+                    let already_has_iobj = nodes.iter().any(|dep| {
+                        dep.head == Some(verb_idx)
+                            && dep.relation.relation == UniversalRelation::Iobj
+                    });
+                    if already_has_iobj {
+                        return false;
+                    }
+                    nodes.iter().any(|dep| {
+                        dep.head == Some(owner)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:to")
+                    })
+                })
+                .collect();
+            for owner in recipient_promotes {
+                nodes[owner].relation.relation = UniversalRelation::Iobj;
+            }
+        }
         self.resolve_reflexive_binding(&mut nodes)?;
         self.normalize_modal_negation_semantics(&mut nodes, language);
         self.finish(
@@ -9137,8 +9202,8 @@ impl<'a> Chunker<'a> {
         }
 
         // 2. Optional negation/adverb immediately before the final copula or at
-        //    clause end after a predicate adjective (e.g. Hindi `बड़ा नहीं है`,
-        //    Turkish `büyük değil`).
+        //    clause end after a predicate adjective or copula (e.g. Hindi
+        //    `बड़ा नहीं है`, Turkish `büyük değil`, Mizo `In lian ni lo.`).
         while tail > 1
             && words[tail - 1].upos == UPos::Part
             && words[tail - 1]
@@ -9148,6 +9213,21 @@ impl<'a> Chunker<'a> {
         {
             tail -= 1;
             post_pred_mods.push(tail);
+        }
+
+        // 2b. Clause-final copula immediately preceding a post-copular negator
+        //     (e.g. Mizo `In lian ni lo.`).
+        if trailing_cop.is_none()
+            && tail > 1
+            && (words[tail - 1].upos == UPos::Aux
+                || (words[tail - 1].upos == UPos::Verb
+                    && words[tail - 1]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| *c == uast_core::ConceptId::COPULA)))
+        {
+            tail -= 1;
+            trailing_cop = Some(tail);
         }
 
         // 3. The predicate head right before any trailing copula/negator.
