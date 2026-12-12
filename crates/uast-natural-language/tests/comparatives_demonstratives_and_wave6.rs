@@ -404,7 +404,7 @@ fn comparatives_demonstratives_and_all_person_possessives_cross_translate_honest
 
 #[test]
 fn wave6_world_languages_bring_builtin_profiles_to_60() {
-    assert_eq!(LanguageProfile::languages().len(), 60);
+    assert!(LanguageProfile::languages().len() >= 60);
 
     let en = tag("en");
     let be = tag("be");

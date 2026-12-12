@@ -589,7 +589,11 @@ impl Translator {
             .expect("uast:direct_object_marker");
         let by_agent_concept: ConceptId = "uast:by_agent".parse().expect("uast:by_agent");
         let pass_aux_concept: ConceptId = "uast:pass_aux".parse().expect("uast:pass_aux");
+        let have_aux_concept: ConceptId = "uast:have_aux".parse().expect("uast:have_aux");
         let voice_pass_feature: Feature = "Voice=Pass".parse().expect("Voice=Pass");
+        let aspect_perf_feature: Feature = "Aspect=Perf".parse().expect("Aspect=Perf");
+        let sup_feature: Feature = "Degree=Sup".parse().expect("Degree=Sup");
+        let most_concept: ConceptId = "uast:most".parse().expect("uast:most");
         let do_aux_concept: ConceptId = "uast:do_aux".parse().expect("uast:do_aux");
         let can_modal_concept: ConceptId = "uast:can_modal".parse().expect("uast:can_modal");
         let will_aux_concept: ConceptId = "uast:will_aux".parse().expect("uast:will_aux");
@@ -1107,12 +1111,198 @@ impl Translator {
             std::collections::HashMap::new();
         let mut drop_than_adp = std::collections::HashSet::new();
         let mut cmp_gen_obl_origins = std::collections::HashSet::new();
+        let mut drop_sup_most = std::collections::HashSet::new();
+        let mut drop_sup_det = std::collections::HashSet::new();
+        let mut carried_from_sup_most: std::collections::HashMap<usize, Vec<Feature>> =
+            std::collections::HashMap::new();
+        let mut source_sup_origins = std::collections::HashSet::new();
+        let mut drop_perf_aux = std::collections::HashSet::new();
+        let mut carried_from_perf_aux: std::collections::HashMap<usize, Vec<Feature>> =
+            std::collections::HashMap::new();
+        let mut source_perf_origins = std::collections::HashSet::new();
+        for (idx, word) in out.words.iter().enumerate() {
+            if word.upos == UPos::Verb
+                && ((word.features.contains(&aspect_perf_feature)
+                    && word.features.contains(&past_feature))
+                    || out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Aux
+                            && dep.concept.as_ref() == Some(&have_aux_concept)
+                    }))
+            {
+                source_perf_origins.insert(idx);
+            }
+        }
+        // Nonpast completive (`Aspect=Perf` without `Tense=Past` and without a
+        // perfect auxiliary, e.g. Japanese `読んじゃう` = `Tense=Pres, Aspect=Perf`)
+        // carries distinct completive meaning. Refuse rather than silently
+        // dropping `Aspect=Perf` to plain present in a target that lacks it.
+        if from_base != to_base {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.upos == UPos::Verb
+                    && word.features.contains(&aspect_perf_feature)
+                    && !word.features.contains(&past_feature)
+                    && !source_perf_origins.contains(&idx)
+                {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot express nonpast completive aspect for {:?}",
+                        word.form
+                    )));
+                }
+            }
+        }
+        // Preserve genuine comparative/superlative surface ambiguity (e.g.
+        // Spanish `la casa más grande` without an explicit `que` standard):
+        // refuse when crossing into a target that forces a choice.
+        let has_ambiguous_cmp_sup = out.words.iter().any(|word| {
+            word.features.iter().any(|f| {
+                f.name == FeatureName::DEGREE
+                    && f.values.iter().any(|v| v.as_str() == "Cmp")
+                    && f.values.iter().any(|v| v.as_str() == "Sup")
+            })
+        });
+        if has_ambiguous_cmp_sup && from_base != to_base && to_base != "es" {
+            return Err(LanguageError::new(format!(
+                "ambiguous comparative/superlative degree in {from} cannot be disambiguated for {to}"
+            )));
+        }
+        for &verb_idx in &source_perf_origins {
+            let have_aux_idx = out.words.iter().position(|dep| {
+                dep.head == Some(verb_idx)
+                    && dep.relation.relation == UniversalRelation::Aux
+                    && dep.concept.as_ref() == Some(&have_aux_concept)
+            });
+            let Some(aux_idx) = have_aux_idx else {
+                continue;
+            };
+            let aux_tense = out.words[aux_idx]
+                .features
+                .iter()
+                .find(|f| f.name == FeatureName::TENSE)
+                .cloned()
+                .unwrap_or_else(|| pres_feature.clone());
+            let target_has_have_aux = lexicon.iter().any(|lex| {
+                lex.language.is_compatible_with(to)
+                    && lex.upos == Some(UPos::Aux)
+                    && lex.concepts.contains(&have_aux_concept)
+                    && lex
+                        .inflections
+                        .iter()
+                        .any(|inf| inf.features.contains(&aux_tense))
+            });
+            let verb_concept = out.words[verb_idx].concept.clone();
+            let target_verb_has_perf_part = verb_concept.as_ref().is_some_and(|c| {
+                lexicon.iter().any(|lex| {
+                    lex.language.is_compatible_with(to)
+                        && lex.upos == Some(UPos::Verb)
+                        && lex.concepts.contains(c)
+                        && lex.inflections.iter().any(|inf| {
+                            inf.features.contains(&part_feature)
+                                && (inf.features.contains(&aspect_perf_feature)
+                                    || inf.features.contains(&past_feature))
+                        })
+                })
+            });
+            let target_verb_has_synth_perf = verb_concept.as_ref().is_some_and(|c| {
+                lexicon.iter().any(|lex| {
+                    lex.language.is_compatible_with(to)
+                        && lex.upos == Some(UPos::Verb)
+                        && lex.concepts.contains(c)
+                        && lex.inflections.iter().any(|inf| {
+                            inf.features.contains(&aspect_perf_feature)
+                                && inf.features.contains(&past_feature)
+                                && !inf.features.contains(&part_feature)
+                        })
+                })
+            });
+            if target_has_have_aux && target_verb_has_perf_part {
+                // Keep analytic perfect (`have`/`haben`/`avoir`/`haber` + past participle),
+                // preserving present perfect vs. pluperfect via `aux_tense`.
+            } else if !target_has_have_aux
+                && target_verb_has_synth_perf
+                && aux_tense == pres_feature
+            {
+                drop_perf_aux.insert(aux_idx);
+                carried_from_perf_aux.insert(
+                    verb_idx,
+                    vec![aspect_perf_feature.clone(), past_feature.clone()],
+                );
+            } else {
+                return Err(LanguageError::new(format!(
+                    "target language {to} cannot express perfect aspect for {:?}",
+                    out.words[verb_idx].form
+                )));
+            }
+        }
+        for (idx, word) in out.words.iter().enumerate() {
+            if word.upos == UPos::Adj
+                && (word.features.contains(&sup_feature)
+                    || out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Advmod
+                            && (dep.concept.as_ref() == Some(&most_concept)
+                                || dep.features.contains(&sup_feature))
+                    }))
+            {
+                source_sup_origins.insert(idx);
+            }
+        }
+        for &adj_idx in &source_sup_origins {
+            let adj_concept = out.words[adj_idx].concept.clone();
+            let target_has_synth_sup = adj_concept.as_ref().is_some_and(|c| {
+                lexicon.iter().any(|lex| {
+                    lex.language.is_compatible_with(to)
+                        && lex.upos == Some(UPos::Adj)
+                        && lex.concepts.contains(c)
+                        && lex
+                            .inflections
+                            .iter()
+                            .any(|inf| inf.features.contains(&sup_feature))
+                })
+            });
+            let target_has_most_adv = lexicon.iter().any(|lex| {
+                lex.language.is_compatible_with(to)
+                    && lex.upos == Some(UPos::Adv)
+                    && lex.concepts.contains(&most_concept)
+            });
+            // Drop any French repeated definite article attached to a superlative
+            // adjective (`la maison la plus grande`) when lowering into a
+            // non-French target.
+            if to_base != "fr" {
+                for (det_idx, dep) in out.words.iter().enumerate() {
+                    if dep.head == Some(adj_idx)
+                        && dep.relation.relation == UniversalRelation::Det
+                        && dep.concept.as_ref() == Some(&ConceptId::DEFINITE_ARTICLE)
+                        && !(0..out.words.len()).any(|j| out.words[j].head == Some(det_idx))
+                    {
+                        drop_sup_det.insert(det_idx);
+                    }
+                }
+            }
+            if target_has_synth_sup
+                || !target_has_most_adv
+                || (matches!(from_base, "fr" | "es") && from_base != to_base)
+            {
+                for (adv_idx, dep) in out.words.iter().enumerate() {
+                    if dep.head == Some(adj_idx)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && (dep.concept.as_ref() == Some(&most_concept)
+                            || dep.features.contains(&sup_feature))
+                        && !(0..out.words.len()).any(|j| out.words[j].head == Some(adv_idx))
+                    {
+                        drop_sup_most.insert(adv_idx);
+                        carried_from_sup_most.insert(adj_idx, vec![sup_feature.clone()]);
+                    }
+                }
+            }
+        }
         for (idx, word) in out.words.iter().enumerate() {
             if word.upos == UPos::Adj
                 && (word.features.contains(&cmp_feature)
                     || out.words.iter().any(|dep| {
                         dep.head == Some(idx)
                             && dep.relation.relation == UniversalRelation::Advmod
+                            && !dep.features.contains(&sup_feature)
                             && (dep.concept.as_ref() == Some(&more_concept)
                                 || dep.features.contains(&cmp_feature))
                     }))
@@ -1360,6 +1550,46 @@ impl Translator {
                     fold_neg_heads.insert(neg_target);
                 }
             }
+        } else if !matches!(to_base, "fi" | "et") {
+            // Data-driven fused negative copula: whenever the target language's
+            // copula paradigm explicitly lists a `Polarity=Neg` form for the
+            // clause's tense (e.g. Gujarati `નથી`, Malayalam `അല്ല`, Kannada
+            // `ಅಲ್ಲ`, Nepali `छैन`, Serbian `није`, Irish `níl`, Lithuanian
+            // `nėra`), fold analytic `not` onto the copula automatically.
+            // Uralic connegative languages (`fi` `ei ole`, `et` `ei ole`)
+            // keep their negative auxiliary `ei` alongside the connegative form.
+            for (idx, word) in out.words.iter().enumerate() {
+                let is_neg = word.relation.relation == UniversalRelation::Advmod
+                    && (word.concept.as_ref() == Some(&not_concept)
+                        || word.features.contains(&neg_feature));
+                if !is_neg || (0..out.words.len()).any(|j| out.words[j].head == Some(idx)) {
+                    continue;
+                }
+                if let Some(head) = word.head
+                    && let Some(cop_idx) = out.words.iter().position(|dep| {
+                        dep.head == Some(head) && dep.relation.relation == UniversalRelation::Cop
+                    })
+                {
+                    let cop_tense = out.words[cop_idx]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::TENSE)
+                        .cloned()
+                        .unwrap_or_else(|| pres_feature.clone());
+                    let target_cop_has_neg = lexicon.iter().any(|lex| {
+                        lex.language.is_compatible_with(to)
+                            && lex.concepts.contains(&ConceptId::COPULA)
+                            && lex.inflections.iter().any(|inf| {
+                                inf.features.contains(&neg_feature)
+                                    && inf.features.contains(&cop_tense)
+                            })
+                    });
+                    if target_cop_has_neg {
+                        fold_neg_words.insert(idx);
+                        fold_neg_heads.insert(cop_idx);
+                    }
+                }
+            }
         }
 
         // Pre-pass for cross-lingual converb / adverbial clause alignment:
@@ -1585,6 +1815,9 @@ impl Translator {
                 || drop_by_agent.contains(&at)
                 || drop_cmp_more.contains(&at)
                 || drop_than_adp.contains(&at)
+                || drop_sup_most.contains(&at)
+                || drop_sup_det.contains(&at)
+                || drop_perf_aux.contains(&at)
                 || fold_neg_words.contains(&at)
             {
                 *dropped = true;
@@ -1625,6 +1858,26 @@ impl Translator {
                     .features
                     .retain(|f| !carried.iter().any(|c| c.name == f.name));
                 out.words[at].features.extend(carried.iter().cloned());
+            }
+            if let Some(carried) = carried_from_sup_most.get(&at) {
+                out.words[at]
+                    .features
+                    .retain(|f| !carried.iter().any(|c| c.name == f.name));
+                out.words[at].features.extend(carried.iter().cloned());
+            }
+            if let Some(carried) = carried_from_perf_aux.get(&at) {
+                out.words[at].features.retain(|f| {
+                    f.name != FeatureName::VERB_FORM && !carried.iter().any(|c| c.name == f.name)
+                });
+                out.words[at].features.extend(carried.iter().cloned());
+            }
+            if out.words[at].upos == UPos::Adv
+                && out.words[at].concept.as_ref() == Some(&most_concept)
+                && to_base != "ru"
+            {
+                out.words[at].features.retain(|f| {
+                    !matches!(f.name.as_str(), "Gender" | "Number" | "Case" | "Animacy")
+                });
             }
             if out.words[at].upos == UPos::Adj
                 && out.words[at].features.contains(&cmp_feature)
@@ -2337,10 +2590,10 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("\"", Some("Ini")) | ("“", _) | ("«", _) => Some("「"),
                         ("\"", Some("Fin")) | ("”", _) | ("»", _) => Some("」"),
-                        ("." | "。" | "।" | "۔" | "։" | "።", _) if head_is_question => {
+                        ("." | "。" | "।" | "۔" | "։" | "።" | "။" | "។", _) if head_is_question => {
                             Some("？")
                         }
-                        ("." | "।" | "۔" | "։" | "።", _) => Some("。"),
+                        ("." | "।" | "۔" | "։" | "።" | "။" | "។", _) => Some("。"),
                         ("!", _) => Some("！"),
                         ("?" | "؟", _) => Some("？"),
                         _ => None,
@@ -2349,7 +2602,9 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "።", _) if !head_is_question => Some("։"),
+                        ("。" | "." | "।" | "۔" | "።" | "။" | "។", _) if !head_is_question => {
+                            Some("։")
+                        }
                         ("！", _) => Some("!"),
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
@@ -2358,7 +2613,31 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։", _) if !head_is_question => Some("።"),
+                        ("。" | "." | "।" | "۔" | "։" | "။" | "។", _) if !head_is_question => {
+                            Some("።")
+                        }
+                        ("！", _) => Some("!"),
+                        ("？" | "؟", _) => Some("?"),
+                        _ => None,
+                    }
+                } else if to_base == "my" {
+                    match (out.words[at].form.as_str(), punct_side) {
+                        ("「" | "『", _) => Some("\""),
+                        ("」" | "』", _) => Some("\""),
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "។", _) if !head_is_question => {
+                            Some("။")
+                        }
+                        ("！", _) => Some("!"),
+                        ("？" | "؟", _) => Some("?"),
+                        _ => None,
+                    }
+                } else if to_base == "km" {
+                    match (out.words[at].form.as_str(), punct_side) {
+                        ("「" | "『", _) => Some("\""),
+                        ("」" | "』", _) => Some("\""),
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "။", _) if !head_is_question => {
+                            Some("។")
+                        }
                         ("！", _) => Some("!"),
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
@@ -2367,10 +2646,10 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։" | "።", _) if head_is_question => {
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។", _) if head_is_question => {
                             Some("؟")
                         }
-                        ("。" | "." | "।" | "։" | "።", _) => Some("۔"),
+                        ("。" | "." | "।" | "։" | "።" | "။" | "។", _) => Some("۔"),
                         ("！", _) => Some("!"),
                         ("？" | "?", _) => Some("؟"),
                         _ => None,
@@ -2379,22 +2658,22 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։" | "።", _) if head_is_question => {
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។", _) if head_is_question => {
                             Some("؟")
                         }
-                        ("。" | "।" | "۔" | "։" | "።", _) => Some("."),
+                        ("。" | "।" | "۔" | "։" | "።" | "။" | "។", _) => Some("."),
                         ("！", _) => Some("!"),
                         ("？" | "?", _) => Some("؟"),
                         _ => None,
                     }
-                } else if matches!(to_base, "hi" | "bn") {
+                } else if matches!(to_base, "hi" | "bn" | "pa" | "ne") {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։" | "።", _) if head_is_question => {
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។", _) if head_is_question => {
                             Some("?")
                         }
-                        ("。" | "." | "۔" | "։" | "።", _) => Some("।"),
+                        ("。" | "." | "۔" | "։" | "።" | "။" | "។", _) => Some("।"),
                         ("！", _) => Some("!"),
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
@@ -2403,10 +2682,10 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։" | "።", _) if head_is_question => {
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។", _) if head_is_question => {
                             Some("?")
                         }
-                        ("。" | "।" | "۔" | "։" | "።", _) => Some("."),
+                        ("。" | "।" | "۔" | "։" | "።" | "။" | "។", _) => Some("."),
                         ("！", _) => Some("!"),
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
@@ -3993,6 +4272,290 @@ impl Translator {
             }
         }
 
+        // Structural insertion 3e: analytic perfect aspect (`uast:have_aux` +
+        // active past participle `Aspect=Perf, Tense=Past, VerbForm=Part`) when
+        // lowering from synthetic perfective past (`ru`: `Собака увидела дом.`)
+        // into analytic perfect targets (`en`: `Dog has seen house.`,
+        // `de`: `Hund hat Haus gesehen.`, `fr`: `Chien a vu maison.`,
+        // `es`: `Perro ha visto casa.`). Refuses honestly when the target has
+        // neither synthetic `Aspect=Perf` nor `uast:have_aux` + past participle.
+        if !source_perf_origins.is_empty() {
+            let perf_verbs: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Verb
+                        && origins[idx].is_some_and(|orig| source_perf_origins.contains(&orig))
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Aux
+                                && dep.concept.as_ref() == Some(&have_aux_concept)
+                        })
+                })
+                .collect();
+            for verb_idx in perf_verbs {
+                let verb_lemma = out.words[verb_idx]
+                    .lemma
+                    .clone()
+                    .unwrap_or_else(|| out.words[verb_idx].form.clone());
+                let verb_entry = lexicon_entry_for_word(
+                    lexicon,
+                    to,
+                    &verb_lemma,
+                    Some(UPos::Verb),
+                    out.words[verb_idx].concept.as_ref(),
+                );
+                let target_has_synth_perf = verb_entry.is_some_and(|entry| {
+                    entry.inflections.iter().any(|inf| {
+                        inf.features.contains(&aspect_perf_feature)
+                            && inf.features.contains(&past_feature)
+                            && !inf.features.contains(&part_feature)
+                    })
+                });
+                if target_has_synth_perf {
+                    continue;
+                }
+                let target_has_perf_part = verb_entry.is_some_and(|entry| {
+                    entry.inflections.iter().any(|inf| {
+                        inf.features.contains(&part_feature)
+                            && (inf.features.contains(&aspect_perf_feature)
+                                || inf.features.contains(&past_feature))
+                    })
+                });
+                if target_has_perf_part
+                    && let Some(have_expr) = self.choose_concept(
+                        to,
+                        &have_aux_concept,
+                        UPos::Aux,
+                        UniversalRelation::Aux,
+                        std::slice::from_ref(&pres_feature),
+                        lexicon,
+                    )
+                {
+                    let mut have_feats = have_expr.features;
+                    if !have_feats.iter().any(|f| f.name == FeatureName::TENSE) {
+                        have_feats.push(pres_feature.clone());
+                    }
+                    let subject_idx = out.words.iter().position(|dep| {
+                        dep.head == Some(verb_idx)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Nsubj | UniversalRelation::Csubj
+                            )
+                    });
+                    if let Some(subj) = subject_idx {
+                        for feat in &out.words[subj].features {
+                            if matches!(feat.name.as_str(), "Person" | "Number")
+                                && !have_feats.iter().any(|f| f.name == feat.name)
+                            {
+                                have_feats.push(feat.clone());
+                            }
+                        }
+                    }
+                    out.words[verb_idx].features.retain(|f| {
+                        !matches!(
+                            f.name.as_str(),
+                            "Person" | "Number" | "Gender" | "Tense" | "VerbForm" | "Aspect"
+                        )
+                    });
+                    out.words[verb_idx]
+                        .features
+                        .push(aspect_perf_feature.clone());
+                    out.words[verb_idx].features.push(past_feature.clone());
+                    out.words[verb_idx].features.push(part_feature.clone());
+                    out.words.push(SyntacticWord {
+                        form: have_expr.lemma.clone(),
+                        lemma: Some(have_expr.lemma),
+                        upos: have_expr.upos.unwrap_or(UPos::Aux),
+                        xpos: None,
+                        features: have_feats,
+                        head: Some(verb_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Aux,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(have_aux_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                    decrement_loss(&mut losses, &FeatureName::ASPECT);
+                } else {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot express perfect aspect for {:?}",
+                        out.words[verb_idx].form
+                    )));
+                }
+            }
+        }
+
+        // Structural insertion 3f: analytic superlative degree (`Degree=Sup` ->
+        // `uast:most`: Russian agreeing `самый`, Esperanto `plej`, English
+        // `most`; French repeated-article `la plus`; Spanish definite `más`).
+        // Refuses honestly when the target has neither synthetic `Degree=Sup`
+        // nor an analytic superlative construction.
+        if !source_sup_origins.is_empty() {
+            let sup_adjs: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Adj
+                        && origins[idx].is_some_and(|orig| source_sup_origins.contains(&orig))
+                })
+                .collect();
+            for adj_idx in sup_adjs {
+                let adj_lemma = out.words[adj_idx]
+                    .lemma
+                    .clone()
+                    .unwrap_or_else(|| out.words[adj_idx].form.clone());
+                let raw_synth_sup = lexicon_entry_for_word(
+                    lexicon,
+                    to,
+                    &adj_lemma,
+                    Some(UPos::Adj),
+                    out.words[adj_idx].concept.as_ref(),
+                )
+                .is_some_and(|entry| {
+                    entry
+                        .inflections
+                        .iter()
+                        .any(|inf| inf.features.contains(&sup_feature))
+                });
+                // German synthetic superlatives in the seed (`größte`/`größten`/
+                // `größtes`/`größter`) are attributive (`Amod`); bare
+                // predicative superlatives require `am größten`.
+                let target_has_synth_sup = raw_synth_sup
+                    && (to_base != "de"
+                        || out.words[adj_idx].relation.relation == UniversalRelation::Amod);
+                let has_most_dep = out.words.iter().any(|dep| {
+                    dep.head == Some(adj_idx)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && (dep.concept.as_ref() == Some(&most_concept)
+                            || dep.features.contains(&sup_feature))
+                });
+                if target_has_synth_sup {
+                    continue;
+                }
+                if has_most_dep {
+                    out.words[adj_idx]
+                        .features
+                        .retain(|f| f.name != FeatureName::DEGREE);
+                    continue;
+                }
+                if let Some(most_expr) = self.choose_concept(
+                    to,
+                    &most_concept,
+                    UPos::Adv,
+                    UniversalRelation::Advmod,
+                    std::slice::from_ref(&sup_feature),
+                    lexicon,
+                ) {
+                    out.words[adj_idx]
+                        .features
+                        .retain(|f| f.name != FeatureName::DEGREE);
+                    let mut most_feats = most_expr.features;
+                    if !most_feats.contains(&sup_feature) {
+                        most_feats.push(sup_feature.clone());
+                    }
+                    out.words.push(SyntacticWord {
+                        form: most_expr.lemma.clone(),
+                        lemma: Some(most_expr.lemma),
+                        upos: most_expr.upos.unwrap_or(UPos::Adv),
+                        xpos: None,
+                        features: most_feats,
+                        head: Some(adj_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Advmod,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(most_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                    decrement_loss(&mut losses, &FeatureName::DEGREE);
+                } else if matches!(to_base, "fr" | "es")
+                    && out.words[adj_idx].relation.relation == UniversalRelation::Amod
+                    && out.words[adj_idx].head.is_some_and(|noun_idx| {
+                        out.words.iter().any(|dep| {
+                            dep.head == Some(noun_idx)
+                                && dep.relation.relation == UniversalRelation::Det
+                                && (dep.concept.as_ref() == Some(&ConceptId::DEFINITE_ARTICLE)
+                                    || dep.features.iter().any(|f| {
+                                        f.name == FeatureName::DEFINITE
+                                            && f.values.iter().any(|v| v.as_str() == "Def")
+                                    }))
+                        })
+                    })
+                    && let Some(more_expr) = self.choose_concept(
+                        to,
+                        &more_concept,
+                        UPos::Adv,
+                        UniversalRelation::Advmod,
+                        std::slice::from_ref(&cmp_feature),
+                        lexicon,
+                    )
+                {
+                    out.words[adj_idx]
+                        .features
+                        .retain(|f| f.name != FeatureName::DEGREE);
+                    out.words.push(SyntacticWord {
+                        form: more_expr.lemma.clone(),
+                        lemma: Some(more_expr.lemma),
+                        upos: more_expr.upos.unwrap_or(UPos::Adv),
+                        xpos: None,
+                        features: vec![sup_feature.clone()],
+                        head: Some(adj_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Advmod,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(more_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                    if to_base == "fr"
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(adj_idx)
+                                && dep.relation.relation == UniversalRelation::Det
+                        })
+                        && let Some(det_expr) = self.choose_concept(
+                            to,
+                            &ConceptId::DEFINITE_ARTICLE,
+                            UPos::Det,
+                            UniversalRelation::Det,
+                            &[],
+                            lexicon,
+                        )
+                    {
+                        out.words.push(SyntacticWord {
+                            form: det_expr.lemma.clone(),
+                            lemma: Some(det_expr.lemma),
+                            upos: det_expr.upos.unwrap_or(UPos::Det),
+                            xpos: None,
+                            features: Vec::new(),
+                            head: Some(adj_idx),
+                            relation: DependencyRelation {
+                                relation: UniversalRelation::Det,
+                                subtype: None,
+                            },
+                            span: None,
+                            misc: None,
+                            concept: Some(ConceptId::DEFINITE_ARTICLE),
+                            morphemes: Vec::new(),
+                        });
+                        origins.push(None);
+                    }
+                    decrement_loss(&mut losses, &FeatureName::DEGREE);
+                } else {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot express superlative degree for {:?}",
+                        out.words[adj_idx].form
+                    )));
+                }
+            }
+        }
+
         // Structural insertion 3: English progressive `be` + `-ing` participle
         // (for source `Aspect=Prog`, e.g. Japanese *読んでいる* / *読んでいなかった*),
         // English modal `can` (for source `Mood=Pot`, e.g. Japanese *読める* /
@@ -4986,16 +5549,17 @@ impl Translator {
                         .any(|dep| dep.head == Some(idx) && dep.features.contains(&neg_feature))
             })
             .collect();
-        let georgian_past_verbs: std::collections::HashSet<usize> = if to_base == "ka" {
-            (0..out.words.len())
-                .filter(|&idx| {
-                    out.words[idx].upos == UPos::Verb
-                        && out.words[idx].features.contains(&past_feature)
-                })
-                .collect()
-        } else {
-            std::collections::HashSet::new()
-        };
+        let split_erg_past_verbs: std::collections::HashSet<usize> =
+            if matches!(to_base, "ka" | "ne") {
+                (0..out.words.len())
+                    .filter(|&idx| {
+                        out.words[idx].upos == UPos::Verb
+                            && out.words[idx].features.contains(&past_feature)
+                    })
+                    .collect()
+            } else {
+                std::collections::HashSet::new()
+            };
         let basque_verbs: std::collections::HashSet<usize> = if to_base == "eu" {
             (0..out.words.len())
                 .filter(|&idx| out.words[idx].upos == UPos::Verb)
@@ -5026,17 +5590,17 @@ impl Translator {
                 )
             {
                 Some(abs_case.clone())
-            } else if to_base == "ka"
+            } else if matches!(to_base, "ka" | "ne")
                 && word
                     .head
-                    .is_some_and(|head| georgian_past_verbs.contains(&head))
+                    .is_some_and(|head| split_erg_past_verbs.contains(&head))
                 && word.relation.relation == UniversalRelation::Nsubj
             {
                 Some(erg_case.clone())
-            } else if to_base == "ka"
+            } else if matches!(to_base, "ka" | "ne")
                 && word
                     .head
-                    .is_some_and(|head| georgian_past_verbs.contains(&head))
+                    .is_some_and(|head| split_erg_past_verbs.contains(&head))
                 && word.relation.relation == UniversalRelation::Obj
             {
                 Some(nom_case.clone())

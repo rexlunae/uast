@@ -112,10 +112,16 @@ impl LanguageProfile {
             "uz" => Self::uzbek(),
             "hi" => Self::hindi(),
             "mr" => Self::marathi(),
+            "gu" => Self::gujarati(),
+            "pa" => Self::punjabi(),
+            "ne" => Self::nepali(),
             "ur" => Self::urdu(),
             "bn" => Self::bengali(),
+            "si" => Self::sinhala(),
             "ta" => Self::tamil(),
             "te" => Self::telugu(),
+            "ml" => Self::malayalam(),
+            "kn" => Self::kannada(),
             "fa" => Self::persian(),
             "ar" => Self::arabic(),
             "he" => Self::hebrew(),
@@ -123,12 +129,16 @@ impl LanguageProfile {
             "ja" => Self::japanese(),
             "zh" => Self::chinese(),
             "ko" => Self::korean(),
+            "my" => Self::burmese(),
             "th" => Self::thai(),
+            "lo" => Self::lao(),
+            "km" => Self::khmer(),
             "vi" => Self::vietnamese(),
             "id" => Self::indonesian(),
             "ms" => Self::malay(),
             "tl" => Self::tagalog(),
             "sw" => Self::swahili(),
+            "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
         })
@@ -140,8 +150,8 @@ impl LanguageProfile {
             "en", "fr", "es", "ca", "pt", "ro", "de", "nl", "af", "sv", "nb", "da", "is", "pl",
             "cs", "sk", "sl", "hr", "sr", "bg", "mk", "uk", "be", "ru", "lt", "lv", "sq", "cy",
             "ga", "eu", "el", "hy", "ka", "fi", "et", "hu", "tr", "az", "kk", "uz", "hi", "mr",
-            "ur", "bn", "ta", "te", "fa", "ar", "he", "am", "ja", "zh", "ko", "th", "vi", "id",
-            "ms", "tl", "sw", "eo",
+            "gu", "pa", "ne", "ur", "bn", "si", "ta", "te", "ml", "kn", "fa", "ar", "he", "am",
+            "ja", "zh", "ko", "my", "th", "lo", "km", "vi", "id", "ms", "tl", "sw", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -213,6 +223,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Aux, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8).only(&["Polarity=Neg"]),
         ];
@@ -327,6 +340,8 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj, UPos::Noun, UPos::Propn]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Cmp"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
             Rule::before(UniversalRelation::Obj, 9).only(&["Clitic=Yes"]),
             Rule::after(UniversalRelation::Advmod, 0).only(&["Polarity=Neg"]),
         ];
@@ -396,6 +411,8 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::after(UniversalRelation::Amod, 1),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Cmp"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
             Rule::before(UniversalRelation::Cop, 7),
             Rule::after(UniversalRelation::Nsubj, 0).only(&["Prominence=Foc"]),
             Rule::after(UniversalRelation::Iobj, 0).when_head(&["Mood=Imp"]),
@@ -512,6 +529,9 @@ impl LanguageProfile {
             Rule::after(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
@@ -519,6 +539,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head(&["VerbForm=Inf"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Part"]),
             Rule::after(UniversalRelation::Advmod, 2).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Advmod, 1),
             Rule::after(UniversalRelation::Compound, 9),
@@ -607,9 +630,11 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Nsubj, 2),
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 4).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Cmp"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
             Rule::before(UniversalRelation::Advmod, 3),
         ];
         rules.extend(shared());
@@ -664,6 +689,7 @@ impl LanguageProfile {
                 FeatureName::MOOD,
                 FeatureName::PERSON,
                 FeatureName::VOICE,
+                FeatureName::ASPECT,
                 FeatureName::VERB_FORM,
                 FeatureName::DEGREE,
             ],
@@ -1370,6 +1396,9 @@ impl LanguageProfile {
             Rule::after(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
@@ -1418,6 +1447,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -1472,6 +1502,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -1618,10 +1649,16 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head(&["VerbForm=Inf"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Part"]),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj]),
@@ -1693,6 +1730,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -1738,6 +1776,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -1790,6 +1829,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -2092,6 +2132,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -2134,10 +2175,16 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head(&["VerbForm=Inf"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Part"]),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj]),
@@ -2182,10 +2229,16 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head(&["VerbForm=Inf"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Part"]),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj]),
@@ -2229,6 +2282,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -2276,6 +2330,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -2324,6 +2379,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -2420,6 +2476,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -2479,6 +2536,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -2822,6 +2880,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -2875,6 +2934,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -2936,6 +2996,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head(&["VerbForm=Inf"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Part"]),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj]),
@@ -3022,6 +3085,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -3072,6 +3136,9 @@ impl LanguageProfile {
                 .when_head(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Part"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj]),
             Rule::after(UniversalRelation::Advmod, 0).only(&["Polarity=Neg"]),
         ];
@@ -3109,6 +3176,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -3158,6 +3226,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -3200,6 +3269,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
         Self {
@@ -3555,6 +3625,396 @@ impl LanguageProfile {
                 FeatureName::NUMBER,
                 FeatureName::TENSE,
                 FeatureName::PERSON,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Gujarati: Indo-Aryan SOV in Gujarati script (uncased), 3-gender
+    /// agreement (`Masc`/`Fem`/`Neut`), clause-final copula (`છે`) with fused
+    /// negative copula (`નથી`).
+    pub fn gujarati() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 0),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Cop, 1),
+            Rule::after(UniversalRelation::Aux, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(
+                &[FeatureName::GENDER, FeatureName::NUMBER],
+                &[UniversalRelation::Amod],
+            )
+            .taking_from(&[
+                (UniversalRelation::Nsubj, UPos::Adj),
+                (UniversalRelation::Nsubj, UPos::Verb),
+                (UniversalRelation::Nsubj, UPos::Aux),
+            ]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+                absorbs_period_after_quoted_terminal: false,
+                separates_subordinate_clauses_with_comma: false,
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![
+                FeatureName::GENDER,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+                FeatureName::PERSON,
+                FeatureName::POLARITY,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Punjabi: Indo-Aryan SOV in Gurmukhi script (uncased, ending in danda `।`),
+    /// 2-gender agreement (`Masc`/`Fem`), clause-final copula (`ਹੈ`/`ਸੀ`), and
+    /// pre-copular negation (`ਨਹੀਂ`).
+    pub fn punjabi() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 0),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::after(UniversalRelation::Advmod, 0).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Cop, 1),
+            Rule::after(UniversalRelation::Aux, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(
+                &[FeatureName::GENDER, FeatureName::NUMBER],
+                &[UniversalRelation::Amod],
+            )
+            .taking_from(&[
+                (UniversalRelation::Nsubj, UPos::Adj),
+                (UniversalRelation::Nsubj, UPos::Verb),
+                (UniversalRelation::Nsubj, UPos::Aux),
+            ]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+                absorbs_period_after_quoted_terminal: false,
+                separates_subordinate_clauses_with_comma: false,
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![
+                FeatureName::GENDER,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+                FeatureName::PERSON,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Malayalam: Dravidian agglutinative SOV in Malayalam script (uncased),
+    /// accusative case (`-നെ`/`-യെ`/`-ത്തെ`), non-agreeing synthetic tense
+    /// verbs, and clause-final copula (`ആണ്`) with fused negative (`അല്ല`).
+    pub fn malayalam() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 0),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Cop, 1),
+            Rule::after(UniversalRelation::Aux, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+            ],
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+                absorbs_period_after_quoted_terminal: false,
+                separates_subordinate_clauses_with_comma: false,
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![
+                FeatureName::CASE,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+                FeatureName::POLARITY,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Kannada: Dravidian agglutinative SOV in Kannada script (uncased),
+    /// accusative case (`-ಅನ್ನು`), clause-final copula (`ಇದೆ`) with fused
+    /// negative (`ಅಲ್ಲ`).
+    pub fn kannada() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 0),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Cop, 1),
+            Rule::after(UniversalRelation::Aux, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+            ],
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+                absorbs_period_after_quoted_terminal: false,
+                separates_subordinate_clauses_with_comma: false,
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![
+                FeatureName::CASE,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+                FeatureName::PERSON,
+                FeatureName::POLARITY,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Nepali: Indo-Aryan SOV in Devanagari script (uncased, ending in danda
+    /// `।`), split-ergative `-ले` (`Case=Erg`) on past transitive subjects,
+    /// clause-final copula (`छ`/`थियो`) with fused negative (`छैन`).
+    pub fn nepali() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 0),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Cop, 1),
+            Rule::after(UniversalRelation::Aux, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Nom")),
+            ],
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+                absorbs_period_after_quoted_terminal: false,
+                separates_subordinate_clauses_with_comma: false,
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![
+                FeatureName::CASE,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+                FeatureName::PERSON,
+                FeatureName::POLARITY,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Sinhala: Insular Indo-Aryan SOV in Sinhala script (uncased) with
+    /// non-agreeing synthetic tense verbs and clause-final copula (`වේ`).
+    pub fn sinhala() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 0),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::after(UniversalRelation::Cop, 1),
+            Rule::after(UniversalRelation::Aux, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+                absorbs_period_after_quoted_terminal: false,
+                separates_subordinate_clauses_with_comma: false,
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Burmese: Sino-Tibetan SOV in unspaced Myanmar script (`LexiconMorphology`),
+    /// ending in Myanmar section mark `။`, with clause-final tense copula (`တယ်`).
+    pub fn burmese() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 0),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::after(UniversalRelation::Cop, 1),
+            Rule::after(UniversalRelation::Aux, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::unspaced(),
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Khmer: Austroasiatic analytic SVO in unspaced Khmer script
+    /// (`LexiconMorphology`), ending in Khmer khan `។`, with bare adjective
+    /// predicates, post-nominal adjectives, analytic future (`នឹង`), and
+    /// modal (`អាច`).
+    pub fn khmer() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 4),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Aux, 8),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::unspaced(),
+            numbers: NumberFormat::english(),
+            inflects: Vec::new(),
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Lao: Kra-Dai analytic SVO in unspaced Lao script (`LexiconMorphology`),
+    /// with bare adjective predicates, post-nominal adjectives, pre-verbal
+    /// negation (`ບໍ່`), and analytic future (`ຈະ`).
+    pub fn lao() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 4),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Aux, 8),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::unspaced(),
+            numbers: NumberFormat::english(),
+            inflects: Vec::new(),
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Hausa: Afroasiatic (Chadic) SVO in Latin script with gender-agreeing
+    /// clause-final copula (`ne`/`ce`) and pre-verbal future auxiliary (`zai`).
+    pub fn hausa() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 4),
+            Rule::before(UniversalRelation::Aux, 8),
+            Rule::after(UniversalRelation::Cop, 1),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[FeatureName::GENDER, FeatureName::NUMBER], &[])
+                .taking_from(&[(UniversalRelation::Nsubj, UPos::Aux)]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Never,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::english(),
+            inflects: vec![
+                FeatureName::GENDER,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+                FeatureName::PERSON,
+                FeatureName::VERB_FORM,
             ],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::None,

@@ -681,22 +681,62 @@ impl<'a> Realizer<'a> {
             own_features.retain(|feature| feature.name != FeatureName::NUMBER);
         }
         let mut features = own_features.clone();
-        if let Some(head) = word
-            .head
-            .filter(|_| profile.agreement.agrees(&word.relation))
-        {
+        if let Some(head) = word.head.filter(|&head| {
+            profile.agreement.agrees(&word.relation)
+                || (word.relation.relation == UniversalRelation::Advmod
+                    && analysis.words[head].upos == UPos::Adj
+                    && word.features.iter().any(|f| {
+                        f.name == FeatureName::DEGREE
+                            && f.values.iter().any(|v| v.as_str() == "Sup")
+                    })
+                    && lexeme.inflections.iter().any(|inf| {
+                        inf.features
+                            .iter()
+                            .any(|f| matches!(f.name.as_str(), "Gender" | "Number" | "Case"))
+                    }))
+        }) {
+            // When a determiner or agreeing superlative modifier hangs from an
+            // adjective (e.g. French `la maison la plus grande`, Russian
+            // `самый большой дом` / `Дом самый большой`), inherit agreement
+            // features from the noun the adjective modifies or predicates of.
+            let effective_head = if analysis.words[head].upos == UPos::Adj {
+                if analysis.words[head].relation.relation == UniversalRelation::Amod {
+                    analysis.words[head].head.unwrap_or(head)
+                } else {
+                    analysis
+                        .dependents(head)
+                        .find(|&dep| {
+                            analysis.words[dep].relation.relation == UniversalRelation::Nsubj
+                        })
+                        .unwrap_or(head)
+                }
+            } else {
+                head
+            };
             // The head's features are what the head *is*, which the tree does
             // not always say: a noun the analysis gave no gender still has one
             // in its paradigm, and a determiner agreeing with it needs that,
             // not nothing. The tree's own word comes first, the lexicon's after.
-            let mut head_features = analysis.words[head].features.clone();
-            if let Some(head_lemma) = &analysis.words[head].lemma
+            let mut head_features = analysis.words[effective_head].features.clone();
+            if effective_head != head
+                && !head_features
+                    .iter()
+                    .any(|own| own.name == FeatureName::CASE)
+                && let Some(role_case) = profile
+                    .case
+                    .iter()
+                    .find(|(rel, _)| *rel == analysis.words[effective_head].relation.relation)
+                    .map(|(_, feat)| feat.clone())
+            {
+                head_features.push(role_case);
+            }
+            if let Some(head_lemma) = &analysis.words[effective_head].lemma
                 && let Some(head_lexeme) = lexicon_entry_for_word(
                     &self.catalog.lexicon,
                     language,
                     head_lemma,
-                    Some(analysis.words[head].upos),
-                    analysis.words[head].concept.as_ref(),
+                    Some(analysis.words[effective_head].upos),
+                    analysis.words[effective_head].concept.as_ref(),
                 )
             {
                 for name in &profile.agreement.marked {
@@ -721,7 +761,8 @@ impl<'a> Realizer<'a> {
             // Slavic accusative animacy agreement: adjectives/determiners whose
             // paradigm distinguishes `Animacy=Anim` vs `Animacy=Inan` (e.g.
             // Russian `большого ребёнка` vs `большой дом`, `больших детей` vs
-            // `большие дома`) inherit `Animacy` from the head noun.
+            // `большие дома`, `самого большого ребёнка`) inherit `Animacy` from
+            // the governing noun.
             if !features.iter().any(|own| own.name == FeatureName::ANIMACY)
                 && lexeme
                     .inflections
@@ -733,23 +774,26 @@ impl<'a> Realizer<'a> {
                     .find(|f| f.name == FeatureName::ANIMACY)
                     .cloned()
                     .or_else(|| {
-                        analysis.words[head].lemma.as_ref().and_then(|head_lemma| {
-                            lexicon_entry_for_word(
-                                &self.catalog.lexicon,
-                                language,
-                                head_lemma,
-                                Some(analysis.words[head].upos),
-                                analysis.words[head].concept.as_ref(),
-                            )
-                            .and_then(|head_lexeme| {
-                                head_lexeme
-                                    .inflections
-                                    .iter()
-                                    .flat_map(|inf| inf.features.iter())
-                                    .find(|f| f.name == FeatureName::ANIMACY)
-                                    .cloned()
+                        analysis.words[effective_head]
+                            .lemma
+                            .as_ref()
+                            .and_then(|head_lemma| {
+                                lexicon_entry_for_word(
+                                    &self.catalog.lexicon,
+                                    language,
+                                    head_lemma,
+                                    Some(analysis.words[effective_head].upos),
+                                    analysis.words[effective_head].concept.as_ref(),
+                                )
+                                .and_then(|head_lexeme| {
+                                    head_lexeme
+                                        .inflections
+                                        .iter()
+                                        .flat_map(|inf| inf.features.iter())
+                                        .find(|f| f.name == FeatureName::ANIMACY)
+                                        .cloned()
+                                })
                             })
-                        })
                     });
                 if let Some(animacy) = head_animacy {
                     let has_matching_animacy_row = lexeme.inflections.iter().any(|inf| {
@@ -1067,10 +1111,12 @@ impl<'a> Realizer<'a> {
                                             .find(|listed| listed.name == known.name)
                                             .is_none_or(|listed| listed.covers(known))
                                     }) && !inflection.features.iter().any(|listed| {
-                                        listed.name == FeatureName::DEGREE
-                                            && !effective_known
-                                                .iter()
-                                                .any(|known| known.name == FeatureName::DEGREE)
+                                        matches!(
+                                            listed.name.as_str(),
+                                            "Degree" | "Aspect" | "Voice"
+                                        ) && !effective_known
+                                            .iter()
+                                            .any(|known| known.name == listed.name)
                                     })
                                 })
                                 .map(|inflection| inflection.form.clone())
@@ -1597,6 +1643,9 @@ impl<'a> Realizer<'a> {
                                     .features
                                     .iter()
                                     .any(|listed| listed.covers(known))
+                        }) && !inflection.features.iter().any(|listed| {
+                            matches!(listed.name.as_str(), "Degree" | "Aspect" | "Voice")
+                                && !features.iter().any(|known| known.name == listed.name)
                         })
                     })
                     .collect();
@@ -1717,6 +1766,10 @@ impl<'a> Realizer<'a> {
             {
                 features.push(case.clone());
             }
+        }
+
+        if !profile.inflects.contains(&FeatureName::ASPECT) {
+            features.retain(|f| f.name != FeatureName::ASPECT);
         }
 
         // Attributive adjective definiteness (e.g. Dutch `de grote hond` /
@@ -2384,7 +2437,7 @@ fn assign_case(
             {
                 return Some("Case=Erg".parse().expect("Case=Erg"));
             }
-            if lang_base == "ka"
+            if matches!(lang_base, "ka" | "ne")
                 && word.head.is_some_and(|h| {
                     analysis.words[h].upos == UPos::Verb
                         && analysis.words[h].features.iter().any(|f| {
@@ -2614,6 +2667,8 @@ fn write(
                 | "۔"
                 | "։"
                 | "።"
+                | "။"
+                | "។"
                 | "）"
                 | "」"
                 | "』"
