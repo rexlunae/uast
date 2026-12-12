@@ -501,4 +501,111 @@ fn cross_lingual_modals_including_german_v2_and_subordinate_brackets() {
             .expect("ja potential neg -> en"),
         "I can not read book."
     );
+
+    // 6. Review-driven edge cases:
+    // (a) Literary French standalone `ne` without `pas` preserves negation.
+    assert_eq!(
+        SentenceAnalysis::read("Le chien ne peut voir la maison.", &fr)
+            .expect("reads literary fr ne without pas")
+            .realize(&fr, &en, &[])
+            .expect("fr sole ne -> en negation"),
+        "The dog can not see the house."
+    );
+    // (b) Fronted prepositional phrase in a German V2 modal clause fills
+    // middle-field subject (`der Hund`) and object (`das Haus`).
+    assert_eq!(
+        SentenceAnalysis::read("Mit dem Mann kann der Hund das Haus sehen.", &de)
+            .expect("reads de fronted PP + modal bracket")
+            .realize(&de, &en, &[])
+            .expect("de fronted modal -> en"),
+        "The dog can see the house with the man."
+    );
+    // (c) Russian gendered past modals & verbs refuse unknown speaker gender
+    // (`I could...`, `I saw...`) while resolving explicit noun gender cleanly.
+    assert!(
+        SentenceAnalysis::read("I could see the house.", &en)
+            .expect("reads en I could")
+            .realize(&en, &ru, &[])
+            .is_err(),
+        "must not invent masculine speaker gender for `я` in Russian past modal"
+    );
+    assert!(
+        SentenceAnalysis::read("I saw the house.", &en)
+            .expect("reads en I saw")
+            .realize(&en, &ru, &[])
+            .is_err(),
+        "must not invent masculine speaker gender for `я` in Russian past verb"
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The man could see the house.", &en)
+            .expect("reads en masc past modal")
+            .realize(&en, &ru, &[])
+            .expect("en masc past modal -> ru мог"),
+        "Человек мог видеть дом."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog could see the house.", &en)
+            .expect("reads en fem past modal")
+            .realize(&en, &ru, &[])
+            .expect("en fem past modal -> ru могла"),
+        "Собака могла видеть дом."
+    );
+    // (d) Subjectless Spanish modal (`Puede ver la casa.`) is refused when
+    // targeting a non-null-subject language like English.
+    assert!(
+        SentenceAnalysis::read("Puede ver la casa.", &es)
+            .expect("reads null-subject Spanish modal")
+            .realize(&es, &en, &[])
+            .is_err(),
+        "must refuse subjectless Spanish modal into English rather than emitting `*Can see the house.`"
+    );
+    // (e) French definite article elision (`l'homme`) in both directions.
+    let en_see_man =
+        SentenceAnalysis::read("The dog can see the man.", &en).expect("reads en see man");
+    assert_eq!(
+        en_see_man.realize(&en, &fr, &[]).expect("en -> fr l'homme"),
+        "Le chien peut voir l'homme."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Le chien peut voir l'homme.", &fr)
+            .expect("reads fr l'homme")
+            .realize(&fr, &en, &[])
+            .expect("fr l'homme -> en"),
+        "The dog can see the man."
+    );
+    // (f) Spanish personal `a` before definite human direct object (`al hombre`)
+    // in both directions, retaining `Obj` in the semantic tree.
+    assert_eq!(
+        en_see_man
+            .realize(&en, &es, &[])
+            .expect("en -> es personal a `al hombre`"),
+        "El perro puede ver al hombre."
+    );
+    let es_al_hombre = SentenceAnalysis::read("El perro puede ver al hombre.", &es)
+        .expect("reads es personal a `al hombre`");
+    assert!(
+        es_al_hombre.analysis.words.iter().any(|w| {
+            w.lemma.as_deref() == Some("hombre")
+                && w.relation.relation == uast_core::UniversalRelation::Obj
+        }),
+        "Spanish `al hombre` after `ver` must be analyzed as `Obj`, not `Obl`"
+    );
+    assert_eq!(
+        es_al_hombre
+            .realize(&es, &en, &[])
+            .expect("es al hombre -> en"),
+        "The dog can see the man."
+    );
+    assert_eq!(
+        es_al_hombre
+            .realize(&es, &fr, &[])
+            .expect("es al hombre -> fr l'homme"),
+        "Le chien peut voir l'homme."
+    );
+    assert_eq!(
+        es_al_hombre
+            .realize(&es, &ru, &[])
+            .expect("es al hombre -> ru"),
+        "Собака может видеть человека."
+    );
 }

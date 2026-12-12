@@ -981,6 +981,10 @@ impl Catalog {
                     seed_concept("of"),
                 ),
                 concept(
+                    entry_in(es, UPos::Adp, "a", &[("a", &["Case=Acc"])]),
+                    seed_concept("personal_a"),
+                ),
+                concept(
                     entry_in(
                         es,
                         UPos::Noun,
@@ -994,7 +998,7 @@ impl Catalog {
                         es,
                         UPos::Noun,
                         "hombre",
-                        &[("hombre", &["Gender=Masc", "Number=Sing"])],
+                        &[("hombre", &["Gender=Masc", "Number=Sing", "Animacy=Hum"])],
                     ),
                     seed_concept("man"),
                 ),
@@ -1031,8 +1035,8 @@ impl Catalog {
                         UPos::Noun,
                         "niña",
                         &[
-                            ("niña", &["Gender=Fem", "Number=Sing"]),
-                            ("niñas", &["Gender=Fem", "Number=Plur"]),
+                            ("niña", &["Gender=Fem", "Number=Sing", "Animacy=Hum"]),
+                            ("niñas", &["Gender=Fem", "Number=Plur", "Animacy=Hum"]),
                         ],
                     ),
                     seed_concept("girl"),

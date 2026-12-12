@@ -266,12 +266,18 @@ impl<'a> Realizer<'a> {
                 .unwrap_or(1);
             let mut token = if width == 1 {
                 if language.as_str().split('-').next() == Some("fr")
-                    && forms[at].eq_ignore_ascii_case("ne")
                     && at + 1 < emit_len
                     && starts_with_french_vowel(&forms[at + 1])
                 {
-                    width = 2;
-                    format!("n'{}", forms[at + 1])
+                    if forms[at].eq_ignore_ascii_case("ne") {
+                        width = 2;
+                        format!("n'{}", forms[at + 1])
+                    } else if matches!(forms[at].to_lowercase().as_str(), "le" | "la") {
+                        width = 2;
+                        format!("l'{}", forms[at + 1])
+                    } else {
+                        forms[at].clone()
+                    }
                 } else {
                     forms[at].clone()
                 }
@@ -922,17 +928,56 @@ impl<'a> Realizer<'a> {
                 if features.iter().any(|own| &own.name == name) {
                     continue;
                 }
-                if let Some(feature) = lexeme
+                let compatible_infls: Vec<_> = lexeme
                     .inflections
                     .iter()
                     .filter(|inflection| {
                         features.iter().all(|known| {
-                            inflection
-                                .features
+                            let lexeme_marks = lexeme
+                                .inflections
                                 .iter()
-                                .any(|listed| listed.covers(known))
+                                .any(|i| i.features.iter().any(|f| f.name == known.name));
+                            !lexeme_marks
+                                || inflection
+                                    .features
+                                    .iter()
+                                    .any(|listed| listed.covers(known))
                         })
                     })
+                    .collect();
+                if *name == FeatureName::GENDER {
+                    // Only treat `Gender` as inherent when all compatible
+                    // inflections agree on a single gender value (e.g. a noun's
+                    // lexical gender `casa` = Fem). Never guess masculine for a
+                    // gendered past verb/modal/copula/adjective (`мог`/`могла`,
+                    // `видел`/`видела`, `был`/`была`) whose subject (`я`) does
+                    // not identify a gender.
+                    let mut genders: Vec<&uast_core::Feature> = Vec::new();
+                    for infl in &compatible_infls {
+                        if let Some(g) = infl.features.iter().find(|f| &f.name == name)
+                            && !genders.contains(&g)
+                        {
+                            genders.push(g);
+                        }
+                    }
+                    if genders.len() == 1 {
+                        features.push(genders[0].clone());
+                    } else if genders.len() > 1
+                        && matches!(word.upos, UPos::Verb | UPos::Aux | UPos::Adj)
+                    {
+                        let distinct_forms: std::collections::BTreeSet<&str> = compatible_infls
+                            .iter()
+                            .filter(|infl| infl.features.iter().any(|f| &f.name == name))
+                            .map(|infl| infl.form.as_str())
+                            .collect();
+                        if distinct_forms.len() > 1 {
+                            return Err(LanguageError::new(format!(
+                                "the target language cannot determine the Gender of {lemma:?} without subject gender evidence"
+                            )));
+                        }
+                    }
+                } else if let Some(feature) = compatible_infls
+                    .iter()
                     .flat_map(|inflection| inflection.features.iter())
                     .find(|feature| &feature.name == name)
                 {

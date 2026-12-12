@@ -1482,6 +1482,38 @@ impl<'a> Chunker<'a> {
                 });
                 continue;
             }
+            // French elided definite article (`l'homme`, `l'eau`, ...): expand
+            // `l'<stem>` into `[le|la, <stem>]` so nominal agreement selects
+            // the stem noun's gender.
+            if language.as_str().split('-').next() == Some("fr")
+                && let Some(rest) = form
+                    .strip_prefix("l'")
+                    .or_else(|| form.strip_prefix("L'"))
+                    .or_else(|| form.strip_prefix("l\u{2019}"))
+                    .or_else(|| form.strip_prefix("L\u{2019}"))
+                && !rest.is_empty()
+                && !self.catalog.lexicon.iter().any(|entry| {
+                    entry.language == *language
+                        && (entry.headword.eq_ignore_ascii_case(form)
+                            || entry.matching_inflections(form).next().is_some())
+                })
+            {
+                let first = words.len();
+                let mut det_candidates = self.word_candidates("le", language, None)?;
+                if let Ok(la_candidates) = self.word_candidates("la", language, None) {
+                    det_candidates.extend(la_candidates);
+                }
+                words.push(det_candidates);
+                words.push(self.word_candidates(rest, language, None)?);
+                multiword.push(MultiwordToken {
+                    form: form.clone(),
+                    first,
+                    last: words.len() - 1,
+                    span: Some(*span),
+                    misc: None,
+                });
+                continue;
+            }
             words.push(self.word_candidates(form, language, Some(*span))?);
         }
         Ok((words, multiword))
@@ -2400,8 +2432,26 @@ impl<'a> Chunker<'a> {
         loop {
             match words.get(*at).map(|word| word.upos) {
                 Some(UPos::Adp) => {
+                    let adp_idx = *at;
                     let phrase = self.adpositional_phrase(words, nodes, at, language)?;
-                    self.attach(nodes, phrase, verb, UniversalRelation::Obl);
+                    // Spanish personal `a` before a human direct object
+                    // (`ver al hombre`, `ver a la niña`) marks `Obj`, not `Obl`.
+                    let is_spanish_personal_a = language.as_str().split('-').next() == Some("es")
+                        && object.is_none()
+                        && self.valency_of(&words[verb], language) == Some(true)
+                        && words[adp_idx].lemma.eq_ignore_ascii_case("a")
+                        && words[phrase].features.iter().any(|f| {
+                            f.name.as_str() == "Animacy"
+                                && f.values.iter().any(|v| v.as_str() == "Hum")
+                        });
+                    if is_spanish_personal_a {
+                        nodes[adp_idx].concept =
+                            Some("uast:personal_a".parse().expect("uast:personal_a"));
+                        self.attach(nodes, phrase, verb, UniversalRelation::Obj);
+                        object = Some(phrase);
+                    } else {
+                        self.attach(nodes, phrase, verb, UniversalRelation::Obl);
+                    }
                 }
                 Some(UPos::Sconj) => {
                     // Adverbial subordinators (`because`, `when`, `if`, `after`, `without`)
@@ -2581,10 +2631,11 @@ impl<'a> Chunker<'a> {
     }
 
     /// Parses a verb-second sentence bracket after a finite modal/auxiliary
-    /// (`Der Hund kann den Mann [nicht] sehen.`), where middle-field objects,
-    /// obliques, and negation precede the clause-final infinitive verb.
-    /// Restores `at` and `nodes` and returns `Ok(None)` if no infinitive verb
-    /// terminates the bracket (e.g. copular `Das Haus ist groß.`).
+    /// (`Der Hund kann den Mann [nicht] sehen.`, `Mit dem Mann kann der Hund
+    /// das Haus sehen.`), where middle-field subjects (after a fronted
+    /// constituent), objects, obliques, and negation precede the clause-final
+    /// infinitive verb. Restores `at` and `nodes` and returns `Ok(None)` if no
+    /// infinitive verb terminates the bracket (e.g. copular `Das Haus ist groß.`).
     #[allow(clippy::too_many_arguments)]
     fn v2_modal_bracket(
         &self,
@@ -2592,7 +2643,7 @@ impl<'a> Chunker<'a> {
         nodes: &mut [SyntacticWord],
         at: &mut usize,
         aux: usize,
-        subject: Option<usize>,
+        mut subject: Option<usize>,
         post_aux_modifiers: &[usize],
         language: &LanguageTag,
     ) -> Result<Option<usize>, LanguageError> {
@@ -2644,9 +2695,30 @@ impl<'a> Chunker<'a> {
                     modifiers.push(*at);
                     *at += 1;
                 }
-                _ if object.is_none() && self.starts_noun_phrase(words, *at) => {
-                    if let Ok(obj) = self.noun_phrase_inner(words, nodes, at, language, true) {
-                        object = Some(obj);
+                _ if (subject.is_none() || object.is_none())
+                    && self.starts_noun_phrase(words, *at) =>
+                {
+                    let Ok(nominal) = self.noun_phrase_inner(words, nodes, at, language, true)
+                    else {
+                        break;
+                    };
+                    let nominative = self
+                        .nominal_case(words, nodes, nominal, UniversalRelation::Nsubj, language)
+                        .ok()
+                        .flatten()
+                        == Some(true);
+                    if subject.is_none() && nominative {
+                        subject = Some(nominal);
+                    } else if object.is_none() {
+                        if self
+                            .nominal_case(words, nodes, nominal, UniversalRelation::Obj, language)
+                            .ok()
+                            .flatten()
+                            == Some(false)
+                        {
+                            break;
+                        }
+                        object = Some(nominal);
                     } else {
                         break;
                     }

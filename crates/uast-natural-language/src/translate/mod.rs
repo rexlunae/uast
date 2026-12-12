@@ -565,6 +565,7 @@ impl Translator {
         let to_base = to.as_str().split('-').next().unwrap_or("");
         let not_concept: ConceptId = "uast:not".parse().expect("uast:not");
         let not_pre_concept: ConceptId = "uast:not_pre".parse().expect("uast:not_pre");
+        let personal_a_concept: ConceptId = "uast:personal_a".parse().expect("uast:personal_a");
         let do_aux_concept: ConceptId = "uast:do_aux".parse().expect("uast:do_aux");
         let can_modal_concept: ConceptId = "uast:can_modal".parse().expect("uast:can_modal");
         let q_particle_concept: ConceptId = "uast:q_particle".parse().expect("uast:q_particle");
@@ -726,6 +727,7 @@ impl Translator {
         let mut carried_from_can: std::collections::HashMap<usize, Vec<Feature>> =
             std::collections::HashMap::new();
         let mut drop_french_neg_clitics = std::collections::HashSet::new();
+        let mut promote_sole_french_ne = std::collections::HashSet::new();
         if from_base == "fr" && to_base != "fr" {
             for (idx, word) in out.words.iter().enumerate() {
                 let lemma = word.lemma.as_deref().unwrap_or(&word.form);
@@ -735,7 +737,49 @@ impl Translator {
                             && word.features.contains(&neg_feature)
                             && word.features.contains(&clitic_feature)));
                 if is_fr_ne && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx)) {
-                    drop_french_neg_clitics.insert(idx);
+                    let head_has_other_neg = word.head.is_some_and(|head_idx| {
+                        out.words.iter().enumerate().any(|(other_idx, dep)| {
+                            other_idx != idx
+                                && dep.head == Some(head_idx)
+                                && dep.relation.relation == UniversalRelation::Advmod
+                                && (dep.concept.as_ref() == Some(&not_concept)
+                                    || (dep.features.contains(&neg_feature)
+                                        && !dep.features.contains(&clitic_feature)))
+                        })
+                    });
+                    if head_has_other_neg {
+                        drop_french_neg_clitics.insert(idx);
+                    } else {
+                        // Literary French `ne` alone (`Le chien ne peut voir la
+                        // maison.`) is the clause's sole negator and must carry
+                        // `uast:not` into the target rather than flipping polarity.
+                        promote_sole_french_ne.insert(idx);
+                    }
+                }
+            }
+        }
+        for idx in promote_sole_french_ne {
+            out.words[idx].concept = Some(not_concept.clone());
+            out.words[idx].upos = UPos::Part;
+            out.words[idx]
+                .features
+                .retain(|f| f.name != FeatureName::CLITIC);
+        }
+        let mut drop_spanish_personal_a = std::collections::HashSet::new();
+        if from_base == "es" && to_base != "es" {
+            for (idx, word) in out.words.iter().enumerate() {
+                let lemma = word.lemma.as_deref().unwrap_or(&word.form);
+                let is_personal_a = word.relation.relation == UniversalRelation::Case
+                    && (word.concept.as_ref() == Some(&personal_a_concept)
+                        || (word.upos == UPos::Adp && lemma.eq_ignore_ascii_case("a")))
+                    && word.head.is_some_and(|h| {
+                        out.words
+                            .get(h)
+                            .is_some_and(|head| head.relation.relation == UniversalRelation::Obj)
+                    })
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx));
+                if is_personal_a {
+                    drop_spanish_personal_a.insert(idx);
                 }
             }
         }
@@ -1006,6 +1050,7 @@ impl Translator {
                 || drop_quotative_marks.contains(&at)
                 || drop_modal_can.contains(&at)
                 || drop_french_neg_clitics.contains(&at)
+                || drop_spanish_personal_a.contains(&at)
                 || fold_neg_words.contains(&at)
             {
                 *dropped = true;
@@ -1964,6 +2009,80 @@ impl Translator {
                         span: None,
                         misc: None,
                         concept: Some(not_pre_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
+        }
+
+        // Structural insertion 2c: Spanish personal `a` before definite human
+        // direct objects (`ver al hombre`, `ver a la niña`).
+        if to_base == "es" {
+            let personal_a_targets: Vec<usize> = (0..out.words.len())
+                .filter(|&obj_idx| {
+                    let word = &out.words[obj_idx];
+                    if word.relation.relation != UniversalRelation::Obj {
+                        return false;
+                    }
+                    let has_definite_det = out.words.iter().any(|dep| {
+                        dep.head == Some(obj_idx)
+                            && dep.relation.relation == UniversalRelation::Det
+                            && dep.concept.as_ref() == Some(&ConceptId::DEFINITE_ARTICLE)
+                    });
+                    let has_case_a = out.words.iter().any(|dep| {
+                        dep.head == Some(obj_idx)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && (dep.concept.as_ref() == Some(&personal_a_concept)
+                                || dep
+                                    .lemma
+                                    .as_deref()
+                                    .is_some_and(|l| l.eq_ignore_ascii_case("a")))
+                    });
+                    if !has_definite_det || has_case_a {
+                        return false;
+                    }
+                    let lemma = word.lemma.as_deref().unwrap_or(&word.form);
+                    lexicon_entry_for_word(
+                        lexicon,
+                        to,
+                        lemma,
+                        Some(word.upos),
+                        word.concept.as_ref(),
+                    )
+                    .is_some_and(|entry| {
+                        entry.inflections.iter().any(|infl| {
+                            infl.features.iter().any(|f| {
+                                f.name.as_str() == "Animacy"
+                                    && f.values.iter().any(|v| v.as_str() == "Hum")
+                            })
+                        })
+                    })
+                })
+                .collect();
+            for obj_idx in personal_a_targets {
+                if let Some(a_expr) = self.choose_concept(
+                    to,
+                    &personal_a_concept,
+                    UPos::Adp,
+                    UniversalRelation::Case,
+                    &[],
+                    lexicon,
+                ) {
+                    out.words.push(SyntacticWord {
+                        form: a_expr.lemma.clone(),
+                        lemma: Some(a_expr.lemma),
+                        upos: a_expr.upos.unwrap_or(UPos::Adp),
+                        xpos: None,
+                        features: a_expr.features,
+                        head: Some(obj_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Case,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(personal_a_concept.clone()),
                         morphemes: Vec::new(),
                     });
                     origins.push(None);

@@ -288,6 +288,7 @@ impl LanguageProfile {
             fusions: vec![
                 Fusion::new(&["de", "le"], "du"),
                 Fusion::new(&["à", "le"], "au"),
+                Fusion::new(&["le", "homme"], "l'homme"),
                 Fusion::new(&["ne", "est"], "n'est"),
                 Fusion::new(&["ne", "était"], "n'était"),
                 Fusion::new(&["ne", "étaient"], "n'étaient"),
@@ -324,6 +325,7 @@ impl LanguageProfile {
     /// subject that may be dropped, and two contractions.
     pub fn spanish() -> Self {
         let mut rules = vec![
+            Rule::before(UniversalRelation::Case, 0),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::after(UniversalRelation::Amod, 1),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
