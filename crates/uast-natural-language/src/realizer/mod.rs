@@ -161,9 +161,30 @@ impl<'a> Realizer<'a> {
 
         // Every word's form first: whether two of them fuse is decided on the
         // forms written, not on their lemmas ("de el" is "del", "de la" is not).
+        let is_arabic = language.as_str().split('-').next() == Some("ar");
         let mut forms: Vec<String> = Vec::with_capacity(order.len());
         for &at in &order {
-            forms.push(self.form(analysis, language, profile, at, trust_surface_evidence)?);
+            let mut form = self.form(analysis, language, profile, at, trust_surface_evidence)?;
+            // In Arabic, morphological definiteness (`Definite=Def` on a bare
+            // noun/adjective without a separate `Det` node, e.g. from same-language
+            // round trips of `AffixMorphology` output) writes the bound `ال-`
+            // proclitic directly onto the form unless it already starts with `ال`.
+            if is_arabic
+                && matches!(
+                    analysis.words[at].upos,
+                    UPos::Noun | UPos::Adj | UPos::Propn
+                )
+                && analysis.words[at].features.iter().any(|f| {
+                    f.name == FeatureName::DEFINITE && f.values.iter().any(|v| v.as_str() == "Def")
+                })
+                && !analysis.words.iter().any(|dep| {
+                    dep.head == Some(at) && dep.relation.relation == UniversalRelation::Det
+                })
+                && !form.starts_with("ال")
+            {
+                form = format!("ال{form}");
+            }
+            forms.push(form);
         }
 
         // When the target orthography explicitly absorbs a trailing matrix
@@ -422,6 +443,18 @@ impl<'a> Realizer<'a> {
             .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::ASPECT));
         if !profile.inflects.contains(&FeatureName::ASPECT) && !lexeme_marks_aspect {
             own_features.retain(|feature| feature.name != FeatureName::ASPECT);
+        }
+        // In Arabic, `Definite=Def` on a bare noun/adjective is realized by
+        // attaching the bound `ال-` proclitic onto the stem rather than as an
+        // internal inflection row when the lexeme itself does not list `Definite`.
+        if language.as_str().split('-').next() == Some("ar")
+            && matches!(word.upos, UPos::Noun | UPos::Adj | UPos::Propn)
+            && !lexeme
+                .inflections
+                .iter()
+                .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::DEFINITE))
+        {
+            own_features.retain(|feature| feature.name != FeatureName::DEFINITE);
         }
         let mut features = own_features.clone();
         if let Some(head) = word

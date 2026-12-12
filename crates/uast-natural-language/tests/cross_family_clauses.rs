@@ -463,3 +463,144 @@ fn japanese_multiline_quoted_question_lowers_through_pack() {
         "为什么我不能说「房子是大」？"
     );
 }
+
+#[test]
+fn milestone_10_review_regressions_are_covered() {
+    let zh = tag("zh");
+    let id = tag("id");
+    let ar = tag("ar");
+    let en = tag("en");
+
+    // 1. Post-modal negation (`能不看`, `bisa tidak melihat`) scopes over the
+    //    complement verb rather than the modal; refuse honestly rather than
+    //    flipping the meaning into pre-modal negation (`不能看`).
+    assert!(
+        SentenceAnalysis::read("狗能不看房子吗？", &zh).is_err(),
+        "Chinese complement-scope post-modal negation must be refused"
+    );
+    assert!(
+        SentenceAnalysis::read("Anjing bisa tidak melihat rumah.", &id).is_err(),
+        "Indonesian complement-scope post-modal negation must be refused"
+    );
+
+    // 2. Arabic same-language round trip preserves bound `ال-` on prefix-derived
+    //    definite nouns (`لا يرى الكلب البيت.` -> `لا يرى الكلب البيت.`).
+    let ar_clause =
+        SentenceAnalysis::read("لا يرى الكلب البيت.", &ar).expect("reads Arabic definite clause");
+    assert_eq!(
+        ar_clause.realize(&ar, &ar, &[]).expect("ar->ar round trip"),
+        "لا يرى الكلب البيت."
+    );
+
+    // 3. Japanese wh-question with `か` lowered into Chinese drops `吗`,
+    //    while polar `か` keeps `吗`.
+    assert_eq!(
+        translate_seed("なぜ子供は本を読めないか？", "ja", "zh"),
+        "为什么孩子不能读书？"
+    );
+    assert_eq!(
+        translate_seed("子供は本を読むか？", "ja", "zh"),
+        "孩子读书吗？"
+    );
+
+    // 4. Unpunctuated Chinese polar questions (`我喜欢猫吗`, `我能读书吗`)
+    //    lower cleanly into Indonesian and Russian with target `?`.
+    assert_eq!(
+        translate_seed("我喜欢猫吗", "zh", "id"),
+        "Saya suka kucing?"
+    );
+    assert_eq!(
+        translate_seed("我能读书吗", "zh", "ru"),
+        "Я могу читать книгу?"
+    );
+
+    // 5. Morphology routes (`LexiconMorphology` for Chinese) preserve direct
+    //    quotations (`我说 "我喜欢猫"。` and `我说「我喜欢猫吗？」`) with
+    //    inner question punctuation intact.
+    let mut zh_pack = LanguagePack::new(PackMetadata {
+        name: "test-zh-quote".to_string(),
+        language: zh.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    zh_pack.catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![Lexeme {
+            language: zh.clone(),
+            headword: "说".to_string(),
+            upos: Some(UPos::Verb),
+            inflections: vec![],
+            spellings: vec![],
+            concepts: vec![ConceptId::new("uast", "say").unwrap()],
+            frequency: 0,
+            valency: uast_core::Valency::Transitive,
+        }],
+    };
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "test-en-quote".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_pack.catalog = Catalog {
+        languages: Vec::new(),
+        lexicon: vec![Lexeme {
+            language: en.clone(),
+            headword: "say".to_string(),
+            upos: Some(UPos::Verb),
+            inflections: vec![
+                Inflection {
+                    form: "say".to_string(),
+                    features: vec!["Tense=Pres".parse().unwrap()],
+                    dialect: None,
+                },
+                Inflection {
+                    form: "say".to_string(),
+                    features: vec![
+                        "Number=Sing".parse().unwrap(),
+                        "Person=1".parse().unwrap(),
+                        "Tense=Pres".parse().unwrap(),
+                    ],
+                    dialect: None,
+                },
+                Inflection {
+                    form: "says".to_string(),
+                    features: vec![
+                        "Number=Sing".parse().unwrap(),
+                        "Person=3".parse().unwrap(),
+                        "Tense=Pres".parse().unwrap(),
+                    ],
+                    dialect: None,
+                },
+            ],
+            spellings: vec![],
+            concepts: vec![ConceptId::new("uast", "say").unwrap()],
+            frequency: 0,
+            valency: uast_core::Valency::Transitive,
+        }],
+    };
+    let mut store = PackStore::with_builtins();
+    store.add(zh_pack);
+    store.add(en_pack);
+
+    let quoted_decl = store
+        .read_sentence("我说 \"我喜欢猫\"。", &zh)
+        .expect("reads Chinese direct quote through LexiconMorphology");
+    assert_eq!(
+        store
+            .realize_analysis(&quoted_decl, &zh, &en, &[])
+            .expect("zh quote -> en"),
+        "I say \"I like cat\"."
+    );
+    let quoted_q = store
+        .read_sentence("我说「我喜欢猫吗？」", &zh)
+        .expect("reads Chinese direct quoted question through LexiconMorphology");
+    assert_eq!(
+        store
+            .realize_analysis(&quoted_q, &zh, &en, &[])
+            .expect("zh quoted question -> en"),
+        "I say \"do I like cat?\""
+    );
+}

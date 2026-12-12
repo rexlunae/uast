@@ -1270,12 +1270,26 @@ impl Translator {
                             feature.name == FeatureName::TENSE
                                 && feature.values.iter().any(|value| value.as_str() != "Pres")
                         });
+                    let drop_chinese_wh_q_particle = to_base == "zh"
+                        && concept == q_particle_concept
+                        && out.words[at].relation.relation == UniversalRelation::Discourse
+                        && out.words[at].head.is_some_and(|head| {
+                            source.words.iter().any(|dep| {
+                                dep.head == Some(head)
+                                    && dep.relation.relation == UniversalRelation::Advmod
+                                    && dep.features.iter().any(|f| {
+                                        f.name == FeatureName::PRON_TYPE
+                                            && f.values.iter().any(|v| v.as_str() == "Int")
+                                    })
+                            })
+                        });
                     if head_is_japanese_nara_na_adj {
                         drop_nara_copula = true;
                     }
                     if !head_is_japanese_i_adj
                         && !head_is_japanese_nara_na_adj
                         && !is_bare_present_copula
+                        && !drop_chinese_wh_q_particle
                         && let Some(target_expr) = self.choose_concept(
                             to,
                             &concept,
@@ -1356,20 +1370,11 @@ impl Translator {
                         });
                         // Chinese wh-questions (`为什么…？`) never take `吗`;
                         // polar questions drop `か`/`吗` whenever the target
-                        // marks questions via inversion, punctuation, or a wh-word.
+                        // has no question particle of its own (interrogative
+                        // mood is then realized by inversion, wh-word, or
+                        // target question punctuation inserted below).
                         (to_base == "zh" && head_has_wh)
-                            || (to_base != "zh"
-                                && source_interrogative_origins.contains(&head)
-                                && (order_uses(target, &int_feature)
-                                    || head_has_wh
-                                    || source.words.iter().any(|dep| {
-                                        dep.head == Some(head)
-                                            && dep.upos == UPos::Punct
-                                            && matches!(
-                                                dep.form.as_str(),
-                                                "。" | "？" | "." | "?" | "؟"
-                                            )
-                                    })))
+                            || (to_base != "zh" && source_interrogative_origins.contains(&head))
                     });
                 let drop_quotative_mark = is_leaf_in_tree
                     && target.case_marking == CaseMarking::None
@@ -2904,6 +2909,65 @@ impl Translator {
                     });
                     origins.push(None);
                 }
+            }
+        }
+        // When a particle-marked unpunctuated polar question (e.g. Chinese
+        // `我喜欢猫吗` or `我能读书吗`) is lowered into a target language that
+        // has no question particle and no subject-auxiliary inversion (such as
+        // Russian or Indonesian), realize interrogative mood via the target's
+        // question punctuation so the question force is never lost.
+        if to_base != "ja" && to_base != "zh" && !source_interrogative_origins.is_empty() {
+            let punct_mark = if to_base == "ar" { "؟" } else { "?" };
+            let unpunctuated_q_heads: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    let is_clause_head = out.words[idx].head.is_none()
+                        || out.words[idx].relation.relation == UniversalRelation::Ccomp;
+                    let has_punct = out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.upos == UPos::Punct
+                            && matches!(dep.form.as_str(), "?" | "？" | "؟")
+                    });
+                    let has_q_particle = out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Discourse
+                            && (matches!(dep.lemma.as_deref(), Some("か" | "吗"))
+                                || dep.concept.as_ref() == Some(&q_particle_concept))
+                    });
+                    let has_wh = out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Advmod
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::PRON_TYPE
+                                    && f.values.iter().any(|v| v.as_str() == "Int")
+                            })
+                    });
+                    is_clause_head
+                        && !has_punct
+                        && !has_q_particle
+                        && !has_wh
+                        && !order_uses(target, &int_feature)
+                        && origins[idx]
+                            .is_some_and(|orig| source_interrogative_origins.contains(&orig))
+                })
+                .collect();
+            for q_head in unpunctuated_q_heads {
+                out.words.push(SyntacticWord {
+                    form: punct_mark.to_string(),
+                    lemma: Some(punct_mark.to_string()),
+                    upos: UPos::Punct,
+                    xpos: None,
+                    features: Vec::new(),
+                    head: Some(q_head),
+                    relation: DependencyRelation {
+                        relation: UniversalRelation::Punct,
+                        subtype: None,
+                    },
+                    span: None,
+                    misc: None,
+                    concept: None,
+                    morphemes: Vec::new(),
+                });
+                origins.push(None);
             }
         }
         // Morphological definiteness (`Definite=Def` on a bare source noun, e.g.

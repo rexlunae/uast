@@ -293,6 +293,31 @@ fn attach_advcl(
     main.check()
 }
 
+/// Whether `profile` places normal verbal negation (`Advmod` with
+/// `Polarity=Neg`, excluding French pre-verbal clitic `ne`) *before* a modal
+/// `Aux` (e.g. Chinese `不能看`, Indonesian `tidak bisa melihat`, Russian
+/// `не может видеть`, Spanish `no puede ver`), as opposed to after the modal
+/// (English `can not see`, French `peut pas voir`).
+fn neg_precedes_aux(profile: &LanguageProfile) -> bool {
+    let neg_rule = profile.order.rules.iter().find(|rule| {
+        rule.relation == UniversalRelation::Advmod
+            && rule.side == uast_core::Side::Before
+            && rule.when.iter().any(|f| {
+                f.name == FeatureName::POLARITY && f.values.iter().any(|v| v.as_str() == "Neg")
+            })
+            && !rule.when.iter().any(|f| f.name == FeatureName::CLITIC)
+    });
+    let aux_rule = profile.order.rules.iter().find(|rule| {
+        rule.relation == UniversalRelation::Aux
+            && rule.side == uast_core::Side::Before
+            && rule.when_head.is_empty()
+    });
+    match (neg_rule, aux_rule) {
+        (Some(neg), Some(aux)) => neg.rank < aux.rank,
+        _ => false,
+    }
+}
+
 fn single_sentence(tree: &Tree) -> Result<NodeId, LanguageError> {
     let mut sentences = tree
         .pre_order_ids()
@@ -1029,11 +1054,15 @@ impl<'a> Chunker<'a> {
         language: &LanguageTag,
         morphology: &dyn Morphology,
     ) -> Result<DependencyAnalysis, LanguageError> {
-        // Punctuation goes after the clause and hangs from its root.
+        // Punctuation goes after the clause and hangs from its root. Stop at
+        // closing quotation marks so balanced direct quotes (`"..."`, `「...」`,
+        // `«...»`) remain intact for quote extraction below.
         let mut punctuation = Vec::new();
         while let Some(span) = tokens.last() {
             let piece = &text[span.start as usize..span.end as usize];
-            if TokenKind::of_text(piece) != TokenKind::Symbol {
+            if TokenKind::of_text(piece) != TokenKind::Symbol
+                || matches!(piece, "\"" | "”" | "»" | "」" | "』")
+            {
                 break;
             }
             punctuation.push((piece.to_string(), *span));
@@ -1111,6 +1140,64 @@ impl<'a> Chunker<'a> {
                                 mark,
                             });
                             idx = next_idx;
+                            continue;
+                        }
+                    }
+                }
+                outer_tokens.push(tokens[idx]);
+                idx += 1;
+            }
+            tokens = outer_tokens;
+        } else {
+            // Non-Japanese morphology paths (e.g. Chinese `LexiconMorphology`,
+            // Arabic `AffixMorphology`) still extract balanced direct quotes
+            // (`"..."`, `“...”`, `«...»`, `「...」`, `『...』`) and parse each
+            // quoted clause recursively with the same morphology.
+            let mut outer_tokens = Vec::with_capacity(tokens.len());
+            let mut idx = 0;
+            while idx < tokens.len() {
+                let piece = &text[tokens[idx].start as usize..tokens[idx].end as usize];
+                let closer = match piece {
+                    "\"" => Some("\""),
+                    "“" => Some("”"),
+                    "«" => Some("»"),
+                    "「" => Some("」"),
+                    "『" => Some("』"),
+                    _ => None,
+                };
+                if let Some(close_mark) = closer {
+                    let open_span = tokens[idx];
+                    let mut depth = 1usize;
+                    let mut j = idx + 1;
+                    let mut found_close = None;
+                    while j < tokens.len() {
+                        let tok = &text[tokens[j].start as usize..tokens[j].end as usize];
+                        if piece != close_mark && tok == piece {
+                            depth += 1;
+                        } else if tok == close_mark {
+                            depth -= 1;
+                            if depth == 0 {
+                                found_close = Some(j);
+                                break;
+                            }
+                        }
+                        j += 1;
+                    }
+                    if let Some(close_idx) = found_close
+                        && close_idx > idx + 1
+                    {
+                        let inner_tokens = tokens[idx + 1..close_idx].to_vec();
+                        let close_span = tokens[close_idx];
+                        if let Ok(inner_analysis) =
+                            self.analyse_with_tokens(inner_tokens, text, language, morphology)
+                        {
+                            quoted_ccomps.push(QuotedComplement {
+                                analysis: inner_analysis,
+                                open: (piece.to_string(), open_span),
+                                close: (close_mark.to_string(), close_span),
+                                mark: None,
+                            });
+                            idx = close_idx + 1;
                             continue;
                         }
                     }
@@ -1204,7 +1291,13 @@ impl<'a> Chunker<'a> {
             }
         };
 
-        attach_quoted_ccomps(&mut analysis, quoted_ccomps, true, self.catalog, language)?;
+        attach_quoted_ccomps(
+            &mut analysis,
+            quoted_ccomps,
+            ClauseOrder::of(self.profile) == ClauseOrder::VerbLast,
+            self.catalog,
+            language,
+        )?;
         Ok(analysis)
     }
 
@@ -2372,6 +2465,28 @@ impl<'a> Chunker<'a> {
                 // Auxiliary/modal + optional negation/adverbial + lexical verb:
                 // *does not see*, *did not read*, *can read*, *is reading*,
                 // *was not reading*.
+                // In languages whose normal modal negation stands *before* the
+                // modal (e.g. Chinese `不能看`, Indonesian `tidak bisa melihat`,
+                // Russian `не может видеть`, Spanish `no puede ver`), a negator
+                // placed *after* a modal (`能不看`, `bisa tidak melihat`) scopes
+                // over the complement verb rather than the modal itself. Refuse
+                // that distinct scope honestly until complement-scope negation
+                // is represented separately.
+                let is_modal_aux = words[copula]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:can_modal");
+                let has_post_modal_neg = post_copula_modifiers.iter().any(|&m| {
+                    words[m].features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            && f.values.iter().any(|v| v.as_str() == "Neg")
+                    })
+                });
+                if is_modal_aux && has_post_modal_neg && neg_precedes_aux(self.profile) {
+                    return Err(LanguageError::new(
+                        "negation scoping over a modal complement rather than the modal itself is not yet supported",
+                    ));
+                }
                 let verb = self.verbal(words, nodes, at, subject, language)?;
                 self.license_aux_complement(words, nodes, copula, verb, language)?;
                 self.attach(nodes, copula, verb, UniversalRelation::Aux);
