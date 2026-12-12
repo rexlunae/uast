@@ -21236,7 +21236,7 @@ impl Catalog {
                         hil,
                         UPos::Verb,
                         "kita",
-                        &[("nakakita", &["Tense=Pres"]), ("nakita", &["Tense=Past"])],
+                        &[("nakakita", &["Tense=Pres"])],
                     )),
                     seed_concept("see"),
                 ),

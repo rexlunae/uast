@@ -1425,13 +1425,42 @@ impl Translator {
         }
         if to_base == "fr"
             && out.words.iter().any(|word| {
-                word.concept
+                let is_what = word
+                    .concept
                     .as_ref()
-                    .is_some_and(|c| c.as_str() == "uast:what")
-                    && (word.relation.relation == UniversalRelation::Nsubj
-                        || word.head.is_some_and(|h| {
-                            out.words[h].relation.relation == UniversalRelation::Ccomp
-                        }))
+                    .is_some_and(|c| c.as_str() == "uast:what");
+                if !is_what {
+                    return false;
+                }
+                if word.relation.relation == UniversalRelation::Nsubj {
+                    return true;
+                }
+                // Check whether `word` belongs to an indirect (non-quoted,
+                // non-`Mood=Int`) `Ccomp` clause (directly or via an `Xcomp`).
+                let ccomp_head = word.head.and_then(|h| {
+                    if out.words[h].relation.relation == UniversalRelation::Ccomp {
+                        Some(h)
+                    } else if out.words[h].relation.relation == UniversalRelation::Xcomp {
+                        out.words[h].head.filter(|&gh| {
+                            out.words[gh].relation.relation == UniversalRelation::Ccomp
+                        })
+                    } else {
+                        None
+                    }
+                });
+                ccomp_head.is_some_and(|ch| {
+                    let is_direct_quote = out.words[ch].features.iter().any(|f| {
+                        f.name == FeatureName::MOOD && f.values.iter().any(|v| v.as_str() == "Int")
+                    }) || out.words.iter().any(|dep| {
+                        dep.head == Some(ch)
+                            && dep.relation.relation == UniversalRelation::Punct
+                            && matches!(
+                                dep.form.as_str(),
+                                "\"" | "«" | "»" | "„" | "“" | "”" | "「" | "」"
+                            )
+                    });
+                    !is_direct_quote
+                })
             })
         {
             return Err(LanguageError::new(

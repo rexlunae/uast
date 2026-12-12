@@ -587,3 +587,102 @@ fn wave17_world_languages_bring_builtin_profiles_to_170() {
         );
     }
 }
+
+#[test]
+fn devin_review_regression_cases_for_indirect_wh_and_hiligaynon() {
+    let en = tag("en");
+    let fr = tag("fr");
+    let de = tag("de");
+    let ru = tag("ru");
+    let eo = tag("eo");
+    let hil = tag("hil");
+
+    // 1. French bare `que` before an objectless verb (`lit`) stays declarative
+    //    `Sconj` (`that`), never indirect `what`.
+    let fr_que = SentenceAnalysis::read("L'enfant sait que le chien lit.", &fr)
+        .expect("reads fr L'enfant sait que le chien lit.");
+    assert_eq!(
+        fr_que.realize(&fr, &en, &[]).unwrap(),
+        "The child knows that the dog reads."
+    );
+
+    // 2. Direct quoted `what` questions still translate into French (only
+    //    indirect non-quoted `Ccomp` `what` is refused until `ce que` exists).
+    let quoted_what = SentenceAnalysis::read("The child asks, \"What does the dog see?\"", &en)
+        .expect("reads en quoted what question");
+    let fr_quoted = quoted_what
+        .realize(&en, &fr, &[])
+        .expect("French quoted direct `what` question must succeed");
+    assert!(
+        fr_quoted.to_lowercase().contains("que voit le chien?"),
+        "expected French quoted `que voit le chien?`, got {fr_quoted:?}"
+    );
+
+    // 3 & 4. Control verb `want` + `Xcomp` (`wants to help`) attaches `wh` to
+    //        `help` (governing Russian/German dative `кому`/`wem`) and extracts
+    //        it to the clause opener across EN, RU, DE, EO (both indirect & matrix).
+    let en_want_help = SentenceAnalysis::read("The child knows who the dog wants to help.", &en)
+        .expect("reads en The child knows who the dog wants to help.");
+    assert_eq!(
+        en_want_help.realize(&en, &en, &[]).unwrap(),
+        "The child knows who the dog wants to help."
+    );
+    assert_eq!(
+        en_want_help.realize(&en, &ru, &[]).unwrap(),
+        "Ребёнок знает, кому собака хочет помогать."
+    );
+    assert_eq!(
+        en_want_help.realize(&en, &de, &[]).unwrap(),
+        "Das Kind weiß, wem der Hund helfen will."
+    );
+    assert_eq!(
+        en_want_help.realize(&en, &eo, &[]).unwrap(),
+        "La infano scias kiun la hundo volas helpi."
+    );
+
+    let de_want_help = SentenceAnalysis::read("Das Kind weiß, wem der Hund helfen will.", &de)
+        .expect("reads de Das Kind weiß, wem der Hund helfen will.");
+    assert_eq!(
+        de_want_help.realize(&de, &en, &[]).unwrap(),
+        "The child knows who the dog wants to help."
+    );
+    assert_eq!(
+        de_want_help.realize(&de, &ru, &[]).unwrap(),
+        "Ребёнок знает, кому собака хочет помогать."
+    );
+
+    let en_matrix_want_help = SentenceAnalysis::read("Who does the dog want to help?", &en)
+        .expect("reads en Who does the dog want to help?");
+    assert_eq!(
+        en_matrix_want_help.realize(&en, &de, &[]).unwrap(),
+        "Wem will der Hund helfen?"
+    );
+    assert_eq!(
+        en_matrix_want_help.realize(&en, &ru, &[]).unwrap(),
+        "Кому собака хочет помогать?"
+    );
+
+    // 5. Nested German `dass` + indirect `wh` attaches the inner `wh`-clause to
+    //    `der Mann weiß`, not the outer `Das Kind weiß`.
+    let de_nested = SentenceAnalysis::read(
+        "Das Kind weiß, dass der Mann weiß, wen der Hund sieht.",
+        &de,
+    )
+    .expect("reads nested German dass + indirect wh");
+    assert_eq!(
+        de_nested.realize(&de, &en, &[]).unwrap(),
+        "The child knows that the man knows who the dog sees."
+    );
+    assert_eq!(
+        de_nested.realize(&de, &ru, &[]).unwrap(),
+        "Ребёнок знает, что человек знает, кого собака видит."
+    );
+
+    // 6. Hiligaynon past `saw` must be honestly refused rather than emitting
+    //    patient-focus `nakita` with actor-focus `ang`/`sang` markers.
+    let en_saw = SentenceAnalysis::read("The dog saw the child.", &en).unwrap();
+    assert!(
+        en_saw.realize(&en, &hil, &[]).is_err(),
+        "Hiligaynon past `saw` must be refused instead of reversing roles with patient-focus `nakita`"
+    );
+}

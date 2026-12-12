@@ -654,13 +654,19 @@ impl<'a> Realizer<'a> {
                             UniversalRelation::Advcl | UniversalRelation::Ccomp
                         )
                         && analysis.words.iter().any(|dep| {
-                            dep.head == Some(idx)
-                                && (dep.relation.relation == UniversalRelation::Mark
-                                    || (word.relation.relation == UniversalRelation::Ccomp
-                                        && dep.features.iter().any(|f| {
-                                            f.name == FeatureName::PRON_TYPE
-                                                && f.values.iter().any(|v| v.as_str() == "Int")
-                                        })))
+                            let is_direct = dep.head == Some(idx);
+                            let is_xcomp_child = dep.head.is_some_and(|h| {
+                                analysis.words[h].head == Some(idx)
+                                    && analysis.words[h].relation.relation
+                                        == UniversalRelation::Xcomp
+                            });
+                            (is_direct && dep.relation.relation == UniversalRelation::Mark)
+                                || (word.relation.relation == UniversalRelation::Ccomp
+                                    && (is_direct || is_xcomp_child)
+                                    && dep.features.iter().any(|f| {
+                                        f.name == FeatureName::PRON_TYPE
+                                            && f.values.iter().any(|v| v.as_str() == "Int")
+                                    }))
                         });
                     let is_comma_rel = word.relation.relation == UniversalRelation::Acl
                         && (separates
