@@ -49,6 +49,26 @@ fn is_become_verb(word: &Word) -> bool {
         || matches!(word.lemma.as_str(), "become" | "なる" | "werden")
 }
 
+/// Whether `word` is a ditransitive verb that takes a double-object
+/// (`Iobj` + `Obj`) frame such as *give the child the book* / *даёт ребёнку книгу*.
+fn is_ditransitive_verb(word: &Word) -> bool {
+    word.concept
+        .as_ref()
+        .is_some_and(|c| c.as_str() == "uast:give")
+        || matches!(
+            word.lemma.as_str(),
+            "give"
+                | "geben"
+                | "давать"
+                | "дать"
+                | "dawać"
+                | "давати"
+                | "dávat"
+                | "dar"
+                | "donner"
+        )
+}
+
 /// Whether `word` is a modal, future, or dummy-do auxiliary that cannot serve
 /// as a bare copula (`UniversalRelation::Cop`) in verbal-predicate languages.
 fn is_non_copula_aux(word: &Word) -> bool {
@@ -2628,6 +2648,7 @@ impl<'a> Chunker<'a> {
         // finds after it fills this slot and the phrase after that is the
         // object; every other shape starts with the object slot empty too.
         let mut subject = subject;
+        let mut indirect_object = None;
         let mut object = None;
         loop {
             match words.get(*at).map(|word| word.upos) {
@@ -2635,7 +2656,8 @@ impl<'a> Chunker<'a> {
                     let adp_idx = *at;
                     let phrase = self.adpositional_phrase(words, nodes, at, language)?;
                     // Spanish personal `a` before a human direct object
-                    // (`ver al hombre`, `ver a la niña`) marks `Obj`, not `Obl`.
+                    // (`ver al hombre`, `ver a la niña`) and Hebrew definite
+                    // object marker `את` (`ראה את הבית`) mark `Obj`, not `Obl`.
                     let is_spanish_personal_a = language.as_str().split('-').next() == Some("es")
                         && object.is_none()
                         && self.valency_of(&words[verb], language) == Some(true)
@@ -2644,9 +2666,38 @@ impl<'a> Chunker<'a> {
                             f.name.as_str() == "Animacy"
                                 && f.values.iter().any(|v| v.as_str() == "Hum")
                         });
+                    let phrase_is_definite = nodes[phrase].upos == UPos::Propn
+                        || nodes[phrase].features.iter().any(|f| {
+                            f.name == FeatureName::DEFINITE
+                                && f.values.iter().any(|v| v.as_str() == "Def")
+                        })
+                        || nodes.iter().any(|dep| {
+                            dep.head == Some(phrase)
+                                && dep.relation.relation == UniversalRelation::Det
+                                && (dep.concept.as_ref()
+                                    == Some(&uast_core::ConceptId::DEFINITE_ARTICLE)
+                                    || dep.features.iter().any(|f| {
+                                        (f.name == FeatureName::DEFINITE
+                                            && f.values.iter().any(|v| v.as_str() == "Def"))
+                                            || f.name == FeatureName::POSS
+                                    }))
+                        });
+                    let is_hebrew_et = language.as_str().split('-').next() == Some("he")
+                        && object.is_none()
+                        && self.valency_of(&words[verb], language) == Some(true)
+                        && words[adp_idx].lemma == "את"
+                        && phrase_is_definite;
                     if is_spanish_personal_a {
                         nodes[adp_idx].concept =
                             Some("uast:personal_a".parse().expect("uast:personal_a"));
+                        self.attach(nodes, phrase, verb, UniversalRelation::Obj);
+                        object = Some(phrase);
+                    } else if is_hebrew_et {
+                        nodes[adp_idx].concept = Some(
+                            "uast:direct_object_marker"
+                                .parse()
+                                .expect("uast:direct_object_marker"),
+                        );
                         self.attach(nodes, phrase, verb, UniversalRelation::Obj);
                         object = Some(phrase);
                     } else {
@@ -2747,10 +2798,47 @@ impl<'a> Chunker<'a> {
                     object = Some(adj);
                 }
                 Some(UPos::Det | UPos::Noun | UPos::Propn | UPos::Pron | UPos::Adj | UPos::Num)
-                    if object.is_none() =>
+                    if object.is_none() || indirect_object.is_none() =>
                 {
                     let start = *at;
+                    let saved_nodes = if object.is_some() {
+                        Some(nodes.to_vec())
+                    } else {
+                        None
+                    };
                     let nominal = self.noun_phrase(words, nodes, at, language)?;
+                    if object.is_some() {
+                        let has_iobj_case = self
+                            .profile
+                            .case
+                            .iter()
+                            .any(|(r, _)| *r == UniversalRelation::Iobj);
+                        let is_dative = has_iobj_case
+                            && self.nominal_case(
+                                words,
+                                nodes,
+                                nominal,
+                                UniversalRelation::Iobj,
+                                language,
+                            )? == Some(true)
+                            && self.nominal_case(
+                                words,
+                                nodes,
+                                nominal,
+                                UniversalRelation::Obj,
+                                language,
+                            )? != Some(true);
+                        if is_dative {
+                            self.attach(nodes, nominal, verb, UniversalRelation::Iobj);
+                            indirect_object = Some(nominal);
+                            continue;
+                        }
+                        *at = start;
+                        if let Some(saved) = saved_nodes {
+                            nodes.clone_from_slice(&saved);
+                        }
+                        break;
+                    }
                     // A noun phrase the verb did not expect may be its subject,
                     // standing after it because the clause opened with
                     // something else: "Heute sieht der Hund den Mann." The case
@@ -2800,6 +2888,26 @@ impl<'a> Chunker<'a> {
                     } else if is_become_verb(&words[verb]) {
                         self.attach(nodes, nominal, verb, UniversalRelation::Xcomp);
                         object = Some(nominal);
+                    } else if more_follows
+                        && indirect_object.is_none()
+                        && (is_ditransitive_verb(&words[verb])
+                            || self.nominal_case(
+                                words,
+                                nodes,
+                                nominal,
+                                UniversalRelation::Iobj,
+                                language,
+                            )? == Some(true))
+                        && self.nominal_case(
+                            words,
+                            nodes,
+                            nominal,
+                            UniversalRelation::Iobj,
+                            language,
+                        )? != Some(false)
+                    {
+                        self.attach(nodes, nominal, verb, UniversalRelation::Iobj);
+                        indirect_object = Some(nominal);
                     } else {
                         if self.profile.order.verb_second
                             && self.nominal_case(
@@ -3517,8 +3625,11 @@ impl<'a> Chunker<'a> {
                 continue;
             }
             let (marked, candidates) = self.nominal_readings(words, nodes, noun, language, case)?;
-            let reading = match NominalReading::resolve(&candidates, &self.profile.agreement.marked)
-            {
+            let mut resolve_marked = self.profile.agreement.marked.clone();
+            if base_lang == Some("ru") && !resolve_marked.contains(&FeatureName::ANIMACY) {
+                resolve_marked.push(FeatureName::ANIMACY);
+            }
+            let reading = match NominalReading::resolve(&candidates, &resolve_marked) {
                 Ok(Some(reading)) => reading,
                 Ok(None) => {
                     return Err(LanguageError::new(match case {

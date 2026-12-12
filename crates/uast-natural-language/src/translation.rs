@@ -149,13 +149,29 @@ pub const BUILTIN_PHRASES: &[Builtin] = &[
 /// with strictly stronger multi-word lexical evidence (preventing single shared
 /// demo words in `Catalog::builtin()` such as `casa` or `猫` from hijacking
 /// Portuguese or Chinese sentences). Undecided input remains `None`.
+pub(crate) fn is_uniquely_decided(analysis: &uast_core::NaturalLanguageAnalysis) -> bool {
+    if analysis.is_decided() {
+        return true;
+    }
+    let Some(best) = analysis.best() else {
+        return false;
+    };
+    best.is_finding()
+        && best.lexicon_matches >= 2
+        && analysis
+            .hypotheses
+            .iter()
+            .skip(1)
+            .all(|other| best.lexicon_matches > other.lexicon_matches)
+}
+
 pub fn detected_language(text: &str) -> Option<LanguageTag> {
     let builtin = NaturalLanguageParser::parse(text);
     let seeded = NaturalLanguageParser::parse_with(detection_catalog(), text);
     if builtin.is_decided()
         && let Some(best) = builtin.best()
     {
-        if seeded.is_decided()
+        if is_uniquely_decided(&seeded)
             && let Some(sbest) = seeded.best()
             && sbest.tag().as_str().split('-').next() != best.tag().as_str().split('-').next()
             && sbest.lexicon_matches > best.lexicon_matches
@@ -167,7 +183,7 @@ pub fn detected_language(text: &str) -> Option<LanguageTag> {
     }
     seeded
         .best()
-        .filter(|best| seeded.is_decided() && best.lexicon_matches > 0)
+        .filter(|best| is_uniquely_decided(&seeded) && best.lexicon_matches > 0)
         .map(|best| best.tag().clone())
 }
 

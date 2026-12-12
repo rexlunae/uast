@@ -375,7 +375,7 @@ fn milestone11_review_regressions_across_sov_korean_dutch_portuguese_and_polish(
         .expect("reads Turkish bare indefinite object");
     assert_eq!(
         tr_indef.realize(&tr, &en, &[]).expect("tr indef->en"),
-        "Child reads book."
+        "Child reads a book."
     );
     assert_eq!(
         tr_indef.realize(&tr, &tr, &[]).expect("tr indef roundtrip"),
