@@ -2453,7 +2453,7 @@ impl Catalog {
                     let mut a_adp =
                         entry_in(es, UPos::Adp, "a", &[("a", &["Case=Acc"]), ("a", &[])]);
                     a_adp.concepts.push(seed_concept("personal_a"));
-                    a_adp.concepts.push(seed_concept("into"));
+                    a_adp.concepts.push(seed_concept("to"));
                     a_adp
                 },
                 concept(
@@ -22241,7 +22241,7 @@ impl Catalog {
         }
     }
 
-    /// The Tswana seed catalog (Southern Bantu SVO with copula `e` and pre-copula `ga`).
+    /// The Tswana seed catalog (Southern Bantu SVO with disjunctive subject concord `e`/`o`, copula `e`, and pre-copula `ga`).
     pub fn seed_tswana() -> Self {
         let tn = "tn";
         Self {
@@ -22256,7 +22256,19 @@ impl Catalog {
                     ConceptId::COPULA,
                 ),
                 concept(
-                    entry_in(tn, UPos::Noun, "ntlo", &[("ntlo", &[])]),
+                    entry_in(
+                        tn,
+                        UPos::Aux,
+                        "e",
+                        &[
+                            ("e", &["NounClass=Bantu9", "Tense=Pres"]),
+                            ("o", &["NounClass=Bantu1", "Tense=Pres"]),
+                        ],
+                    ),
+                    seed_concept("subj_concord"),
+                ),
+                concept(
+                    entry_in(tn, UPos::Noun, "ntlo", &[("ntlo", &["NounClass=Bantu9"])]),
                     seed_concept("house"),
                 ),
                 concept(
@@ -22264,15 +22276,20 @@ impl Catalog {
                     seed_concept("big"),
                 ),
                 concept(
-                    entry_in(tn, UPos::Noun, "ntša", &[("ntša", &[])]),
+                    entry_in(tn, UPos::Noun, "ntša", &[("ntša", &["NounClass=Bantu9"])]),
                     seed_concept("dog"),
                 ),
                 concept(
-                    entry_in(tn, UPos::Noun, "buka", &[("buka", &[])]),
+                    entry_in(tn, UPos::Noun, "buka", &[("buka", &["NounClass=Bantu9"])]),
                     seed_concept("book"),
                 ),
                 concept(
-                    entry_in(tn, UPos::Noun, "ngwana", &[("ngwana", &[])]),
+                    entry_in(
+                        tn,
+                        UPos::Noun,
+                        "ngwana",
+                        &[("ngwana", &["NounClass=Bantu1"])],
+                    ),
                     seed_concept("child"),
                 ),
                 concept(
@@ -22280,7 +22297,7 @@ impl Catalog {
                         tn,
                         UPos::Verb,
                         "bona",
-                        &[("ebona", &["Tense=Pres"]), ("ebonye", &["Tense=Past"])],
+                        &[("bona", &["Tense=Pres"])],
                     )),
                     seed_concept("see"),
                 ),
@@ -22289,7 +22306,7 @@ impl Catalog {
                         tn,
                         UPos::Verb,
                         "bala",
-                        &[("obala", &["Tense=Pres"]), ("obadile", &["Tense=Past"])],
+                        &[("bala", &["Tense=Pres"])],
                     )),
                     seed_concept("read"),
                 ),
@@ -22297,7 +22314,7 @@ impl Catalog {
         }
     }
 
-    /// The Southern Sotho (Sesotho) seed catalog (Southern Bantu SVO with copula `e` and pre-copula `ha`).
+    /// The Southern Sotho (Sesotho) seed catalog (Southern Bantu SVO with disjunctive subject concord `e`/`o`, copula `e`, and pre-copula `ha`).
     pub fn seed_southern_sotho() -> Self {
         let st = "st";
         Self {
@@ -22312,7 +22329,19 @@ impl Catalog {
                     ConceptId::COPULA,
                 ),
                 concept(
-                    entry_in(st, UPos::Noun, "ntlo", &[("ntlo", &[])]),
+                    entry_in(
+                        st,
+                        UPos::Aux,
+                        "e",
+                        &[
+                            ("e", &["NounClass=Bantu9", "Tense=Pres"]),
+                            ("o", &["NounClass=Bantu1", "Tense=Pres"]),
+                        ],
+                    ),
+                    seed_concept("subj_concord"),
+                ),
+                concept(
+                    entry_in(st, UPos::Noun, "ntlo", &[("ntlo", &["NounClass=Bantu9"])]),
                     seed_concept("house"),
                 ),
                 concept(
@@ -22320,15 +22349,20 @@ impl Catalog {
                     seed_concept("big"),
                 ),
                 concept(
-                    entry_in(st, UPos::Noun, "ntja", &[("ntja", &[])]),
+                    entry_in(st, UPos::Noun, "ntja", &[("ntja", &["NounClass=Bantu9"])]),
                     seed_concept("dog"),
                 ),
                 concept(
-                    entry_in(st, UPos::Noun, "buka", &[("buka", &[])]),
+                    entry_in(st, UPos::Noun, "buka", &[("buka", &["NounClass=Bantu9"])]),
                     seed_concept("book"),
                 ),
                 concept(
-                    entry_in(st, UPos::Noun, "ngwana", &[("ngwana", &[])]),
+                    entry_in(
+                        st,
+                        UPos::Noun,
+                        "ngwana",
+                        &[("ngwana", &["NounClass=Bantu1"])],
+                    ),
                     seed_concept("child"),
                 ),
                 concept(
@@ -22336,7 +22370,7 @@ impl Catalog {
                         st,
                         UPos::Verb,
                         "bona",
-                        &[("ebona", &["Tense=Pres"]), ("ebone", &["Tense=Past"])],
+                        &[("bona", &["Tense=Pres"])],
                     )),
                     seed_concept("see"),
                 ),
@@ -22345,7 +22379,7 @@ impl Catalog {
                         st,
                         UPos::Verb,
                         "bala",
-                        &[("obala", &["Tense=Pres"]), ("obadile", &["Tense=Past"])],
+                        &[("bala", &["Tense=Pres"])],
                     )),
                     seed_concept("read"),
                 ),
@@ -22353,7 +22387,7 @@ impl Catalog {
         }
     }
 
-    /// The Venda seed catalog (Southern Bantu SVO with `ndi`/`asi` copula).
+    /// The Venda seed catalog (Southern Bantu SVO with disjunctive subject concord `i`/`u` and `ndi`/`asi` copula).
     pub fn seed_venda() -> Self {
         let ve = "ve";
         Self {
@@ -22372,7 +22406,19 @@ impl Catalog {
                     ConceptId::COPULA,
                 ),
                 concept(
-                    entry_in(ve, UPos::Noun, "nndu", &[("nndu", &[])]),
+                    entry_in(
+                        ve,
+                        UPos::Aux,
+                        "i",
+                        &[
+                            ("i", &["NounClass=Bantu9", "Tense=Pres"]),
+                            ("u", &["NounClass=Bantu1", "Tense=Pres"]),
+                        ],
+                    ),
+                    seed_concept("subj_concord"),
+                ),
+                concept(
+                    entry_in(ve, UPos::Noun, "nndu", &[("nndu", &["NounClass=Bantu9"])]),
                     seed_concept("house"),
                 ),
                 concept(
@@ -22380,15 +22426,15 @@ impl Catalog {
                     seed_concept("big"),
                 ),
                 concept(
-                    entry_in(ve, UPos::Noun, "mmbwa", &[("mmbwa", &[])]),
+                    entry_in(ve, UPos::Noun, "mmbwa", &[("mmbwa", &["NounClass=Bantu9"])]),
                     seed_concept("dog"),
                 ),
                 concept(
-                    entry_in(ve, UPos::Noun, "bugu", &[("bugu", &[])]),
+                    entry_in(ve, UPos::Noun, "bugu", &[("bugu", &["NounClass=Bantu9"])]),
                     seed_concept("book"),
                 ),
                 concept(
-                    entry_in(ve, UPos::Noun, "nwana", &[("nwana", &[])]),
+                    entry_in(ve, UPos::Noun, "nwana", &[("nwana", &["NounClass=Bantu1"])]),
                     seed_concept("child"),
                 ),
                 concept(
@@ -22396,7 +22442,7 @@ impl Catalog {
                         ve,
                         UPos::Verb,
                         "vhona",
-                        &[("ivhona", &["Tense=Pres"]), ("ivhonaho", &["Tense=Past"])],
+                        &[("vhona", &["Tense=Pres"])],
                     )),
                     seed_concept("see"),
                 ),
@@ -22405,7 +22451,7 @@ impl Catalog {
                         ve,
                         UPos::Verb,
                         "vhala",
-                        &[("uvhala", &["Tense=Pres"]), ("uvhalaho", &["Tense=Past"])],
+                        &[("vhala", &["Tense=Pres"])],
                     )),
                     seed_concept("read"),
                 ),

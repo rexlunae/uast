@@ -33,12 +33,34 @@ fn directional_motion_two_way_prepositions_and_whither_transfer_across_six_langu
         "Le chien va dans la maison."
     );
     assert_eq!(
-        en_goes_into.realize(&en, &es, &[]).unwrap(),
+        en_goes_into.realize(&en, &eo, &[]).unwrap(),
+        "La hundo iras en la domon."
+    );
+    // Spanish `a` expresses goal (`uast:to`), not entry (`uast:into`), so
+    // `El perro va al hombre.` translates to `to` (never `into the man`).
+    assert!(
+        en_goes_into.realize(&en, &es, &[]).is_err(),
+        "Spanish has no dedicated `uast:into` entry; must not conflate `into` with `a` (`to`)"
+    );
+    let en_goes_to = SentenceAnalysis::read("The dog goes to the house.", &en)
+        .expect("reads en The dog goes to the house.");
+    assert_eq!(
+        en_goes_to.realize(&en, &es, &[]).unwrap(),
         "El perro va a la casa."
     );
     assert_eq!(
-        en_goes_into.realize(&en, &eo, &[]).unwrap(),
-        "La hundo iras en la domon."
+        en_goes_to.realize(&en, &ru, &[]).unwrap(),
+        "Собака идёт к дому."
+    );
+    let es_to_man = SentenceAnalysis::read("El perro va al hombre.", &es)
+        .expect("reads es El perro va al hombre.");
+    assert_eq!(
+        es_to_man.realize(&es, &en, &[]).unwrap(),
+        "The dog goes to the man."
+    );
+    assert_eq!(
+        es_to_man.realize(&es, &ru, &[]).unwrap(),
+        "Собака идёт к человеку."
     );
 
     let en_is_in = SentenceAnalysis::read("The dog is in the house.", &en)
@@ -84,10 +106,6 @@ fn directional_motion_two_way_prepositions_and_whither_transfer_across_six_langu
     assert_eq!(
         en_want_go.realize(&en, &fr, &[]).unwrap(),
         "L'enfant veut aller dans la maison."
-    );
-    assert_eq!(
-        en_want_go.realize(&en, &es, &[]).unwrap(),
-        "El niño quiere ir a la casa."
     );
     assert_eq!(
         en_want_go.realize(&en, &eo, &[]).unwrap(),
@@ -214,12 +232,16 @@ fn directional_motion_two_way_prepositions_and_whither_transfer_across_six_langu
             "ru",
             "Собака идёт в дом.",
         ),
-        ("es", "El perro va a la casa.", "ru", "Собака идёт в дом."),
+        ("es", "El perro va a la casa.", "ru", "Собака идёт к дому."),
         ("ru", "Куда идёт собака?", "en", "Where does dog go?"),
         ("ru", "Куда идёт собака?", "de", "Wohin geht Hund?"),
         ("de", "Wohin geht der Hund?", "en", "Where does the dog go?"),
         ("de", "Wohin geht der Hund?", "ru", "Куда собака идёт?"),
         ("eo", "Kien la hundo iras?", "de", "Wohin geht der Hund?"),
+        // Explicit locative `kie` / `wo` on motion verbs MUST stay locative (`wo`/`где`),
+        // never overwritten to directional `wohin`/`куда`!
+        ("eo", "Kie la hundo iras?", "de", "Wo geht der Hund?"),
+        ("de", "Wo geht der Hund?", "eo", "Kie la hundo iras?"),
         ("fr", "Où va le chien?", "de", "Wohin geht der Hund?"),
         ("es", "¿Adónde va el perro?", "de", "Wohin geht der Hund?"),
     ];
@@ -276,7 +298,7 @@ fn wave19_world_languages_bring_builtin_profiles_to_190() {
             "ⵉⵥⵕⴰ ⴰⵢⴷⵉ ⵜⴰⴷⴷⴰⵔⵜ.",
             "Dog sees house.",
         ),
-        // Tswana (tn) — Southern Bantu SVO with `e` copula & `ga`.
+        // Tswana (tn) — Southern Bantu SVO with disjunctive subject concord `e`/`o` & `ga`.
         ("tn", "The house is big.", "Ntlo e kgolo.", "House is big."),
         (
             "tn",
@@ -287,10 +309,16 @@ fn wave19_world_languages_bring_builtin_profiles_to_190() {
         (
             "tn",
             "The dog sees the house.",
-            "Ntša ebona ntlo.",
+            "Ntša e bona ntlo.",
             "Dog sees house.",
         ),
-        // Southern Sotho (st) — Southern Bantu SVO with `e` copula & `ha`.
+        (
+            "tn",
+            "The child reads the book.",
+            "Ngwana o bala buka.",
+            "Child reads book.",
+        ),
+        // Southern Sotho (st) — Southern Bantu SVO with disjunctive subject concord `e`/`o` & `ha`.
         ("st", "The house is big.", "Ntlo e kholo.", "House is big."),
         (
             "st",
@@ -301,10 +329,16 @@ fn wave19_world_languages_bring_builtin_profiles_to_190() {
         (
             "st",
             "The dog sees the house.",
-            "Ntja ebona ntlo.",
+            "Ntja e bona ntlo.",
             "Dog sees house.",
         ),
-        // Venda (ve) — Southern Bantu SVO with `ndi`/`asi` copula.
+        (
+            "st",
+            "The child reads the book.",
+            "Ngwana o bala buka.",
+            "Child reads book.",
+        ),
+        // Venda (ve) — Southern Bantu SVO with disjunctive subject concord `i`/`u` & `ndi`/`asi`.
         (
             "ve",
             "The house is big.",
@@ -320,8 +354,14 @@ fn wave19_world_languages_bring_builtin_profiles_to_190() {
         (
             "ve",
             "The dog sees the house.",
-            "Mmbwa ivhona nndu.",
+            "Mmbwa i vhona nndu.",
             "Dog sees house.",
+        ),
+        (
+            "ve",
+            "The child reads the book.",
+            "Nwana u vhala bugu.",
+            "Child reads book.",
         ),
         // Efik (efi) — Cross River Niger-Congo SVO with bare predicates & `idighe`.
         ("efi", "The house is big.", "Ufọk okpon.", "House is big."),
@@ -431,9 +471,9 @@ fn wave19_world_languages_bring_builtin_profiles_to_190() {
     for (expected_code, sample) in [
         ("sat", "ᱥᱮᱛᱟ ᱚᱲᱟᱜ ᱧᱮᱞᱟ."),
         ("zgh", "ⵉⵥⵕⴰ ⴰⵢⴷⵉ ⵜⴰⴷⴷⴰⵔⵜ."),
-        ("tn", "Ntša ebona ntlo."),
-        ("st", "Ntja ebona ntlo."),
-        ("ve", "Mmbwa ivhona nndu."),
+        ("tn", "Ntša e bona ntlo."),
+        ("st", "Ntja e bona ntlo."),
+        ("ve", "Mmbwa i vhona nndu."),
         ("efi", "Ebua okụt ufọk."),
         ("mos", "Baaga yãa roogo."),
         ("fon", "Avǔn mɔ xwé."),

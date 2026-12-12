@@ -85,6 +85,7 @@ fn is_non_copula_aux(word: &Word) -> bool {
                 | "uast:prohibit_modal"
                 | "uast:do_aux"
                 | "uast:have_aux"
+                | "uast:subj_concord"
         )
     })
 }
@@ -7117,8 +7118,29 @@ impl<'a> Chunker<'a> {
             let in_concept: uast_core::ConceptId = "uast:in".parse().expect("uast:in");
             let whither_concept: uast_core::ConceptId =
                 "uast:whither".parse().expect("uast:whither");
+            let subj_concord_concept: uast_core::ConceptId =
+                "uast:subj_concord".parse().expect("uast:subj_concord");
+            let source_has_subj_concord = self.catalog.lexicon.iter().any(|entry| {
+                entry.language.is_compatible_with(language)
+                    && entry.concepts.contains(&subj_concord_concept)
+            });
+            let source_has_whither = self.catalog.lexicon.iter().any(|entry| {
+                entry.language.is_compatible_with(language)
+                    && entry.concepts.contains(&whither_concept)
+            });
             for idx in 0..nodes.len() {
-                if nodes[idx].upos == UPos::Adv
+                if source_has_subj_concord
+                    && nodes[idx].upos == UPos::Aux
+                    && nodes[idx].concept.is_none()
+                {
+                    if nodes[idx].relation.relation == UniversalRelation::Cop {
+                        nodes[idx].concept = Some(uast_core::ConceptId::COPULA);
+                    } else if nodes[idx].relation.relation == UniversalRelation::Aux {
+                        nodes[idx].concept = Some(subj_concord_concept.clone());
+                    }
+                }
+                if !source_has_whither
+                    && nodes[idx].upos == UPos::Adv
                     && nodes[idx]
                         .concept
                         .as_ref()
@@ -7201,14 +7223,8 @@ impl<'a> Chunker<'a> {
                 } else if lang_base == "es"
                     && adp_lemma == "a"
                     && nodes[owner].relation.relation == UniversalRelation::Obl
-                    && nodes[owner].head.is_some_and(|h| {
-                        nodes[h]
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:go")
-                    })
                 {
-                    nodes[idx].concept = Some(into_concept.clone());
+                    nodes[idx].concept = Some("uast:to".parse().expect("uast:to"));
                 }
             }
         }

@@ -7586,7 +7586,8 @@ impl LanguageProfile {
         }
     }
 
-    /// Tswana (Setswana): Southern Bantu SVO with copula `e` and pre-copula `ga`.
+    /// Tswana (Setswana): Southern Bantu SVO with disjunctive subject concord
+    /// (`e`/`o`), copula `e`, and pre-copula `ga`.
     pub fn tswana() -> Self {
         let mut rules = vec![
             Rule::after(UniversalRelation::Amod, 1),
@@ -7596,7 +7597,8 @@ impl LanguageProfile {
         rules.extend(shared());
         Self {
             order: Linearization::new(rules, Side::After),
-            agreement: Agreement::new(&[], &[]),
+            agreement: Agreement::new(&[FeatureName::NOUN_CLASS], &[UniversalRelation::Amod])
+                .taking_from(&[(UniversalRelation::Nsubj, UPos::Aux)]),
             suffixes: Vec::new(),
             fusions: Vec::new(),
             relatives: Vec::new(),
@@ -7606,13 +7608,14 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
-            inflects: vec![FeatureName::TENSE],
+            inflects: vec![FeatureName::NOUN_CLASS, FeatureName::TENSE],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::None,
         }
     }
 
-    /// Southern Sotho (Sesotho): Southern Bantu SVO with copula `e` and pre-copula `ha`.
+    /// Southern Sotho (Sesotho): Southern Bantu SVO with disjunctive subject
+    /// concord (`e`/`o`), copula `e`, and pre-copula `ha`.
     pub fn southern_sotho() -> Self {
         let mut rules = vec![
             Rule::after(UniversalRelation::Amod, 1),
@@ -7622,7 +7625,8 @@ impl LanguageProfile {
         rules.extend(shared());
         Self {
             order: Linearization::new(rules, Side::After),
-            agreement: Agreement::new(&[], &[]),
+            agreement: Agreement::new(&[FeatureName::NOUN_CLASS], &[UniversalRelation::Amod])
+                .taking_from(&[(UniversalRelation::Nsubj, UPos::Aux)]),
             suffixes: Vec::new(),
             fusions: Vec::new(),
             relatives: Vec::new(),
@@ -7632,13 +7636,14 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
-            inflects: vec![FeatureName::TENSE],
+            inflects: vec![FeatureName::NOUN_CLASS, FeatureName::TENSE],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::None,
         }
     }
 
-    /// Venda (Tshivenda): Southern Bantu SVO with copula `ndi` / fused negative `asi`.
+    /// Venda (Tshivenda): Southern Bantu SVO with disjunctive subject concord
+    /// (`i`/`u`) and copula `ndi` / fused negative `asi`.
     pub fn venda() -> Self {
         let mut rules = vec![
             Rule::after(UniversalRelation::Amod, 1),
@@ -7647,7 +7652,8 @@ impl LanguageProfile {
         rules.extend(shared());
         Self {
             order: Linearization::new(rules, Side::After),
-            agreement: Agreement::new(&[], &[]),
+            agreement: Agreement::new(&[FeatureName::NOUN_CLASS], &[UniversalRelation::Amod])
+                .taking_from(&[(UniversalRelation::Nsubj, UPos::Aux)]),
             suffixes: Vec::new(),
             fusions: Vec::new(),
             relatives: Vec::new(),
@@ -7657,7 +7663,11 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
-            inflects: vec![FeatureName::TENSE, FeatureName::POLARITY],
+            inflects: vec![
+                FeatureName::NOUN_CLASS,
+                FeatureName::TENSE,
+                FeatureName::POLARITY,
+            ],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::None,
         }
