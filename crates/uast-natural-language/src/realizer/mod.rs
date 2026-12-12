@@ -1088,6 +1088,11 @@ impl<'a> Realizer<'a> {
                                         .as_ref()
                                         .is_some_and(|c| c.as_str() == "uast:fear")
                                     || (v_neg
+                                        && v.lemma.as_deref() != Some("иметь")
+                                        && !v.features.iter().any(|f| {
+                                            f.name == FeatureName::VERB_FORM
+                                                && f.values.iter().any(|val| val.as_str() == "Inf")
+                                        })
                                         && v.concept
                                             .as_ref()
                                             .is_some_and(|c| c.as_str() == "uast:have")))
@@ -1107,6 +1112,11 @@ impl<'a> Realizer<'a> {
                             });
                             v.upos == UPos::Verb
                                 && !v_neg
+                                && v.lemma.as_deref() != Some("иметь")
+                                && !v.features.iter().any(|f| {
+                                    f.name == FeatureName::VERB_FORM
+                                        && f.values.iter().any(|val| val.as_str() == "Inf")
+                                })
                                 && v.concept
                                     .as_ref()
                                     .is_some_and(|c| c.as_str() == "uast:have")
@@ -1328,6 +1338,8 @@ impl<'a> Realizer<'a> {
             });
         let is_ru_have_verb = language.as_str().split('-').next() == Some("ru")
             && word.upos == UPos::Verb
+            && word.lemma.as_deref() != Some("иметь")
+            && finite
             && word
                 .concept
                 .as_ref()
@@ -2423,9 +2435,39 @@ impl<'a> Realizer<'a> {
                                 .as_ref()
                                 .is_some_and(|c| c.as_str() == "uast:fear")
                             || (v_neg
+                                && v.lemma.as_deref() != Some("иметь")
+                                && !v.features.iter().any(|f| {
+                                    f.name == FeatureName::VERB_FORM
+                                        && f.values.iter().any(|val| val.as_str() == "Inf")
+                                })
                                 && v.concept
                                     .as_ref()
                                     .is_some_and(|c| c.as_str() == "uast:have")))
+                });
+            let governed_by_ru_have_aff = analysis.words[role_node].relation.relation
+                == UniversalRelation::Obj
+                && analysis.words[role_node].head.is_some_and(|h| {
+                    let v = &analysis.words[h];
+                    let v_neg = v.features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            && f.values.iter().any(|val| val.as_str() == "Neg")
+                    }) || analysis.words.iter().any(|dep| {
+                        dep.head == Some(h)
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::POLARITY
+                                    && f.values.iter().any(|val| val.as_str() == "Neg")
+                            })
+                    });
+                    v.upos == UPos::Verb
+                        && !v_neg
+                        && v.lemma.as_deref() != Some("иметь")
+                        && !v.features.iter().any(|f| {
+                            f.name == FeatureName::VERB_FORM
+                                && f.values.iter().any(|val| val.as_str() == "Inf")
+                        })
+                        && v.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:have")
                 });
             let num_is_gen_obj = analysis.words[role_node].relation.relation
                 == UniversalRelation::Obj
@@ -2435,6 +2477,7 @@ impl<'a> Realizer<'a> {
                     }));
             let is_animate_paucal_obj = is_paucal
                 && is_animate
+                && !governed_by_ru_have_aff
                 && (is_acc
                     || (is_gen_roundtrip && word.relation.relation == UniversalRelation::Obj));
             if is_nom || is_acc || is_gen_roundtrip {
@@ -3429,6 +3472,11 @@ fn assign_case(
                                 .as_ref()
                                 .is_some_and(|c| c.as_str() == "uast:fear")
                             || (v_neg
+                                && v.lemma.as_deref() != Some("иметь")
+                                && !v.features.iter().any(|f| {
+                                    f.name == FeatureName::VERB_FORM
+                                        && f.values.iter().any(|val| val.as_str() == "Inf")
+                                })
                                 && v.concept
                                     .as_ref()
                                     .is_some_and(|c| c.as_str() == "uast:have"))
@@ -3450,6 +3498,11 @@ fn assign_case(
                                 })
                         });
                         !v_neg
+                            && v.lemma.as_deref() != Some("иметь")
+                            && !v.features.iter().any(|f| {
+                                f.name == FeatureName::VERB_FORM
+                                    && f.values.iter().any(|val| val.as_str() == "Inf")
+                            })
                             && v.concept
                                 .as_ref()
                                 .is_some_and(|c| c.as_str() == "uast:have")

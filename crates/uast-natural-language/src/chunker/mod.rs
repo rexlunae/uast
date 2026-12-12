@@ -2758,14 +2758,13 @@ impl<'a> Chunker<'a> {
                     // German verb-final modal/auxiliary cluster (`weil der Hund
                     // den Mann sehen kann`) or infinitival `Xcomp` under
                     // `wollen` (`weil der Hund das Haus sehen will`).
-                    if words.get(*at).is_some_and(|next| next.upos == UPos::Aux) {
+                    let clause_head = if words.get(*at).is_some_and(|next| next.upos == UPos::Aux) {
                         let aux = *at;
                         *at += 1;
                         self.license_aux_complement(words, nodes, aux, verb, language)?;
                         self.attach(nodes, aux, verb, UniversalRelation::Aux);
-                        return Ok(verb);
-                    }
-                    if words
+                        verb
+                    } else if words
                         .get(*at)
                         .is_some_and(|next| next.upos == UPos::Verb && is_xcomp_inf_verb(next))
                     {
@@ -2779,9 +2778,35 @@ impl<'a> Chunker<'a> {
                             self.attach(nodes, *modifier, want_verb, UniversalRelation::Advmod);
                         }
                         self.attach(nodes, verb, want_verb, UniversalRelation::Xcomp);
-                        return Ok(want_verb);
+                        want_verb
+                    } else {
+                        verb
+                    };
+                    // Nested German verb-final `Ccomp` (`Das Kind weiß, dass der
+                    // Hund denkt, dass das Haus groß ist.`): attach the inner
+                    // complement clause to this subordinate verb rather than
+                    // leaving `dass` for the outer matrix loop.
+                    while words.get(*at).is_some_and(|next| {
+                        next.upos == UPos::Sconj
+                            && !next.concept.as_ref().is_some_and(|c| {
+                                matches!(
+                                    c.as_str(),
+                                    "uast:because"
+                                        | "uast:when_sconj"
+                                        | "uast:if"
+                                        | "uast:after"
+                                        | "uast:without"
+                                )
+                            })
+                    }) {
+                        let marker = *at;
+                        *at += 1;
+                        let reported = self.v2_subordinate_clause(words, nodes, at, language)?;
+                        self.predicate_agreement(words, nodes, reported, language)?;
+                        self.attach(nodes, marker, reported, UniversalRelation::Mark);
+                        self.attach(nodes, reported, clause_head, UniversalRelation::Ccomp);
                     }
-                    return Ok(verb);
+                    return Ok(clause_head);
                 }
                 UPos::Adj
                     if words
@@ -3217,6 +3242,7 @@ impl<'a> Chunker<'a> {
                     })
         });
         let mut opening = None;
+        let mut ru_poss_root = None;
         // Russian locative-existential possession (`У собаки есть дом.`,
         // `У собаки нет дома.`, `У ребёнка была книга.`, `У ребёнка не было
         // книги.`, `У собаки будет дом.`, `У меня есть книга.`): analyzes
@@ -3239,6 +3265,7 @@ impl<'a> Chunker<'a> {
                 let verb_pos = if maybe_neg { *at + 1 } else { *at };
                 if words.get(verb_pos).is_some_and(|w| {
                     w.upos == UPos::Verb
+                        && w.lemma.as_str() != "иметь"
                         && w.concept
                             .as_ref()
                             .is_some_and(|c| c.as_str() == "uast:have")
@@ -3276,14 +3303,17 @@ impl<'a> Chunker<'a> {
                     if is_question {
                         add_mood_int(&mut nodes[verb].features);
                     }
-                    return Ok(verb);
+                    ru_poss_root = Some(verb);
                 }
             }
-            *at = saved_at;
-            nodes.clone_from_slice(&saved_nodes);
+            if ru_poss_root.is_none() {
+                *at = saved_at;
+                nodes.clone_from_slice(&saved_nodes);
+            }
         }
-        let subject = if with_subject && !starts_clitic_only && self.starts_noun_phrase(words, *at)
-        {
+        let subject = if ru_poss_root.is_some() {
+            None
+        } else if with_subject && !starts_clitic_only && self.starts_noun_phrase(words, *at) {
             let start = *at;
             let noun = self.noun_phrase(words, nodes, at, language)?;
             // This positional reader cannot assign a fronted object's role.
@@ -3395,184 +3425,191 @@ impl<'a> Chunker<'a> {
         // before *es*, or Russian *не* / *бы* before *большая* / *видела*).
         let mut pre_modifiers = Vec::new();
         let mut pre_cnd: Option<usize> = None;
-        while let Some(word) = words.get(*at) {
-            if is_cnd_part(word) && pre_cnd.is_none() {
-                pre_cnd = Some(*at);
-                *at += 1;
-            } else if word.upos == UPos::Adv
-                || (word.upos == UPos::Part
-                    && word
-                        .features
-                        .iter()
-                        .any(|feature| feature.name == FeatureName::POLARITY))
-            {
-                pre_modifiers.push(*at);
-                *at += 1;
-            } else {
-                break;
-            }
-        }
-        // Pre-verbal object clitics (e.g. French `L'enfant le voit.`,
-        // `L'enfant nous voit.`, `L'enfant ne le voit pas.`, `Ne le vois pas!`).
         let mut pre_clitics: Vec<(usize, Vec<Feature>)> = Vec::new();
-        while let Some(word) = words.get(*at) {
-            if let Some(clitic_feats) = self.clitic_inflection(word) {
-                pre_clitics.push((*at, clitic_feats));
-                *at += 1;
-            } else {
-                break;
+        if ru_poss_root.is_none() {
+            while let Some(word) = words.get(*at) {
+                if is_cnd_part(word) && pre_cnd.is_none() {
+                    pre_cnd = Some(*at);
+                    *at += 1;
+                } else if word.upos == UPos::Adv
+                    || (word.upos == UPos::Part
+                        && word
+                            .features
+                            .iter()
+                            .any(|feature| feature.name == FeatureName::POLARITY))
+                {
+                    pre_modifiers.push(*at);
+                    *at += 1;
+                } else {
+                    break;
+                }
+            }
+            // Pre-verbal object clitics (e.g. French `L'enfant le voit.`,
+            // `L'enfant nous voit.`, `L'enfant ne le voit pas.`, `Ne le vois pas!`).
+            while let Some(word) = words.get(*at) {
+                if let Some(clitic_feats) = self.clitic_inflection(word) {
+                    pre_clitics.push((*at, clitic_feats));
+                    *at += 1;
+                } else {
+                    break;
+                }
             }
         }
-        let root = match words.get(*at).map(|word| word.upos) {
-            Some(UPos::Aux) => {
-                if !pre_clitics.is_empty() {
-                    return Err(LanguageError::new(
-                        "object clitic cannot precede a modal or copula directly",
-                    ));
+        let root = if let Some(verb) = ru_poss_root {
+            verb
+        } else {
+            match words.get(*at).map(|word| word.upos) {
+                Some(UPos::Aux) => {
+                    if !pre_clitics.is_empty() {
+                        return Err(LanguageError::new(
+                            "object clitic cannot precede a modal or copula directly",
+                        ));
+                    }
+                    self.copular(words, nodes, at, subject, language)?
                 }
-                self.copular(words, nodes, at, subject, language)?
-            }
-            Some(UPos::Verb) => {
-                // A bare participle or gerund (`The child running.`) cannot
-                // head an independent finite clause without a licensing
-                // auxiliary.
-                let is_bare_nonfinite = words[*at].features.iter().any(|f| {
-                    f.name == FeatureName::VERB_FORM
-                        && f.values
-                            .iter()
-                            .any(|v| matches!(v.as_str(), "Part" | "Ger"))
-                });
-                if is_bare_nonfinite {
+                Some(UPos::Verb) => {
+                    // A bare participle or gerund (`The child running.`) cannot
+                    // head an independent finite clause without a licensing
+                    // auxiliary.
+                    let is_bare_nonfinite = words[*at].features.iter().any(|f| {
+                        f.name == FeatureName::VERB_FORM
+                            && f.values
+                                .iter()
+                                .any(|v| matches!(v.as_str(), "Part" | "Ger"))
+                    });
+                    if is_bare_nonfinite {
+                        return Err(LanguageError::new(format!(
+                            "non-finite verb form {:?} cannot head a finite clause without an auxiliary",
+                            words[*at].form
+                        )));
+                    }
+                    let verb = self.verbal(words, nodes, at, subject, language)?;
+                    if !pre_clitics.is_empty() {
+                        let already_has_obj = nodes.iter().any(|dep| {
+                            dep.head == Some(verb)
+                                && dep.relation.relation == UniversalRelation::Obj
+                        });
+                        if already_has_obj {
+                            return Err(LanguageError::new(format!(
+                                "verb {:?} already governs a direct object alongside a pre-verbal clitic",
+                                words[verb].form
+                            )));
+                        }
+                        let count = pre_clitics.len();
+                        for (pos, (clitic, clitic_feats)) in pre_clitics.into_iter().enumerate() {
+                            nodes[clitic].features = clitic_feats;
+                            let rel = if count > 1 && pos == 0 {
+                                UniversalRelation::Iobj
+                            } else {
+                                UniversalRelation::Obj
+                            };
+                            self.attach(nodes, clitic, verb, rel);
+                        }
+                    }
+                    verb
+                }
+                // A clause-final copula in a subject-first language (e.g. Hausa
+                // `Gida babba ne.`): predicate precedes its `Cop` auxiliary.
+                Some(UPos::Adj | UPos::Noun | UPos::Propn)
+                    if self.follows_its_head(UniversalRelation::Cop)
+                        && words.get(*at + 1).is_some_and(|next| {
+                            next.upos == UPos::Aux && !is_non_copula_aux(next)
+                        }) =>
+                {
+                    let predicate = *at;
+                    let cop = *at + 1;
+                    *at += 2;
+                    nodes[predicate].head = None;
+                    nodes[predicate].relation = "root".parse().expect("a relation");
+                    if let Some(subject) = subject {
+                        self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
+                    }
+                    self.attach(nodes, cop, predicate, UniversalRelation::Cop);
+                    predicate
+                }
+                // A bare locative/adpositional predicate (`Собака в доме.`): the
+                // governed noun is root with its `Case` adposition and subject.
+                Some(UPos::Adp) if !self.profile.predicate.needs_a_verb() => {
+                    let predicate =
+                        self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
+                    nodes[predicate].head = None;
+                    nodes[predicate].relation = "root".parse().expect("a relation");
+                    if let Some(subject) = subject {
+                        self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
+                    }
+                    predicate
+                }
+                // A bare predicate: the adjective that closed the subject's phrase
+                // says what the subject is, and is the clause's root with the
+                // subject hanging from it. There is no verb because the language
+                // writes none in the present tense.
+                Some(UPos::Adj | UPos::Noun | UPos::Propn)
+                    if !self.profile.predicate.needs_a_verb() =>
+                {
+                    let predicate = *at;
+                    *at += 1;
+                    nodes[predicate].head = None;
+                    nodes[predicate].relation = "root".parse().expect("a relation");
+                    let cop = UniversalRelation::Cop;
+                    if let Some(subject) = subject {
+                        self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
+                    }
+                    let _ = cop;
+                    // Comparative standard after a bare predicate adjective:
+                    // either a `uast:than` adpositional phrase or a Russian bare
+                    // genitive NP (`Дом больше книги.`).
+                    if words[predicate].upos == UPos::Adj {
+                        let is_than_adp = words.get(*at).is_some_and(|w| {
+                            w.upos == UPos::Adp
+                                && w.concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:than")
+                        });
+                        let is_ru_cmp_gen = language.as_str().split('-').next() == Some("ru")
+                            && nodes[predicate].features.iter().any(|f| {
+                                f.name == FeatureName::DEGREE
+                                    && f.values.iter().any(|v| v.as_str() == "Cmp")
+                            })
+                            && self.starts_noun_phrase(words, *at);
+                        if is_than_adp {
+                            let std_np = self
+                                .adpositional_phrase_after_predicate(words, nodes, at, language)?;
+                            self.attach(nodes, std_np, predicate, UniversalRelation::Obl);
+                        } else if is_ru_cmp_gen {
+                            let std_np =
+                                self.noun_phrase_after_predicate(words, nodes, at, language)?;
+                            self.attach(nodes, std_np, predicate, UniversalRelation::Obl);
+                        }
+                    }
+                    // Post-predicate negation particle in SubjectFirst bare-predicate
+                    // languages (e.g. Tumbuka `Nyumba njikuru yayi.`).
+                    if words.get(*at).is_some_and(|w| {
+                        matches!(w.upos, UPos::Part | UPos::Adv)
+                            && w.features.iter().any(|f| {
+                                f.name == FeatureName::POLARITY
+                                    && f.values.iter().any(|v| v.as_str() == "Neg")
+                            })
+                    }) {
+                        self.attach(nodes, *at, predicate, UniversalRelation::Advmod);
+                        *at += 1;
+                    }
+                    predicate
+                }
+                Some(upos) => {
                     return Err(LanguageError::new(format!(
-                        "non-finite verb form {:?} cannot head a finite clause without an auxiliary",
+                        "{:?} is a {upos:?}, where a verb or a copula belongs",
                         words[*at].form
                     )));
                 }
-                let verb = self.verbal(words, nodes, at, subject, language)?;
-                if !pre_clitics.is_empty() {
-                    let already_has_obj = nodes.iter().any(|dep| {
-                        dep.head == Some(verb) && dep.relation.relation == UniversalRelation::Obj
-                    });
-                    if already_has_obj {
-                        return Err(LanguageError::new(format!(
-                            "verb {:?} already governs a direct object alongside a pre-verbal clitic",
-                            words[verb].form
-                        )));
-                    }
-                    let count = pre_clitics.len();
-                    for (pos, (clitic, clitic_feats)) in pre_clitics.into_iter().enumerate() {
-                        nodes[clitic].features = clitic_feats;
-                        let rel = if count > 1 && pos == 0 {
-                            UniversalRelation::Iobj
-                        } else {
-                            UniversalRelation::Obj
-                        };
-                        self.attach(nodes, clitic, verb, rel);
-                    }
+                None => {
+                    return Err(LanguageError::new(format!(
+                        "the sentence ends before a predicate{}",
+                        match subject {
+                            Some(subject) => format!(" after {:?}", words[subject].form),
+                            None => String::new(),
+                        }
+                    )));
                 }
-                verb
-            }
-            // A clause-final copula in a subject-first language (e.g. Hausa
-            // `Gida babba ne.`): predicate precedes its `Cop` auxiliary.
-            Some(UPos::Adj | UPos::Noun | UPos::Propn)
-                if self.follows_its_head(UniversalRelation::Cop)
-                    && words
-                        .get(*at + 1)
-                        .is_some_and(|next| next.upos == UPos::Aux && !is_non_copula_aux(next)) =>
-            {
-                let predicate = *at;
-                let cop = *at + 1;
-                *at += 2;
-                nodes[predicate].head = None;
-                nodes[predicate].relation = "root".parse().expect("a relation");
-                if let Some(subject) = subject {
-                    self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
-                }
-                self.attach(nodes, cop, predicate, UniversalRelation::Cop);
-                predicate
-            }
-            // A bare locative/adpositional predicate (`Собака в доме.`): the
-            // governed noun is root with its `Case` adposition and subject.
-            Some(UPos::Adp) if !self.profile.predicate.needs_a_verb() => {
-                let predicate =
-                    self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
-                nodes[predicate].head = None;
-                nodes[predicate].relation = "root".parse().expect("a relation");
-                if let Some(subject) = subject {
-                    self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
-                }
-                predicate
-            }
-            // A bare predicate: the adjective that closed the subject's phrase
-            // says what the subject is, and is the clause's root with the
-            // subject hanging from it. There is no verb because the language
-            // writes none in the present tense.
-            Some(UPos::Adj | UPos::Noun | UPos::Propn)
-                if !self.profile.predicate.needs_a_verb() =>
-            {
-                let predicate = *at;
-                *at += 1;
-                nodes[predicate].head = None;
-                nodes[predicate].relation = "root".parse().expect("a relation");
-                let cop = UniversalRelation::Cop;
-                if let Some(subject) = subject {
-                    self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
-                }
-                let _ = cop;
-                // Comparative standard after a bare predicate adjective:
-                // either a `uast:than` adpositional phrase or a Russian bare
-                // genitive NP (`Дом больше книги.`).
-                if words[predicate].upos == UPos::Adj {
-                    let is_than_adp = words.get(*at).is_some_and(|w| {
-                        w.upos == UPos::Adp
-                            && w.concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:than")
-                    });
-                    let is_ru_cmp_gen = language.as_str().split('-').next() == Some("ru")
-                        && nodes[predicate].features.iter().any(|f| {
-                            f.name == FeatureName::DEGREE
-                                && f.values.iter().any(|v| v.as_str() == "Cmp")
-                        })
-                        && self.starts_noun_phrase(words, *at);
-                    if is_than_adp {
-                        let std_np =
-                            self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
-                        self.attach(nodes, std_np, predicate, UniversalRelation::Obl);
-                    } else if is_ru_cmp_gen {
-                        let std_np =
-                            self.noun_phrase_after_predicate(words, nodes, at, language)?;
-                        self.attach(nodes, std_np, predicate, UniversalRelation::Obl);
-                    }
-                }
-                // Post-predicate negation particle in SubjectFirst bare-predicate
-                // languages (e.g. Tumbuka `Nyumba njikuru yayi.`).
-                if words.get(*at).is_some_and(|w| {
-                    matches!(w.upos, UPos::Part | UPos::Adv)
-                        && w.features.iter().any(|f| {
-                            f.name == FeatureName::POLARITY
-                                && f.values.iter().any(|v| v.as_str() == "Neg")
-                        })
-                }) {
-                    self.attach(nodes, *at, predicate, UniversalRelation::Advmod);
-                    *at += 1;
-                }
-                predicate
-            }
-            Some(upos) => {
-                return Err(LanguageError::new(format!(
-                    "{:?} is a {upos:?}, where a verb or a copula belongs",
-                    words[*at].form
-                )));
-            }
-            None => {
-                return Err(LanguageError::new(format!(
-                    "the sentence ends before a predicate{}",
-                    match subject {
-                        Some(subject) => format!(" after {:?}", words[subject].form),
-                        None => String::new(),
-                    }
-                )));
             }
         };
 
@@ -4776,8 +4813,20 @@ impl<'a> Chunker<'a> {
                         self.attach(nodes, subj, verb, UniversalRelation::Nsubj);
                     }
                     if let Some(obj) = object {
+                        let obj_rel =
+                            if matches!(language.as_str().split('-').next(), Some("ru" | "de"))
+                                && (words[verb]
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:help")
+                                    || matches!(words[verb].lemma.as_str(), "помогать" | "helfen"))
+                            {
+                                UniversalRelation::Iobj
+                            } else {
+                                UniversalRelation::Obj
+                            };
                         if self
-                            .nominal_case(words, nodes, obj, UniversalRelation::Obj, language)
+                            .nominal_case(words, nodes, obj, obj_rel, language)
                             .ok()
                             .flatten()
                             == Some(false)
@@ -6200,10 +6249,11 @@ impl<'a> Chunker<'a> {
             let is_ru_have_head = base_lang == Some("ru")
                 && nodes[role_node].relation.relation == UniversalRelation::Obj
                 && nodes[role_node].head.is_some_and(|head| {
-                    nodes[head]
-                        .concept
-                        .as_ref()
-                        .is_some_and(|c| c.as_str() == "uast:have")
+                    nodes[head].lemma.as_deref() != Some("иметь")
+                        && nodes[head]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:have")
                 });
             let is_ru_have_neg_obj = is_ru_have_head && head_is_negated;
             let is_ru_have_aff_obj = is_ru_have_head && !head_is_negated;
@@ -6244,11 +6294,24 @@ impl<'a> Chunker<'a> {
                                 .is_some_and(|l| matches!(l, "можно" | "нельзя" | "нужно"))
                     })
                 });
-            let has_case_adp = nodes.iter().any(|dep| {
+            let case_adp_owner = if nodes.iter().any(|dep| {
                 dep.head == Some(noun)
                     && dep.relation.relation == UniversalRelation::Case
                     && dep.upos == UPos::Adp
-            });
+            }) {
+                Some(noun)
+            } else if role_node != noun
+                && nodes.iter().any(|dep| {
+                    dep.head == Some(role_node)
+                        && dep.relation.relation == UniversalRelation::Case
+                        && dep.upos == UPos::Adp
+                })
+            {
+                Some(role_node)
+            } else {
+                None
+            };
+            let has_case_adp = case_adp_owner.is_some();
             if base_lang == Some("ru")
                 && nodes[noun].upos == UPos::Pron
                 && matches!(nodes[noun].lemma.as_deref(), Some("он" | "она" | "они"))
@@ -6298,8 +6361,9 @@ impl<'a> Chunker<'a> {
             })
             .flatten();
             let adp_case = base_lang.and_then(|lb| {
+                let owner = case_adp_owner?;
                 nodes.iter().find_map(|dep| {
-                    (dep.head == Some(noun)
+                    (dep.head == Some(owner)
                         && dep.relation.relation == UniversalRelation::Case
                         && dep.upos == UPos::Adp)
                         .then(|| {
@@ -6398,7 +6462,8 @@ impl<'a> Chunker<'a> {
                             })
                     })
                 });
-                let is_direct_obj = nodes[noun].relation.relation == UniversalRelation::Obj;
+                let is_direct_obj =
+                    nodes[noun].relation.relation == UniversalRelation::Obj && !is_ru_have_aff_obj;
                 let required_num_case = if is_direct_obj { &acc_case } else { &nom_case };
                 let is_gen_of_neg_count = is_direct_obj
                     && head_is_negated
@@ -6950,6 +7015,7 @@ impl<'a> Chunker<'a> {
         };
         let Some(target) = target else { return Ok(()) };
         let is_ru_have = language.as_str().split('-').next() == Some("ru")
+            && nodes[predicate].lemma.as_deref() != Some("иметь")
             && nodes[predicate]
                 .concept
                 .as_ref()
@@ -7200,10 +7266,10 @@ impl<'a> Chunker<'a> {
             });
         let subject_case = if is_ru_dative_modal_subject {
             Some(&dat_case)
-        } else if is_ru_have {
-            Some(&nom_case)
         } else if is_ru_num_subject {
             Some(&gen_case)
+        } else if is_ru_have {
+            Some(&nom_case)
         } else if is_georgian_past_verb || is_ergative_verb {
             Some(&erg_case)
         } else {

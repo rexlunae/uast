@@ -414,7 +414,8 @@ impl Translator {
                         let mut required: Vec<Feature> = features
                             .iter()
                             .filter(|feature| {
-                                let nominal_gender = feature.name == FeatureName::GENDER
+                                let nominal_gender = (feature.name == FeatureName::GENDER
+                                    || feature.name == FeatureName::NOUN_CLASS)
                                     && matches!(source_upos, UPos::Noun | UPos::Adj | UPos::Det);
                                 !nominal_gender
                                     && (profile.inflects.contains(&feature.name)
@@ -1422,6 +1423,16 @@ impl Translator {
                 if word.relation.relation == UniversalRelation::Case
                     && word.concept.as_ref() == Some(&poss_adp_concept)
                     && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
+                    && word.head.is_some_and(|subj_idx| {
+                        out.words[subj_idx].relation.relation == UniversalRelation::Nsubj
+                            && out.words[subj_idx].head.is_some_and(|v_idx| {
+                                out.words[v_idx]
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:have")
+                                    && out.words[v_idx].lemma.as_deref() != Some("иметь")
+                            })
+                    })
                 {
                     drop_poss_adp.insert(idx);
                 }
@@ -2963,6 +2974,9 @@ impl Translator {
             if inherits_noun_gender {
                 carried.retain(|feature| feature.name != FeatureName::GENDER);
             }
+            if to_base != from_base {
+                carried.retain(|feature| feature.name != FeatureName::NOUN_CLASS);
+            }
             // Adposition-governed nominal case (both obliques like `mit mir` and
             // locative predicates like `im Haus` / `в доме`) is governed by the
             // target adposition, not the source adposition — unless the oblique
@@ -3069,11 +3083,21 @@ impl Translator {
                     && to_base != from_base
                     && out.words[role_node].relation.relation == UniversalRelation::Obj
                     && out.words[role_node].head.is_some_and(|head| {
-                        out.words[head]
+                        let h = &out.words[head];
+                        let is_ru_exist_have = h
                             .concept
                             .as_ref()
-                            .is_some_and(|c| matches!(c.as_str(), "uast:fear" | "uast:have"))
-                            || matches!(out.words[head].lemma.as_deref(), Some("бояться" | "есть"))
+                            .is_some_and(|c| c.as_str() == "uast:have")
+                            && h.lemma.as_deref() != Some("иметь")
+                            && !h.features.iter().any(|f| {
+                                f.name == FeatureName::VERB_FORM
+                                    && f.values.iter().any(|v| v.as_str() == "Inf")
+                            });
+                        h.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:fear")
+                            || is_ru_exist_have
+                            || matches!(h.lemma.as_deref(), Some("бояться" | "есть"))
                     })
             };
             let crosses_ru_have_subj = {
@@ -3100,10 +3124,15 @@ impl Translator {
                     && to_base != from_base
                     && out.words[role_node].relation.relation == UniversalRelation::Nsubj
                     && out.words[role_node].head.is_some_and(|head| {
-                        out.words[head]
-                            .concept
+                        let h = &out.words[head];
+                        h.concept
                             .as_ref()
                             .is_some_and(|c| c.as_str() == "uast:have")
+                            && h.lemma.as_deref() != Some("иметь")
+                            && !h.features.iter().any(|f| {
+                                f.name == FeatureName::VERB_FORM
+                                    && f.values.iter().any(|v| v.as_str() == "Inf")
+                            })
                     })
             };
             let crosses_dat_help_obj = {
@@ -3154,6 +3183,10 @@ impl Translator {
             if (to_base == "ru" || from_base == "ru")
                 && to_base != from_base
                 && out.words[at].upos == UPos::Verb
+                && out.words[at].lemma.as_deref() != Some("иметь")
+                && !out.words[at].features.iter().any(|f| {
+                    f.name == FeatureName::VERB_FORM && f.values.iter().any(|v| v.as_str() == "Inf")
+                })
                 && out.words[at]
                     .concept
                     .as_ref()
@@ -6820,6 +6853,11 @@ impl Translator {
                                 .concept
                                 .as_ref()
                                 .is_some_and(|c| c.as_str() == "uast:have")
+                                && out.words[h].lemma.as_deref() != Some("иметь")
+                                && !out.words[h].features.iter().any(|f| {
+                                    f.name == FeatureName::VERB_FORM
+                                        && f.values.iter().any(|v| v.as_str() == "Inf")
+                                })
                         })
                         && !out.words.iter().any(|dep| {
                             dep.head == Some(idx)
@@ -6945,6 +6983,11 @@ impl Translator {
             (0..out.words.len())
                 .filter(|&idx| {
                     out.words[idx].upos == UPos::Verb
+                        && out.words[idx].lemma.as_deref() != Some("иметь")
+                        && !out.words[idx].features.iter().any(|f| {
+                            f.name == FeatureName::VERB_FORM
+                                && f.values.iter().any(|v| v.as_str() == "Inf")
+                        })
                         && out.words[idx]
                             .concept
                             .as_ref()

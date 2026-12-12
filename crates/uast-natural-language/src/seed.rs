@@ -515,8 +515,13 @@ impl Catalog {
                         UPos::Verb,
                         "know",
                         &[
-                            ("know", &["Tense=Pres"]),
+                            ("know", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("know", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
+                            ("know", &["Number=Plur", "Tense=Pres"]),
+                            ("knows", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("knew", &["Tense=Past"]),
                             ("knowing", &["Tense=Pres", "VerbForm=Part"]),
+                            ("know", &["VerbForm=Inf"]),
                         ],
                     )),
                     seed_concept("know"),
@@ -785,21 +790,6 @@ impl Catalog {
                         ],
                     )),
                     seed_concept("have"),
-                ),
-                concept(
-                    transitive(entry(
-                        UPos::Verb,
-                        "know",
-                        &[
-                            ("know", &["Number=Sing", "Person=1", "Tense=Pres"]),
-                            ("know", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
-                            ("know", &["Number=Plur", "Tense=Pres"]),
-                            ("knows", &["Number=Sing", "Person=3", "Tense=Pres"]),
-                            ("knew", &["Tense=Past"]),
-                            ("know", &["VerbForm=Inf"]),
-                        ],
-                    )),
-                    seed_concept("know"),
                 ),
                 concept(
                     transitive(entry(
@@ -5135,8 +5125,16 @@ impl Catalog {
                             ("были", &["Number=Plur", "Tense=Past"]),
                             ("будет", &["Number=Sing", "Person=3", "Tense=Fut"]),
                             ("будут", &["Number=Plur", "Person=3", "Tense=Fut"]),
-                            ("быть", &["VerbForm=Inf"]),
                         ],
+                    )),
+                    seed_concept("have"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ru,
+                        UPos::Verb,
+                        "иметь",
+                        &[("иметь", &["VerbForm=Inf"])],
                     )),
                     seed_concept("have"),
                 ),

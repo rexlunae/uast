@@ -730,3 +730,181 @@ fn wave14_world_languages_bring_builtin_profiles_to_140() {
         );
     }
 }
+
+#[test]
+fn review_fixes_possession_nested_ccomp_dative_modal_and_bantu_class() {
+    let en = tag("en");
+    let ru = tag("ru");
+    let de = tag("de");
+    let bem = tag("bem");
+    let tum = tag("tum");
+
+    // 1. Locative `у` on an oblique (`Собака видит ребёнка у дома.`) must not
+    //    be silently dropped when translating out of Russian.
+    let ru_loc_u = SentenceAnalysis::read("Собака видит ребёнка у дома.", &ru)
+        .expect("reads ru Собака видит ребёнка у дома.");
+    assert_eq!(
+        ru_loc_u
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru preserves locative у"),
+        "Собака видит ребёнка у дома."
+    );
+    assert!(
+        ru_loc_u.realize(&ru, &en, &[]).is_err(),
+        "locative `у дома` must refuse translation into English rather than silently dropping `у`"
+    );
+
+    // 2. Nested German `dass` complements attach the inner clause to the inner
+    //    verb (`denkt`), not to the outer matrix verb (`weiß`).
+    let de_nested = SentenceAnalysis::read(
+        "Das Kind weiß, dass der Hund denkt, dass das Haus groß ist.",
+        &de,
+    )
+    .expect("reads nested German dass clauses");
+    let weiss_idx = de_nested
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.lemma.as_deref() == Some("wissen"))
+        .expect("wissen node");
+    let denkt_idx = de_nested
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.lemma.as_deref() == Some("denken"))
+        .expect("denken node");
+    let gross_idx = de_nested
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.lemma.as_deref() == Some("groß"))
+        .expect("groß node");
+    assert_eq!(de_nested.analysis.words[denkt_idx].head, Some(weiss_idx));
+    assert_eq!(
+        de_nested.analysis.words[denkt_idx].relation.relation,
+        uast_core::UniversalRelation::Ccomp
+    );
+    assert_eq!(de_nested.analysis.words[gross_idx].head, Some(denkt_idx));
+    assert_eq!(
+        de_nested.analysis.words[gross_idx].relation.relation,
+        uast_core::UniversalRelation::Ccomp
+    );
+    assert_eq!(
+        de_nested
+            .realize(&de, &en, &[])
+            .expect("de->en nested dass"),
+        "The child knows that the dog thinks that the house is big."
+    );
+    assert_eq!(
+        de_nested
+            .realize(&de, &ru, &[])
+            .expect("de->ru nested dass"),
+        "Ребёнок знает, что собака думает, что дом большой."
+    );
+
+    // 3. Controlled / modal infinitival possession uses Russian `иметь` + Acc
+    //    (`Ребёнок хочет иметь книгу.`), never malformed `*хочет быть книга`.
+    let en_want_have = SentenceAnalysis::read("The child wants to have the book.", &en)
+        .expect("reads en wants to have");
+    assert_eq!(
+        en_want_have
+            .realize(&en, &ru, &[])
+            .expect("en->ru wants to have -> иметь книгу"),
+        "Ребёнок хочет иметь книгу."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Ребёнок хочет иметь книгу.", &ru)
+            .expect("reads ru хочет иметь книгу")
+            .realize(&ru, &en, &[])
+            .expect("ru->en хочет иметь книгу"),
+        "Child wants to have book."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The child can have the book.", &en)
+            .expect("reads en can have")
+            .realize(&en, &ru, &[])
+            .expect("en->ru can have -> может иметь книгу"),
+        "Ребёнок может иметь книгу."
+    );
+
+    // 4. Russian affirmative possession counts (`два ребёнка`, `будут пять домов`).
+    assert_eq!(
+        SentenceAnalysis::read("У него есть два ребёнка.", &ru)
+            .expect("reads ru У него есть два ребёнка.")
+            .realize(&ru, &en, &[])
+            .expect("ru->en два ребёнка"),
+        "He has two children."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("У него есть два ребёнка.", &ru)
+            .expect("reads ru У него есть два ребёнка.")
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru два ребёнка"),
+        "У него есть два ребёнка."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("У него будут пять домов.", &ru)
+            .expect("reads ru У него будут пять домов.")
+            .realize(&ru, &en, &[])
+            .expect("ru->en будут пять домов"),
+        "He will have five houses."
+    );
+
+    // 5. Shared `у` across coordinated possessors (`У собаки и ребёнка есть дом.`).
+    assert_eq!(
+        SentenceAnalysis::read("У собаки и ребёнка есть дом.", &ru)
+            .expect("reads ru coordinated possessors")
+            .realize(&ru, &en, &[])
+            .expect("ru->en coordinated possessors"),
+        "Dog and child have house."
+    );
+
+    // 6. Russian possession completes full clause tail (coordination & `почему`).
+    assert_eq!(
+        SentenceAnalysis::read("У ребёнка есть книга, но собака видит дом.", &ru)
+            .expect("reads ru possession + coordination")
+            .realize(&ru, &en, &[])
+            .expect("ru->en possession + coordination"),
+        "Child has book, but dog sees house."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Почему у него есть дом?", &ru)
+            .expect("reads ru Почему у него есть дом?")
+            .realize(&ru, &en, &[])
+            .expect("ru->en Почему у него есть дом?"),
+        "Why does he have house?"
+    );
+
+    // 7. German modal clauses accept dative `helfen` (`Das Kind kann dem Hund helfen.`).
+    assert_eq!(
+        SentenceAnalysis::read("Das Kind kann dem Hund helfen.", &de)
+            .expect("reads de kann dem Hund helfen")
+            .realize(&de, &en, &[])
+            .expect("de->en kann dem Hund helfen"),
+        "The child can help the dog."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Das Kind kann dem Hund helfen.", &de)
+            .expect("reads de kann dem Hund helfen")
+            .realize(&de, &ru, &[])
+            .expect("de->ru kann dem Hund helfen"),
+        "Ребёнок может помогать собаке."
+    );
+
+    // 8. Cross-Bantu translation derives target lexical `NounClass` rather than
+    //    restoring the source noun's class (`bem` Bantu7 `icitabo` <-> `tum` Bantu5 `buku`).
+    assert_eq!(
+        SentenceAnalysis::read("Umwana abelenga icitabo.", &bem)
+            .expect("reads bem Umwana abelenga icitabo.")
+            .realize(&bem, &tum, &[])
+            .expect("bem->tum Umwana abelenga icitabo."),
+        "Mwana wakuŵazga buku."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Mwana wakuŵazga buku.", &tum)
+            .expect("reads tum Mwana wakuŵazga buku.")
+            .realize(&tum, &bem, &[])
+            .expect("tum->bem Mwana wakuŵazga buku."),
+        "Umwana abelenga icitabo."
+    );
+}
