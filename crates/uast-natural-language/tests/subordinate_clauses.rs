@@ -114,6 +114,16 @@ fn quiet_and_say_store() -> PackStore {
         "wn:01908923-a",
         &[("ruhig", &["Number=Sing"])],
     ));
+    de_pack.catalog.lexicon.push(lexeme(
+        &de,
+        "sagen",
+        UPos::Verb,
+        "wn:01009240-v",
+        &[
+            ("sagt", &["Number=Sing", "Person=3", "Tense=Pres"]),
+            ("sagen", &["Number=Plur", "Person=3", "Tense=Pres"]),
+        ],
+    ));
 
     let mut es_pack = LanguagePack::new(PackMetadata {
         name: "Milestone 7 Es Pack".to_string(),
@@ -378,11 +388,25 @@ fn subordinate_adverbial_clauses_transfer_across_verb_last_and_svo_languages() {
             .expect("en if negated na-adj -> ja"),
         "家が静かではないなら子供が本を読む。"
     );
-    // `if` after a transitive verb without an object (`I know if ...`) is
-    // ambiguous between an embedded polar question and a conditional adverbial.
+    // `if` after a polar-question-embedding verb without an object (`I know if ...`)
+    // is refused, while valid objectless conditionals (`I read if ...`) and
+    // unambiguous German `falls` conditionals succeed.
     assert!(
         SentenceAnalysis::read("I know if the house is big.", &en).is_err(),
-        "ambiguous embedded-question `if` after transitive verb must be refused"
+        "ambiguous embedded-question `if` after polar-complement verb must be refused"
+    );
+    assert_eq!(
+        store
+            .translate_sentence("I read if the house is quiet.", &en, &ja, &[])
+            .expect("objectless read + if conditional succeeds"),
+        "家が静かなら私が読む。"
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Der Hund sieht, falls das Haus groß ist.", &de)
+            .expect("German unambiguous falls conditional succeeds")
+            .realize(&de, &en, &[])
+            .expect("de falls -> en"),
+        "The dog sees if the house is big."
     );
 
     // 4. English trailing & leading subordinate clauses -> Japanese.
@@ -451,7 +475,8 @@ fn subordinate_adverbial_clauses_transfer_across_verb_last_and_svo_languages() {
             .expect("en copular because -> de"),
         "Der Hund sieht den Mann, weil das Haus groß ist."
     );
-    // Fronted German V2 subordinate clause (`Weil ..., sieht ...`).
+    // Fronted German V2 subordinate clause (`Weil ..., sieht ...`) including
+    // direct quotations inside either the fronted subordinate or V2 matrix clause.
     let de_fronted_weil = SentenceAnalysis::read(
         "Weil der Hund den Mann sieht, sieht der Mann den Hund.",
         &de,
@@ -462,6 +487,36 @@ fn subordinate_adverbial_clauses_transfer_across_verb_last_and_svo_languages() {
             .realize(&de, &en, &[])
             .expect("fronted German weil -> en"),
         "The man sees the dog because the dog sees the man."
+    );
+    assert_eq!(
+        store
+            .translate_sentence(
+                "Weil das Haus groß ist, sagt der Hund \"das Haus ist ruhig\".",
+                &de,
+                &en,
+                &[],
+            )
+            .expect("fronted German weil with matrix quote -> en"),
+        "The dog says \"the house is quiet\" because the house is big."
+    );
+    let de_sub_quote = store
+        .read_sentence(
+            "Weil der Hund \"das Haus ist ruhig\" sagt, sieht der Mann den Hund.",
+            &de,
+        )
+        .expect("fronted German weil with subordinate quote");
+    let de_sub_ccomp = de_sub_quote
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.relation.relation == UniversalRelation::Ccomp)
+        .expect("quoted ccomp in fronted German weil");
+    assert_eq!(
+        de_sub_ccomp
+            .head
+            .and_then(|h| de_sub_quote.analysis.words[h].lemma.as_deref()),
+        Some("sagen"),
+        "quote inside fronted German subordinate clause must attach to `sagen`"
     );
     assert!(
         SentenceAnalysis::read("Das Haus ist groß, weil der Hund der Mann sieht.", &de).is_err(),
@@ -618,11 +673,42 @@ fn additive_focus_bidirectional_quotes_and_japanese_progressive_aspect() {
         Some("say"),
         "quote inside trailing subordinate clause must attach to `say`, not `see`"
     );
+    // Direct quote after an oblique NP carrying a relative clause (`Acl`) must
+    // attach to the clause-level reporting verb (`say`), never the nested
+    // relative-clause verb (`buy`).
+    let rel_clause_quote = store
+        .read_sentence(
+            "The child says on the book which the man bought \"the house is quiet\".",
+            &en,
+        )
+        .expect("reads quote after NP with relative clause");
+    let rel_ccomp = rel_clause_quote
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.relation.relation == UniversalRelation::Ccomp)
+        .expect("quoted ccomp");
+    assert_eq!(
+        rel_ccomp
+            .head
+            .and_then(|h| rel_clause_quote.analysis.words[h].lemma.as_deref()),
+        Some("say"),
+        "quote must attach to clause-level `say`, not relative-clause `buy`"
+    );
+    // Bare participles cannot head an independent finite sentence without an auxiliary.
+    assert!(
+        SentenceAnalysis::read("The child running.", &en).is_err(),
+        "bare participle `running` must not pass as a finite clause"
+    );
+    assert!(
+        SentenceAnalysis::read("The cat sitting.", &en).is_err(),
+        "bare participle `sitting` must not pass as a finite clause"
+    );
 
     // 3. Japanese standard (`〜ている`/`〜でいる`) and colloquial contracted
     // (`〜てる`/`〜でる`) progressive aspect de-inflection and transfer:
-    // lowers to English progressive (`be` + `-ing` participle) and refuses
-    // targets that cannot express progressive aspect without silent loss.
+    // lowers to English progressive (`be` + verified `-ing` participle) and
+    // refuses targets or verbs that lack a verified progressive form.
     for (surface, expected_en) in [
         ("子供は本を読んでいる。", "Child is reading book."),
         ("子供は本を読んでる。", "Child is reading book."),
@@ -652,5 +738,47 @@ fn additive_focus_bidirectional_quotes_and_japanese_progressive_aspect() {
     assert!(
         ja_prog.realize(&ja, &de, &[]).is_err(),
         "progressive aspect must not be silently dropped when lowering into German"
+    );
+    // An English pack verb (`swim`) without a listed present participle must
+    // be refused rather than fabricating misspelled `*swiming`; once UniMorph
+    // supplies `swimming`, progressive lowering succeeds cleanly.
+    let mut ja_swim = LanguagePack::new(PackMetadata {
+        name: "Swim Ja".to_string(),
+        language: ja.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    ja_swim
+        .import_omw_tab("01960911-v\tjpn:lemma\t泳ぐ\n")
+        .expect("imports 泳ぐ");
+    let mut en_swim_uninflected = LanguagePack::new(PackMetadata {
+        name: "Swim En".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_swim_uninflected
+        .import_omw_tab("01960911-v\teng:lemma\tswim\n")
+        .expect("imports swim");
+    let mut swim_store = PackStore::with_builtins();
+    swim_store.add(ja_swim);
+    swim_store.add(en_swim_uninflected.clone());
+    assert!(
+        swim_store
+            .translate_sentence("子供は泳いでいる。", &ja, &en, &[])
+            .is_err(),
+        "unlisted English participle for `swim` must be refused instead of emitting `*swiming`"
+    );
+    en_swim_uninflected
+        .import_unimorph("swim\tswimming\tV;V.PTCP;PRS\n")
+        .expect("imports swimming");
+    swim_store.add(en_swim_uninflected);
+    assert_eq!(
+        swim_store
+            .translate_sentence("子供は泳いでいる。", &ja, &en, &[])
+            .expect("swim with UniMorph participle succeeds"),
+        "Child is swimming."
     );
 }

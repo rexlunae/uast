@@ -1580,6 +1580,25 @@ impl Translator {
                     )));
                 }
                 if is_progressive {
+                    let verb_lemma = out.words[verb_idx]
+                        .lemma
+                        .clone()
+                        .unwrap_or_else(|| out.words[verb_idx].form.clone());
+                    let part_request = [pres_feature.clone(), part_feature.clone()];
+                    let verb_says = Says {
+                        lexicon,
+                        profile: target,
+                        language: to,
+                        lemma: &verb_lemma,
+                        upos: Some(out.words[verb_idx].upos),
+                        concept: out.words[verb_idx].concept.as_ref(),
+                        entry: None,
+                    };
+                    if !verb_says.states(&part_request) {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} has no verified present participle form for {verb_lemma:?} to express progressive aspect"
+                        )));
+                    }
                     let subj_idx = subject_idx.expect("progressive subject checked above");
                     let subj = &out.words[subj_idx];
                     let (subject_person, subject_number) =

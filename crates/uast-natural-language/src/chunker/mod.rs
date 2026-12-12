@@ -83,34 +83,49 @@ fn attach_quoted_ccomps(
         mark,
     } in quoted_ccomps
     {
-        // Locate the governing reporting verb by source position:
-        // - In verb-last languages (Japanese `「...」と言う`), the verb follows
-        //   the closing quote (`span.start >= close_span.end`).
-        // - In SVO/V2 languages (English `... says "..."`), the verb precedes
-        //   the opening quote (`span.end <= open_span.start`).
+        // Locate the governing clause-level reporting verb by source position:
+        // - Restrict candidates to clause-level predicates (`Root`, `Advcl`,
+        //   `Ccomp`, `Conj`) so a nested relative clause (`Acl`) describing an
+        //   addressee (`the man who bought the book`) never captures the
+        //   reporting verb's quotation.
+        // - In verb-last clauses (Japanese `「...」と言う`, German subordinate
+        //   `weil das Kind "..." sagt`), prefer the closest following verb; in
+        //   SVO/V2 matrix clauses (`... says "..."`), prefer the closest
+        //   preceding verb.
+        let is_clause_verb = |i: usize| {
+            analysis.words[i].upos == UPos::Verb
+                && matches!(
+                    analysis.words[i].relation.relation,
+                    UniversalRelation::Root
+                        | UniversalRelation::Advcl
+                        | UniversalRelation::Ccomp
+                        | UniversalRelation::Conj
+                )
+        };
+        let following_verb = (0..outer_count)
+            .filter(|&i| {
+                is_clause_verb(i)
+                    && analysis.words[i]
+                        .span
+                        .is_some_and(|s| s.start >= close_span.end)
+            })
+            .min_by_key(|&i| analysis.words[i].span.map(|s| s.start).unwrap_or(u64::MAX));
+        let preceding_verb = (0..outer_count)
+            .filter(|&i| {
+                is_clause_verb(i)
+                    && analysis.words[i]
+                        .span
+                        .is_some_and(|s| s.end <= open_span.start)
+            })
+            .max_by_key(|&i| analysis.words[i].span.map(|s| s.end).unwrap_or(0));
         let governor = if verb_last {
-            (0..outer_count)
-                .filter(|&i| {
-                    analysis.words[i].upos == UPos::Verb
-                        && analysis.words[i]
-                            .span
-                            .is_some_and(|s| s.start >= close_span.end)
-                })
-                .min_by_key(|&i| analysis.words[i].span.map(|s| s.start).unwrap_or(u64::MAX))
-                .or_else(|| {
-                    analysis
-                        .root()
-                        .filter(|&r| analysis.words[r].upos == UPos::Verb)
-                })
+            following_verb.or(preceding_verb).or_else(|| {
+                analysis
+                    .root()
+                    .filter(|&r| analysis.words[r].upos == UPos::Verb)
+            })
         } else {
-            (0..outer_count)
-                .filter(|&i| {
-                    analysis.words[i].upos == UPos::Verb
-                        && analysis.words[i]
-                            .span
-                            .is_some_and(|s| s.end <= open_span.start)
-                })
-                .max_by_key(|&i| analysis.words[i].span.map(|s| s.end).unwrap_or(0))
+            preceding_verb
         };
         let Some(governor) = governor else {
             return Err(LanguageError::new(
@@ -329,58 +344,11 @@ impl<'a> Chunker<'a> {
         // non-VerbLast clauses before stripping trailing punctuation, so
         // `The child says "is the house big?"` keeps `?` inside the quote and
         // `The child says "the house is big".` keeps `.` on the matrix verb.
-        let mut quoted_ccomps: Vec<QuotedComplement> = Vec::new();
-        if ClauseOrder::of(self.profile) != ClauseOrder::VerbLast {
-            let mut outer = Vec::with_capacity(tokens.len());
-            let mut idx = 0;
-            while idx < tokens.len() {
-                let piece = tokens[idx].0.as_str();
-                let closer = match piece {
-                    "\"" => Some("\""),
-                    "“" => Some("”"),
-                    "«" => Some("»"),
-                    _ => None,
-                };
-                if let Some(close_mark) = closer {
-                    let open_span = tokens[idx].2;
-                    let mut depth = 1usize;
-                    let mut j = idx + 1;
-                    let mut found_close = None;
-                    while j < tokens.len() {
-                        let tok = tokens[j].0.as_str();
-                        if piece != close_mark && tok == piece {
-                            depth += 1;
-                        } else if tok == close_mark {
-                            depth -= 1;
-                            if depth == 0 {
-                                found_close = Some(j);
-                                break;
-                            }
-                        }
-                        j += 1;
-                    }
-                    if let Some(close_idx) = found_close
-                        && close_idx > idx + 1
-                    {
-                        let inner_tokens = tokens[idx + 1..close_idx].to_vec();
-                        let close_span = tokens[close_idx].2;
-                        if let Ok(inner_analysis) = self.analyse_tokens(inner_tokens, language) {
-                            quoted_ccomps.push(QuotedComplement {
-                                analysis: inner_analysis,
-                                open: (piece.to_string(), open_span),
-                                close: (close_mark.to_string(), close_span),
-                                mark: None,
-                            });
-                            idx = close_idx + 1;
-                            continue;
-                        }
-                    }
-                }
-                outer.push(tokens[idx].clone());
-                idx += 1;
-            }
-            tokens = outer;
-        }
+        let quoted_ccomps = if ClauseOrder::of(self.profile) != ClauseOrder::VerbLast {
+            self.extract_quoted_ccomps(&mut tokens, language)
+        } else {
+            Vec::new()
+        };
 
         // Punctuation goes after the clause and hangs from its root.
         let mut punctuation = Vec::new();
@@ -473,16 +441,78 @@ impl<'a> Chunker<'a> {
         Ok(analysis)
     }
 
+    /// Extracts balanced direct quotations (`"..."`, `“...”`, `«...»`) from
+    /// `tokens`, parsing each quoted clause recursively and leaving only the
+    /// surrounding matrix/subordinate tokens in `tokens`.
+    fn extract_quoted_ccomps(
+        &self,
+        tokens: &mut Vec<(String, TokenKind, Span)>,
+        language: &LanguageTag,
+    ) -> Vec<QuotedComplement> {
+        let mut quoted_ccomps = Vec::new();
+        let mut outer = Vec::with_capacity(tokens.len());
+        let mut idx = 0;
+        while idx < tokens.len() {
+            let piece = tokens[idx].0.as_str();
+            let closer = match piece {
+                "\"" => Some("\""),
+                "“" => Some("”"),
+                "«" => Some("»"),
+                _ => None,
+            };
+            if let Some(close_mark) = closer {
+                let open_span = tokens[idx].2;
+                let mut depth = 1usize;
+                let mut j = idx + 1;
+                let mut found_close = None;
+                while j < tokens.len() {
+                    let tok = tokens[j].0.as_str();
+                    if piece != close_mark && tok == piece {
+                        depth += 1;
+                    } else if tok == close_mark {
+                        depth -= 1;
+                        if depth == 0 {
+                            found_close = Some(j);
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                if let Some(close_idx) = found_close
+                    && close_idx > idx + 1
+                {
+                    let inner_tokens = tokens[idx + 1..close_idx].to_vec();
+                    let close_span = tokens[close_idx].2;
+                    if let Ok(inner_analysis) = self.analyse_tokens(inner_tokens, language) {
+                        quoted_ccomps.push(QuotedComplement {
+                            analysis: inner_analysis,
+                            open: (piece.to_string(), open_span),
+                            close: (close_mark.to_string(), close_span),
+                            mark: None,
+                        });
+                        idx = close_idx + 1;
+                        continue;
+                    }
+                }
+            }
+            outer.push(tokens[idx].clone());
+            idx += 1;
+        }
+        *tokens = outer;
+        quoted_ccomps
+    }
+
     /// Parses the body of a fronted verb-final subordinate clause in a V2
     /// language (e.g. German `der Hund den Mann sieht` from `Weil der Hund den
     /// Mann sieht, sieht der Mann den Hund.`).
     fn analyse_v2_subordinate_tokens(
         &self,
-        tokens: Vec<(String, TokenKind, Span)>,
+        mut tokens: Vec<(String, TokenKind, Span)>,
         language: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
+        let quoted_ccomps = self.extract_quoted_ccomps(&mut tokens, language);
         let (word_candidates, multiword_tokens) = self.words_candidates(&tokens, language)?;
-        try_word_readings(&word_candidates, |words| {
+        let mut analysis = try_word_readings(&word_candidates, |words| {
             let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
             let mut nodes: Vec<SyntacticWord> = words
                 .iter()
@@ -513,7 +543,9 @@ impl<'a> Chunker<'a> {
                 Vec::new(),
                 multiword_tokens.clone(),
             )
-        })
+        })?;
+        attach_quoted_ccomps(&mut analysis, quoted_ccomps, true)?;
+        Ok(analysis)
     }
 
     /// Parses the matrix clause of a V2 sentence whose first constituent slot
@@ -524,6 +556,7 @@ impl<'a> Chunker<'a> {
         mut tokens: Vec<(String, TokenKind, Span)>,
         language: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
+        let quoted_ccomps = self.extract_quoted_ccomps(&mut tokens, language);
         let mut punctuation = Vec::new();
         while let Some((text, kind, span)) = tokens.last() {
             if *kind != TokenKind::Symbol {
@@ -534,7 +567,7 @@ impl<'a> Chunker<'a> {
         }
         punctuation.reverse();
         let (word_candidates, multiword_tokens) = self.words_candidates(&tokens, language)?;
-        try_word_readings(&word_candidates, |words| {
+        let mut analysis = try_word_readings(&word_candidates, |words| {
             let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
             let mut nodes: Vec<SyntacticWord> = words
                 .iter()
@@ -613,7 +646,9 @@ impl<'a> Chunker<'a> {
                 punctuation.clone(),
                 multiword_tokens.clone(),
             )
-        })
+        })?;
+        attach_quoted_ccomps(&mut analysis, quoted_ccomps, false)?;
+        Ok(analysis)
     }
 
     fn sconj_candidate(&self, surface: &str, span: Span, language: &LanguageTag) -> Option<Word> {
@@ -1654,7 +1689,24 @@ impl<'a> Chunker<'a> {
         }
         let root = match words.get(*at).map(|word| word.upos) {
             Some(UPos::Aux) => self.copular(words, nodes, at, subject, language)?,
-            Some(UPos::Verb) => self.verbal(words, nodes, at, subject, language)?,
+            Some(UPos::Verb) => {
+                // A bare participle or gerund (`The child running.`) cannot
+                // head an independent finite clause without a licensing
+                // auxiliary.
+                let is_bare_nonfinite = words[*at].features.iter().any(|f| {
+                    f.name == FeatureName::VERB_FORM
+                        && f.values
+                            .iter()
+                            .any(|v| matches!(v.as_str(), "Part" | "Ger"))
+                });
+                if is_bare_nonfinite {
+                    return Err(LanguageError::new(format!(
+                        "non-finite verb form {:?} cannot head a finite clause without an auxiliary",
+                        words[*at].form
+                    )));
+                }
+                self.verbal(words, nodes, at, subject, language)?
+            }
             // A bare predicate: the adjective that closed the subject's phrase
             // says what the subject is, and is the clause's root with the
             // subject hanging from it. There is no verb because the language
@@ -1833,20 +1885,59 @@ impl<'a> Chunker<'a> {
                     self.attach(nodes, phrase, verb, UniversalRelation::Obl);
                 }
                 Some(UPos::Sconj) => {
-                    // `if` immediately after a transitive verb with no direct
-                    // object (`I know if the house is big`) is ambiguous
-                    // between an embedded polar question (`whether`) and a
-                    // conditional adverbial; refuse rather than misreading it
-                    // as a condition.
-                    let is_if = words[*at]
-                        .concept
-                        .as_ref()
-                        .is_some_and(|c| c.as_str() == "uast:if")
-                        || words[*at].lemma.eq_ignore_ascii_case("if");
-                    if is_if
-                        && object.is_none()
-                        && self.valency_of(&words[verb], language) == Some(true)
-                    {
+                    // Only refuse an objectless verb + conditional subordinator
+                    // when BOTH:
+                    // 1. the source subordinator itself also introduces embedded
+                    //    polar questions in this language (`en` `if`, `es`/`fr`
+                    //    `si`, `de` `ob` — NOT German `falls`, which is purely
+                    //    conditional), AND
+                    // 2. the governing verb licenses an embedded polar question
+                    //    complement (`know`, `ask`, `wonder`, `see`, `tell`,
+                    //    `say`, etc.), so valid conditionals like `I read if
+                    //    the house is quiet.` are preserved.
+                    let lang_base = language.as_str().split('-').next().unwrap_or("");
+                    let sconj_lemma = words[*at].lemma.to_lowercase();
+                    let is_polar_ccomp_marker = (lang_base == "en" && sconj_lemma == "if")
+                        || (matches!(lang_base, "es" | "fr") && sconj_lemma == "si")
+                        || (lang_base == "de" && sconj_lemma == "ob");
+                    let verb_lemma = words[verb].lemma.to_lowercase();
+                    let verb_takes_polar_ccomp = words[verb].concept.as_ref().is_some_and(|c| {
+                        matches!(
+                            c.as_str(),
+                            "uast:know"
+                                | "uast:see"
+                                | "uast:say"
+                                | "uast:ask"
+                                | "uast:wonder"
+                                | "uast:tell"
+                        )
+                    }) || matches!(
+                        verb_lemma.as_str(),
+                        "know"
+                            | "ask"
+                            | "wonder"
+                            | "see"
+                            | "tell"
+                            | "say"
+                            | "check"
+                            | "forget"
+                            | "remember"
+                            | "decide"
+                            | "doubt"
+                            | "saber"
+                            | "preguntar"
+                            | "ver"
+                            | "decir"
+                            | "savoir"
+                            | "demander"
+                            | "voir"
+                            | "dire"
+                            | "wissen"
+                            | "fragen"
+                            | "sehen"
+                            | "sagen"
+                    );
+                    if is_polar_ccomp_marker && object.is_none() && verb_takes_polar_ccomp {
                         return Err(LanguageError::new(format!(
                             "{:?} after {:?} without an object is ambiguous between an embedded question and a conditional clause",
                             words[*at].form, words[verb].form

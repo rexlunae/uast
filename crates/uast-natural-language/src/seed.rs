@@ -309,11 +309,25 @@ impl Catalog {
                     seed_concept("run"),
                 ),
                 concept(
-                    transitive(entry(UPos::Verb, "know", &[("know", &["Tense=Pres"])])),
+                    transitive(entry(
+                        UPos::Verb,
+                        "know",
+                        &[
+                            ("know", &["Tense=Pres"]),
+                            ("knowing", &["Tense=Pres", "VerbForm=Part"]),
+                        ],
+                    )),
                     seed_concept("know"),
                 ),
                 concept(
-                    transitive(entry(UPos::Verb, "buy", &[("bought", &["Tense=Past"])])),
+                    transitive(entry(
+                        UPos::Verb,
+                        "buy",
+                        &[
+                            ("bought", &["Tense=Past"]),
+                            ("buying", &["Tense=Pres", "VerbForm=Part"]),
+                        ],
+                    )),
                     seed_concept("buy"),
                 ),
                 concept(
@@ -323,6 +337,7 @@ impl Catalog {
                         &[
                             ("saw", &["Tense=Past"]),
                             ("sees", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("seeing", &["Tense=Pres", "VerbForm=Part"]),
                         ],
                     )),
                     seed_concept("see"),
@@ -341,6 +356,7 @@ impl Catalog {
                             ("read", &["Number=Plur", "Tense=Pres"]),
                             ("read", &["Person=2", "Tense=Pres"]),
                             ("reads", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("reading", &["Tense=Pres", "VerbForm=Part"]),
                         ],
                     )),
                     seed_concept("read"),

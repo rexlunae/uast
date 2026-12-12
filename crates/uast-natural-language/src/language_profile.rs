@@ -211,25 +211,6 @@ impl LanguageProfile {
                     &[],
                     "s",
                 ),
-                SuffixRule::replacing_within(
-                    &[UPos::Verb],
-                    &["Tense=Pres", "VerbForm=Part"],
-                    &["ie"],
-                    "ying",
-                ),
-                SuffixRule::of(
-                    &[UPos::Verb],
-                    &["Tense=Pres", "VerbForm=Part"],
-                    &["ee"],
-                    "ing",
-                ),
-                SuffixRule::replacing_within(
-                    &[UPos::Verb],
-                    &["Tense=Pres", "VerbForm=Part"],
-                    &["e"],
-                    "ing",
-                ),
-                SuffixRule::of(&[UPos::Verb], &["Tense=Pres", "VerbForm=Part"], &[], "ing"),
             ],
             fusions: Vec::new(),
             relatives: vec![
