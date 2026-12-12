@@ -398,4 +398,15 @@ fn wave3_world_languages_cross_translate_through_shared_concepts() {
         da_def.realize(&da, &en, &[]).expect("da->en"),
         "The house is big."
     );
+
+    // Closely related Scandinavian detection: uniquely Swedish `är` resolves to `sv`,
+    // whereas identical Norwegian/Danish `Huset er stort.` stays honestly ambiguous (`None`).
+    assert_eq!(
+        uast_natural_language::translation::detected_language("Huset är stort."),
+        Some(tag("sv"))
+    );
+    assert_eq!(
+        uast_natural_language::translation::detected_language("Huset er stort."),
+        None
+    );
 }

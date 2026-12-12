@@ -465,7 +465,9 @@ impl PackStore {
         let analysis = NaturalLanguageParser::parse_with(&merged, text);
         analysis
             .best()
-            .filter(|best| analysis.is_decided() && best.lexicon_matches > 0)
+            .filter(|best| {
+                crate::translation::is_uniquely_decided(&analysis) && best.lexicon_matches > 0
+            })
             .map(|best| {
                 best.path
                     .dialect
