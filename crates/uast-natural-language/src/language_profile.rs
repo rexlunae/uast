@@ -258,6 +258,16 @@ impl LanguageProfile {
             "fon" => Self::fon(),
             "bug" => Self::buginese(),
             "lij" => Self::ligurian(),
+            "nqo" => Self::nko(),
+            "ii" => Self::sichuan_yi(),
+            "dz" => Self::dzongkha(),
+            "ext" => Self::extremaduran(),
+            "pap" => Self::papiamento(),
+            "luo" => Self::luo(),
+            "din" => Self::dinka(),
+            "kmb" => Self::kimbundu(),
+            "umb" => Self::umbundu(),
+            "tiv" => Self::tiv(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -280,8 +290,8 @@ impl LanguageProfile {
             "scn", "dsb", "csb", "krl", "mdf", "xal", "alt", "sg", "war", "vec", "wa", "szl",
             "rue", "av", "lez", "inh", "kaa", "gag", "dv", "iu", "syr", "nap", "srn", "kri", "min",
             "ace", "ban", "hil", "pam", "bo", "ilo", "bik", "pag", "mad", "fur", "pms", "lmo",
-            "bm", "ts", "sat", "zgh", "tn", "st", "ve", "efi", "mos", "fon", "bug", "lij", "ha",
-            "eo",
+            "bm", "ts", "sat", "zgh", "tn", "st", "ve", "efi", "mos", "fon", "bug", "lij", "nqo",
+            "ii", "dz", "ext", "pap", "luo", "din", "kmb", "umb", "tiv", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -558,6 +568,8 @@ impl LanguageProfile {
             Rule::after(UniversalRelation::Obj, 1).when_head(&["VerbForm=Ger"]),
             // A clitic whose verb is finite stays a word, after the subject
             // (rank 2) and negation `no` (rank 5) and directly before the verb.
+            Rule::before(UniversalRelation::Nsubj, 6).only(&["Clitic=Yes"]),
+            Rule::before(UniversalRelation::Expl, 6).only(&["Clitic=Yes"]),
             Rule::before(UniversalRelation::Iobj, 6).only(&["Clitic=Yes"]),
             Rule::before(UniversalRelation::Obj, 7).only(&["Clitic=Yes"]),
         ];
@@ -7804,6 +7816,283 @@ impl LanguageProfile {
             inflects: vec![FeatureName::GENDER, FeatureName::TENSE],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::Definite,
+        }
+    }
+
+    /// N'Ko (ߒߞߏ): Manding Niger-Congo SOV in N'Ko script (`WritingSystem::Nko`)
+    /// with pre-predicate `ߞߊ`/`ߡߊ߲` qualitative copula.
+    pub fn nko() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 0),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Cop, 7),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Never,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE, FeatureName::POLARITY],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Sichuan Yi / Nuosu (ꆈꌠꉙ): Sino-Tibetan unspaced SOV in Yi syllabary
+    /// (`WritingSystem::Yi`) with bare predicates (`ꑳꃆ。`), pre-predicate `ꀋ`
+    /// negation, and `LexiconMorphology` segmentation.
+    pub fn sichuan_yi() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 0),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::unspaced(),
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Dzongkha (རྫོང་ཁ): Bhutan's Sino-Tibetan unspaced Tibetan-script SOV
+    /// ending in shad `།`, with clause-final `ཨིན`/`མེན` copula and
+    /// `LexiconMorphology` segmentation.
+    pub fn dzongkha() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 0),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::after(UniversalRelation::Cop, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::unspaced(),
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE, FeatureName::POLARITY],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Extremaduran (Estremeñu): Asturleonese Romance SVO with gendered
+    /// definite articles (`el`/`la`), `es` copula, and pre-verbal `nu`.
+    pub fn extremaduran() -> Self {
+        let mut rules = vec![
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Cop, 7),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(
+                &[FeatureName::GENDER],
+                &[UniversalRelation::Det, UniversalRelation::Amod],
+            )
+            .taking_from(&[(UniversalRelation::Nsubj, UPos::Adj)]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::spanish(),
+            inflects: vec![FeatureName::GENDER, FeatureName::TENSE],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::Definite,
+        }
+    }
+
+    /// Papiamento: Iberian Creole SVO with definite article `e`, `ta`/`tabata`
+    /// copula, pre-verbal `ta` TAM auxiliary, and pre-auxiliary `no`.
+    pub fn papiamento() -> Self {
+        let mut rules = vec![
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Cop, 7),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Never,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::spanish(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::Definite,
+        }
+    }
+
+    /// Luo (Dholuo): Nilotic SVO with bare predicate adjectives (`Ot duong.`)
+    /// and pre-predicate `ok` negation.
+    pub fn luo() -> Self {
+        let mut rules = vec![
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Never,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Dinka (Thuɔŋjäŋ): Nilotic SVO with `ee`/`acie` copula and pre-verbal `acï`.
+    pub fn dinka() -> Self {
+        let mut rules = vec![
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Cop, 7),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Never,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE, FeatureName::POLARITY],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Kimbundu: Angolan Bantu SVO with bare predicates (`Inzo ionene.`) and
+    /// pre-predicate `ki` negation.
+    pub fn kimbundu() -> Self {
+        let mut rules = vec![
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::spanish(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Umbundu: Angolan Bantu SVO with bare predicates (`Onjo yinene.`) and
+    /// pre-predicate `hayi` negation.
+    pub fn umbundu() -> Self {
+        let mut rules = vec![
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::spanish(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Tiv: Nigerian Bantoid Niger-Congo SVO with bare predicates (`Iyou vese.`)
+    /// and clause-final `ga` negation (`Iyou vese ga.`).
+    pub fn tiv() -> Self {
+        let mut rules = vec![
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::after(UniversalRelation::Advmod, 9).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Never,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
         }
     }
 }

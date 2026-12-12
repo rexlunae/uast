@@ -3814,6 +3814,103 @@ impl<'a> Chunker<'a> {
                 }
             }
         }
+        // Spanish `wh`-stimulus `gustar` questions (`¿Qué te gusta?`, `¿Qué no
+        // te gusta?`, `¿Qué le gusta al niño?`, `¿Qué no le gusta al niño?`):
+        // must run before generic fronted `wh`-object extraction so the
+        // following dative clitic (`te`/`me`/`nos`/`les`/`le`) is not mistaken
+        // for a nominative pronoun subject.
+        if with_subject
+            && ru_poss_root.is_none()
+            && leading_int_obj.is_none()
+            && language.as_str().split('-').next() == Some("es")
+            && words.get(*at).is_some_and(is_int_pron_word)
+        {
+            let saved_at = *at;
+            let saved_nodes = nodes.to_vec();
+            let wh_idx = *at;
+            let maybe_neg = words.get(*at + 1).is_some_and(|w| {
+                w.upos == UPos::Part && w.features.iter().any(|f| f.name == FeatureName::POLARITY)
+            });
+            let clitic_pos = if maybe_neg { *at + 2 } else { *at + 1 };
+            let verb_pos = clitic_pos + 1;
+            if words.get(verb_pos).is_some_and(|w| {
+                w.upos == UPos::Verb
+                    && (w.lemma.as_str() == "gustar"
+                        || w.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:like"))
+            }) && let Some(clitic_word) = words.get(clitic_pos)
+                && let Some(clitic_feats) = self.clitic_inflection(clitic_word)
+            {
+                let is_dat_clitic = clitic_word
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:dat_clitic");
+                let has_dat = clitic_feats.iter().any(|f| {
+                    f.name == FeatureName::CASE && f.values.iter().any(|v| v.as_str() == "Dat")
+                });
+                let is_reflex = clitic_feats.iter().any(|f| f.name.as_str() == "Reflex");
+                if has_dat && !is_reflex {
+                    *at = verb_pos + 1;
+                    let mut ok = true;
+                    nodes[verb_pos].head = None;
+                    nodes[verb_pos].relation = "root".parse().expect("a relation");
+                    if maybe_neg {
+                        self.attach(nodes, wh_idx + 1, verb_pos, UniversalRelation::Advmod);
+                    }
+                    self.attach(nodes, wh_idx, verb_pos, UniversalRelation::Obj);
+                    if is_dat_clitic {
+                        if words.get(*at).is_some_and(|w| {
+                            w.upos == UPos::Adp && w.lemma.eq_ignore_ascii_case("a")
+                        }) {
+                            let adp_idx = *at;
+                            if let Ok(experiencer) =
+                                self.adpositional_phrase_after_predicate(words, nodes, at, language)
+                            {
+                                let exp_is_plur = nodes[experiencer].features.iter().any(|f| {
+                                    f.name == FeatureName::NUMBER
+                                        && f.values.iter().any(|v| v.as_str() == "Plur")
+                                }) || nodes.iter().any(|dep| {
+                                    dep.head == Some(experiencer)
+                                        && dep.relation.relation == UniversalRelation::Conj
+                                });
+                                let clitic_is_plur = clitic_feats.iter().any(|f| {
+                                    f.name == FeatureName::NUMBER
+                                        && f.values.iter().any(|v| v.as_str() == "Plur")
+                                });
+                                if exp_is_plur != clitic_is_plur {
+                                    return Err(LanguageError::new(format!(
+                                        "Spanish dative doubling clitic {:?} disagrees in number with experiencer {:?}",
+                                        words[clitic_pos].form, words[experiencer].form
+                                    )));
+                                }
+                                nodes[adp_idx].concept =
+                                    Some("uast:dat_a".parse().expect("uast:dat_a"));
+                                self.attach(nodes, clitic_pos, verb_pos, UniversalRelation::Expl);
+                                self.attach(nodes, experiencer, verb_pos, UniversalRelation::Nsubj);
+                            } else {
+                                ok = false;
+                            }
+                        } else {
+                            ok = false;
+                        }
+                    } else {
+                        nodes[clitic_pos].features = clitic_feats;
+                        self.attach(nodes, clitic_pos, verb_pos, UniversalRelation::Nsubj);
+                    }
+                    if ok {
+                        if is_question {
+                            add_mood_int(&mut nodes[verb_pos].features);
+                        }
+                        ru_poss_root = Some(verb_pos);
+                    }
+                }
+            }
+            if ru_poss_root.is_none() {
+                *at = saved_at;
+                nodes.clone_from_slice(&saved_nodes);
+            }
+        }
         // Non-inverted fronted object `wh`-questions (`Kion la hundo vidas?`,
         // `Kiun la hundo vidas?`, `Что собака видит?`, `Кого собака видит?`).
         if with_subject
@@ -3889,6 +3986,95 @@ impl<'a> Chunker<'a> {
                     }
                     let possessee = self.noun_phrase(words, nodes, at, language)?;
                     self.attach(nodes, possessee, verb, UniversalRelation::Obj);
+                    if is_question {
+                        add_mood_int(&mut nodes[verb].features);
+                    }
+                    ru_poss_root = Some(verb);
+                }
+            }
+            if ru_poss_root.is_none() {
+                *at = saved_at;
+                nodes.clone_from_slice(&saved_nodes);
+            }
+        }
+        // Spanish dative-experiencer `gustar` with prepositional `a` + doubling
+        // clitic `le`/`les` (`Al niño le gusta el libro.`, `Al niño no le gusta
+        // el libro.`, `A los niños les gustan los libros.`, `A él le gusta el
+        // libro.`, `¿A quién le gusta el libro?`), as well as `wh`-stimulus
+        // questions (`¿Qué te gusta?`, `¿Qué le gusta al niño?`).
+        if with_subject
+            && ru_poss_root.is_none()
+            && language.as_str().split('-').next() == Some("es")
+            && words
+                .get(*at)
+                .is_some_and(|w| w.upos == UPos::Adp && w.lemma.eq_ignore_ascii_case("a"))
+        {
+            let saved_at = *at;
+            let saved_nodes = nodes.to_vec();
+            let adp_idx = *at;
+            if let Ok(experiencer) = self.adpositional_phrase(words, nodes, at, language) {
+                let maybe_neg = words.get(*at).is_some_and(|w| {
+                    w.upos == UPos::Part
+                        && w.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                });
+                let clitic_pos = if maybe_neg { *at + 1 } else { *at };
+                let verb_pos = clitic_pos + 1;
+                if words.get(clitic_pos).is_some_and(|w| {
+                    w.upos == UPos::Pron
+                        && w.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:dat_clitic")
+                }) && words.get(verb_pos).is_some_and(|w| {
+                    w.upos == UPos::Verb
+                        && (w.lemma.as_str() == "gustar"
+                            || w.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:like"))
+                }) {
+                    let exp_is_plur = nodes[experiencer].features.iter().any(|f| {
+                        f.name == FeatureName::NUMBER
+                            && f.values.iter().any(|v| v.as_str() == "Plur")
+                    }) || nodes.iter().any(|dep| {
+                        dep.head == Some(experiencer)
+                            && dep.relation.relation == UniversalRelation::Conj
+                    });
+                    let clitic_is_plur = words[clitic_pos].features.iter().any(|f| {
+                        f.name == FeatureName::NUMBER
+                            && f.values.iter().any(|v| v.as_str() == "Plur")
+                    });
+                    if exp_is_plur != clitic_is_plur {
+                        return Err(LanguageError::new(format!(
+                            "Spanish dative doubling clitic {:?} disagrees in number with experiencer {:?}",
+                            words[clitic_pos].form, words[experiencer].form
+                        )));
+                    }
+                    let neg_idx = if maybe_neg {
+                        let i = *at;
+                        *at += 1;
+                        Some(i)
+                    } else {
+                        None
+                    };
+                    let clitic_idx = *at;
+                    *at += 1;
+                    let verb = *at;
+                    *at += 1;
+                    nodes[adp_idx].concept = Some("uast:dat_a".parse().expect("uast:dat_a"));
+                    nodes[verb].head = None;
+                    nodes[verb].relation = "root".parse().expect("a relation");
+                    self.attach(nodes, experiencer, verb, UniversalRelation::Nsubj);
+                    if let Some(neg) = neg_idx {
+                        self.attach(nodes, neg, verb, UniversalRelation::Advmod);
+                    }
+                    self.attach(nodes, clitic_idx, verb, UniversalRelation::Expl);
+                    if !self.starts_noun_phrase(words, *at) {
+                        return Err(LanguageError::new(format!(
+                            "Spanish {:?} requires a stimulus noun phrase",
+                            words[verb].form
+                        )));
+                    }
+                    let stimulus = self.noun_phrase_after_predicate(words, nodes, at, language)?;
+                    self.attach(nodes, stimulus, verb, UniversalRelation::Obj);
                     if is_question {
                         add_mood_int(&mut nodes[verb].features);
                     }
@@ -4073,7 +4259,38 @@ impl<'a> Chunker<'a> {
                         )));
                     }
                     let verb = self.verbal(words, nodes, at, subject, language)?;
-                    if !pre_clitics.is_empty() {
+                    let is_es_gustar = language.as_str().split('-').next() == Some("es")
+                        && (words[verb].lemma.as_str() == "gustar"
+                            || words[verb]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:like"));
+                    if is_es_gustar {
+                        if subject.is_some() || pre_clitics.len() != 1 {
+                            return Err(LanguageError::new(format!(
+                                "Spanish {:?} requires a dative clitic experiencer (`me`/`te`/`nos`/`les`) or `a ... le/les`",
+                                words[verb].form
+                            )));
+                        }
+                        let (clitic, clitic_feats) = pre_clitics.into_iter().next().unwrap();
+                        let is_dat_clitic = words[clitic]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:dat_clitic");
+                        let has_dat = clitic_feats.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Dat")
+                        });
+                        let is_reflex = clitic_feats.iter().any(|f| f.name.as_str() == "Reflex");
+                        if is_dat_clitic || !has_dat || is_reflex {
+                            return Err(LanguageError::new(format!(
+                                "Spanish {:?} requires an unambiguous dative pronominal experiencer clitic, not {:?}",
+                                words[verb].form, words[clitic].form
+                            )));
+                        }
+                        nodes[clitic].features = clitic_feats;
+                        self.attach(nodes, clitic, verb, UniversalRelation::Nsubj);
+                    } else if !pre_clitics.is_empty() {
                         let already_has_obj = nodes.iter().any(|dep| {
                             dep.head == Some(verb)
                                 && dep.relation.relation == UniversalRelation::Obj
@@ -7408,23 +7625,23 @@ impl<'a> Chunker<'a> {
                 });
             let is_ru_have_neg_obj = is_ru_have_head && head_is_negated;
             let is_ru_have_aff_obj = is_ru_have_head && !head_is_negated;
-            let is_ru_like_subj = base_lang == Some("ru")
+            let is_ru_like_subj = matches!(base_lang, Some("ru" | "es"))
                 && nodes[role_node].relation.relation == UniversalRelation::Nsubj
                 && nodes[role_node].head.is_some_and(|head| {
                     nodes[head]
                         .concept
                         .as_ref()
                         .is_some_and(|c| c.as_str() == "uast:like")
-                        || nodes[head].lemma.as_deref() == Some("нравиться")
+                        || matches!(nodes[head].lemma.as_deref(), Some("нравиться" | "gustar"))
                 });
-            let is_ru_like_obj = base_lang == Some("ru")
+            let is_ru_like_obj = matches!(base_lang, Some("ru" | "es"))
                 && nodes[role_node].relation.relation == UniversalRelation::Obj
                 && nodes[role_node].head.is_some_and(|head| {
                     nodes[head]
                         .concept
                         .as_ref()
                         .is_some_and(|c| c.as_str() == "uast:like")
-                        || nodes[head].lemma.as_deref() == Some("нравиться")
+                        || matches!(nodes[head].lemma.as_deref(), Some("нравиться" | "gustar"))
                 });
             let is_dat_obj_verb = matches!(base_lang, Some("ru" | "de"))
                 && nodes[role_node].relation.relation == UniversalRelation::Obj
@@ -8228,12 +8445,15 @@ impl<'a> Chunker<'a> {
                 return Ok(());
             }
         }
-        let is_ru_like = language.as_str().split('-').next() == Some("ru")
+        let is_ru_like = matches!(language.as_str().split('-').next(), Some("ru" | "es"))
             && (nodes[predicate]
                 .concept
                 .as_ref()
                 .is_some_and(|c| c.as_str() == "uast:like")
-                || nodes[predicate].lemma.as_deref() == Some("нравиться"));
+                || matches!(
+                    nodes[predicate].lemma.as_deref(),
+                    Some("нравиться" | "gustar")
+                ));
         let agrees_with_obj = is_ru_have || is_ru_like;
         let Some(subject) = nodes.iter().position(|word| {
             word.head == Some(predicate)

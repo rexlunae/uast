@@ -115,12 +115,31 @@ impl<'a> Realizer<'a> {
         } else {
             std::collections::HashSet::new()
         };
+        let lang_base_pre = language.as_str().split('-').next().unwrap_or("");
+        let es_like_heads: std::collections::HashSet<usize> = if lang_base_pre == "es" {
+            (0..analysis.words.len())
+                .filter(|&i| {
+                    let v = &analysis.words[i];
+                    v.upos == UPos::Verb
+                        && (v
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:like")
+                            || v.lemma.as_deref() == Some("gustar"))
+                })
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
         for word in &mut analysis.words {
+            let is_es_like_subj = lang_base_pre == "es"
+                && word.relation.relation == UniversalRelation::Nsubj
+                && word.head.is_some_and(|h| es_like_heads.contains(&h));
             if word.upos == UPos::Pron
-                && matches!(
+                && (matches!(
                     word.relation.relation,
                     UniversalRelation::Obj | UniversalRelation::Iobj
-                )
+                ) || is_es_like_subj)
             {
                 if is_fr && word.head.is_some_and(|h| fr_affirm_imp_heads.contains(&h)) {
                     word.features.retain(|f| f.name != FeatureName::CLITIC);
@@ -384,7 +403,9 @@ impl<'a> Realizer<'a> {
                         return None;
                     }
                     let subj_idx = analysis.words.iter().position(|dep| {
-                        dep.head == Some(v_idx) && dep.relation.relation == UniversalRelation::Nsubj
+                        dep.head == Some(v_idx)
+                            && dep.relation.relation == UniversalRelation::Nsubj
+                            && !dep.features.iter().any(|f| f.name == FeatureName::CLITIC)
                     })?;
                     Some((v_idx, subj_idx))
                 })
@@ -1731,14 +1752,15 @@ impl<'a> Realizer<'a> {
                 }
             }
         }
-        let is_ru_like_verb = language.as_str().split('-').next() == Some("ru")
+        let lang_base_like = language.as_str().split('-').next().unwrap_or("");
+        let is_dative_experiencer_like_verb = matches!(lang_base_like, "ru" | "es")
             && word.upos == UPos::Verb
             && (word
                 .concept
                 .as_ref()
                 .is_some_and(|c| c.as_str() == "uast:like")
-                || word.lemma.as_deref() == Some("нравиться"));
-        if is_ru_like_verb {
+                || matches!(word.lemma.as_deref(), Some("нравиться" | "gustar")));
+        if is_dative_experiencer_like_verb {
             features.retain(|f| !matches!(f.name.as_str(), "Person" | "Number" | "Gender"));
             let is_past = features.iter().any(|f| {
                 f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")
@@ -1761,7 +1783,7 @@ impl<'a> Realizer<'a> {
                 } else {
                     features.push("Number=Sing".parse().expect("Number=Sing"));
                 }
-                if is_past && !is_plur {
+                if lang_base_like == "ru" && is_past && !is_plur {
                     let obj_gender = analysis.words[obj_at]
                         .features
                         .iter()
@@ -1793,7 +1815,7 @@ impl<'a> Realizer<'a> {
                         features.push(g);
                     }
                 }
-                if !is_past {
+                if lang_base_like == "es" || !is_past {
                     let obj_person = analysis.words[obj_at]
                         .features
                         .iter()
@@ -1840,7 +1862,7 @@ impl<'a> Realizer<'a> {
         {
             features.push("PrepCase=Pre".parse().expect("PrepCase=Pre"));
         }
-        if finite && !is_invariant_cmp_adj && !is_ru_have_verb && !is_ru_like_verb {
+        if finite && !is_invariant_cmp_adj && !is_ru_have_verb && !is_dative_experiencer_like_verb {
             let mut agreement = profile.agreement.of_dependents(at, analysis);
             for (relation, upos) in &profile.agreement.from_dependent {
                 if *upos != word.upos {
@@ -3986,6 +4008,44 @@ fn assign_case(
                     })
                 {
                     return Some("Case=Ins".parse().expect("Case=Ins"));
+                }
+            }
+            if lang_base == "es" {
+                let mut role_node = idx;
+                let mut steps = 0;
+                while steps < analysis.words.len()
+                    && analysis.words[role_node].relation.relation == UniversalRelation::Conj
+                    && let Some(h) = analysis.words[role_node].head
+                    && h < analysis.words.len()
+                    && matches!(
+                        analysis.words[h].upos,
+                        UPos::Noun | UPos::Propn | UPos::Pron
+                    )
+                {
+                    role_node = h;
+                    steps += 1;
+                }
+                if analysis.words[role_node].relation.relation == UniversalRelation::Obj
+                    && analysis.words[role_node].head.is_some_and(|h| {
+                        analysis.words[h].lemma.as_deref() == Some("gustar")
+                            || analysis.words[h]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:like")
+                    })
+                {
+                    return Some("Case=Nom".parse().expect("Case=Nom"));
+                }
+                if analysis.words[role_node].relation.relation == UniversalRelation::Nsubj
+                    && analysis.words[role_node].head.is_some_and(|h| {
+                        analysis.words[h].lemma.as_deref() == Some("gustar")
+                            || analysis.words[h]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:like")
+                    })
+                {
+                    return Some("Case=Dat".parse().expect("Case=Dat"));
                 }
             }
             if lang_base == "de" {
