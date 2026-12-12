@@ -371,7 +371,11 @@ fn locative_prepositions_german_im_fusion_and_spanish_estar_cross_translate() {
 fn wave8_world_languages_bring_builtin_profiles_to_80() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 80, "expected 80 built-in languages");
+    assert!(
+        languages.len() >= 80,
+        "expected at least 80 built-in languages, found {}",
+        languages.len()
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Yoruba (yo) — Niger-Congo SVO with tone-marked Latin, `kò` neg, `yóò` fut, `lè` modal.

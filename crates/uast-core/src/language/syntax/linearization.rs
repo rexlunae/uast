@@ -601,18 +601,27 @@ impl Linearization {
             .iter()
             .take_while(|&&kid| is_opening_punct(&analysis.words[kid]))
             .count();
-        let pre_constituents = &kids[opening_punct_count..split];
-        // A verb-second language fronts the finite verb in matrix clauses and
-        // direct-quoted clauses (framed by matching quotation marks without a
-        // subordinating complementizer `mark`), while keeping embedded indirect
-        // or parenthesized subordinate clauses in subordinate order:
-        // - polar interrogative (`Mood=Int` without a fronted `PronType=Int`
-        //   constituent): verb-first (*Sieht der Hund den Mann?*).
-        // - declarative or wh-interrogative with >1 pre-verbal constituent:
-        //   verb-second (*Warum sieht der Hund den Mann?*).
         let has_mark = kids
             .iter()
             .any(|&kid| analysis.words[kid].relation.relation == UniversalRelation::Mark);
+        let is_coordinated_main = word.relation.relation == UniversalRelation::Conj
+            && !has_mark
+            && matches!(word.upos, UPos::Verb | UPos::Adj | UPos::Noun | UPos::Propn)
+            && kids.iter().any(|&kid| {
+                matches!(
+                    analysis.words[kid].relation.relation,
+                    UniversalRelation::Nsubj | UniversalRelation::Cop | UniversalRelation::Aux
+                )
+            });
+        let cc_count = if is_coordinated_main {
+            kids[opening_punct_count..split]
+                .iter()
+                .take_while(|&&kid| analysis.words[kid].relation.relation == UniversalRelation::Cc)
+                .count()
+        } else {
+            0
+        };
+        let pre_constituents = &kids[opening_punct_count + cc_count..split];
         let is_direct_quote = word.relation.relation == UniversalRelation::Ccomp
             && !has_mark
             && kids
@@ -621,7 +630,9 @@ impl Linearization {
             && kids
                 .iter()
                 .any(|&kid| is_closing_quote(&analysis.words[kid]));
-        let is_v2_clause = (root || is_direct_quote) && self.verb_second && finite_verb(word);
+        let is_v2_clause = (root || is_direct_quote || is_coordinated_main)
+            && self.verb_second
+            && finite_verb(word);
         let finite_aux_kid = (self.verb_second && !finite_verb(word) && word.upos == UPos::Verb)
             .then(|| {
                 pre_constituents.iter().copied().find(|&kid| {
@@ -630,7 +641,8 @@ impl Linearization {
                 })
             })
             .flatten();
-        let is_v2_aux_clause = (root || is_direct_quote) && finite_aux_kid.is_some();
+        let is_v2_aux_clause =
+            (root || is_direct_quote || is_coordinated_main) && finite_aux_kid.is_some();
         let is_interrogative = word.features.iter().any(|feature| {
             feature.name == FeatureName::MOOD
                 && feature.values.iter().any(|value| value.as_str() == "Int")
@@ -659,7 +671,7 @@ impl Linearization {
                 analysis.words[kid].relation.relation == UniversalRelation::Cop
                     && finite_verb(&analysis.words[kid])
             });
-        for &kid in &kids[..opening_punct_count] {
+        for &kid in &kids[..opening_punct_count + cc_count] {
             self.emit(analysis, ordering, kid, false, seen, out)?;
         }
         if is_v2_aux_clause && let Some(aux_kid) = finite_aux_kid {
