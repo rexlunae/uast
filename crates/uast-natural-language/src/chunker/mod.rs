@@ -2217,6 +2217,29 @@ impl<'a> Chunker<'a> {
                         }
                         verb
                     }
+                    Some(UPos::Aux)
+                        if words[*at]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| *c == uast_core::ConceptId::COPULA) =>
+                    {
+                        let inner_cop = *at;
+                        let pred = self.copular(words, nodes, at, Some(subject), language)?;
+                        if !nodes[inner_cop]
+                            .features
+                            .iter()
+                            .any(|f| f.name == FeatureName::VERB_FORM)
+                        {
+                            nodes[inner_cop]
+                                .features
+                                .push("VerbForm=Inf".parse().expect("VerbForm=Inf"));
+                        }
+                        self.attach(nodes, aux, pred, UniversalRelation::Aux);
+                        for modifier in post_subject_modifiers {
+                            self.attach(nodes, modifier, pred, UniversalRelation::Advmod);
+                        }
+                        pred
+                    }
                     Some(UPos::Adj) => {
                         let adj = *at;
                         *at += 1;
@@ -2571,7 +2594,13 @@ impl<'a> Chunker<'a> {
         if let Some(subject) = subject {
             self.attach(nodes, subject, predicate, UniversalRelation::Nsubj);
         }
-        self.attach(nodes, copula, predicate, UniversalRelation::Cop);
+        let aux_relation =
+            if !self.profile.predicate.needs_a_verb() && is_non_copula_aux(&words[copula]) {
+                UniversalRelation::Aux
+            } else {
+                UniversalRelation::Cop
+            };
+        self.attach(nodes, copula, predicate, aux_relation);
         for modifier in post_copula_modifiers {
             self.attach(nodes, modifier, predicate, UniversalRelation::Advmod);
         }

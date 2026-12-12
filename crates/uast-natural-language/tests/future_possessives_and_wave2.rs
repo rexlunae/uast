@@ -418,3 +418,98 @@ fn wave2_world_languages_cross_translate_through_shared_concepts() {
         "چرا سگ خانه نمی‌بیند؟"
     );
 }
+
+#[test]
+fn milestone12_review_regressions_future_questions_copulas_vietnamese_and_errors() {
+    let en = tag("en");
+    let es = tag("es");
+    let fr = tag("fr");
+    let pt = tag("pt");
+    let de = tag("de");
+    let nl = tag("nl");
+    let ru = tag("ru");
+    let vi = tag("vi");
+    let fa = tag("fa");
+
+    // 1. Targets without a future construction refuse rather than silently dropping `Tense=Fut`.
+    let en_fut =
+        SentenceAnalysis::read("The dog will see the house.", &en).expect("reads English future");
+    assert!(
+        en_fut.realize(&en, &fa, &[]).is_err(),
+        "Persian seed lacks future forms and must refuse rather than emit present tense"
+    );
+
+    // 2. First-person future agrees in person (`Yo veré`, `Je verrai`, `Eu verei`).
+    let en_1sg_fut =
+        SentenceAnalysis::read("I will see the house.", &en).expect("reads 1sg future");
+    assert_eq!(
+        en_1sg_fut.realize(&en, &es, &[]).expect("en->es 1sg fut"),
+        "Yo veré la casa."
+    );
+    assert_eq!(
+        en_1sg_fut.realize(&en, &fr, &[]).expect("en->fr 1sg fut"),
+        "Je verrai la maison."
+    );
+    assert_eq!(
+        en_1sg_fut.realize(&en, &pt, &[]).expect("en->pt 1sg fut"),
+        "Eu verei a casa."
+    );
+
+    // 3. Vietnamese bare future adjective (`Nhà sẽ lớn.`) inserts copula in verbal targets.
+    let vi_fut_adj =
+        SentenceAnalysis::read("Nhà sẽ lớn.", &vi).expect("reads Vietnamese future adj");
+    assert_eq!(
+        vi_fut_adj.realize(&vi, &en, &[]).expect("vi->en fut adj"),
+        "House will be big."
+    );
+    assert_eq!(
+        vi_fut_adj.realize(&vi, &ru, &[]).expect("vi->ru fut adj"),
+        "Дом будет большой."
+    );
+
+    // 4. German and Dutch copular futures realize infinitive copula after predicate (`groß sein`, `groot zijn`).
+    let cop_fut = SentenceAnalysis::read("The house will be big.", &en)
+        .expect("reads English copular future");
+    assert_eq!(
+        cop_fut.realize(&en, &de, &[]).expect("en->de cop fut"),
+        "Das Haus wird groß sein."
+    );
+    assert_eq!(
+        cop_fut.realize(&en, &nl, &[]).expect("en->nl cop fut"),
+        "Het huis zal groot zijn."
+    );
+
+    // 5 & 6. English copular future questions parse (`Will the house be big?`) and
+    // realize with `will` fronted and `be` after the subject (`¿La casa será grande?` -> `Will the house be big?`).
+    let en_fut_q = SentenceAnalysis::read("Will the house be big?", &en)
+        .expect("reads English copular future question");
+    assert_eq!(
+        en_fut_q.realize(&en, &ru, &[]).expect("en->ru cop fut q"),
+        "Дом будет большой?"
+    );
+    assert_eq!(
+        en_fut_q.realize(&en, &es, &[]).expect("en->es cop fut q"),
+        "La casa será grande?"
+    );
+    let es_fut_q = SentenceAnalysis::read("La casa será grande?", &es)
+        .expect("reads Spanish future polar question");
+    assert_eq!(
+        es_fut_q.realize(&es, &en, &[]).expect("es->en cop fut q"),
+        "Will the house be big?"
+    );
+
+    // 7. Vietnamese future negation orders `sẽ không` in both analysis and realization.
+    let vi_neg_fut = SentenceAnalysis::read("Tôi sẽ không đọc sách.", &vi)
+        .expect("reads Vietnamese `sẽ không` future negation");
+    assert_eq!(
+        vi_neg_fut.realize(&vi, &en, &[]).expect("vi->en neg fut"),
+        "I will not read book."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("I will not read the book.", &en)
+            .expect("reads English 1sg neg future")
+            .realize(&en, &vi, &[])
+            .expect("en->vi neg fut"),
+        "Tôi sẽ không đọc sách."
+    );
+}

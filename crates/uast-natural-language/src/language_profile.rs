@@ -169,11 +169,11 @@ impl LanguageProfile {
     pub fn english() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8).only(&["Polarity=Neg"]),
-            Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
         ];
         rules.extend(shared());
         Self {
@@ -455,6 +455,7 @@ impl LanguageProfile {
     pub fn german() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::after(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Amod, 3),
@@ -1288,6 +1289,7 @@ impl LanguageProfile {
     pub fn dutch() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::after(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Amod, 3),
@@ -1534,6 +1536,7 @@ impl LanguageProfile {
     pub fn swedish() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Amod, 3),
@@ -1579,7 +1582,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Advmod, 0).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Nsubj, 4),
-            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
             Rule::after(UniversalRelation::Amod, 1),
         ];
         rules.extend(shared());

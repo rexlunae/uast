@@ -827,22 +827,64 @@ impl Translator {
                 continue;
             };
             if head_word.upos == UPos::Verb {
+                let subject_idx = out.words.iter().position(|dep| {
+                    dep.head == Some(head)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Nsubj | UniversalRelation::Csubj
+                        )
+                });
+                let (subj_person, subj_number) = subject_idx
+                    .map(|s| subject_agreement(&out.words, s, from, &self.source_lexicon))
+                    .unwrap_or((None, None));
                 let target_has_will_aux = lexicon.iter().any(|lex| {
                     lex.language.is_compatible_with(to)
                         && lex.upos == Some(UPos::Aux)
                         && lex.concepts.contains(&will_aux_concept)
                 });
+                let target_has_slavic_cop_fut = matches!(to_base, "ru" | "uk" | "pl" | "cs")
+                    && lexicon.iter().any(|lex| {
+                        lex.language.is_compatible_with(to)
+                            && lex.upos == Some(UPos::Aux)
+                            && lex.concepts.contains(&ConceptId::COPULA)
+                            && lex
+                                .inflections
+                                .iter()
+                                .any(|inf| inf.features.contains(&fut_feature))
+                    });
                 let target_verb_has_synth_fut = head_word.concept.as_ref().is_some_and(|c| {
                     lexicon.iter().any(|lex| {
                         lex.language.is_compatible_with(to)
                             && lex.upos == Some(UPos::Verb)
                             && lex.concepts.contains(c)
-                            && lex
-                                .inflections
-                                .iter()
-                                .any(|inf| inf.features.contains(&fut_feature))
+                            && lex.inflections.iter().any(|inf| {
+                                inf.features.contains(&fut_feature)
+                                    && subj_person.as_ref().is_none_or(|p| {
+                                        !target.inflects.contains(&FeatureName::PERSON)
+                                            || !inf
+                                                .features
+                                                .iter()
+                                                .any(|f| f.name == FeatureName::PERSON)
+                                            || inf.features.iter().any(|f| f.covers(p))
+                                    })
+                                    && subj_number.as_ref().is_none_or(|n| {
+                                        !target.inflects.contains(&FeatureName::NUMBER)
+                                            || !inf
+                                                .features
+                                                .iter()
+                                                .any(|f| f.name == FeatureName::NUMBER)
+                                            || inf.features.iter().any(|f| f.covers(n))
+                                    })
+                            })
                     })
                 });
+                if !target_verb_has_synth_fut && !target_has_will_aux && !target_has_slavic_cop_fut
+                {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot express future tense for {:?}",
+                        head_word.form
+                    )));
+                }
                 let source_is_slavic_cop_aux = word.concept.as_ref() == Some(&ConceptId::COPULA);
                 if target_verb_has_synth_fut
                     || (!target_has_will_aux && !source_is_slavic_cop_aux)
@@ -850,16 +892,6 @@ impl Translator {
                 {
                     drop_future_aux.insert(idx);
                     let mut carried = vec![fut_feature.clone()];
-                    let subject_idx = out.words.iter().position(|dep| {
-                        dep.head == Some(head)
-                            && matches!(
-                                dep.relation.relation,
-                                UniversalRelation::Nsubj | UniversalRelation::Csubj
-                            )
-                    });
-                    let (subj_person, subj_number) = subject_idx
-                        .map(|s| subject_agreement(&out.words, s, from, &self.source_lexicon))
-                        .unwrap_or((None, None));
                     if let Some(p) = subj_person {
                         carried.push(p);
                     }
@@ -868,11 +900,7 @@ impl Translator {
                     }
                     carried_from_future_aux.insert(head, carried);
                 }
-            } else if matches!(head_word.upos, UPos::Adj | UPos::Noun | UPos::Propn)
-                && let Some(cop_idx) = out.words.iter().position(|dep| {
-                    dep.head == Some(head) && dep.relation.relation == UniversalRelation::Cop
-                })
-            {
+            } else if matches!(head_word.upos, UPos::Adj | UPos::Noun | UPos::Propn) {
                 let target_cop_has_synth_fut = lexicon.iter().any(|lex| {
                     lex.language.is_compatible_with(to)
                         && lex.concepts.contains(&ConceptId::COPULA)
@@ -881,9 +909,14 @@ impl Translator {
                             .iter()
                             .any(|inf| inf.features.contains(&fut_feature))
                 });
+                let cop_idx = out.words.iter().position(|dep| {
+                    dep.head == Some(head) && dep.relation.relation == UniversalRelation::Cop
+                });
                 if target_cop_has_synth_fut {
                     drop_future_aux.insert(idx);
-                    carried_from_future_aux.insert(cop_idx, vec![fut_feature.clone()]);
+                    if let Some(cop_idx) = cop_idx {
+                        carried_from_future_aux.insert(cop_idx, vec![fut_feature.clone()]);
+                    }
                 }
             }
         }
@@ -2020,30 +2053,43 @@ impl Translator {
                     }
                     continue;
                 };
-                let cop_tense = if root_is_future {
-                    fut_feature.clone()
-                } else if root_is_past {
-                    past_feature.clone()
+                let has_future_or_modal_aux = out.words.iter().any(|dep| {
+                    dep.head == Some(root_idx)
+                        && dep.relation.relation == UniversalRelation::Aux
+                        && (dep.concept.as_ref() == Some(&will_aux_concept)
+                            || dep.concept.as_ref() == Some(&can_modal_concept))
+                });
+                let needs_inf_cop = has_future_or_modal_aux
+                    && (to_base == "en" || target.inflects.contains(&FeatureName::VERB_FORM));
+                let cop_features = if needs_inf_cop {
+                    vec![Feature::new(FeatureName::VERB_FORM, FeatureValue::INF)]
                 } else {
-                    pres_feature.clone()
+                    let cop_tense = if root_is_future {
+                        fut_feature.clone()
+                    } else if root_is_past {
+                        past_feature.clone()
+                    } else {
+                        pres_feature.clone()
+                    };
+                    let (subject_person, subject_number) =
+                        subject_agreement(&out.words, subject_idx, to, lexicon);
+                    let Some(subject_person) = subject_person else {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} cannot choose copula agreement for subject {:?} whose person is unknown",
+                            out.words[subject_idx].form
+                        )));
+                    };
+                    let mut cop_features = vec![cop_tense, subject_person.clone()];
+                    if let Some(subject_number) = subject_number {
+                        cop_features.push(subject_number);
+                    } else if !subject_person.values.iter().any(|v| v.as_str() == "2") {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} cannot choose copula agreement for subject {:?} whose number is unknown",
+                            out.words[subject_idx].form
+                        )));
+                    }
+                    cop_features
                 };
-                let (subject_person, subject_number) =
-                    subject_agreement(&out.words, subject_idx, to, lexicon);
-                let Some(subject_person) = subject_person else {
-                    return Err(LanguageError::new(format!(
-                        "target language {to} cannot choose copula agreement for subject {:?} whose person is unknown",
-                        out.words[subject_idx].form
-                    )));
-                };
-                let mut cop_features = vec![cop_tense, subject_person.clone()];
-                if let Some(subject_number) = subject_number {
-                    cop_features.push(subject_number);
-                } else if !subject_person.values.iter().any(|v| v.as_str() == "2") {
-                    return Err(LanguageError::new(format!(
-                        "target language {to} cannot choose copula agreement for subject {:?} whose number is unknown",
-                        out.words[subject_idx].form
-                    )));
-                }
                 let Some(target_expr) = self.choose_concept(
                     to,
                     &ConceptId::COPULA,
@@ -2518,6 +2564,34 @@ impl Translator {
                     }
                 })
                 .collect();
+            // Also normalize retained infinitive copulas (`be`/`sein`/`zijn`/`vara`)
+            // governed by a future/modal `Aux` (e.g. `The house will be big.`
+            // -> `Das Haus wird groß sein.`, `Het huis zal groot zijn.`).
+            if needs_inf {
+                let cop_under_aux: Vec<usize> = (0..out.words.len())
+                    .filter(|&cop_idx| {
+                        let w = &out.words[cop_idx];
+                        w.relation.relation == UniversalRelation::Cop
+                            && w.head.is_some_and(|head_idx| {
+                                out.words.iter().any(|dep| {
+                                    dep.head == Some(head_idx)
+                                        && dep.relation.relation == UniversalRelation::Aux
+                                        && (dep.concept.as_ref() == Some(&can_modal_concept)
+                                            || dep.concept.as_ref() == Some(&will_aux_concept))
+                                })
+                            })
+                    })
+                    .collect();
+                for cop_idx in cop_under_aux {
+                    out.words[cop_idx].features.retain(|f| {
+                        !matches!(
+                            f.name.as_str(),
+                            "Person" | "Number" | "Tense" | "Gender" | "VerbForm"
+                        )
+                    });
+                    out.words[cop_idx].features.push(inf_feature.clone());
+                }
+            }
             for (aux_idx, verb_idx) in modal_pairs {
                 if !out.words[aux_idx]
                     .features
@@ -2736,6 +2810,16 @@ impl Translator {
                         .lemma
                         .clone()
                         .unwrap_or_else(|| out.words[head_idx].form.clone());
+                    let subject_idx = out.words.iter().position(|dep| {
+                        dep.head == Some(head_idx)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Nsubj | UniversalRelation::Csubj
+                            )
+                    });
+                    let (subj_person, subj_number) = subject_idx
+                        .map(|s| subject_agreement(&out.words, s, to, lexicon))
+                        .unwrap_or((None, None));
                     let verb_has_synth_fut = lexicon_entry_for_word(
                         lexicon,
                         to,
@@ -2744,31 +2828,35 @@ impl Translator {
                         out.words[head_idx].concept.as_ref(),
                     )
                     .is_some_and(|entry| {
-                        entry
-                            .inflections
-                            .iter()
-                            .any(|inf| inf.features.contains(&fut_feature))
+                        entry.inflections.iter().any(|inf| {
+                            inf.features.contains(&fut_feature)
+                                && subj_person.as_ref().is_none_or(|p| {
+                                    !target.inflects.contains(&FeatureName::PERSON)
+                                        || !inf
+                                            .features
+                                            .iter()
+                                            .any(|f| f.name == FeatureName::PERSON)
+                                        || inf.features.iter().any(|f| f.covers(p))
+                                })
+                                && subj_number.as_ref().is_none_or(|n| {
+                                    !target.inflects.contains(&FeatureName::NUMBER)
+                                        || !inf
+                                            .features
+                                            .iter()
+                                            .any(|f| f.name == FeatureName::NUMBER)
+                                        || inf.features.iter().any(|f| f.covers(n))
+                                })
+                        })
                     });
                     if verb_has_synth_fut {
                         continue;
                     }
-                    let subject_idx = out.words.iter().position(|dep| {
-                        dep.head == Some(head_idx)
-                            && matches!(
-                                dep.relation.relation,
-                                UniversalRelation::Nsubj | UniversalRelation::Csubj
-                            )
-                    });
                     let mut req_features = vec![fut_feature.clone()];
-                    if let Some(subj_idx) = subject_idx {
-                        let (subj_person, subj_number) =
-                            subject_agreement(&out.words, subj_idx, to, lexicon);
-                        if let Some(p) = subj_person {
-                            req_features.push(p);
-                        }
-                        if let Some(n) = subj_number {
-                            req_features.push(n);
-                        }
+                    if let Some(p) = subj_person {
+                        req_features.push(p);
+                    }
+                    if let Some(n) = subj_number {
+                        req_features.push(n);
                     }
                     let chosen_aux = self
                         .choose_concept(
@@ -2872,6 +2960,11 @@ impl Translator {
                         });
                         origins.push(None);
                         decrement_loss(&mut losses, &FeatureName::TENSE);
+                    } else {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} cannot express future tense for {:?}",
+                            out.words[head_idx].form
+                        )));
                     }
                 } else if matches!(head_upos, UPos::Adj | UPos::Noun | UPos::Propn)
                     && let Some(cop_idx) = out.words.iter().position(|dep| {
