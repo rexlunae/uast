@@ -1109,7 +1109,7 @@ impl<'a> Chunker<'a> {
                     let cop = at;
                     at += 1;
                     let subject =
-                        self.noun_phrase_inner(&words, &mut nodes, &mut at, language, true)?;
+                        self.noun_phrase_inner(&words, &mut nodes, &mut at, language, true, false)?;
                     let mut post_modifiers = Vec::new();
                     while words.get(at).is_some_and(|word| {
                         word.upos == UPos::Adv
@@ -1129,7 +1129,7 @@ impl<'a> Chunker<'a> {
                             adj
                         }
                         Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
-                            self.noun_phrase(&words, &mut nodes, &mut at, language)?
+                            self.noun_phrase_after_predicate(&words, &mut nodes, &mut at, language)?
                         }
                         _ => {
                             return Err(LanguageError::new(
@@ -2480,7 +2480,7 @@ impl<'a> Chunker<'a> {
     ) -> Result<usize, LanguageError> {
         let start = *at;
         let saved_nodes = nodes.to_vec();
-        let subject = self.noun_phrase_inner(words, nodes, at, language, true)?;
+        let subject = self.noun_phrase_inner(words, nodes, at, language, true, false)?;
         let mut pre_modifiers = Vec::new();
         let mut object = None;
         let mut obliques = Vec::new();
@@ -2583,7 +2583,7 @@ impl<'a> Chunker<'a> {
                     *at += 1;
                 }
                 _ if object.is_none() && self.starts_noun_phrase(words, *at) => {
-                    object = Some(self.noun_phrase_inner(words, nodes, at, language, true)?);
+                    object = Some(self.noun_phrase_inner(words, nodes, at, language, true, false)?);
                 }
                 _ => break,
             }
@@ -2668,7 +2668,7 @@ impl<'a> Chunker<'a> {
                     let cop = *at;
                     *at += 1;
                     let subject = if self.starts_noun_phrase(words, *at) {
-                        Some(self.noun_phrase_inner(words, nodes, at, language, true)?)
+                        Some(self.noun_phrase_inner(words, nodes, at, language, true, false)?)
                     } else {
                         None
                     };
@@ -2691,7 +2691,8 @@ impl<'a> Chunker<'a> {
                             verb
                         }
                         Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
-                            let pred = self.noun_phrase(words, nodes, at, language)?;
+                            let pred =
+                                self.noun_phrase_after_predicate(words, nodes, at, language)?;
                             nodes[pred].head = None;
                             nodes[pred].relation = "root".parse().expect("a relation");
                             if let Some(subj) = subject {
@@ -2727,7 +2728,7 @@ impl<'a> Chunker<'a> {
                     nodes[pred].head = None;
                     nodes[pred].relation = "root".parse().expect("a relation");
                     if self.starts_noun_phrase(words, *at) {
-                        let subj = self.noun_phrase(words, nodes, at, language)?;
+                        let subj = self.noun_phrase_after_predicate(words, nodes, at, language)?;
                         self.attach(nodes, subj, pred, UniversalRelation::Nsubj);
                     }
                     pred
@@ -2806,7 +2807,8 @@ impl<'a> Chunker<'a> {
                         | "might"
                         | "must"
                 );
-            let subject = self.noun_phrase_inner(words, nodes, at, language, is_copular_aux)?;
+            let subject =
+                self.noun_phrase_inner(words, nodes, at, language, is_copular_aux, false)?;
             let mut post_subject_modifiers = Vec::new();
             while words.get(*at).is_some_and(|word| {
                 word.upos == UPos::Adv
@@ -2869,7 +2871,7 @@ impl<'a> Chunker<'a> {
                         adj
                     }
                     Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
-                        let pred = self.noun_phrase(words, nodes, at, language)?;
+                        let pred = self.noun_phrase_after_predicate(words, nodes, at, language)?;
                         nodes[pred].head = None;
                         nodes[pred].relation = "root".parse().expect("a relation");
                         self.attach(nodes, subject, pred, UniversalRelation::Nsubj);
@@ -2933,8 +2935,22 @@ impl<'a> Chunker<'a> {
             }
             return Ok(root);
         }
+        let starts_clitic_only = words.get(*at).is_some_and(|word| {
+            word.upos == UPos::Pron
+                && word.features.iter().any(|f| f.name == FeatureName::CLITIC)
+                && !self
+                    .catalog
+                    .lexicon
+                    .get(word.lexeme_index)
+                    .is_some_and(|entry| {
+                        entry
+                            .matching_inflections(&word.form)
+                            .any(|inf| !inf.features.iter().any(|f| f.name == FeatureName::CLITIC))
+                    })
+        });
         let mut opening = None;
-        let subject = if with_subject && self.starts_noun_phrase(words, *at) {
+        let subject = if with_subject && !starts_clitic_only && self.starts_noun_phrase(words, *at)
+        {
             let start = *at;
             let noun = self.noun_phrase(words, nodes, at, language)?;
             // This positional reader cannot assign a fronted object's role.
@@ -3138,7 +3154,8 @@ impl<'a> Chunker<'a> {
             // A bare locative/adpositional predicate (`Собака в доме.`): the
             // governed noun is root with its `Case` adposition and subject.
             Some(UPos::Adp) if !self.profile.predicate.needs_a_verb() => {
-                let predicate = self.adpositional_phrase(words, nodes, at, language)?;
+                let predicate =
+                    self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
                 nodes[predicate].head = None;
                 nodes[predicate].relation = "root".parse().expect("a relation");
                 if let Some(subject) = subject {
@@ -3179,10 +3196,12 @@ impl<'a> Chunker<'a> {
                         })
                         && self.starts_noun_phrase(words, *at);
                     if is_than_adp {
-                        let std_np = self.adpositional_phrase(words, nodes, at, language)?;
+                        let std_np =
+                            self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
                         self.attach(nodes, std_np, predicate, UniversalRelation::Obl);
                     } else if is_ru_cmp_gen {
-                        let std_np = self.noun_phrase(words, nodes, at, language)?;
+                        let std_np =
+                            self.noun_phrase_after_predicate(words, nodes, at, language)?;
                         self.attach(nodes, std_np, predicate, UniversalRelation::Obl);
                     }
                 }
@@ -3416,10 +3435,11 @@ impl<'a> Chunker<'a> {
                     })
                     && self.starts_noun_phrase(words, *at);
                 if is_than_adp {
-                    let std_np = self.adpositional_phrase(words, nodes, at, language)?;
+                    let std_np =
+                        self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
                     self.attach(nodes, std_np, adjective, UniversalRelation::Obl);
                 } else if is_ru_cmp_gen {
-                    let std_np = self.noun_phrase(words, nodes, at, language)?;
+                    let std_np = self.noun_phrase_after_predicate(words, nodes, at, language)?;
                     self.attach(nodes, std_np, adjective, UniversalRelation::Obl);
                 }
                 adjective
@@ -3428,13 +3448,13 @@ impl<'a> Chunker<'a> {
                 if !(self.profile.predicate.needs_a_verb()
                     && is_non_copula_aux(&words[copula])) =>
             {
-                self.noun_phrase(words, nodes, at, language)?
+                self.noun_phrase_after_predicate(words, nodes, at, language)?
             }
             Some(UPos::Adp)
                 if !(self.profile.predicate.needs_a_verb()
                     && is_non_copula_aux(&words[copula])) =>
             {
-                self.adpositional_phrase(words, nodes, at, language)?
+                self.adpositional_phrase_after_predicate(words, nodes, at, language)?
             }
             _ => {
                 return Err(LanguageError::new(format!(
@@ -3490,7 +3510,8 @@ impl<'a> Chunker<'a> {
             match words.get(*at).map(|word| word.upos) {
                 Some(UPos::Adp) => {
                     let adp_idx = *at;
-                    let phrase = self.adpositional_phrase(words, nodes, at, language)?;
+                    let phrase =
+                        self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
                     // Spanish personal `a` before a human direct object
                     // (`ver al hombre`, `ver a la niña`) and Hebrew definite
                     // object marker `את` (`ראה את הבית`) mark `Obj`, not `Obl`.
@@ -3661,7 +3682,7 @@ impl<'a> Chunker<'a> {
                     } else {
                         None
                     };
-                    let nominal = self.noun_phrase(words, nodes, at, language)?;
+                    let nominal = self.noun_phrase_after_predicate(words, nodes, at, language)?;
                     let verb_initial = self.profile.clause_order == ClauseOrder::VerbInitial;
                     let verb_object_subject = verb_initial && {
                         let obj_rank = self
@@ -4025,7 +4046,8 @@ impl<'a> Chunker<'a> {
                 _ if (subject.is_none() || object.is_none())
                     && self.starts_noun_phrase(words, *at) =>
                 {
-                    let Ok(nominal) = self.noun_phrase_inner(words, nodes, at, language, true)
+                    let Ok(nominal) =
+                        self.noun_phrase_inner(words, nodes, at, language, true, false)
                     else {
                         break;
                     };
@@ -4443,7 +4465,17 @@ impl<'a> Chunker<'a> {
         at: &mut usize,
         language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
-        self.noun_phrase_inner(words, nodes, at, language, false)
+        self.noun_phrase_inner(words, nodes, at, language, false, false)
+    }
+
+    fn noun_phrase_after_predicate(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        at: &mut usize,
+        language: &LanguageTag,
+    ) -> Result<usize, LanguageError> {
+        self.noun_phrase_inner(words, nodes, at, language, false, true)
     }
 
     fn noun_phrase_inner(
@@ -4453,6 +4485,7 @@ impl<'a> Chunker<'a> {
         at: &mut usize,
         language: &LanguageTag,
         stop_before_predicative_adj: bool,
+        after_predicate: bool,
     ) -> Result<usize, LanguageError> {
         let mut before = Vec::new();
         let mut degree_mods: Vec<(usize, usize)> = Vec::new();
@@ -4636,7 +4669,13 @@ impl<'a> Chunker<'a> {
                 self.attach(nodes, adj, noun, UniversalRelation::Amod);
                 self.attach(nodes, adv, adj, UniversalRelation::Advmod);
                 if has_than {
-                    let std_np = self.adpositional_phrase(words, nodes, at, language)?;
+                    let std_np = self.adpositional_phrase_inner(
+                        words,
+                        nodes,
+                        at,
+                        language,
+                        after_predicate,
+                    )?;
                     self.attach(nodes, std_np, adj, UniversalRelation::Obl);
                 }
                 continue;
@@ -4754,7 +4793,7 @@ impl<'a> Chunker<'a> {
                                 && self.starts_noun_phrase(words, *at) =>
                             {
                                 if let Ok(np) =
-                                    self.noun_phrase_inner(words, nodes, at, language, true)
+                                    self.noun_phrase_inner(words, nodes, at, language, true, false)
                                 {
                                     inner_np = Some(np);
                                 } else {
@@ -4958,10 +4997,6 @@ impl<'a> Chunker<'a> {
             {
                 let saved_at = *at;
                 let saved_nodes = nodes.to_vec();
-                let has_preceding_predicate = nodes[..noun].iter().any(|n| {
-                    n.upos == UPos::Verb
-                        || (n.head.is_none() && n.relation.relation == UniversalRelation::Root)
-                });
                 let conjunction = *at;
                 *at += 1;
                 let other = self.noun_phrase_inner(
@@ -4970,8 +5005,9 @@ impl<'a> Chunker<'a> {
                     at,
                     language,
                     stop_before_predicative_adj,
+                    after_predicate,
                 )?;
-                let followed_by_clause_pred = has_preceding_predicate
+                let followed_by_clause_pred = after_predicate
                     && words.get(*at).is_some_and(|next| {
                         matches!(next.upos, UPos::Verb | UPos::Aux)
                             || (next.upos == UPos::Part
@@ -5721,9 +5757,13 @@ impl<'a> Chunker<'a> {
                 None
             };
             let expected_person: Option<Feature> = if saw_disjunctive {
-                // Disjunctive coordination (`You or the dog sees the house.`)
-                // follows nearest-conjunct (last-conjunct) person agreement.
-                let nearest = conjuncts.iter().copied().max().unwrap_or(subject);
+                // Disjunctive coordination (`You or the dog sees the house.`,
+                // `Am I or the dog big?`) follows nearest-conjunct person
+                // agreement relative to the agreeing verb/auxiliary.
+                let nearest = std::iter::once(subject)
+                    .chain(conjuncts.iter().copied())
+                    .min_by_key(|&idx| idx.abs_diff(target))
+                    .unwrap_or(subject);
                 if matches!(nodes[nearest].upos, UPos::Noun | UPos::Propn) {
                     Some(Feature::new(FeatureName::PERSON, FeatureValue::THIRD))
                 } else {
@@ -7019,9 +7059,30 @@ impl<'a> Chunker<'a> {
         at: &mut usize,
         language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
+        self.adpositional_phrase_inner(words, nodes, at, language, false)
+    }
+
+    fn adpositional_phrase_after_predicate(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        at: &mut usize,
+        language: &LanguageTag,
+    ) -> Result<usize, LanguageError> {
+        self.adpositional_phrase_inner(words, nodes, at, language, true)
+    }
+
+    fn adpositional_phrase_inner(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        at: &mut usize,
+        language: &LanguageTag,
+        after_predicate: bool,
+    ) -> Result<usize, LanguageError> {
         let adposition = *at;
         *at += 1;
-        let noun = self.noun_phrase(words, nodes, at, language)?;
+        let noun = self.noun_phrase_inner(words, nodes, at, language, false, after_predicate)?;
         self.attach(nodes, adposition, noun, UniversalRelation::Case);
         Ok(noun)
     }

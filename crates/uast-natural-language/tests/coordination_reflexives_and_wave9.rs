@@ -644,3 +644,51 @@ fn wave9_world_languages_bring_builtin_profiles_to_90() {
         );
     }
 }
+
+#[test]
+fn spanish_dative_and_reflexive_me_clitics_both_parse_cleanly() {
+    let es = tag("es");
+    for sentence in ["Me lo da.", "Dámelo.", "Yo me veo."] {
+        SentenceAnalysis::read(sentence, &es)
+            .unwrap_or_else(|e| panic!("expected Spanish {sentence:?} to parse cleanly: {e}"));
+    }
+}
+
+#[test]
+fn subordinate_clause_preserves_compound_subject_while_object_still_splits_clause_coord() {
+    let en = tag("en");
+    let ru = tag("ru");
+
+    let sub_compound = "The dog sees the house because the child and the man read the book.";
+    let parsed = SentenceAnalysis::read(sub_compound, &en)
+        .unwrap_or_else(|e| panic!("expected {sub_compound:?} to parse: {e}"));
+    assert_eq!(
+        parsed
+            .realize(&en, &ru, &[])
+            .expect("en -> ru subordinate compound subject"),
+        "Собака видит дом, ибо ребёнок и человек читают книгу."
+    );
+
+    let obj_clause_coord = "The dog sees the house and the child reads the book.";
+    let parsed_coord = SentenceAnalysis::read(obj_clause_coord, &en)
+        .unwrap_or_else(|e| panic!("expected {obj_clause_coord:?} to parse: {e}"));
+    assert_eq!(
+        parsed_coord
+            .realize(&en, &ru, &[])
+            .expect("en -> ru object followed by clause coordination"),
+        "Собака видит дом и ребёнок читает книгу."
+    );
+}
+
+#[test]
+fn inverted_disjunctive_question_agrees_with_nearest_conjunct() {
+    let en = tag("en");
+    SentenceAnalysis::read("Am I or the dog big?", &en)
+        .expect("inverted disjunctive question should agree with adjacent `I`");
+    SentenceAnalysis::read("You or the dog sees the house.", &en)
+        .expect("subject-first disjunctive clause should agree with adjacent `the dog`");
+    assert!(
+        SentenceAnalysis::read("Is I or the dog big?", &en).is_err(),
+        "inverted disjunctive question should reject 3sg copula next to `I`"
+    );
+}

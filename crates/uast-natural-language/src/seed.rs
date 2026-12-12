@@ -1039,7 +1039,10 @@ impl Catalog {
                         "je",
                         &[
                             ("je", &["Case=Nom", "Number=Sing", "Person=1"]),
-                            ("me", &["Case=Acc", "Clitic=Yes", "Number=Sing", "Person=1"]),
+                            (
+                                "me",
+                                &["Case=Acc,Dat", "Clitic=Yes", "Number=Sing", "Person=1"],
+                            ),
                             ("moi", &["Case=Acc", "Number=Sing", "Person=1"]),
                         ],
                     ),
@@ -2063,7 +2066,10 @@ impl Catalog {
                         "yo",
                         &[
                             ("yo", &["Case=Nom", "Number=Sing", "Person=1"]),
-                            ("me", &["Case=Acc", "Clitic=Yes", "Number=Sing", "Person=1"]),
+                            (
+                                "me",
+                                &["Case=Acc,Dat", "Clitic=Yes", "Number=Sing", "Person=1"],
+                            ),
                         ],
                     ),
                     seed_concept("i"),
