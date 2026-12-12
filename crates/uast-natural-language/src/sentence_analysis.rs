@@ -700,7 +700,7 @@ impl SentenceAnalysis {
                 f.name == FeatureName::VERB_FORM
                     && f.values
                         .iter()
-                        .any(|v| matches!(v.as_str(), "Inf" | "Conv"))
+                        .any(|v| matches!(v.as_str(), "Inf" | "Conv" | "Part"))
             });
             for feature in &source.features {
                 // Agreement gender belongs to the target noun and its
@@ -709,10 +709,14 @@ impl SentenceAnalysis {
                 // (`видела`/`была`) agrees with the target subject. Semantic
                 // gender on pronouns (`UPos::Pron`) is still preserved.
                 let agreement_gender = feature.name == FeatureName::GENDER
-                    && matches!(
+                    && (matches!(
                         source.upos,
                         UPos::Noun | UPos::Adj | UPos::Det | UPos::Verb | UPos::Aux
-                    );
+                    ) || (source.upos == UPos::Pron
+                        && source.features.iter().any(|f| {
+                            f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| v.as_str() == "Rel")
+                        })));
                 // Verbs and auxiliaries in languages where a given tense does
                 // not inflect `Person` or `Number` (such as English modal `can`
                 // in present/past, English lexical `saw` in past, or Russian
@@ -781,6 +785,7 @@ impl SentenceAnalysis {
                         && (has_neg_advmod[word_idx] || has_without_mark[word_idx]))
                     || (feature.name == FeatureName::TENSE && has_aux_or_cop_tense[word_idx])
                     || (feature.name == FeatureName::MOOD && has_modal_aux[word_idx])
+                    || (feature.name == FeatureName::VOICE && word.upos == UPos::Aux)
                     || (feature.name == FeatureName::CASE
                         && (is_adp_governed_obl[word_idx]
                             || word.relation.relation == UniversalRelation::Xcomp))
@@ -796,7 +801,11 @@ impl SentenceAnalysis {
                                     || word
                                         .features
                                         .iter()
-                                        .any(|f| f.name == FeatureName::ASPECT)))
+                                        .any(|f| f.name == FeatureName::ASPECT)
+                                    || word.features.iter().any(|f| {
+                                        f.name == FeatureName::VOICE
+                                            && f.values.iter().any(|v| v.as_str() == "Pass")
+                                    })))
                             || (feature.values.iter().any(|v| v.as_str() == "Conv")
                                 && word.features.iter().any(|f| f.name == FeatureName::TENSE))));
                 // Indicative (`Mood=Ind`) and clause-level interrogative
