@@ -257,6 +257,83 @@ impl<'a> Realizer<'a> {
             }
         }
 
+        // In German V2 clauses with an infinitival `Xcomp` (`Der Hund will das
+        // Haus nicht sehen.`), place sentence negation `nicht` directly before
+        // the final infinitive verb rather than before the object.
+        if language.as_str().split('-').next() == Some("de") {
+            let neg_xcomp_pairs: Vec<(usize, usize)> = analysis
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(neg_idx, w)| {
+                    if w.relation.relation != UniversalRelation::Advmod
+                        || !w.features.iter().any(|f| {
+                            f.name == FeatureName::POLARITY
+                                && f.values.iter().any(|v| v.as_str() == "Neg")
+                        })
+                    {
+                        return None;
+                    }
+                    let head = w.head?;
+                    let xcomp_idx = analysis.words.iter().position(|dep| {
+                        dep.head == Some(head)
+                            && dep.relation.relation == UniversalRelation::Xcomp
+                            && dep.upos == UPos::Verb
+                    })?;
+                    Some((neg_idx, xcomp_idx))
+                })
+                .collect();
+            for (neg_idx, xcomp_idx) in neg_xcomp_pairs {
+                if let Some(neg_pos) = order.iter().position(|&idx| idx == neg_idx) {
+                    order.remove(neg_pos);
+                    if let Some(xcomp_pos) = order.iter().position(|&idx| idx == xcomp_idx) {
+                        order.insert(xcomp_pos, neg_idx);
+                    } else {
+                        order.insert(neg_pos, neg_idx);
+                    }
+                }
+            }
+        }
+
+        // In English infinitival copular `Xcomp` (`wants to be in the house`,
+        // `wants to be big`), place `to` + `be` together at the start of the
+        // `Xcomp` subtree before any locative preposition (`in`).
+        if language.as_str().split('-').next() == Some("en") {
+            let inf_cop_triples: Vec<(usize, usize, usize)> = analysis
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(xcomp_idx, w)| {
+                    if w.relation.relation != UniversalRelation::Xcomp {
+                        return None;
+                    }
+                    let mark_idx = analysis.words.iter().position(|dep| {
+                        dep.head == Some(xcomp_idx)
+                            && dep.relation.relation == UniversalRelation::Mark
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:inf_to")
+                    })?;
+                    let cop_idx = analysis.words.iter().position(|dep| {
+                        dep.head == Some(xcomp_idx)
+                            && dep.relation.relation == UniversalRelation::Cop
+                    })?;
+                    Some((xcomp_idx, mark_idx, cop_idx))
+                })
+                .collect();
+            for (_xcomp_idx, mark_idx, cop_idx) in inf_cop_triples {
+                if let Some(cop_pos) = order.iter().position(|&idx| idx == cop_idx) {
+                    order.remove(cop_pos);
+                    if let Some(mark_pos) = order.iter().position(|&idx| idx == mark_idx) {
+                        order.insert(mark_pos + 1, cop_idx);
+                    } else {
+                        order.insert(cop_pos, cop_idx);
+                    }
+                }
+            }
+        }
+
         // Every word's form first: whether two of them fuse is decided on the
         // forms written, not on their lemmas ("de el" is "del", "de la" is not).
         let lang_base = language.as_str().split('-').next().unwrap_or("");
@@ -1705,7 +1782,7 @@ impl<'a> Realizer<'a> {
             //   its separate negator.
             if matches!(
                 language.as_str().split('-').next(),
-                Some("fi" | "et" | "se" | "ga" | "gd" | "br")
+                Some("fi" | "et" | "se" | "ga" | "gd" | "gv" | "br")
             ) && is_verbal
                 && !features.iter().any(|own| own.name == FeatureName::POLARITY)
             {
@@ -3004,6 +3081,18 @@ fn assign_case(
                 if word.relation.relation == UniversalRelation::Obj {
                     return Some("Case=Nom".parse().expect("Case=Nom"));
                 }
+            }
+            if lang_base == "ru"
+                && word.relation.relation == UniversalRelation::Obj
+                && word.head.is_some_and(|h| {
+                    analysis.words[h].lemma.as_deref() == Some("бояться")
+                        || analysis.words[h]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:fear")
+                })
+            {
+                return Some("Case=Gen".parse().expect("Case=Gen"));
             }
             if lang_base == "ru"
                 && word.relation.relation == UniversalRelation::Nsubj

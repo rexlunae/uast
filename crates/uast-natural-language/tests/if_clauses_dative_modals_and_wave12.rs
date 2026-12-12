@@ -423,7 +423,11 @@ fn russian_dative_experiencer_modals_cross_translate_honestly() {
 fn wave12_world_languages_bring_builtin_profiles_to_120() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 120, "expected 120 built-in languages");
+    assert!(
+        languages.len() >= 120,
+        "expected at least 120 built-in languages, got {}",
+        languages.len()
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Scottish Gaelic (gd) — Celtic VSO with `tha`/`chan eil` and `chì`/`chan fhaic`.

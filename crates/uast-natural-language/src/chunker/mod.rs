@@ -115,6 +115,24 @@ fn is_cnd_part(word: &Word) -> bool {
         .is_some_and(|c| c.as_str() == "uast:cnd_part")
 }
 
+/// Whether `word` is a control/desiderative verb taking an infinitival `Xcomp`
+/// complement (e.g. English `want to <V>`, Russian `хотеть <V>`, German `wollen`,
+/// French `vouloir`, Spanish `querer`, Esperanto `voli`).
+fn is_xcomp_inf_verb(word: &Word) -> bool {
+    word.concept
+        .as_ref()
+        .is_some_and(|c| c.as_str() == "uast:want")
+}
+
+/// Whether `word` is an infinitive marker particle (`uast:inf_to`, English `to`).
+fn is_inf_to_part(word: &Word) -> bool {
+    word.upos == UPos::Part
+        && word
+            .concept
+            .as_ref()
+            .is_some_and(|c| c.as_str() == "uast:inf_to")
+}
+
 /// Returns the index of the first `,` token outside any balanced quotation.
 fn find_comma_outside_quotes(tokens: &[(String, TokenKind, Span)]) -> Option<usize> {
     let mut double_ascii = false;
@@ -2630,16 +2648,34 @@ impl<'a> Chunker<'a> {
                     for obl in obliques {
                         self.attach(nodes, obl, verb, UniversalRelation::Obl);
                     }
-                    for modifier in pre_modifiers {
+                    for &modifier in &pre_modifiers {
                         self.attach(nodes, modifier, verb, UniversalRelation::Advmod);
                     }
                     // German verb-final modal/auxiliary cluster (`weil der Hund
-                    // den Mann sehen kann`).
+                    // den Mann sehen kann`) or infinitival `Xcomp` under
+                    // `wollen` (`weil der Hund das Haus sehen will`).
                     if words.get(*at).is_some_and(|next| next.upos == UPos::Aux) {
                         let aux = *at;
                         *at += 1;
                         self.license_aux_complement(words, nodes, aux, verb, language)?;
                         self.attach(nodes, aux, verb, UniversalRelation::Aux);
+                        return Ok(verb);
+                    }
+                    if words
+                        .get(*at)
+                        .is_some_and(|next| next.upos == UPos::Verb && is_xcomp_inf_verb(next))
+                    {
+                        let want_verb = *at;
+                        *at += 1;
+                        self.require_infinitive_form(words, nodes, verb)?;
+                        nodes[want_verb].head = None;
+                        nodes[want_verb].relation = "root".parse().expect("a relation");
+                        self.attach(nodes, subject, want_verb, UniversalRelation::Nsubj);
+                        for modifier in &pre_modifiers {
+                            self.attach(nodes, *modifier, want_verb, UniversalRelation::Advmod);
+                        }
+                        self.attach(nodes, verb, want_verb, UniversalRelation::Xcomp);
+                        return Ok(want_verb);
                     }
                     return Ok(verb);
                 }
@@ -2658,7 +2694,7 @@ impl<'a> Chunker<'a> {
                     for obl in obliques {
                         self.attach(nodes, obl, verb, UniversalRelation::Obl);
                     }
-                    for modifier in pre_modifiers {
+                    for &modifier in &pre_modifiers {
                         self.attach(nodes, modifier, verb, UniversalRelation::Advmod);
                     }
                     return Ok(verb);
@@ -3793,6 +3829,45 @@ impl<'a> Chunker<'a> {
                     self.attach(nodes, reported, verb, UniversalRelation::Ccomp);
                 }
                 Some(UPos::Pron)
+                    if is_xcomp_inf_verb(&words[verb])
+                        && !self.profile.order.verb_second
+                        && object.is_none()
+                        && language.as_str().split('-').next() != Some("en")
+                        && self.clitic_inflection(&words[*at]).is_some()
+                        && {
+                            let mut probe = *at;
+                            while probe < words.len()
+                                && self.clitic_inflection(&words[probe]).is_some()
+                            {
+                                probe += 1;
+                            }
+                            words.get(probe).is_some_and(|next| next.upos == UPos::Verb)
+                        } =>
+                {
+                    let mut run: Vec<(usize, Vec<Feature>)> = Vec::new();
+                    while let Some(word) = words.get(*at) {
+                        if let Some(clitic_feats) = self.clitic_inflection(word) {
+                            run.push((*at, clitic_feats));
+                            *at += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    let xcomp = self.verbal(words, nodes, at, None, language)?;
+                    self.require_infinitive_form(words, nodes, xcomp)?;
+                    for (position, (clitic, clitic_feats)) in run.iter().enumerate() {
+                        nodes[*clitic].features = clitic_feats.clone();
+                        let relation = if run.len() > 1 && position == 0 {
+                            UniversalRelation::Iobj
+                        } else {
+                            UniversalRelation::Obj
+                        };
+                        self.attach(nodes, *clitic, xcomp, relation);
+                    }
+                    self.attach(nodes, xcomp, verb, UniversalRelation::Xcomp);
+                    object = Some(xcomp);
+                }
+                Some(UPos::Pron)
                     if words[*at]
                         .features
                         .iter()
@@ -3861,6 +3936,87 @@ impl<'a> Chunker<'a> {
                 {
                     self.attach(nodes, *at, verb, UniversalRelation::Advmod);
                     *at += 1;
+                }
+                // English infinitive marker `to` + infinitival `Xcomp`
+                // (`The dog wants to see the house.`, `The dog wants to be big.`).
+                Some(UPos::Part)
+                    if is_inf_to_part(&words[*at])
+                        && is_xcomp_inf_verb(&words[verb])
+                        && object.is_none() =>
+                {
+                    let to_idx = *at;
+                    *at += 1;
+                    match words.get(*at).map(|w| w.upos) {
+                        Some(UPos::Verb) => {
+                            let xcomp = self.verbal(words, nodes, at, None, language)?;
+                            self.require_infinitive_form(words, nodes, xcomp)?;
+                            self.attach(nodes, to_idx, xcomp, UniversalRelation::Mark);
+                            self.attach(nodes, xcomp, verb, UniversalRelation::Xcomp);
+                            object = Some(xcomp);
+                        }
+                        Some(UPos::Aux)
+                            if words[*at].concept.as_ref()
+                                == Some(&uast_core::ConceptId::COPULA) =>
+                        {
+                            let cop_idx = *at;
+                            self.require_infinitive_form(words, nodes, cop_idx)?;
+                            let xcomp = self.copular(words, nodes, at, None, language)?;
+                            self.attach(nodes, to_idx, xcomp, UniversalRelation::Mark);
+                            self.attach(nodes, xcomp, verb, UniversalRelation::Xcomp);
+                            object = Some(xcomp);
+                        }
+                        _ => {
+                            return Err(LanguageError::new(
+                                "expected an infinitive verb or copula after `to`",
+                            ));
+                        }
+                    }
+                }
+                // Bare infinitive `Xcomp` after a control verb:
+                // - German V2 bracket (`Der Hund will das Haus sehen.`,
+                //   `Der Hund will das Haus nicht sehen.`, `Will der Hund das Haus sehen?`)
+                // - Russian/French/Spanish/Esperanto (`Собака хочет видеть дом.`,
+                //   `Le chien veut voir la maison.`, `El perro quiere ver la casa.`,
+                //   `La hundo volas vidi la domon.`).
+                Some(UPos::Verb) if is_xcomp_inf_verb(&words[verb]) => {
+                    if self.profile.order.verb_second {
+                        let inf_verb = *at;
+                        *at += 1;
+                        self.require_infinitive_form(words, nodes, inf_verb)?;
+                        if let Some(obj) = object.take() {
+                            self.attach(nodes, obj, inf_verb, UniversalRelation::Obj);
+                        }
+                        for node in nodes.iter_mut() {
+                            if node.head == Some(verb)
+                                && node.relation.relation == UniversalRelation::Obl
+                            {
+                                node.head = Some(inf_verb);
+                            }
+                        }
+                        self.attach(nodes, inf_verb, verb, UniversalRelation::Xcomp);
+                        break;
+                    } else if language.as_str().split('-').next() != Some("en") && object.is_none()
+                    {
+                        let xcomp = self.verbal(words, nodes, at, None, language)?;
+                        self.require_infinitive_form(words, nodes, xcomp)?;
+                        self.attach(nodes, xcomp, verb, UniversalRelation::Xcomp);
+                        object = Some(xcomp);
+                    } else {
+                        break;
+                    }
+                }
+                Some(UPos::Aux)
+                    if is_xcomp_inf_verb(&words[verb])
+                        && object.is_none()
+                        && language.as_str().split('-').next() != Some("en")
+                        && !self.profile.order.verb_second
+                        && words[*at].concept.as_ref() == Some(&uast_core::ConceptId::COPULA) =>
+                {
+                    let cop_idx = *at;
+                    self.require_infinitive_form(words, nodes, cop_idx)?;
+                    let xcomp = self.copular(words, nodes, at, None, language)?;
+                    self.attach(nodes, xcomp, verb, UniversalRelation::Xcomp);
+                    object = Some(xcomp);
                 }
                 // A separable particle belongs to the verb that left it here:
                 // "Der Hund steht auf."
@@ -4036,8 +4192,12 @@ impl<'a> Chunker<'a> {
                     let verb_is_imperative = nodes[verb].features.iter().any(|f| {
                         f.name == FeatureName::MOOD && f.values.iter().any(|v| v.as_str() == "Imp")
                     });
+                    let verb_is_infinitive = nodes[verb].features.iter().any(|f| {
+                        f.name == FeatureName::VERB_FORM && f.values.contains(&FeatureValue::INF)
+                    });
                     if subject.is_none()
                         && !verb_is_imperative
+                        && !verb_is_infinitive
                         && !dropped_subject
                         && !non_nominative
                         && !(verb_object_subject && object.is_none() && more_follows)
@@ -4296,6 +4456,37 @@ impl<'a> Chunker<'a> {
         *at = saved_at;
         nodes.clone_from_slice(&saved_nodes);
         Ok(None)
+    }
+
+    /// Ensures that `words[target]` has an infinitive (`VerbForm=Inf`) reading
+    /// in the catalog and narrows `nodes[target].features` to that reading.
+    fn require_infinitive_form(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        target: usize,
+    ) -> Result<(), LanguageError> {
+        let Some(lexeme) = self.catalog.lexicon.get(words[target].lexeme_index) else {
+            return Err(LanguageError::new(format!(
+                "expected an infinitive form for {:?}",
+                words[target].form
+            )));
+        };
+        let inf_reading = lexeme
+            .matching_inflections(&words[target].form)
+            .find(|inf| {
+                inf.features.iter().any(|f| {
+                    f.name == FeatureName::VERB_FORM && f.values.contains(&FeatureValue::INF)
+                })
+            });
+        let Some(inf_reading) = inf_reading else {
+            return Err(LanguageError::new(format!(
+                "{:?} is not an infinitive form",
+                words[target].form
+            )));
+        };
+        nodes[target].features = inf_reading.features.clone();
+        Ok(())
     }
 
     /// Validates an auxiliary + lexical verb combination:
@@ -5561,6 +5752,15 @@ impl<'a> Chunker<'a> {
                 role_node = h;
                 steps += 1;
             }
+            let is_ru_gen_obj_verb = base_lang == Some("ru")
+                && nodes[role_node].relation.relation == UniversalRelation::Obj
+                && nodes[role_node].head.is_some_and(|head| {
+                    nodes[head].lemma.as_deref() == Some("бояться")
+                        || nodes[head]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:fear")
+                });
             let is_ru_dative_experiencer_subj = base_lang == Some("ru")
                 && nodes[role_node].relation.relation == UniversalRelation::Nsubj
                 && nodes[role_node].head.is_some_and(|head| {
@@ -5575,6 +5775,7 @@ impl<'a> Chunker<'a> {
                 });
             let ru_num_dep = (base_lang == Some("ru")
                 && !is_ru_dative_experiencer_subj
+                && !is_ru_gen_obj_verb
                 && matches!(
                     nodes[noun].relation.relation,
                     UniversalRelation::Nsubj | UniversalRelation::Obj
@@ -5607,31 +5808,32 @@ impl<'a> Chunker<'a> {
                 })
             });
             let is_ru_num_gen = ru_num_dep.is_some();
-            let case = if is_gen_negated_obj || is_ru_cmp_gen_obl || is_ru_num_gen {
-                Some(&gen_case)
-            } else if is_ru_dative_experiencer_subj {
-                Some(&dat_case)
-            } else if is_par_negated_obj {
-                Some(&par_case)
-            } else if (is_georgian_past_verb || is_ergative_verb)
-                && nodes[noun].relation.relation == UniversalRelation::Nsubj
-            {
-                Some(&erg_case)
-            } else if (is_georgian_past_verb
-                && nodes[noun].relation.relation == UniversalRelation::Obj)
-                || is_turkish_unmarked_obj
-                || is_de_als_obl
-            {
-                Some(&nom_case)
-            } else if let Some(ref governed) = adp_case {
-                Some(governed)
-            } else {
-                self.profile
-                    .case
-                    .iter()
-                    .find(|(relation, _)| *relation == nodes[role_node].relation.relation)
-                    .map(|(_, case)| case)
-            };
+            let case =
+                if is_gen_negated_obj || is_ru_cmp_gen_obl || is_ru_num_gen || is_ru_gen_obj_verb {
+                    Some(&gen_case)
+                } else if is_ru_dative_experiencer_subj {
+                    Some(&dat_case)
+                } else if is_par_negated_obj {
+                    Some(&par_case)
+                } else if (is_georgian_past_verb || is_ergative_verb)
+                    && nodes[noun].relation.relation == UniversalRelation::Nsubj
+                {
+                    Some(&erg_case)
+                } else if (is_georgian_past_verb
+                    && nodes[noun].relation.relation == UniversalRelation::Obj)
+                    || is_turkish_unmarked_obj
+                    || is_de_als_obl
+                {
+                    Some(&nom_case)
+                } else if let Some(ref governed) = adp_case {
+                    Some(governed)
+                } else {
+                    self.profile
+                        .case
+                        .iter()
+                        .find(|(relation, _)| *relation == nodes[role_node].relation.relation)
+                        .map(|(_, case)| case)
+                };
             if case.is_none() && !matches!(nodes[noun].upos, UPos::Noun | UPos::Propn | UPos::Pron)
             {
                 continue;

@@ -310,6 +310,7 @@ impl SentenceAnalysis {
         for (index, word) in self.analysis.words.iter().enumerate() {
             if word.relation.relation == UniversalRelation::Cop
                 && let Some(predicate) = word.head
+                && self.analysis.words[predicate].relation.relation != UniversalRelation::Xcomp
                 && !self.analysis.words.iter().any(|dependent| {
                     dependent.head == Some(predicate)
                         && matches!(
@@ -720,30 +721,46 @@ impl SentenceAnalysis {
                 }
                 let to_base = target_tag.as_str().split('-').next().unwrap_or("");
                 let from_base = source_tag.as_str().split('-').next().unwrap_or("");
-                translated.analysis.words[role_node].relation.relation == UniversalRelation::Nsubj
+                let is_ru_gen_fear_obj = (to_base == "ru" || from_base == "ru")
+                    && to_base != from_base
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Obj
                     && translated.analysis.words[role_node]
                         .head
                         .is_some_and(|clause_head| {
-                            translated.analysis.words.iter().any(|dep| {
-                                dep.head == Some(clause_head)
-                                    && dep.relation.relation == UniversalRelation::Aux
-                                    && ((to_base == "ru"
-                                        && dep.lemma.as_deref().is_some_and(|l| {
-                                            matches!(l, "можно" | "нельзя" | "нужно")
-                                        }))
-                                        || (from_base == "ru"
-                                            && to_base != "ru"
-                                            && dep.concept.as_ref().is_some_and(|c| {
-                                                matches!(
-                                                    c.as_str(),
-                                                    "uast:may_modal"
-                                                        | "uast:need_modal"
-                                                        | "uast:prohibit_modal"
-                                                        | "uast:lack_obligation_modal"
-                                                )
-                                            })))
-                            })
-                        })
+                            translated.analysis.words[clause_head]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:fear")
+                                || translated.analysis.words[clause_head].lemma.as_deref()
+                                    == Some("бояться")
+                        });
+                is_ru_gen_fear_obj
+                    || (translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Nsubj
+                        && translated.analysis.words[role_node]
+                            .head
+                            .is_some_and(|clause_head| {
+                                translated.analysis.words.iter().any(|dep| {
+                                    dep.head == Some(clause_head)
+                                        && dep.relation.relation == UniversalRelation::Aux
+                                        && ((to_base == "ru"
+                                            && dep.lemma.as_deref().is_some_and(|l| {
+                                                matches!(l, "можно" | "нельзя" | "нужно")
+                                            }))
+                                            || (from_base == "ru"
+                                                && to_base != "ru"
+                                                && dep.concept.as_ref().is_some_and(|c| {
+                                                    matches!(
+                                                        c.as_str(),
+                                                        "uast:may_modal"
+                                                            | "uast:need_modal"
+                                                            | "uast:prohibit_modal"
+                                                            | "uast:lack_obligation_modal"
+                                                    )
+                                                })))
+                                })
+                            }))
             })
             .collect();
         for (word_idx, (word, origin)) in translated
