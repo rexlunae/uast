@@ -598,6 +598,19 @@ impl Linearization {
         });
         let verb_first = is_v2_clause && is_interrogative && !has_wh_opener;
         let second = is_v2_clause && !verb_first && pre_constituents.len() > 1;
+        // In a verb-second language (German), an embedded subordinate clause
+        // introduced by a subordinating `mark` (`weil`, `wenn`, `dass`, `ob`)
+        // places the finite verb or copula after its non-clausal arguments
+        // (`weil der Hund den Mann sieht`, `weil das Haus groß ist`) and before
+        // any trailing punctuation or nested clauses.
+        let is_v2_subordinate = !is_v2_clause && self.verb_second && has_mark;
+        let verb_final_subordinate = is_v2_subordinate && finite_verb(word);
+        let cop_final_subordinate = is_v2_subordinate
+            && !finite_verb(word)
+            && pre_constituents.iter().any(|&kid| {
+                analysis.words[kid].relation.relation == UniversalRelation::Cop
+                    && finite_verb(&analysis.words[kid])
+            });
         for &kid in &kids[..opening_punct_count] {
             self.emit(analysis, ordering, kid, false, seen, out)?;
         }
@@ -606,10 +619,74 @@ impl Linearization {
             for &kid in pre_constituents {
                 self.emit(analysis, ordering, kid, false, seen, out)?;
             }
+            for &kid in &kids[split..] {
+                self.emit(analysis, ordering, kid, false, seen, out)?;
+            }
         } else if second {
             self.emit(analysis, ordering, pre_constituents[0], false, seen, out)?;
             out.push(at);
             for &kid in &pre_constituents[1..] {
+                self.emit(analysis, ordering, kid, false, seen, out)?;
+            }
+            for &kid in &kids[split..] {
+                self.emit(analysis, ordering, kid, false, seen, out)?;
+            }
+        } else if verb_final_subordinate {
+            for &kid in pre_constituents {
+                self.emit(analysis, ordering, kid, false, seen, out)?;
+            }
+            let after_kids = &kids[split..];
+            let post_verb_start = after_kids
+                .iter()
+                .position(|&kid| {
+                    matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Punct
+                            | UniversalRelation::Ccomp
+                            | UniversalRelation::Advcl
+                            | UniversalRelation::Conj
+                    )
+                })
+                .unwrap_or(after_kids.len());
+            for &kid in &after_kids[..post_verb_start] {
+                self.emit(analysis, ordering, kid, false, seen, out)?;
+            }
+            out.push(at);
+            for &kid in &after_kids[post_verb_start..] {
+                self.emit(analysis, ordering, kid, false, seen, out)?;
+            }
+        } else if cop_final_subordinate {
+            let mut deferred_cops = Vec::new();
+            for &kid in pre_constituents {
+                if analysis.words[kid].relation.relation == UniversalRelation::Cop
+                    && finite_verb(&analysis.words[kid])
+                {
+                    deferred_cops.push(kid);
+                } else {
+                    self.emit(analysis, ordering, kid, false, seen, out)?;
+                }
+            }
+            out.push(at);
+            let after_kids = &kids[split..];
+            let post_verb_start = after_kids
+                .iter()
+                .position(|&kid| {
+                    matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Punct
+                            | UniversalRelation::Ccomp
+                            | UniversalRelation::Advcl
+                            | UniversalRelation::Conj
+                    )
+                })
+                .unwrap_or(after_kids.len());
+            for &kid in &after_kids[..post_verb_start] {
+                self.emit(analysis, ordering, kid, false, seen, out)?;
+            }
+            for cop in deferred_cops {
+                self.emit(analysis, ordering, cop, false, seen, out)?;
+            }
+            for &kid in &after_kids[post_verb_start..] {
                 self.emit(analysis, ordering, kid, false, seen, out)?;
             }
         } else {
@@ -617,9 +694,9 @@ impl Linearization {
                 self.emit(analysis, ordering, kid, false, seen, out)?;
             }
             out.push(at);
-        }
-        for &kid in &kids[split..] {
-            self.emit(analysis, ordering, kid, false, seen, out)?;
+            for &kid in &kids[split..] {
+                self.emit(analysis, ordering, kid, false, seen, out)?;
+            }
         }
         Ok(())
     }

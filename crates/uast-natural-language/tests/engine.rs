@@ -221,7 +221,7 @@ fn korean_morphology_splits_attached_josa_with_batchim_checking() {
     let en_out = analysis
         .realize(&ko, &tag("en"), &[])
         .expect("realizes attached Korean into English");
-    assert_eq!(en_out, "Child read book.");
+    assert_eq!(en_out, "Child reads book.");
 
     // Wrong batchim allomorph (`책가` instead of `책이`) must NOT be split.
     let wrong = Piece {
