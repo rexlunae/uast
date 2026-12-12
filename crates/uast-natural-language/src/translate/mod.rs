@@ -846,6 +846,24 @@ impl Translator {
                     fold_neg_heads.insert(neg_target);
                 }
             }
+        } else if to_base == "tr" {
+            // Turkish inflects negation directly on finite verbs (`görüyor` ->
+            // `görmüyor`) while keeping analytic `değil` on adjectival and
+            // nominal predicates (`Ev büyük değil.`).
+            for (idx, word) in out.words.iter().enumerate() {
+                let is_neg = word.relation.relation == UniversalRelation::Advmod
+                    && (word.concept.as_ref() == Some(&not_concept)
+                        || word.features.contains(&neg_feature));
+                if !is_neg || (0..out.words.len()).any(|j| out.words[j].head == Some(idx)) {
+                    continue;
+                }
+                if let Some(head) = word.head
+                    && out.words.get(head).is_some_and(|h| h.upos == UPos::Verb)
+                {
+                    fold_neg_words.insert(idx);
+                    fold_neg_heads.insert(head);
+                }
+            }
         }
 
         // Pre-pass for cross-lingual converb / adverbial clause alignment:
@@ -1320,6 +1338,21 @@ impl Translator {
             //   Russian *Книга большая*), while keeping past/future copulas;
             // - core grammatical case particles (`Nsubj`/`Obj`, such as Korean
             //   *가*/*을*) when lowering into a non-particle target.
+            if !resolved_lexically
+                && out.words[at].relation.relation == UniversalRelation::Case
+                && let Some(src_marker) = source_profile.case_marking.marker(&lemma)
+                && let CaseMarking::Particles(target_markers) = &target.case_marking
+                && let Some(tgt_marker) = target_markers.iter().find(|m| {
+                    (src_marker.relation.is_some() && m.relation == src_marker.relation)
+                        || m.feature == src_marker.feature
+                })
+            {
+                resolved_lexically = true;
+                explicit_origins.insert(at);
+                out.words[at].upos = tgt_marker.upos;
+                out.words[at].lemma = Some(tgt_marker.particle.clone());
+                out.words[at].form = tgt_marker.particle.clone();
+            }
             if !resolved_lexically {
                 let is_leaf_in_tree = !(0..out.words.len()).any(|j| out.words[j].head == Some(at));
                 let drop_article = is_leaf_in_tree
@@ -1605,8 +1638,8 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("\"", Some("Ini")) | ("“", _) | ("«", _) => Some("「"),
                         ("\"", Some("Fin")) | ("”", _) | ("»", _) => Some("」"),
-                        ("." | "。", _) if head_is_question => Some("？"),
-                        (".", _) => Some("。"),
+                        ("." | "。" | "।", _) if head_is_question => Some("？"),
+                        ("." | "।", _) => Some("。"),
                         ("!", _) => Some("！"),
                         ("?" | "؟", _) => Some("？"),
                         _ => None,
@@ -1615,18 +1648,28 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | ".", _) if head_is_question => Some("؟"),
-                        ("。", _) => Some("."),
+                        ("。" | "." | "।", _) if head_is_question => Some("؟"),
+                        ("。" | "।", _) => Some("."),
                         ("！", _) => Some("!"),
                         ("？" | "?", _) => Some("؟"),
+                        _ => None,
+                    }
+                } else if to_base == "hi" {
+                    match (out.words[at].form.as_str(), punct_side) {
+                        ("「" | "『", _) => Some("\""),
+                        ("」" | "』", _) => Some("\""),
+                        ("。" | "." | "।", _) if head_is_question => Some("?"),
+                        ("。" | ".", _) => Some("।"),
+                        ("！", _) => Some("!"),
+                        ("？" | "؟", _) => Some("?"),
                         _ => None,
                     }
                 } else {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | ".", _) if head_is_question => Some("?"),
-                        ("。", _) => Some("."),
+                        ("。" | "." | "।", _) if head_is_question => Some("?"),
+                        ("。" | "।", _) => Some("."),
                         ("！", _) => Some("!"),
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
@@ -2856,6 +2899,74 @@ impl Translator {
                 }
             }
         }
+        // Structural insertion 4b: when lowering a non-particle source clause
+        // into Korean (`CaseMarking::Particles`), attach batchim-appropriate
+        // `이`/`가` to unmarked `Nsubj` and `을`/`를` to unmarked `Obj` when the
+        // target lexicon lists them.
+        if to_base == "ko" && source_profile.case_marking == CaseMarking::None {
+            let role_targets: Vec<(usize, &str, Feature)> = out
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, word)| {
+                    if !matches!(word.upos, UPos::Noun | UPos::Propn | UPos::Pron) {
+                        return None;
+                    }
+                    let has_marker = out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Case | UniversalRelation::Discourse
+                            )
+                    });
+                    if has_marker {
+                        return None;
+                    }
+                    let stem = word.lemma.as_deref().unwrap_or(&word.form);
+                    let has_batchim = stem.chars().last().is_some_and(|ch| {
+                        let code = ch as u32;
+                        (0xAC00..=0xD7A3).contains(&code) && !(code - 0xAC00).is_multiple_of(28)
+                    });
+                    match word.relation.relation {
+                        UniversalRelation::Nsubj => Some((
+                            idx,
+                            if has_batchim { "이" } else { "가" },
+                            "Case=Nom".parse().expect("Case=Nom"),
+                        )),
+                        UniversalRelation::Obj => Some((
+                            idx,
+                            if has_batchim { "을" } else { "를" },
+                            "Case=Acc".parse().expect("Case=Acc"),
+                        )),
+                        _ => None,
+                    }
+                })
+                .collect();
+            for (head_idx, particle, case_feat) in role_targets {
+                let listed = lexicon
+                    .iter()
+                    .any(|lex| lex.language.is_compatible_with(to) && lex.headword == particle);
+                if listed {
+                    out.words.push(SyntacticWord {
+                        form: particle.to_string(),
+                        lemma: Some(particle.to_string()),
+                        upos: UPos::Adp,
+                        xpos: None,
+                        features: vec![case_feat],
+                        head: Some(head_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Case,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: None,
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
+        }
         if to_base == "zh" {
             // Polar yes/no interrogative root and direct-quoted clauses lowered
             // into Chinese take sentence-final `吗` when listed in the target
@@ -2951,6 +3062,9 @@ impl Translator {
                 })
                 .collect();
             for q_head in unpunctuated_q_heads {
+                if !out.words[q_head].features.contains(&int_feature) {
+                    out.words[q_head].features.push(int_feature.clone());
+                }
                 out.words.push(SyntacticWord {
                     form: punct_mark.to_string(),
                     lemma: Some(punct_mark.to_string()),
@@ -3493,10 +3607,15 @@ impl<'a> Says<'a> {
         {
             return true;
         }
-        self.language.as_str().split('-').next() == Some("ja")
+        let lang_base = self.language.as_str().split('-').next();
+        (lang_base == Some("ja")
             && self.upos.is_some_and(|upos| {
                 crate::morphologies::japanese_inflect(self.lemma, upos, features).is_some()
-            })
+            }))
+            || (lang_base == Some("ko")
+                && self.upos.is_some_and(|upos| {
+                    crate::morphologies::korean_inflect(self.lemma, upos, features).is_some()
+                }))
     }
 
     /// Whether `feature` on its own is written by a suffix rule rather than

@@ -424,7 +424,14 @@ impl<'a> Realizer<'a> {
             inf.features.iter().any(|f| {
                 f.name == FeatureName::MOOD && f.values.iter().any(|v| v.as_str() == "Int")
             })
-        });
+        }) || (language.as_str().split('-').next() == Some("ko")
+            && matches!(word.upos, UPos::Verb | UPos::Adj)
+            && crate::morphologies::korean_inflect(
+                lemma,
+                word.upos,
+                &["Mood=Int".parse().expect("Mood=Int")],
+            )
+            .is_some());
         let mut own_features = word.features.clone();
         if !lexeme_marks_mood_int {
             for feature in &mut own_features {
@@ -1601,6 +1608,12 @@ pub(crate) fn select_form(
     {
         return Some(form);
     }
+    if lexeme.language.as_str().split('-').next() == Some("ko")
+        && let Some(class) = upos.or(lexeme.upos)
+        && let Some(form) = crate::morphologies::korean_inflect(lemma, class, features)
+    {
+        return Some(form);
+    }
     if lexeme.language.as_str().split('-').next() == Some("en")
         && upos.or(lexeme.upos) == Some(UPos::Verb)
         && features.iter().any(|feature| {
@@ -1673,6 +1686,18 @@ fn assign_case(
                 }
                 "ru" if matches!(adp_lemma.as_str(), "к" | "ко") => {
                     Some("Case=Dat".parse().expect("Case=Dat"))
+                }
+                "uk" if matches!(adp_lemma.as_str(), "з" | "із" | "зі") => {
+                    Some("Case=Ins".parse().expect("Case=Ins"))
+                }
+                "uk" if matches!(adp_lemma.as_str(), "без" | "після" | "від" | "до") => {
+                    Some("Case=Gen".parse().expect("Case=Gen"))
+                }
+                "pl" if matches!(adp_lemma.as_str(), "z" | "ze") => {
+                    Some("Case=Ins".parse().expect("Case=Ins"))
+                }
+                "pl" if matches!(adp_lemma.as_str(), "bez" | "od" | "do") => {
+                    Some("Case=Gen".parse().expect("Case=Gen"))
                 }
                 _ => None,
             }
@@ -1818,6 +1843,8 @@ fn write(
                 | "؟"
                 | "؛"
                 | "،"
+                | "।"
+                | "॥"
                 | "）"
                 | "」"
                 | "』"

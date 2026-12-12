@@ -1,6 +1,9 @@
+use std::collections::HashSet;
+
 use uast_core::{Feature, LanguageTag, Morpheme, MorphemeKind, Span, UPos};
 
 use super::entry::Entry;
+use super::korean_conjugate::{Deinflected, deinflect as korean_deinflect};
 use crate::{CaseMarking, Catalog, Morphology, Piece, WordUnits};
 
 /// Korean morphological splitter for attached postpositional particles (*josa*).
@@ -15,6 +18,7 @@ use crate::{CaseMarking, Catalog, Morphology, Piece, WordUnits};
 pub struct KoreanMorphology {
     languages: Vec<LanguageTag>,
     entries: Vec<Entry>,
+    known_lemmas: HashSet<(String, UPos)>,
     particles: Vec<Entry>,
 }
 
@@ -23,6 +27,7 @@ impl KoreanMorphology {
     pub fn new(catalog: &Catalog, case: &CaseMarking) -> Self {
         let language = "ko".parse::<LanguageTag>().expect("a language tag");
         let mut entries = Vec::new();
+        let mut known_lemmas = HashSet::new();
         for lexeme in catalog
             .lexicon
             .iter()
@@ -31,6 +36,7 @@ impl KoreanMorphology {
             let Some(upos) = lexeme.upos else {
                 continue;
             };
+            known_lemmas.insert((lexeme.headword.clone(), upos));
             let forms = std::iter::once((&lexeme.headword, Vec::new())).chain(
                 lexeme
                     .inflections
@@ -66,7 +72,38 @@ impl KoreanMorphology {
         Self {
             languages: vec![language],
             entries,
+            known_lemmas,
             particles,
+        }
+    }
+
+    fn deinflect_known_all(&self, form: &str) -> Vec<Deinflected> {
+        let mut matches = Vec::new();
+        let mut seen: HashSet<(String, UPos, Vec<String>)> = HashSet::new();
+        for candidate in korean_deinflect(form) {
+            if !self
+                .known_lemmas
+                .contains(&(candidate.lemma.clone(), candidate.upos))
+            {
+                continue;
+            }
+            let mut feat_keys: Vec<String> =
+                candidate.features.iter().map(Feature::to_string).collect();
+            feat_keys.sort();
+            feat_keys.dedup();
+            if seen.insert((candidate.lemma.clone(), candidate.upos, feat_keys)) {
+                matches.push(candidate);
+            }
+        }
+        matches
+    }
+
+    fn deinflect_known(&self, form: &str) -> Option<Deinflected> {
+        let mut matches = self.deinflect_known_all(form);
+        if matches.len() == 1 {
+            matches.pop()
+        } else {
+            None
         }
     }
 
@@ -160,6 +197,19 @@ impl Morphology for KoreanMorphology {
                 }],
             });
         }
+        if let Some(deinflected) = self.deinflect_known(&piece.text) {
+            return Some(WordUnits {
+                form: piece.text.clone(),
+                span: piece.span,
+                pieces: 1,
+                morphemes: vec![Morpheme {
+                    form: deinflected.lemma,
+                    kind: MorphemeKind::Root,
+                    segments: std::iter::once(0..piece.text.len()).collect(),
+                    gloss: Some(deinflected.upos.to_string()),
+                }],
+            });
+        }
         None
     }
 
@@ -185,12 +235,44 @@ impl Morphology for KoreanMorphology {
 
     fn features(&self, word: &WordUnits) -> Vec<Feature> {
         if let Some(entry) = self.find_entry(&word.form) {
-            return entry.features.clone();
+            let mut features = entry.features.clone();
+            if entry.upos == UPos::Adj
+                && entry.form == entry.lemma
+                && entry.lemma.ends_with('다')
+                && !features
+                    .iter()
+                    .any(|f| f.name == uast_core::FeatureName::TENSE)
+            {
+                features.push("Tense=Pres".parse().expect("Tense=Pres"));
+            }
+            return features;
         }
         if let Some(particle) = self.find_particle(&word.form) {
             return particle.features.clone();
         }
+        if let Some(deinflected) = self.deinflect_known(&word.form) {
+            return deinflected.features;
+        }
         Vec::new()
+    }
+
+    fn ambiguity(&self, word: &WordUnits) -> Option<String> {
+        if self.find_entry(&word.form).is_some() || self.find_particle(&word.form).is_some() {
+            return None;
+        }
+        let matches = self.deinflect_known_all(&word.form);
+        if matches.len() > 1 {
+            let readings: Vec<String> = matches
+                .iter()
+                .map(|m| format!("{} ({})", m.lemma, m.upos))
+                .collect();
+            return Some(format!(
+                "{:?} has multiple Korean morphological readings ({}), so it cannot be disambiguated",
+                word.form,
+                readings.join(", ")
+            ));
+        }
+        None
     }
 }
 

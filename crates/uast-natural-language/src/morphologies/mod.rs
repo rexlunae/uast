@@ -7,12 +7,14 @@ mod affix_rule;
 mod entry;
 mod japanese_conjugate;
 mod korean;
+mod korean_conjugate;
 mod lexicon;
 
 pub use affix::AffixMorphology;
 pub use affix_rule::AffixRule;
 pub(crate) use japanese_conjugate::inflect as japanese_inflect;
 pub use korean::KoreanMorphology;
+pub(crate) use korean_conjugate::inflect as korean_inflect;
 pub use lexicon::LexiconMorphology;
 
 use crate::{CaseMarking, Catalog, Morphology, Piece, WordUnits};
