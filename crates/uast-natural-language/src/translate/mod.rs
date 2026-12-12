@@ -1883,7 +1883,7 @@ impl Translator {
                     fold_neg_heads.insert(neg_target);
                 }
             }
-        } else if matches!(to_base, "tr" | "sah" | "ug" | "tyv") {
+        } else if matches!(to_base, "tr" | "sah" | "ug" | "tyv" | "alt") {
             // Turkish, Yakut (Sakha), Uyghur, and Tuvan inflect negation
             // directly on finite verbs (`görüyor` -> `görmüyor`, `көрөр` ->
             // `көрбөт`, `كۆرىدۇ` -> `كۆرمەيدۇ`, `көөр` -> `көрбес`) while
@@ -1932,7 +1932,7 @@ impl Translator {
                     fold_neg_heads.insert(neg_target);
                 }
             }
-        } else if !matches!(to_base, "fi" | "et" | "br" | "gd" | "gv" | "se") {
+        } else if !matches!(to_base, "fi" | "et" | "krl" | "br" | "gd" | "gv" | "se") {
             // Data-driven fused negative copula: whenever the target language's
             // copula paradigm explicitly lists a `Polarity=Neg` form for the
             // clause's tense (e.g. Gujarati `નથી`, Malayalam `അല്ല`, Kannada
@@ -3095,9 +3095,9 @@ impl Translator {
                             });
                         h.concept
                             .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:fear")
+                            .is_some_and(|c| matches!(c.as_str(), "uast:fear" | "uast:like"))
                             || is_ru_exist_have
-                            || matches!(h.lemma.as_deref(), Some("бояться" | "есть"))
+                            || matches!(h.lemma.as_deref(), Some("бояться" | "есть" | "нравиться"))
                     })
             };
             let crosses_ru_have_subj = {
@@ -3125,14 +3125,18 @@ impl Translator {
                     && out.words[role_node].relation.relation == UniversalRelation::Nsubj
                     && out.words[role_node].head.is_some_and(|head| {
                         let h = &out.words[head];
-                        h.concept
+                        (h.concept
                             .as_ref()
                             .is_some_and(|c| c.as_str() == "uast:have")
                             && h.lemma.as_deref() != Some("иметь")
                             && !h.features.iter().any(|f| {
                                 f.name == FeatureName::VERB_FORM
                                     && f.values.iter().any(|v| v.as_str() == "Inf")
-                            })
+                            }))
+                            || h.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:like")
+                            || h.lemma.as_deref() == Some("нравиться")
                     })
             };
             let crosses_dat_help_obj = {
@@ -3183,14 +3187,20 @@ impl Translator {
             if (to_base == "ru" || from_base == "ru")
                 && to_base != from_base
                 && out.words[at].upos == UPos::Verb
-                && out.words[at].lemma.as_deref() != Some("иметь")
-                && !out.words[at].features.iter().any(|f| {
-                    f.name == FeatureName::VERB_FORM && f.values.iter().any(|v| v.as_str() == "Inf")
-                })
-                && out.words[at]
+                && ((out.words[at]
                     .concept
                     .as_ref()
                     .is_some_and(|c| c.as_str() == "uast:have")
+                    && out.words[at].lemma.as_deref() != Some("иметь")
+                    && !out.words[at].features.iter().any(|f| {
+                        f.name == FeatureName::VERB_FORM
+                            && f.values.iter().any(|v| v.as_str() == "Inf")
+                    }))
+                    || out.words[at]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:like")
+                    || out.words[at].lemma.as_deref() == Some("нравиться"))
             {
                 carried.retain(|feature| {
                     !matches!(feature.name.as_str(), "Person" | "Number" | "Gender")
@@ -6979,6 +6989,20 @@ impl Translator {
             .iter()
             .map(|&h| (out.words[h].relation.relation, out.words[h].head))
             .collect();
+        let ru_like_verbs: std::collections::HashSet<usize> = if to_base == "ru" {
+            (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Verb
+                        && (out.words[idx]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:like")
+                            || out.words[idx].lemma.as_deref() == Some("нравиться"))
+                })
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
         let ru_have_verbs: std::collections::HashSet<usize> = if to_base == "ru" {
             (0..out.words.len())
                 .filter(|&idx| {
@@ -7071,8 +7095,11 @@ impl Translator {
                     && out.words[idx].relation.relation == UniversalRelation::Nummod
                     && out.words[idx].head.is_some_and(|h| {
                         let (h_rel, h_head) = effective_roles[h];
-                        h_rel == UniversalRelation::Obj
-                            && h_head.is_some_and(|v| dat_obj_verbs.contains(&v))
+                        (h_rel == UniversalRelation::Obj
+                            && h_head.is_some_and(|v| dat_obj_verbs.contains(&v)))
+                            || (to_base == "ru"
+                                && h_rel == UniversalRelation::Nsubj
+                                && h_head.is_some_and(|v| ru_like_verbs.contains(&v)))
                     })
             })
             .collect();
@@ -7080,7 +7107,9 @@ impl Translator {
             let (eff_rel, eff_head) = effective_roles[idx];
             let assigned_case: Option<Feature> = if (to_base == "ru"
                 && eff_rel == UniversalRelation::Nsubj
-                && eff_head.is_some_and(|head| ru_dative_modal_heads.contains(&head)))
+                && eff_head.is_some_and(|head| {
+                    ru_dative_modal_heads.contains(&head) || ru_like_verbs.contains(&head)
+                }))
                 || is_dat_obj_nummod[idx]
                 || (matches!(to_base, "ru" | "de")
                     && eff_rel == UniversalRelation::Obj
@@ -7107,7 +7136,8 @@ impl Translator {
             } else if to_base == "ru"
                 && eff_rel == UniversalRelation::Obj
                 && eff_head.is_some_and(|head| {
-                    ru_have_verbs.contains(&head) && !negated_heads.contains(&head)
+                    (ru_have_verbs.contains(&head) && !negated_heads.contains(&head))
+                        || ru_like_verbs.contains(&head)
                 })
             {
                 Some(nom_case.clone())
