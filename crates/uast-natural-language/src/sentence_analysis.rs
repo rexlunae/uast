@@ -633,6 +633,7 @@ impl SentenceAnalysis {
                                 "uast:can_modal"
                                     | "uast:must_modal"
                                     | "uast:may_modal"
+                                    | "uast:need_modal"
                                     | "uast:prohibit_modal"
                                     | "uast:lack_obligation_modal"
                                     | "uast:would_aux"
@@ -690,6 +691,59 @@ impl SentenceAnalysis {
                         && dep.relation.relation == UniversalRelation::Case
                         && dep.upos == UPos::Adp
                 })
+            })
+            .collect();
+        let is_modal_case_reassigned: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                let mut np_node = idx;
+                if matches!(
+                    translated.analysis.words[idx].relation.relation,
+                    UniversalRelation::Det | UniversalRelation::Amod | UniversalRelation::Nummod
+                ) && let Some(h) = translated.analysis.words[idx].head
+                {
+                    np_node = h;
+                }
+                let mut role_node = np_node;
+                let mut steps = 0;
+                while steps < translated.analysis.words.len()
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Conj
+                    && let Some(h) = translated.analysis.words[role_node].head
+                    && h < translated.analysis.words.len()
+                    && matches!(
+                        translated.analysis.words[h].upos,
+                        UPos::Noun | UPos::Propn | UPos::Pron
+                    )
+                {
+                    role_node = h;
+                    steps += 1;
+                }
+                let to_base = target_tag.as_str().split('-').next().unwrap_or("");
+                let from_base = source_tag.as_str().split('-').next().unwrap_or("");
+                translated.analysis.words[role_node].relation.relation == UniversalRelation::Nsubj
+                    && translated.analysis.words[role_node]
+                        .head
+                        .is_some_and(|clause_head| {
+                            translated.analysis.words.iter().any(|dep| {
+                                dep.head == Some(clause_head)
+                                    && dep.relation.relation == UniversalRelation::Aux
+                                    && ((to_base == "ru"
+                                        && dep.lemma.as_deref().is_some_and(|l| {
+                                            matches!(l, "можно" | "нельзя" | "нужно")
+                                        }))
+                                        || (from_base == "ru"
+                                            && to_base != "ru"
+                                            && dep.concept.as_ref().is_some_and(|c| {
+                                                matches!(
+                                                    c.as_str(),
+                                                    "uast:may_modal"
+                                                        | "uast:need_modal"
+                                                        | "uast:prohibit_modal"
+                                                        | "uast:lack_obligation_modal"
+                                                )
+                                            })))
+                            })
+                        })
             })
             .collect();
         for (word_idx, (word, origin)) in translated
@@ -867,6 +921,7 @@ impl SentenceAnalysis {
                     || (feature.name == FeatureName::CASE
                         && (is_adp_governed_obl[word_idx]
                             || is_cmp_obl[word_idx]
+                            || is_modal_case_reassigned[word_idx]
                             || word.relation.relation == UniversalRelation::Xcomp))
                     || (feature.name == FeatureName::VERB_FORM
                         && source.upos == UPos::Adj
