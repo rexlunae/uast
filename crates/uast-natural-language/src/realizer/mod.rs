@@ -484,7 +484,10 @@ impl<'a> Realizer<'a> {
                 .enumerate()
                 .filter_map(|(idx, word)| {
                     let is_marked_advcl = separates
-                        && word.relation.relation == UniversalRelation::Advcl
+                        && matches!(
+                            word.relation.relation,
+                            UniversalRelation::Advcl | UniversalRelation::Ccomp
+                        )
                         && analysis.words.iter().any(|dep| {
                             dep.head == Some(idx)
                                 && dep.relation.relation == UniversalRelation::Mark
@@ -1069,13 +1072,67 @@ impl<'a> Realizer<'a> {
                     let head_governed_by_ru_gen_verb =
                         analysis.words[role_head].head.is_some_and(|v_idx| {
                             let v = &analysis.words[v_idx];
+                            let v_neg = v.features.iter().any(|f| {
+                                f.name == FeatureName::POLARITY
+                                    && f.values.iter().any(|val| val.as_str() == "Neg")
+                            }) || analysis.words.iter().any(|dep| {
+                                dep.head == Some(v_idx)
+                                    && dep.features.iter().any(|f| {
+                                        f.name == FeatureName::POLARITY
+                                            && f.values.iter().any(|val| val.as_str() == "Neg")
+                                    })
+                            });
                             v.upos == UPos::Verb
                                 && (v.lemma.as_deref() == Some("бояться")
                                     || v.concept
                                         .as_ref()
-                                        .is_some_and(|c| c.as_str() == "uast:fear"))
+                                        .is_some_and(|c| c.as_str() == "uast:fear")
+                                    || (v_neg
+                                        && v.concept
+                                            .as_ref()
+                                            .is_some_and(|c| c.as_str() == "uast:have")))
                         });
-                    if is_explicit_gen_obj || head_governed_by_ru_gen_verb {
+                    let head_governed_by_ru_have_aff =
+                        analysis.words[role_head].head.is_some_and(|v_idx| {
+                            let v = &analysis.words[v_idx];
+                            let v_neg = v.features.iter().any(|f| {
+                                f.name == FeatureName::POLARITY
+                                    && f.values.iter().any(|val| val.as_str() == "Neg")
+                            }) || analysis.words.iter().any(|dep| {
+                                dep.head == Some(v_idx)
+                                    && dep.features.iter().any(|f| {
+                                        f.name == FeatureName::POLARITY
+                                            && f.values.iter().any(|val| val.as_str() == "Neg")
+                                    })
+                            });
+                            v.upos == UPos::Verb
+                                && !v_neg
+                                && v.concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:have")
+                        });
+                    let head_governed_by_ru_dat_verb =
+                        analysis.words[role_head].head.is_some_and(|v_idx| {
+                            let v = &analysis.words[v_idx];
+                            v.upos == UPos::Verb
+                                && (v.lemma.as_deref() == Some("помогать")
+                                    || v.concept
+                                        .as_ref()
+                                        .is_some_and(|c| c.as_str() == "uast:help"))
+                        });
+                    if head_governed_by_ru_dat_verb {
+                        features.retain(|f| {
+                            f.name != FeatureName::CASE
+                                && f.name != FeatureName::GENDER
+                                && f.name != FeatureName::ANIMACY
+                        });
+                        features.push("Case=Dat".parse().expect("Case=Dat"));
+                    } else if head_governed_by_ru_have_aff {
+                        features.retain(|f| {
+                            f.name != FeatureName::CASE && f.name != FeatureName::ANIMACY
+                        });
+                        features.push("Case=Nom".parse().expect("Case=Nom"));
+                    } else if is_explicit_gen_obj || head_governed_by_ru_gen_verb {
                         // Preserve parsed Russian genitive-of-negation numerals
                         // and genitive-governing verb objects (`Собака не видит
                         // двух домов.`, `Собака боится пяти домов.`).
@@ -1269,7 +1326,108 @@ impl<'a> Realizer<'a> {
             && word.features.iter().any(|f| {
                 f.name == FeatureName::DEGREE && f.values.iter().any(|v| v.as_str() == "Cmp")
             });
-        if finite && !is_invariant_cmp_adj {
+        let is_ru_have_verb = language.as_str().split('-').next() == Some("ru")
+            && word.upos == UPos::Verb
+            && word
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:have");
+        if is_ru_have_verb {
+            features.retain(|f| !matches!(f.name.as_str(), "Person" | "Number" | "Gender"));
+            let is_neg = features.iter().any(|f| {
+                f.name == FeatureName::POLARITY && f.values.iter().any(|v| v.as_str() == "Neg")
+            }) || analysis.words.iter().any(|dep| {
+                dep.head == Some(at)
+                    && dep.features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            && f.values.iter().any(|v| v.as_str() == "Neg")
+                    })
+            });
+            let is_past = features.iter().any(|f| {
+                f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")
+            });
+            let is_fut = features.iter().any(|f| {
+                f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Fut")
+            });
+            if is_neg && is_past {
+                features.push("Gender=Neut".parse().expect("Gender=Neut"));
+                features.push("Number=Sing".parse().expect("Number=Sing"));
+            } else if is_neg && is_fut {
+                features.push("Number=Sing".parse().expect("Number=Sing"));
+                features.push("Person=3".parse().expect("Person=3"));
+            } else if !is_neg
+                && (is_past || is_fut)
+                && let Some(obj_at) = analysis.words.iter().position(|dep| {
+                    dep.head == Some(at) && dep.relation.relation == UniversalRelation::Obj
+                })
+            {
+                let obj_num = coordinated_subject_number(analysis, obj_at).or_else(|| {
+                    analysis.words[obj_at]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::NUMBER)
+                        .cloned()
+                });
+                let is_plur = obj_num
+                    .as_ref()
+                    .is_some_and(|n| n.values.iter().any(|v| v.as_str() == "Plur"));
+                if let Some(num) = obj_num {
+                    features.push(num);
+                } else {
+                    features.push("Number=Sing".parse().expect("Number=Sing"));
+                }
+                if is_past && !is_plur {
+                    let obj_gender = analysis.words[obj_at]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::GENDER)
+                        .cloned()
+                        .or_else(|| {
+                            analysis.words[obj_at]
+                                .lemma
+                                .as_deref()
+                                .and_then(|lemma| {
+                                    lexicon_entry_for_word(
+                                        &self.catalog.lexicon,
+                                        language,
+                                        lemma,
+                                        Some(analysis.words[obj_at].upos),
+                                        analysis.words[obj_at].concept.as_ref(),
+                                    )
+                                })
+                                .and_then(|lex| {
+                                    lex.inflections.iter().find_map(|inf| {
+                                        inf.features
+                                            .iter()
+                                            .find(|f| f.name == FeatureName::GENDER)
+                                            .cloned()
+                                    })
+                                })
+                        });
+                    if let Some(g) = obj_gender {
+                        features.push(g);
+                    }
+                }
+                if is_fut {
+                    features.push("Person=3".parse().expect("Person=3"));
+                }
+            }
+        }
+        // Russian 3rd-person pronouns (`он`/`она`/`они`) governed by a
+        // preposition take epenthetic `н-` (`у него`, `у неё`, `у них`, `с ним`).
+        if language.as_str().split('-').next() == Some("ru")
+            && word.upos == UPos::Pron
+            && matches!(word.lemma.as_deref(), Some("он" | "она" | "они"))
+            && analysis.words.iter().any(|dep| {
+                dep.head == Some(at)
+                    && dep.relation.relation == UniversalRelation::Case
+                    && dep.upos == UPos::Adp
+            })
+            && !features.iter().any(|f| f.name.as_str() == "PrepCase")
+        {
+            features.push("PrepCase=Pre".parse().expect("PrepCase=Pre"));
+        }
+        if finite && !is_invariant_cmp_adj && !is_ru_have_verb {
             let mut agreement = profile.agreement.of_dependents(at, analysis);
             for (relation, upos) in &profile.agreement.from_dependent {
                 if *upos != word.upos {
@@ -2249,11 +2407,25 @@ impl<'a> Realizer<'a> {
                 == UniversalRelation::Obj
                 && analysis.words[role_node].head.is_some_and(|v_idx| {
                     let v = &analysis.words[v_idx];
+                    let v_neg = v.features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            && f.values.iter().any(|val| val.as_str() == "Neg")
+                    }) || analysis.words.iter().any(|dep| {
+                        dep.head == Some(v_idx)
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::POLARITY
+                                    && f.values.iter().any(|val| val.as_str() == "Neg")
+                            })
+                    });
                     v.upos == UPos::Verb
                         && (v.lemma.as_deref() == Some("бояться")
                             || v.concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:fear"))
+                                .is_some_and(|c| c.as_str() == "uast:fear")
+                            || (v_neg
+                                && v.concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:have")))
                 });
             let num_is_gen_obj = analysis.words[role_node].relation.relation
                 == UniversalRelation::Obj
@@ -3241,15 +3413,107 @@ fn assign_case(
                 }
                 if analysis.words[role_node].relation.relation == UniversalRelation::Obj
                     && analysis.words[role_node].head.is_some_and(|h| {
-                        analysis.words[h].lemma.as_deref() == Some("бояться")
-                            || analysis.words[h]
-                                .concept
+                        let v = &analysis.words[h];
+                        let v_neg = v.features.iter().any(|f| {
+                            f.name == FeatureName::POLARITY
+                                && f.values.iter().any(|val| val.as_str() == "Neg")
+                        }) || analysis.words.iter().any(|dep| {
+                            dep.head == Some(h)
+                                && dep.features.iter().any(|f| {
+                                    f.name == FeatureName::POLARITY
+                                        && f.values.iter().any(|val| val.as_str() == "Neg")
+                                })
+                        });
+                        v.lemma.as_deref() == Some("бояться")
+                            || v.concept
                                 .as_ref()
                                 .is_some_and(|c| c.as_str() == "uast:fear")
+                            || (v_neg
+                                && v.concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:have"))
                     })
                 {
                     return Some("Case=Gen".parse().expect("Case=Gen"));
                 }
+                if analysis.words[role_node].relation.relation == UniversalRelation::Obj
+                    && analysis.words[role_node].head.is_some_and(|h| {
+                        let v = &analysis.words[h];
+                        let v_neg = v.features.iter().any(|f| {
+                            f.name == FeatureName::POLARITY
+                                && f.values.iter().any(|val| val.as_str() == "Neg")
+                        }) || analysis.words.iter().any(|dep| {
+                            dep.head == Some(h)
+                                && dep.features.iter().any(|f| {
+                                    f.name == FeatureName::POLARITY
+                                        && f.values.iter().any(|val| val.as_str() == "Neg")
+                                })
+                        });
+                        !v_neg
+                            && v.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:have")
+                    })
+                {
+                    return Some("Case=Nom".parse().expect("Case=Nom"));
+                }
+                if analysis.words[role_node].relation.relation == UniversalRelation::Obj
+                    && analysis.words[role_node].head.is_some_and(|h| {
+                        analysis.words[h].lemma.as_deref() == Some("помогать")
+                            || analysis.words[h]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:help")
+                    })
+                {
+                    return Some("Case=Dat".parse().expect("Case=Dat"));
+                }
+            }
+            if lang_base == "de" {
+                let mut role_node = idx;
+                let mut steps = 0;
+                while steps < analysis.words.len()
+                    && analysis.words[role_node].relation.relation == UniversalRelation::Conj
+                    && let Some(h) = analysis.words[role_node].head
+                    && h < analysis.words.len()
+                    && matches!(
+                        analysis.words[h].upos,
+                        UPos::Noun | UPos::Propn | UPos::Pron
+                    )
+                {
+                    role_node = h;
+                    steps += 1;
+                }
+                if analysis.words[role_node].relation.relation == UniversalRelation::Obj
+                    && analysis.words[role_node].head.is_some_and(|h| {
+                        analysis.words[h].lemma.as_deref() == Some("helfen")
+                            || analysis.words[h]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:help")
+                    })
+                {
+                    return Some("Case=Dat".parse().expect("Case=Dat"));
+                }
+            }
+            if lang_base == "ce"
+                && word.relation.relation == UniversalRelation::Nsubj
+                && word
+                    .head
+                    .is_some_and(|h| analysis.words[h].upos == UPos::Verb)
+            {
+                let is_see = word.head.is_some_and(|h| {
+                    analysis.words[h].lemma.as_deref() == Some("га")
+                        || analysis.words[h]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:see")
+                });
+                return Some(
+                    if is_see { "Case=Dat" } else { "Case=Erg" }
+                        .parse()
+                        .expect("Chechen subject case"),
+                );
             }
             if lang_base == "ru"
                 && word.relation.relation == UniversalRelation::Nsubj

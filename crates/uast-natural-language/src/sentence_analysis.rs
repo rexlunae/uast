@@ -735,11 +735,44 @@ impl SentenceAnalysis {
                             translated.analysis.words[clause_head]
                                 .concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:fear")
-                                || translated.analysis.words[clause_head].lemma.as_deref()
-                                    == Some("бояться")
+                                .is_some_and(|c| matches!(c.as_str(), "uast:fear" | "uast:have"))
+                                || matches!(
+                                    translated.analysis.words[clause_head].lemma.as_deref(),
+                                    Some("бояться" | "есть")
+                                )
+                        });
+                let is_ru_have_subj = (to_base == "ru" || from_base == "ru")
+                    && to_base != from_base
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Nsubj
+                    && translated.analysis.words[role_node]
+                        .head
+                        .is_some_and(|clause_head| {
+                            translated.analysis.words[clause_head]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:have")
+                        });
+                let is_dat_help_obj = (matches!(to_base, "ru" | "de")
+                    || matches!(from_base, "ru" | "de"))
+                    && to_base != from_base
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Obj
+                    && translated.analysis.words[role_node]
+                        .head
+                        .is_some_and(|clause_head| {
+                            translated.analysis.words[clause_head]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:help")
+                                || matches!(
+                                    translated.analysis.words[clause_head].lemma.as_deref(),
+                                    Some("помогать" | "helfen")
+                                )
                         });
                 is_ru_gen_fear_obj
+                    || is_ru_have_subj
+                    || is_dat_help_obj
                     || (translated.analysis.words[role_node].relation.relation
                         == UniversalRelation::Nsubj
                         && translated.analysis.words[role_node]
