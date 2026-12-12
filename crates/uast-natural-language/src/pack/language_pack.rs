@@ -536,6 +536,10 @@ fn merge_into_lexeme(existing: &mut Lexeme, incoming: Lexeme, prefer_existing_co
     if existing.valency == uast_core::Valency::Unknown {
         existing.valency = incoming.valency;
     }
+    let concepts_replaced = prefer_existing_concepts
+        && !existing.concepts.is_empty()
+        && !incoming.concepts.is_empty()
+        && existing.concepts != incoming.concepts;
     if !(prefer_existing_concepts && !existing.concepts.is_empty()) {
         for concept in incoming.concepts {
             if !existing.concepts.contains(&concept) {
@@ -552,7 +556,7 @@ fn merge_into_lexeme(existing: &mut Lexeme, incoming: Lexeme, prefer_existing_co
         let already_covered = existing.inflections.iter().any(|seen| {
             seen.form == inflection.form
                 && (seen.features == inflection.features
-                    || (prefer_existing_concepts
+                    || (concepts_replaced
                         && !seen.features.is_empty()
                         && seen.features.len() == inflection.features.len()
                         && seen.features.iter().all(|sf| {

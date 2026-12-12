@@ -89,29 +89,61 @@ impl<'a> Realizer<'a> {
         // Mark object pronouns as `Clitic=Yes` before linearization when the
         // target language's lexeme realizes that case as a pre-verbal clitic
         // (e.g. French `L'enfant le voit.`, `L'enfant ne le voit pas.`).
+        // In French affirmative imperatives (`Vois-le!`, `Vois-moi!`), object
+        // pronouns follow the verb as hyphenated enclitics rather than
+        // pre-verbal clitics.
         let clitic_feat: uast_core::Feature = "Clitic=Yes".parse().expect("Clitic=Yes");
+        let is_fr = language.as_str().split('-').next() == Some("fr");
+        let fr_affirm_imp_heads: std::collections::HashSet<usize> = if is_fr {
+            (0..analysis.words.len())
+                .filter(|&i| {
+                    let w = &analysis.words[i];
+                    w.upos == UPos::Verb
+                        && w.features.iter().any(|f| {
+                            f.name == FeatureName::MOOD
+                                && f.values.iter().any(|v| v.as_str() == "Imp")
+                        })
+                        && !analysis.words.iter().any(|dep| {
+                            dep.head == Some(i)
+                                && dep.features.iter().any(|f| {
+                                    f.name == FeatureName::POLARITY
+                                        && f.values.iter().any(|v| v.as_str() == "Neg")
+                                })
+                        })
+                })
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
         for word in &mut analysis.words {
             if word.upos == UPos::Pron
                 && matches!(
                     word.relation.relation,
                     UniversalRelation::Obj | UniversalRelation::Iobj
                 )
-                && !word.features.contains(&clitic_feat)
-                && let Some(lemma) = &word.lemma
-                && let Some(lexeme) = lexicon_entry_for_word(
-                    &self.catalog.lexicon,
-                    language,
-                    lemma,
-                    Some(word.upos),
-                    word.concept.as_ref(),
-                )
-                && let Some(case_feat) = word.features.iter().find(|f| f.name == FeatureName::CASE)
-                && lexeme.inflections.iter().any(|inf| {
-                    inf.features.iter().any(|f| f.covers(case_feat))
-                        && inf.features.contains(&clitic_feat)
-                })
             {
-                word.features.push(clitic_feat.clone());
+                if is_fr && word.head.is_some_and(|h| fr_affirm_imp_heads.contains(&h)) {
+                    word.features.retain(|f| f.name != FeatureName::CLITIC);
+                    continue;
+                }
+                if !word.features.contains(&clitic_feat)
+                    && let Some(lemma) = &word.lemma
+                    && let Some(lexeme) = lexicon_entry_for_word(
+                        &self.catalog.lexicon,
+                        language,
+                        lemma,
+                        Some(word.upos),
+                        word.concept.as_ref(),
+                    )
+                    && let Some(case_feat) =
+                        word.features.iter().find(|f| f.name == FeatureName::CASE)
+                    && lexeme.inflections.iter().any(|inf| {
+                        inf.features.iter().any(|f| f.covers(case_feat))
+                            && inf.features.contains(&clitic_feat)
+                    })
+                {
+                    word.features.push(clitic_feat.clone());
+                }
             }
         }
         let analysis = &analysis;
@@ -359,7 +391,24 @@ impl<'a> Realizer<'a> {
                 })
                 .unwrap_or(1);
             let mut token = if width == 1 {
-                if language.as_str().split('-').next() == Some("fr")
+                if lang_base == "fr"
+                    && at + 1 < emit_len
+                    && fr_affirm_imp_heads.contains(&order[at])
+                    && analysis.words[order[at + 1]].upos == UPos::Pron
+                    && analysis.words[order[at + 1]].head == Some(order[at])
+                    && matches!(
+                        analysis.words[order[at + 1]].relation.relation,
+                        UniversalRelation::Obj | UniversalRelation::Iobj
+                    )
+                {
+                    width = 2;
+                    let enclitic = match forms[at + 1].to_lowercase().as_str() {
+                        "me" => "moi".to_string(),
+                        "te" => "toi".to_string(),
+                        _ => forms[at + 1].clone(),
+                    };
+                    format!("{}-{enclitic}", forms[at])
+                } else if language.as_str().split('-').next() == Some("fr")
                     && at + 1 < emit_len
                     && starts_with_french_vowel(&forms[at + 1])
                 {
@@ -378,9 +427,20 @@ impl<'a> Realizer<'a> {
                     } else if forms[at].eq_ignore_ascii_case("te") {
                         width = 2;
                         format!("t'{}", forms[at + 1])
+                    } else if forms[at].eq_ignore_ascii_case("ce")
+                        && analysis.words[order[at]].upos == UPos::Det
+                    {
+                        "cet".to_string()
                     } else {
                         forms[at].clone()
                     }
+                } else if lang_base == "fr"
+                    && at + 1 < emit_len
+                    && forms[at].eq_ignore_ascii_case("ce")
+                    && analysis.words[order[at]].upos == UPos::Det
+                    && forms[at + 1].to_lowercase().starts_with("homm")
+                {
+                    "cet".to_string()
                 } else if matches!(lang_base, "lt" | "lv")
                     && at + 1 < emit_len
                     && forms[at].eq_ignore_ascii_case("ne")
@@ -468,7 +528,7 @@ impl<'a> Realizer<'a> {
             // the one that opens it ("da me lo" is "dámelo"). A script without
             // case has no capital to put there.
             if at == 0 && profile.orthography.cased {
-                token = capitalized(&token);
+                token = capitalized_for(&token, lang_base);
             }
             let punct_side = if width == 1 {
                 analysis.words[order[at]]
@@ -817,7 +877,12 @@ impl<'a> Realizer<'a> {
                         [FeatureValue::INF, FeatureValue::GER, FeatureValue::PART].contains(value)
                     })
             });
-        if finite {
+        let is_invariant_cmp_adj = word.upos == UPos::Adj
+            && matches!(language.as_str().split('-').next(), Some("ru" | "de"))
+            && word.features.iter().any(|f| {
+                f.name == FeatureName::DEGREE && f.values.iter().any(|v| v.as_str() == "Cmp")
+            });
+        if finite && !is_invariant_cmp_adj {
             let mut agreement = profile.agreement.of_dependents(at, analysis);
             for (relation, upos) in &profile.agreement.from_dependent {
                 if *upos != word.upos {
@@ -1001,6 +1066,11 @@ impl<'a> Realizer<'a> {
                                             .iter()
                                             .find(|listed| listed.name == known.name)
                                             .is_none_or(|listed| listed.covers(known))
+                                    }) && !inflection.features.iter().any(|listed| {
+                                        listed.name == FeatureName::DEGREE
+                                            && !effective_known
+                                                .iter()
+                                                .any(|known| known.name == FeatureName::DEGREE)
                                     })
                                 })
                                 .map(|inflection| inflection.form.clone())
@@ -1601,20 +1671,24 @@ impl<'a> Realizer<'a> {
                     .any(|feature| feature.name == FeatureName::CASE)
             })
         {
-            let is_polish_negated_obj = language.as_str().split('-').next() == Some("pl")
-                && word.relation.relation == UniversalRelation::Obj
-                && word.head.is_some_and(|head| {
-                    analysis.words[head].features.iter().any(|f| {
+            let lang_base = language.as_str().split('-').next();
+            let head_is_negated = word.head.is_some_and(|head| {
+                analysis.words[head].features.iter().any(|f| {
+                    f.name == FeatureName::POLARITY && f.values.iter().any(|v| v.as_str() == "Neg")
+                }) || analysis.dependents(head).any(|dep| {
+                    analysis.words[dep].features.iter().any(|f| {
                         f.name == FeatureName::POLARITY
                             && f.values.iter().any(|v| v.as_str() == "Neg")
-                    }) || analysis.dependents(head).any(|dep| {
-                        analysis.words[dep].features.iter().any(|f| {
-                            f.name == FeatureName::POLARITY
-                                && f.values.iter().any(|v| v.as_str() == "Neg")
-                        })
                     })
-                });
-            let is_georgian_past_verb = language.as_str().split('-').next() == Some("ka")
+                })
+            });
+            let is_gen_negated_obj = matches!(lang_base, Some("pl" | "lt"))
+                && word.relation.relation == UniversalRelation::Obj
+                && head_is_negated;
+            let is_par_negated_obj = lang_base == Some("fi")
+                && word.relation.relation == UniversalRelation::Obj
+                && head_is_negated;
+            let is_georgian_past_verb = lang_base == Some("ka")
                 && word.head.is_some_and(|head| {
                     analysis.words[head].upos == UPos::Verb
                         && analysis.words[head].features.iter().any(|f| {
@@ -1622,9 +1696,17 @@ impl<'a> Realizer<'a> {
                                 && f.values.iter().any(|v| v.as_str() == "Past")
                         })
                 });
-            if is_polish_negated_obj {
+            let is_basque_verb = lang_base == Some("eu")
+                && word
+                    .head
+                    .is_some_and(|head| analysis.words[head].upos == UPos::Verb);
+            if is_gen_negated_obj {
                 features.push("Case=Gen".parse().expect("Case=Gen"));
-            } else if is_georgian_past_verb && word.relation.relation == UniversalRelation::Nsubj {
+            } else if is_par_negated_obj {
+                features.push("Case=Par".parse().expect("Case=Par"));
+            } else if (is_basque_verb || is_georgian_past_verb)
+                && word.relation.relation == UniversalRelation::Nsubj
+            {
                 features.push("Case=Erg".parse().expect("Case=Erg"));
             } else if is_georgian_past_verb && word.relation.relation == UniversalRelation::Obj {
                 features.push("Case=Nom".parse().expect("Case=Nom"));
@@ -2269,6 +2351,39 @@ fn assign_case(
             {
                 return Some("Case=Ins".parse().expect("Case=Ins"));
             }
+            if matches!(lang_base, "pl" | "lt" | "fi")
+                && word.relation.relation == UniversalRelation::Obj
+                && word.head.is_some_and(|h| {
+                    analysis.words[h].features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            && f.values.iter().any(|v| v.as_str() == "Neg")
+                    }) || analysis.words.iter().any(|dep| {
+                        dep.head == Some(h)
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::POLARITY
+                                    && f.values.iter().any(|v| v.as_str() == "Neg")
+                            })
+                    })
+                })
+            {
+                return Some(
+                    if lang_base == "fi" {
+                        "Case=Par"
+                    } else {
+                        "Case=Gen"
+                    }
+                    .parse()
+                    .expect("negated object case"),
+                );
+            }
+            if lang_base == "eu"
+                && word.relation.relation == UniversalRelation::Nsubj
+                && word
+                    .head
+                    .is_some_and(|h| analysis.words[h].upos == UPos::Verb)
+            {
+                return Some("Case=Erg".parse().expect("Case=Erg"));
+            }
             if lang_base == "ka"
                 && word.head.is_some_and(|h| {
                     analysis.words[h].upos == UPos::Verb
@@ -2284,6 +2399,21 @@ fn assign_case(
                 if word.relation.relation == UniversalRelation::Obj {
                     return Some("Case=Nom".parse().expect("Case=Nom"));
                 }
+            }
+            if lang_base == "ru"
+                && word.relation.relation == UniversalRelation::Obl
+                && !analysis.words.iter().any(|dep| {
+                    dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Case
+                })
+                && word.head.is_some_and(|h| {
+                    analysis.words[h].upos == UPos::Adj
+                        && analysis.words[h].features.iter().any(|f| {
+                            f.name == FeatureName::DEGREE
+                                && f.values.iter().any(|v| v.as_str() == "Cmp")
+                        })
+                })
+            {
+                return Some("Case=Gen".parse().expect("Case=Gen"));
             }
             if word.relation.relation != UniversalRelation::Obl {
                 return None;
@@ -2306,6 +2436,7 @@ fn assign_case(
                 "de" if matches!(adp_lemma.as_str(), "ohne" | "für" | "durch") => {
                     Some("Case=Acc".parse().expect("Case=Acc"))
                 }
+                "de" if adp_lemma.as_str() == "als" => Some("Case=Nom".parse().expect("Case=Nom")),
                 "ru" if matches!(adp_lemma.as_str(), "с" | "со") => {
                     Some("Case=Ins".parse().expect("Case=Ins"))
                 }
@@ -2482,6 +2613,7 @@ fn write(
                 | "॥"
                 | "۔"
                 | "։"
+                | "።"
                 | "）"
                 | "」"
                 | "』"
@@ -2515,10 +2647,12 @@ fn write(
     Edge::Word
 }
 
-/// The sentence's first letter, capitalized; nothing else about it changes.
-fn capitalized(word: &str) -> String {
+/// The sentence's first letter, capitalized for `lang_base`; nothing else about
+/// it changes. Turkish and Azerbaijani capitalize dotted `i` to dotted `İ`.
+fn capitalized_for(word: &str, lang_base: &str) -> String {
     let mut characters = word.chars();
     match characters.next() {
+        Some('i') if matches!(lang_base, "tr" | "az") => format!("İ{}", characters.as_str()),
         Some(first) => first.to_uppercase().collect::<String>() + characters.as_str(),
         None => String::new(),
     }

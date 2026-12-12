@@ -89,11 +89,17 @@ impl LanguageProfile {
             "sl" => Self::slovenian(),
             "hr" => Self::croatian(),
             "bg" => Self::bulgarian(),
+            "mk" => Self::macedonian(),
+            "sr" => Self::serbian(),
             "uk" => Self::ukrainian(),
+            "be" => Self::belarusian(),
             "ru" => Self::russian(),
             "lt" => Self::lithuanian(),
             "lv" => Self::latvian(),
+            "sq" => Self::albanian(),
             "cy" => Self::welsh(),
+            "ga" => Self::irish(),
+            "eu" => Self::basque(),
             "el" => Self::greek(),
             "hy" => Self::armenian(),
             "ka" => Self::georgian(),
@@ -101,15 +107,19 @@ impl LanguageProfile {
             "et" => Self::estonian(),
             "hu" => Self::hungarian(),
             "tr" => Self::turkish(),
+            "az" => Self::azerbaijani(),
             "kk" => Self::kazakh(),
             "uz" => Self::uzbek(),
             "hi" => Self::hindi(),
+            "mr" => Self::marathi(),
             "ur" => Self::urdu(),
             "bn" => Self::bengali(),
             "ta" => Self::tamil(),
+            "te" => Self::telugu(),
             "fa" => Self::persian(),
             "ar" => Self::arabic(),
             "he" => Self::hebrew(),
+            "am" => Self::amharic(),
             "ja" => Self::japanese(),
             "zh" => Self::chinese(),
             "ko" => Self::korean(),
@@ -128,9 +138,10 @@ impl LanguageProfile {
     pub fn languages() -> Vec<uast_core::LanguageTag> {
         [
             "en", "fr", "es", "ca", "pt", "ro", "de", "nl", "af", "sv", "nb", "da", "is", "pl",
-            "cs", "sk", "sl", "hr", "bg", "uk", "ru", "lt", "lv", "cy", "el", "hy", "ka", "fi",
-            "et", "hu", "tr", "kk", "uz", "hi", "ur", "bn", "ta", "fa", "ar", "he", "ja", "zh",
-            "ko", "th", "vi", "id", "ms", "tl", "sw", "eo",
+            "cs", "sk", "sl", "hr", "sr", "bg", "mk", "uk", "be", "ru", "lt", "lv", "sq", "cy",
+            "ga", "eu", "el", "hy", "ka", "fi", "et", "hu", "tr", "az", "kk", "uz", "hi", "mr",
+            "ur", "bn", "ta", "te", "fa", "ar", "he", "am", "ja", "zh", "ko", "th", "vi", "id",
+            "ms", "tl", "sw", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -146,7 +157,7 @@ fn shared() -> Vec<Rule> {
         Rule::before(UniversalRelation::Punct, 0).only(&["PunctSide=Ini"]),
         Rule::after(UniversalRelation::Punct, 11).only(&["PunctSide=Fin"]),
         Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
-        Rule::before(UniversalRelation::Advmod, 2).when_head_upos(&[UPos::Adj, UPos::Adv]),
+        Rule::before(UniversalRelation::Advmod, 9).when_head_upos(&[UPos::Adj, UPos::Adv]),
         Rule::before(UniversalRelation::Case, 0),
         Rule::before(UniversalRelation::Det, 1),
         Rule::before(UniversalRelation::Clf, 1),
@@ -285,6 +296,7 @@ impl LanguageProfile {
                 FeatureName::PERSON,
                 FeatureName::VOICE,
                 FeatureName::VERB_FORM,
+                FeatureName::DEGREE,
             ],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::Definite,
@@ -564,6 +576,7 @@ impl LanguageProfile {
                 FeatureName::PERSON,
                 FeatureName::VOICE,
                 FeatureName::VERB_FORM,
+                FeatureName::DEGREE,
             ],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::Definite,
@@ -596,7 +609,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Nsubj, 2),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 4).only(&["Polarity=Neg"]),
-            Rule::before(UniversalRelation::Advmod, 6).only(&["Degree=Cmp"]),
+            Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Cmp"]),
             Rule::before(UniversalRelation::Advmod, 3),
         ];
         rules.extend(shared());
@@ -652,6 +665,7 @@ impl LanguageProfile {
                 FeatureName::PERSON,
                 FeatureName::VOICE,
                 FeatureName::VERB_FORM,
+                FeatureName::DEGREE,
             ],
             predicate: Predicate::Bare,
             articles: ArticleSystem::None,
@@ -3085,6 +3099,465 @@ impl LanguageProfile {
             ],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::Definite,
+        }
+    }
+
+    /// Belarusian: East Slavic SVO with Cyrillic script, bare present copula,
+    /// gender/number/case inflection, and pre-verbal negation `не`.
+    pub fn belarusian() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(
+                &[FeatureName::GENDER, FeatureName::NUMBER, FeatureName::CASE],
+                &[UniversalRelation::Det, UniversalRelation::Amod],
+            )
+            .taking_from(&[
+                (UniversalRelation::Nsubj, uast_core::UPos::Adj),
+                (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+                (UniversalRelation::Nsubj, uast_core::UPos::Aux),
+            ]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: vec!["які".to_string(), "якая".to_string(), "якое".to_string()],
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+            ],
+            null_subject: NullSubject::when(&["Mood=Imp"]),
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced()
+                .absorbing_period_after_quoted_terminal()
+                .separating_subordinate_clauses_with_comma(),
+            numbers: NumberFormat::german(),
+            inflects: vec![
+                FeatureName::CASE,
+                FeatureName::NUMBER,
+                FeatureName::GENDER,
+                FeatureName::TENSE,
+                FeatureName::MOOD,
+                FeatureName::PERSON,
+                FeatureName::VERB_FORM,
+            ],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Macedonian: South Slavic SVO with Cyrillic script, suffixed definite
+    /// articles (`-от`/`-та`/`-то`/`-те`), analytic future `ќе`, and overt
+    /// present copula `е`/`се`.
+    pub fn macedonian() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(
+                &[FeatureName::GENDER, FeatureName::NUMBER],
+                &[UniversalRelation::Det, UniversalRelation::Amod],
+            )
+            .taking_from(&[
+                (UniversalRelation::Nsubj, uast_core::UPos::Adj),
+                (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+                (UniversalRelation::Nsubj, uast_core::UPos::Aux),
+            ]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: vec!["кој".to_string(), "која".to_string(), "кое".to_string()],
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced().absorbing_period_after_quoted_terminal(),
+            numbers: NumberFormat::german(),
+            inflects: vec![
+                FeatureName::DEFINITE,
+                FeatureName::NUMBER,
+                FeatureName::GENDER,
+                FeatureName::TENSE,
+                FeatureName::MOOD,
+                FeatureName::PERSON,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Serbian (Cyrillic): South Slavic SVO with overt present copula `је`/`су`,
+    /// fused negative copula `није`/`нису`, and gender/number/case inflection.
+    pub fn serbian() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(
+                &[FeatureName::GENDER, FeatureName::NUMBER, FeatureName::CASE],
+                &[UniversalRelation::Det, UniversalRelation::Amod],
+            )
+            .taking_from(&[
+                (UniversalRelation::Nsubj, uast_core::UPos::Adj),
+                (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+                (UniversalRelation::Nsubj, uast_core::UPos::Aux),
+            ]),
+            suffixes: Vec::new(),
+            fusions: vec![
+                Fusion::new(&["не", "је"], "није"),
+                Fusion::new(&["не", "су"], "нису"),
+            ],
+            relatives: vec!["који".to_string(), "која".to_string(), "које".to_string()],
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+            ],
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced().absorbing_period_after_quoted_terminal(),
+            numbers: NumberFormat::german(),
+            inflects: vec![
+                FeatureName::CASE,
+                FeatureName::NUMBER,
+                FeatureName::GENDER,
+                FeatureName::TENSE,
+                FeatureName::MOOD,
+                FeatureName::PERSON,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Albanian: Indo-European SVO with suffixed definite nouns (`shtëpia`,
+    /// `qeni`, `shtëpinë`), post-nominal linking adjectives (`i madh`,
+    /// `e madhe`), and pre-verbal negation `nuk`.
+    pub fn albanian() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(
+                &[FeatureName::GENDER, FeatureName::NUMBER],
+                &[UniversalRelation::Det, UniversalRelation::Amod],
+            )
+            .taking_from(&[
+                (UniversalRelation::Nsubj, uast_core::UPos::Adj),
+                (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+                (UniversalRelation::Nsubj, uast_core::UPos::Aux),
+            ]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: vec!["që".to_string()],
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+            ],
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced().absorbing_period_after_quoted_terminal(),
+            numbers: NumberFormat::german(),
+            inflects: vec![
+                FeatureName::DEFINITE,
+                FeatureName::CASE,
+                FeatureName::NUMBER,
+                FeatureName::GENDER,
+                FeatureName::TENSE,
+                FeatureName::MOOD,
+                FeatureName::PERSON,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Irish: Goidelic Celtic VSO (`Tá an teach mór.`, `Feiceann an madra an teach.`)
+    /// with definite article `an`, post-nominal adjectives, fused negative
+    /// copula `níl`, and pre-verbal `ní` with lenited verb forms.
+    pub fn irish() -> Self {
+        let mut rules = vec![
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::before(UniversalRelation::Advmod, 0).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Cop, 1),
+            Rule::before(UniversalRelation::Aux, 1),
+            Rule::before(UniversalRelation::Nsubj, 2).when_head_upos(&[UPos::Adj, UPos::Noun]),
+            Rule::after(UniversalRelation::Nsubj, 0),
+            Rule::after(UniversalRelation::Obj, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: vec![Fusion::new(&["ní", "tá"], "níl")],
+            relatives: vec!["a".to_string()],
+            case: Vec::new(),
+            null_subject: NullSubject::when(&["Mood=Imp"]),
+            clause_order: ClauseOrder::VerbInitial,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced().absorbing_period_after_quoted_terminal(),
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE, FeatureName::MOOD, FeatureName::POLARITY],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::Definite,
+        }
+    }
+
+    /// Basque: Ergative-absolutive SOV language isolate (`Etxea handia da.`,
+    /// `Txakurrak etxea dakusa.`) with suffixed definite `-a`/`-ak`.
+    pub fn basque() -> Self {
+        let rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 1),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Obl, 3),
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Cop, 2),
+            Rule::after(UniversalRelation::Aux, 2),
+            Rule::after(UniversalRelation::Case, 0),
+            Rule::after(UniversalRelation::Punct, 10),
+        ];
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[FeatureName::NUMBER], &[]).taking_from(&[
+                (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+                (UniversalRelation::Nsubj, uast_core::UPos::Aux),
+            ]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Abs")),
+                (UniversalRelation::Obj, feature("Case=Abs")),
+            ],
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced().absorbing_period_after_quoted_terminal(),
+            numbers: NumberFormat::spanish(),
+            inflects: vec![
+                FeatureName::DEFINITE,
+                FeatureName::CASE,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+                FeatureName::PERSON,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Azerbaijani: Oghuz Turkic SOV with Latin script, agglutinative case,
+    /// bare present copula (`Ev böyük.`, `Ev böyük deyil.`), and synthetic
+    /// present/past/future verbs (`görür`/`gördü`/`görəcək`).
+    pub fn azerbaijani() -> Self {
+        let rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 1),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Obl, 3),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::after(UniversalRelation::Advmod, 1).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Cop, 2),
+            Rule::after(UniversalRelation::Aux, 2),
+            Rule::after(UniversalRelation::Case, 0),
+            Rule::after(UniversalRelation::Punct, 10),
+        ];
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[FeatureName::NUMBER], &[]).taking_from(&[
+                (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+                (UniversalRelation::Nsubj, uast_core::UPos::Aux),
+            ]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+            ],
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced().absorbing_period_after_quoted_terminal(),
+            numbers: NumberFormat::spanish(),
+            inflects: vec![
+                FeatureName::CASE,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+                FeatureName::MOOD,
+                FeatureName::PERSON,
+            ],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Telugu: Dravidian SOV in Telugu script with bare nominal/adjectival
+    /// present predicates (`ఇల్లు పెద్దది.`), accusative `-ని`, and
+    /// gender/number verb agreement.
+    pub fn telugu() -> Self {
+        let rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 1),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Obl, 3),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::after(UniversalRelation::Advmod, 1).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Cop, 2),
+            Rule::after(UniversalRelation::Aux, 2),
+            Rule::after(UniversalRelation::Case, 0),
+            Rule::after(UniversalRelation::Punct, 10),
+        ];
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[FeatureName::GENDER, FeatureName::NUMBER], &[])
+                .taking_from(&[
+                    (UniversalRelation::Nsubj, uast_core::UPos::Adj),
+                    (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+                    (UniversalRelation::Nsubj, uast_core::UPos::Aux),
+                ]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+            ],
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+                absorbs_period_after_quoted_terminal: false,
+                separates_subordinate_clauses_with_comma: false,
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![
+                FeatureName::CASE,
+                FeatureName::GENDER,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+                FeatureName::PERSON,
+            ],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Marathi: Indo-Aryan SOV in Devanagari script with 3-gender agreement
+    /// (`घर मोठे आहे.`, `कुत्रा घर पाहतो.`) and overt copula `आहे`/`होते`.
+    pub fn marathi() -> Self {
+        let rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 1),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Obl, 3),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Cop, 2),
+            Rule::after(UniversalRelation::Aux, 2),
+            Rule::after(UniversalRelation::Case, 0),
+            Rule::after(UniversalRelation::Punct, 10),
+        ];
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(
+                &[FeatureName::GENDER, FeatureName::NUMBER],
+                &[UniversalRelation::Amod],
+            )
+            .taking_from(&[
+                (UniversalRelation::Nsubj, uast_core::UPos::Adj),
+                (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+                (UniversalRelation::Nsubj, uast_core::UPos::Aux),
+            ]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+                absorbs_period_after_quoted_terminal: false,
+                separates_subordinate_clauses_with_comma: false,
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![
+                FeatureName::GENDER,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+                FeatureName::PERSON,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Amharic: Ethiopic Semitic SOV in Ge'ez script ending in `።`, with
+    /// suffixed definite articles (`ቤቱ`, `ውሻው`), accusative `-ን` (`ቤቱን`),
+    /// and overt copula `ነው`/`ነበር`.
+    pub fn amharic() -> Self {
+        let rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 1),
+            Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Obl, 3),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Cop, 2),
+            Rule::after(UniversalRelation::Aux, 2),
+            Rule::after(UniversalRelation::Case, 0),
+            Rule::after(UniversalRelation::Punct, 10),
+        ];
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[FeatureName::NUMBER], &[]).taking_from(&[
+                (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+                (UniversalRelation::Nsubj, uast_core::UPos::Aux),
+            ]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+            ],
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                spacing: Spacing::Space,
+                cased: false,
+                absorbs_period_after_quoted_terminal: false,
+                separates_subordinate_clauses_with_comma: false,
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![
+                FeatureName::DEFINITE,
+                FeatureName::CASE,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+                FeatureName::PERSON,
+            ],
+            predicate: Predicate::Verbal,
+            articles: ArticleSystem::None,
         }
     }
 }
