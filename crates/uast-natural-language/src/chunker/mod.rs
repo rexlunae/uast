@@ -3160,7 +3160,12 @@ impl<'a> Chunker<'a> {
                                         | UPos::Part
                                 )
                             }))));
-            if ends_the_clause {
+            let starts_next_prenominal_np = matches!(word.upos, UPos::Adj)
+                && !self.follows_its_head(UniversalRelation::Amod)
+                && words.get(*at + 1).is_some_and(|next| {
+                    matches!(next.upos, UPos::Adj | UPos::Noun | UPos::Propn | UPos::Num)
+                });
+            if ends_the_clause || starts_next_prenominal_np {
                 break;
             }
             let relation = match word.upos {
@@ -3369,16 +3374,65 @@ impl<'a> Chunker<'a> {
         nodes: &mut [SyntacticWord],
         language: &LanguageTag,
     ) -> Result<(), LanguageError> {
+        let base_lang = language.as_str().split('-').next();
+        let gen_case: Feature = "Case=Gen".parse().expect("Case=Gen");
+        let nom_case: Feature = "Case=Nom".parse().expect("Case=Nom");
+        let ind_def: Feature = "Definite=Ind".parse().expect("Definite=Ind");
         for noun in 0..nodes.len() {
             if self.profile.agreement.agrees(&nodes[noun].relation) {
                 continue;
             }
-            let case = self
-                .profile
-                .case
-                .iter()
-                .find(|(relation, _)| *relation == nodes[noun].relation.relation)
-                .map(|(_, case)| case);
+            let is_polish_negated_obj = base_lang == Some("pl")
+                && nodes[noun].relation.relation == UniversalRelation::Obj
+                && nodes[noun].head.is_some_and(|head| {
+                    nodes[head].features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            && f.values.iter().any(|v| v.as_str() == "Neg")
+                    }) || nodes.iter().any(|dep| {
+                        dep.head == Some(head)
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::POLARITY
+                                    && f.values.iter().any(|v| v.as_str() == "Neg")
+                            })
+                    })
+                });
+            // Turkish differential object marking: definite/specific objects take
+            // overt accusative (`kitabı`), while bare indefinite objects stay
+            // unmarked (`kitap`, `Case=Nom` form with `Definite=Ind`).
+            let is_turkish_unmarked_obj = base_lang == Some("tr")
+                && nodes[noun].relation.relation == UniversalRelation::Obj
+                && self
+                    .catalog
+                    .lexicon
+                    .get(words[noun].lexeme_index)
+                    .is_some_and(|entry| {
+                        let matching: Vec<_> =
+                            entry.matching_inflections(&nodes[noun].form).collect();
+                        !matching.is_empty()
+                            && !matching.iter().any(|infl| {
+                                infl.features.iter().any(|f| {
+                                    f.name == FeatureName::CASE
+                                        && f.values.iter().any(|v| v.as_str() == "Acc")
+                                })
+                            })
+                            && matching.iter().any(|infl| {
+                                infl.features.iter().any(|f| {
+                                    f.name == FeatureName::CASE
+                                        && f.values.iter().any(|v| v.as_str() == "Nom")
+                                })
+                            })
+                    });
+            let case = if is_polish_negated_obj {
+                Some(&gen_case)
+            } else if is_turkish_unmarked_obj {
+                Some(&nom_case)
+            } else {
+                self.profile
+                    .case
+                    .iter()
+                    .find(|(relation, _)| *relation == nodes[noun].relation.relation)
+                    .map(|(_, case)| case)
+            };
             if case.is_none() && !matches!(nodes[noun].upos, UPos::Noun | UPos::Propn | UPos::Pron)
             {
                 continue;
@@ -3404,6 +3458,14 @@ impl<'a> Chunker<'a> {
                 Err(error) => return Err(error),
             };
             reading.apply(nodes, words);
+            if is_turkish_unmarked_obj
+                && !nodes[noun]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::DEFINITE)
+            {
+                nodes[noun].features.push(ind_def.clone());
+            }
         }
         Ok(())
     }
@@ -3851,6 +3913,7 @@ impl<'a> Chunker<'a> {
         // 2. Converb clause (`VerbForm=Conv`, optionally followed by `に` for `〜ずに`,
         //    e.g. `子供は本を読まずに、家を見る。`) preceding a matrix clause.
         let is_ja = language.as_str().split('-').next() == Some("ja");
+        let is_ko = language.as_str().split('-').next() == Some("ko");
         // Scan from index 0 so sentence-initial converb clauses (`走ってから、
         // 子供は本を読む。`, `読まずに、子供は家を見る。`) match before the
         // following `から` can be misread as causal `because`.
@@ -3965,9 +4028,10 @@ impl<'a> Chunker<'a> {
                 }
                 if end > 0
                     && words[end - 1].upos == UPos::Adj
-                    && is_ja
-                    && (crate::translate::is_japanese_i_adjective(&words[end - 1].lemma)
-                        || allow_bare_na_adj)
+                    && (is_ko
+                        || (is_ja
+                            && (crate::translate::is_japanese_i_adjective(&words[end - 1].lemma)
+                                || allow_bare_na_adj)))
                 {
                     Some(end - 1)
                 } else {

@@ -443,12 +443,14 @@ impl SentenceAnalysis {
                     .position(|word| word.head.is_none())
                 && !matches!(translated.analysis.words[root].upos, UPos::Verb | UPos::Aux)
             {
-                let japanese_i_adj_root = target_language.as_str() == "ja"
+                let japanese_i_adj_root = target_language.as_str().split('-').next() == Some("ja")
                     && translated.analysis.words[root].upos == UPos::Adj
                     && translated.analysis.words[root]
                         .lemma
                         .as_deref()
                         .is_some_and(crate::translate::is_japanese_i_adjective);
+                let korean_adj_root = target_language.as_str().split('-').next() == Some("ko")
+                    && translated.analysis.words[root].upos == UPos::Adj;
                 let has_subject = translated.analysis.words.iter().any(|word| {
                     word.head == Some(root)
                         && matches!(
@@ -459,7 +461,7 @@ impl SentenceAnalysis {
                 let has_copula = translated.analysis.words.iter().any(|word| {
                     word.head == Some(root) && word.relation.relation == UniversalRelation::Cop
                 });
-                if has_subject && !has_copula && !japanese_i_adj_root {
+                if has_subject && !has_copula && !japanese_i_adj_root && !korean_adj_root {
                     return Err(LanguageError::new(
                         "the target language requires a copula for a nominal or adjectival predicate",
                     ));

@@ -970,13 +970,36 @@ impl<'a> Realizer<'a> {
             )));
         }
 
+        // Predicative short-form adjectives (e.g. Dutch predicative `groot` in
+        // `Het huis is groot.` / `De hond is groot.`) do not agree in gender or
+        // number with the subject; resolve them to `Variant=Short` before
+        // inherent agreement features are consulted.
+        let uses_short_predicative_adj = word.upos == UPos::Adj
+            && word.relation.relation != UniversalRelation::Amod
+            && lexeme.inflections.iter().any(|infl| {
+                infl.features.iter().any(|f| {
+                    f.name.as_str() == "Variant" && f.values.iter().any(|v| v.as_str() == "Short")
+                })
+            });
+        if uses_short_predicative_adj {
+            features.retain(|f| {
+                f.name != FeatureName::GENDER
+                    && f.name != FeatureName::NUMBER
+                    && f.name != FeatureName::DEFINITE
+            });
+            let short_feat: uast_core::Feature = "Variant=Short".parse().expect("Variant=Short");
+            if !features.contains(&short_feat) {
+                features.push(short_feat);
+            }
+        }
+
         // A feature the language assigns by agreement, which neither the word
         // nor its head nor a dependent supplies, is the lexicon's fact about the
         // word: Spanish's *casa* is feminine whether or not the analysis said
         // so, and a determiner that agrees with it needs the gender its entry
         // records. It is asked last, so every value the tree gave -- from the
         // head, or from a dependent a predicate agrees with -- is kept.
-        if finite {
+        if finite && !uses_short_predicative_adj {
             for name in &profile.agreement.marked {
                 if features.iter().any(|own| &own.name == name) {
                     continue;
@@ -1039,16 +1062,29 @@ impl<'a> Realizer<'a> {
             }
         }
 
+        // Turkish differential object marking: an unmarked indefinite `Obj`
+        // (`Definite=Ind`) is spelled with the bare nominative form (`kitap`),
+        // whereas a definite object (`Definite=Def`) takes overt accusative
+        // (`kitabı`).
+        if language.as_str().split('-').next() == Some("tr")
+            && word.upos == UPos::Noun
+            && word.relation.relation == UniversalRelation::Obj
+            && features.iter().any(|f| {
+                f.name == FeatureName::DEFINITE && f.values.iter().any(|v| v.as_str() == "Ind")
+            })
+        {
+            features.retain(|f| f.name != FeatureName::DEFINITE && f.name != FeatureName::CASE);
+            features.push("Case=Nom".parse().expect("Case=Nom"));
+        }
+
         // Case is the relation's, not the word's: English writes *I* as a
         // subject and *me* as an object, and a language that marks case on a
         // word's paradigm gets one only if the word has the paradigm for it.
+        // Polish additionally shifts direct objects (`Obj`) of negated verbs
+        // into the genitive (`Pies nie widzi domu.`).
         if !features
             .iter()
             .any(|feature| feature.name == FeatureName::CASE)
-            && let Some((_, case)) = profile
-                .case
-                .iter()
-                .find(|(relation, _)| *relation == word.relation.relation)
             && lexeme.inflections.iter().any(|inflection| {
                 inflection
                     .features
@@ -1056,7 +1092,63 @@ impl<'a> Realizer<'a> {
                     .any(|feature| feature.name == FeatureName::CASE)
             })
         {
-            features.push(case.clone());
+            let is_polish_negated_obj = language.as_str().split('-').next() == Some("pl")
+                && word.relation.relation == UniversalRelation::Obj
+                && word.head.is_some_and(|head| {
+                    analysis.words[head].features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            && f.values.iter().any(|v| v.as_str() == "Neg")
+                    }) || analysis.dependents(head).any(|dep| {
+                        analysis.words[dep].features.iter().any(|f| {
+                            f.name == FeatureName::POLARITY
+                                && f.values.iter().any(|v| v.as_str() == "Neg")
+                        })
+                    })
+                });
+            if is_polish_negated_obj {
+                features.push("Case=Gen".parse().expect("Case=Gen"));
+            } else if let Some((_, case)) = profile
+                .case
+                .iter()
+                .find(|(relation, _)| *relation == word.relation.relation)
+            {
+                features.push(case.clone());
+            }
+        }
+
+        // Attributive adjective definiteness (e.g. Dutch `de grote hond` /
+        // `het grote huis` vs. indefinite neuter `groot huis`): when an
+        // attributive `Amod` adjective's paradigm distinguishes `Definite=Def`
+        // vs. `Definite=Ind`, supply definiteness from the modified noun phrase.
+        if word.upos == UPos::Adj
+            && word.relation.relation == UniversalRelation::Amod
+            && !features.iter().any(|f| f.name == FeatureName::DEFINITE)
+            && lexeme.inflections.iter().any(|infl| {
+                infl.features
+                    .iter()
+                    .any(|f| f.name == FeatureName::DEFINITE)
+            })
+        {
+            let head_is_definite = word.head.is_some_and(|head_idx| {
+                let head = &analysis.words[head_idx];
+                head.features.iter().any(|f| {
+                    f.name == FeatureName::DEFINITE && f.values.iter().any(|v| v.as_str() == "Def")
+                }) || analysis.dependents(head_idx).any(|dep| {
+                    let d = &analysis.words[dep];
+                    d.relation.relation == UniversalRelation::Det
+                        && (d.concept.as_ref() == Some(&uast_core::ConceptId::DEFINITE_ARTICLE)
+                            || d.features.iter().any(|f| {
+                                f.name == FeatureName::DEFINITE
+                                    && f.values.iter().any(|v| v.as_str() == "Def")
+                            }))
+                })
+            });
+            let def_feat: uast_core::Feature = if head_is_definite {
+                "Definite=Def".parse().expect("Definite=Def")
+            } else {
+                "Definite=Ind".parse().expect("Definite=Ind")
+            };
+            features.push(def_feat);
         }
 
         // Prefer a recorded, compatible unmarked agreement form over a

@@ -1282,6 +1282,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 7)
+                .only(&["Polarity=Neg"])
+                .when_head_upos(&[UPos::Adj]),
             Rule::after(UniversalRelation::Advmod, 3).only(&["Polarity=Neg"]),
         ];
         rules.extend(shared());

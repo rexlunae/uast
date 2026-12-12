@@ -701,6 +701,7 @@ impl Translator {
         }
         let mut drop_quotative_marks = std::collections::HashSet::new();
         let def_feature: Feature = "Definite=Def".parse().expect("Definite=Def");
+        let ind_feature: Feature = "Definite=Ind".parse().expect("Definite=Ind");
         let source_definite_noun_origins: std::collections::HashSet<usize> = source
             .words
             .iter()
@@ -711,6 +712,21 @@ impl Translator {
                     && !source.words.iter().any(|dep| {
                         dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Det
                     }))
+                .then_some(idx)
+            })
+            .collect();
+        let source_indefinite_noun_origins: std::collections::HashSet<usize> = source
+            .words
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, word)| {
+                (word.upos == UPos::Noun
+                    && (word.features.contains(&ind_feature)
+                        || source.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Det
+                                && dep.features.contains(&ind_feature)
+                        })))
                 .then_some(idx)
             })
             .collect();
@@ -732,6 +748,31 @@ impl Translator {
                     })
                 {
                     drop_quotative_marks.insert(idx);
+                }
+            }
+        }
+        let mut drop_hindi_habitual_auxes = std::collections::HashSet::new();
+        let mut carried_from_hindi_aux: std::collections::HashMap<usize, Vec<Feature>> =
+            std::collections::HashMap::new();
+        if from_base == "hi" && to_base != "hi" {
+            for (idx, word) in out.words.iter().enumerate() {
+                let is_hi_cop_aux = word.relation.relation == UniversalRelation::Aux
+                    && word.concept.as_ref() == Some(&ConceptId::COPULA)
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
+                    && word.head.is_some_and(|head_idx| {
+                        out.words
+                            .get(head_idx)
+                            .is_some_and(|head| head.upos == UPos::Verb)
+                    });
+                if is_hi_cop_aux && let Some(head_idx) = word.head {
+                    drop_hindi_habitual_auxes.insert(idx);
+                    let entry = carried_from_hindi_aux.entry(head_idx).or_default();
+                    for feat in &word.features {
+                        if feat.name == FeatureName::TENSE || feat.name == FeatureName::NUMBER {
+                            entry.retain(|own| own.name != feat.name);
+                            entry.push(feat.clone());
+                        }
+                    }
                 }
             }
         }
@@ -1121,6 +1162,18 @@ impl Translator {
                 .lemma
                 .clone()
                 .unwrap_or_else(|| out.words[at].form.clone());
+            if let Some(carried) = carried_from_hindi_aux.get(&at) {
+                for feature in carried {
+                    out.words[at]
+                        .features
+                        .retain(|own| own.name != feature.name);
+                    out.words[at].features.push(feature.clone());
+                }
+            }
+            if drop_hindi_habitual_auxes.contains(&at) {
+                *dropped = true;
+                continue;
+            }
             let word_features = out.words[at].features.clone();
             if word_features.contains(&past_feature) {
                 source_past_origins.insert(at);
@@ -1129,6 +1182,7 @@ impl Translator {
             let mut resolved_lexically = false;
             let mut drop_nara_copula = false;
             let mut drop_i_adj_copula = false;
+            let mut drop_ko_adj_copula = false;
             if to_ja_after_marks.contains(&at) {
                 resolved_lexically = true;
                 explicit_origins.insert(at);
@@ -1281,6 +1335,36 @@ impl Translator {
                         }
                         drop_i_adj_copula = true;
                     }
+                    // Korean descriptive adjectives (`크다`, `컸다`, `컸냐`)
+                    // conjugate directly without a copula (`이다`).
+                    let head_is_korean_adj = to_base == "ko"
+                        && concept == ConceptId::COPULA
+                        && out.words[at].relation.relation == UniversalRelation::Cop
+                        && out.words[at]
+                            .head
+                            .and_then(|head| out.words.get(head))
+                            .is_some_and(|head| head.upos == UPos::Adj);
+                    if head_is_korean_adj {
+                        if let Some(head_idx) = out.words[at].head {
+                            if word_features.contains(&past_feature) {
+                                out.words[head_idx]
+                                    .features
+                                    .retain(|f| f.name != FeatureName::TENSE);
+                                out.words[head_idx].features.push(past_feature.clone());
+                            }
+                            if word_features.contains(&int_feature)
+                                && !out.words[head_idx].features.contains(&int_feature)
+                            {
+                                out.words[head_idx].features.push(int_feature.clone());
+                            }
+                            if word_features.contains(&neg_feature)
+                                && !out.words[head_idx].features.contains(&neg_feature)
+                            {
+                                out.words[head_idx].features.push(neg_feature.clone());
+                            }
+                        }
+                        drop_ko_adj_copula = true;
+                    }
                     let is_bare_present_copula = !target.predicate.needs_a_verb()
                         && concept == ConceptId::COPULA
                         && out.words[at].relation.relation == UniversalRelation::Cop
@@ -1305,6 +1389,7 @@ impl Translator {
                         drop_nara_copula = true;
                     }
                     if !head_is_japanese_i_adj
+                        && !head_is_korean_adj
                         && !head_is_japanese_nara_na_adj
                         && !is_bare_present_copula
                         && !drop_chinese_wh_q_particle
@@ -1441,6 +1526,7 @@ impl Translator {
                 if drop_article
                     || drop_present_copula
                     || drop_i_adj_copula
+                    || drop_ko_adj_copula
                     || drop_nara_copula
                     || drop_case_particle
                     || drop_question_particle
@@ -1734,6 +1820,7 @@ impl Translator {
                         return None;
                     }
                     let source_is_bare = !source_profile.predicate.needs_a_verb()
+                        || (from_base == "ko" && word.upos == UPos::Adj)
                         || (from_base == "ja"
                             && word.upos == UPos::Adj
                             && origins[idx].is_some_and(|orig| {
@@ -1750,7 +1837,8 @@ impl Translator {
                     let target_is_ja_i_adj = to_base == "ja"
                         && word.upos == UPos::Adj
                         && word.lemma.as_deref().is_some_and(is_japanese_i_adjective);
-                    if !source_is_bare || target_is_ja_i_adj {
+                    let target_is_ko_adj = to_base == "ko" && word.upos == UPos::Adj;
+                    if !source_is_bare || target_is_ja_i_adj || target_is_ko_adj {
                         return None;
                     }
                     let has_cop = out.words.iter().any(|dep| {
@@ -1861,6 +1949,87 @@ impl Translator {
                     morphemes: Vec::new(),
                 });
                 origins.push(None);
+            }
+        }
+
+        // Structural insertion 1b: Hindi habitual verbal clauses (`पढ़ता है`,
+        // `पढ़ता था`) require the finite `होना` auxiliary after the imperfective
+        // participle when lowering a synthetic finite verb into Hindi.
+        if to_base == "hi" {
+            let hi_verb_heads: Vec<(usize, bool)> = out
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, word)| {
+                    let is_clause_head = word.head.is_none()
+                        || matches!(
+                            word.relation.relation,
+                            UniversalRelation::Ccomp | UniversalRelation::Advcl
+                        );
+                    if !is_clause_head || word.upos != UPos::Verb {
+                        return None;
+                    }
+                    let has_aux = out.words.iter().any(|dep| {
+                        dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Aux
+                    });
+                    if has_aux {
+                        return None;
+                    }
+                    let is_past = origins[idx]
+                        .is_some_and(|orig| source_past_origins.contains(&orig))
+                        || word.features.contains(&past_feature);
+                    Some((idx, is_past))
+                })
+                .collect();
+            for (verb_idx, is_past) in hi_verb_heads {
+                let aux_tense = if is_past {
+                    past_feature.clone()
+                } else {
+                    pres_feature.clone()
+                };
+                if let Some(target_expr) = self.choose_concept(
+                    to,
+                    &ConceptId::COPULA,
+                    UPos::Aux,
+                    UniversalRelation::Aux,
+                    std::slice::from_ref(&aux_tense),
+                    lexicon,
+                ) {
+                    if is_past {
+                        out.words[verb_idx]
+                            .features
+                            .retain(|f| f.name != FeatureName::TENSE);
+                        out.words[verb_idx].features.push(pres_feature.clone());
+                        decrement_loss(&mut losses, &FeatureName::TENSE);
+                    } else if !out.words[verb_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.name == FeatureName::TENSE)
+                    {
+                        out.words[verb_idx].features.push(pres_feature.clone());
+                    }
+                    let mut aux_features = target_expr.features;
+                    if !aux_features.iter().any(|f| f.name == FeatureName::TENSE) {
+                        aux_features.push(aux_tense);
+                    }
+                    out.words.push(SyntacticWord {
+                        form: target_expr.lemma.clone(),
+                        lemma: Some(target_expr.lemma),
+                        upos: target_expr.upos.unwrap_or(UPos::Aux),
+                        xpos: None,
+                        features: aux_features,
+                        head: Some(verb_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Aux,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(ConceptId::COPULA),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
             }
         }
 
@@ -2899,10 +3068,66 @@ impl Translator {
                 }
             }
         }
-        // Structural insertion 4b: when lowering a non-particle source clause
-        // into Korean (`CaseMarking::Particles`), attach batchim-appropriate
-        // `이`/`가` to unmarked `Nsubj` and `을`/`를` to unmarked `Obj` when the
-        // target lexicon lists them.
+        // Structural insertion 4b: when lowering into Korean
+        // (`CaseMarking::Particles`), ensure both transferred particles (e.g.
+        // Japanese `が`/`を`/`は` -> Korean `이`/`가`, `을`/`를`, `은`/`는`)
+        // and newly inserted particles for non-particle sources pick the
+        // Hangul batchim allomorph matching the translated Korean head noun.
+        if to_base == "ko" {
+            let hangul_has_batchim = |stem: &str| {
+                stem.chars().last().is_some_and(|ch| {
+                    let code = ch as u32;
+                    (0xAC00..=0xD7A3).contains(&code) && !(code - 0xAC00).is_multiple_of(28)
+                })
+            };
+            let particle_updates: Vec<(usize, &'static str)> = out
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, word)| {
+                    if !matches!(
+                        word.relation.relation,
+                        UniversalRelation::Case | UniversalRelation::Discourse
+                    ) {
+                        return None;
+                    }
+                    let head_idx = word.head?;
+                    let head = out.words.get(head_idx)?;
+                    let head_stem = head.lemma.as_deref().unwrap_or(&head.form);
+                    let has_batchim = hangul_has_batchim(head_stem);
+                    let current = word.lemma.as_deref().unwrap_or(&word.form);
+                    let chosen = match current {
+                        "이" | "가" => {
+                            if has_batchim {
+                                "이"
+                            } else {
+                                "가"
+                            }
+                        }
+                        "을" | "를" => {
+                            if has_batchim {
+                                "을"
+                            } else {
+                                "를"
+                            }
+                        }
+                        "은" | "는" => {
+                            if has_batchim {
+                                "은"
+                            } else {
+                                "는"
+                            }
+                        }
+                        _ => return None,
+                    };
+                    (chosen != current).then_some((idx, chosen))
+                })
+                .collect();
+            for (idx, particle) in particle_updates {
+                out.words[idx].form = particle.to_string();
+                out.words[idx].lemma = Some(particle.to_string());
+            }
+        }
         if to_base == "ko" && source_profile.case_marking == CaseMarking::None {
             let role_targets: Vec<(usize, &str, Feature)> = out
                 .words
@@ -3145,20 +3370,46 @@ impl Translator {
 
         // The target's order is the target profile's; a listed lemma has to be
         // a form the target writes, or the realizer names the word it cannot.
-        let written: Vec<Feature> = target
-            .case
-            .iter()
-            .map(|(_, feature)| feature.clone())
+        // Assign target structural case (replacing any source structural case
+        // such as Polish genitive of negation -> Russian accusative, and
+        // handling Polish negated `Obj` -> `Case=Gen` and Turkish differential
+        // object marking for unmarked indefinite objects -> `Case=Nom`).
+        let gen_case: Feature = "Case=Gen".parse().expect("Case=Gen");
+        let nom_case: Feature = "Case=Nom".parse().expect("Case=Nom");
+        let negated_heads: std::collections::HashSet<usize> = (0..out.words.len())
+            .filter(|&idx| {
+                out.words[idx].features.contains(&neg_feature)
+                    || out
+                        .words
+                        .iter()
+                        .any(|dep| dep.head == Some(idx) && dep.features.contains(&neg_feature))
+            })
             .collect();
-        for word in &mut out.words {
-            for feature in &written {
-                if !word.features.contains(feature)
-                    && target.case.iter().any(|(relation, wanted)| {
-                        *relation == word.relation.relation && wanted == feature
-                    })
-                {
-                    word.features.push(feature.clone());
-                }
+        for (idx, word) in out.words.iter_mut().enumerate() {
+            let assigned_case: Option<Feature> = if to_base == "pl"
+                && word.relation.relation == UniversalRelation::Obj
+                && word.head.is_some_and(|head| negated_heads.contains(&head))
+            {
+                Some(gen_case.clone())
+            } else if to_base == "tr"
+                && word.relation.relation == UniversalRelation::Obj
+                && (word.features.contains(&ind_feature)
+                    || origins[idx]
+                        .is_some_and(|orig| source_indefinite_noun_origins.contains(&orig)))
+            {
+                word.features
+                    .retain(|own| own.name != FeatureName::DEFINITE);
+                Some(nom_case.clone())
+            } else {
+                target
+                    .case
+                    .iter()
+                    .find(|(relation, _)| *relation == word.relation.relation)
+                    .map(|(_, feature)| feature.clone())
+            };
+            if let Some(feature) = assigned_case {
+                word.features.retain(|own| own.name != FeatureName::CASE);
+                word.features.push(feature);
             }
         }
         out.check()?;

@@ -264,6 +264,9 @@ impl Catalog {
                     seed_concept("mat"),
                 ),
                 concept(entry(UPos::Adp, "on", &[("on", &[])]), seed_concept("on")),
+                concept(entry(UPos::Adp, "of", &[("of", &[])]), seed_concept("of")),
+                concept(entry(UPos::Adp, "in", &[("in", &[])]), seed_concept("in")),
+                concept(entry(UPos::Adp, "to", &[("to", &[])]), seed_concept("to")),
                 concept(
                     entry(UPos::Cconj, "and", &[("and", &[])]),
                     seed_concept("and"),
@@ -2534,6 +2537,18 @@ impl Catalog {
                     seed_concept("with"),
                 ),
                 concept(
+                    entry_in(pt, UPos::Adp, "de", &[("de", &[])]),
+                    seed_concept("of"),
+                ),
+                concept(
+                    entry_in(pt, UPos::Adp, "em", &[("em", &[])]),
+                    seed_concept("in"),
+                ),
+                concept(
+                    entry_in(pt, UPos::Adp, "a", &[("a", &[])]),
+                    seed_concept("to"),
+                ),
+                concept(
                     entry_in(pt, UPos::Adv, "também", &[("também", &[])]),
                     seed_concept("also"),
                 ),
@@ -2613,10 +2628,13 @@ impl Catalog {
                         UPos::Adj,
                         "groot",
                         &[
-                            ("groot", &["Gender=Neut", "Number=Sing"]),
-                            ("groot", &["Gender=Com", "Number=Sing"]),
-                            ("groot", &["Number=Sing"]),
-                            ("groot", &["Number=Plur"]),
+                            ("grote", &["Definite=Def", "Gender=Com", "Number=Sing"]),
+                            ("grote", &["Definite=Ind", "Gender=Com", "Number=Sing"]),
+                            ("grote", &["Definite=Def", "Gender=Neut", "Number=Sing"]),
+                            ("groot", &["Definite=Ind", "Gender=Neut", "Number=Sing"]),
+                            ("grote", &["Definite=Def", "Number=Plur"]),
+                            ("grote", &["Definite=Ind", "Number=Plur"]),
+                            ("groot", &["Variant=Short"]),
                         ],
                     ),
                     seed_concept("big"),
@@ -2814,6 +2832,7 @@ impl Catalog {
                         &[
                             ("pies", &["Case=Nom", "Gender=Masc", "Number=Sing"]),
                             ("psa", &["Case=Acc", "Gender=Masc", "Number=Sing"]),
+                            ("psa", &["Case=Gen", "Gender=Masc", "Number=Sing"]),
                             ("psem", &["Case=Ins", "Gender=Masc", "Number=Sing"]),
                         ],
                     ),
@@ -2827,6 +2846,7 @@ impl Catalog {
                         &[
                             ("mężczyzna", &["Case=Nom", "Gender=Masc", "Number=Sing"]),
                             ("mężczyznę", &["Case=Acc", "Gender=Masc", "Number=Sing"]),
+                            ("mężczyzny", &["Case=Gen", "Gender=Masc", "Number=Sing"]),
                             ("mężczyzną", &["Case=Ins", "Gender=Masc", "Number=Sing"]),
                         ],
                     ),
@@ -2856,6 +2876,7 @@ impl Catalog {
                         &[
                             ("książka", &["Case=Nom", "Gender=Fem", "Number=Sing"]),
                             ("książkę", &["Case=Acc", "Gender=Fem", "Number=Sing"]),
+                            ("książki", &["Case=Gen", "Gender=Fem", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("book"),
@@ -2884,6 +2905,7 @@ impl Catalog {
                         &[
                             ("dziecko", &["Case=Nom", "Gender=Neut", "Number=Sing"]),
                             ("dziecko", &["Case=Acc", "Gender=Neut", "Number=Sing"]),
+                            ("dziecka", &["Case=Gen", "Gender=Neut", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("child"),
@@ -2896,6 +2918,7 @@ impl Catalog {
                         &[
                             ("kot", &["Case=Nom", "Gender=Masc", "Number=Sing"]),
                             ("kota", &["Case=Acc", "Gender=Masc", "Number=Sing"]),
+                            ("kota", &["Case=Gen", "Gender=Masc", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("cat"),
@@ -3135,7 +3158,7 @@ impl Catalog {
                         "ev",
                         &[
                             ("ev", &["Case=Nom", "Number=Sing"]),
-                            ("evi", &["Case=Acc", "Number=Sing"]),
+                            ("evi", &["Case=Acc", "Definite=Def", "Number=Sing"]),
                             ("evler", &["Case=Nom", "Number=Plur"]),
                         ],
                     ),
@@ -3156,7 +3179,7 @@ impl Catalog {
                         "köpek",
                         &[
                             ("köpek", &["Case=Nom", "Number=Sing"]),
-                            ("köpeği", &["Case=Acc", "Number=Sing"]),
+                            ("köpeği", &["Case=Acc", "Definite=Def", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("dog"),
@@ -3168,7 +3191,7 @@ impl Catalog {
                         "adam",
                         &[
                             ("adam", &["Case=Nom", "Number=Sing"]),
-                            ("adamı", &["Case=Acc", "Number=Sing"]),
+                            ("adamı", &["Case=Acc", "Definite=Def", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("man"),
@@ -3194,7 +3217,7 @@ impl Catalog {
                         "kitap",
                         &[
                             ("kitap", &["Case=Nom", "Number=Sing"]),
-                            ("kitabı", &["Case=Acc", "Number=Sing"]),
+                            ("kitabı", &["Case=Acc", "Definite=Def", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("book"),
@@ -3220,7 +3243,7 @@ impl Catalog {
                         "çocuk",
                         &[
                             ("çocuk", &["Case=Nom", "Number=Sing"]),
-                            ("çocuğu", &["Case=Acc", "Number=Sing"]),
+                            ("çocuğu", &["Case=Acc", "Definite=Def", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("child"),
@@ -3232,7 +3255,7 @@ impl Catalog {
                         "kedi",
                         &[
                             ("kedi", &["Case=Nom", "Number=Sing"]),
-                            ("kediyi", &["Case=Acc", "Number=Sing"]),
+                            ("kediyi", &["Case=Acc", "Definite=Def", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("cat"),
