@@ -5315,6 +5315,18 @@ impl<'a> Chunker<'a> {
             return Ok(());
         }
         let erg_case: Feature = "Case=Erg".parse().expect("Case=Erg");
+        let gen_case: Feature = "Case=Gen".parse().expect("Case=Gen");
+        let is_ru_num_subject = language.as_str().split('-').next() == Some("ru")
+            && nodes.iter().any(|dep| {
+                dep.head == Some(subject)
+                    && dep.relation.relation == UniversalRelation::Nummod
+                    && dep.concept.as_ref().is_some_and(|c| {
+                        matches!(
+                            c.as_str(),
+                            "uast:two" | "uast:three" | "uast:four" | "uast:five"
+                        )
+                    })
+            });
         let is_georgian_past_verb =
             matches!(language.as_str().split('-').next(), Some("ka" | "ne"))
                 && nodes[predicate].upos == UPos::Verb
@@ -5323,7 +5335,9 @@ impl<'a> Chunker<'a> {
                 });
         let is_basque_verb = language.as_str().split('-').next() == Some("eu")
             && nodes[predicate].upos == UPos::Verb;
-        let subject_case = if is_georgian_past_verb || is_basque_verb {
+        let subject_case = if is_ru_num_subject {
+            Some(&gen_case)
+        } else if is_georgian_past_verb || is_basque_verb {
             Some(&erg_case)
         } else {
             self.profile
@@ -5334,6 +5348,14 @@ impl<'a> Chunker<'a> {
         };
         let (_, mut candidates) =
             self.nominal_readings(words, nodes, subject, language, subject_case)?;
+        if is_ru_num_subject
+            && let Some((_, subj_readings)) = candidates.iter_mut().find(|(idx, _)| *idx == subject)
+        {
+            for reading in subj_readings.iter_mut() {
+                reading.retain(|f| f.name != FeatureName::NUMBER);
+                reading.push(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR));
+            }
+        }
         let entry = self
             .catalog
             .lexicon
@@ -5504,13 +5526,27 @@ impl<'a> Chunker<'a> {
                 }
             }
         }
+        if is_ru_num_subject && !explicit_copula && nodes[target].upos == UPos::Adj {
+            let nom_case = Feature::new(FeatureName::CASE, FeatureValue::NOM);
+            readings.retain(|reading| {
+                reading
+                    .iter()
+                    .find(|feature| feature.name == FeatureName::CASE)
+                    .is_none_or(|case| case.covers(&nom_case))
+            });
+            if readings.is_empty() {
+                return Err(LanguageError::new(
+                    "the predicate has no nominative reading agreeing with its numeral subject",
+                ));
+            }
+        }
         candidates.push((target, readings));
         let agreement_features: Vec<_> = self
             .profile
             .agreement
             .marked
             .iter()
-            .filter(|name| !explicit_copula || **name != FeatureName::CASE)
+            .filter(|name| (!explicit_copula && !is_ru_num_subject) || **name != FeatureName::CASE)
             .cloned()
             .collect();
         let reading =

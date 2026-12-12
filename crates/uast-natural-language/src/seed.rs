@@ -530,7 +530,11 @@ impl Catalog {
                     seed_concept("dog"),
                 ),
                 concept(
-                    entry(UPos::Noun, "man", &[("man", &["Number=Sing"])]),
+                    entry(
+                        UPos::Noun,
+                        "man",
+                        &[("man", &["Number=Sing"]), ("men", &["Number=Plur"])],
+                    ),
                     seed_concept("man"),
                 ),
                 concept(

@@ -154,6 +154,20 @@ fn cardinal_numerals_and_russian_paucal_genitive_cross_translate_honestly() {
             .expect("ru->en Два дома большие"),
         "Two houses are big."
     );
+    assert_eq!(
+        SentenceAnalysis::read("Пять домов большие.", &ru)
+            .expect("reads ru Пять домов большие")
+            .realize(&ru, &en, &[])
+            .expect("ru->en Пять домов большие"),
+        "Five houses are big."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Два человека видят дом.", &ru)
+            .expect("reads ru Два человека видят дом")
+            .realize(&ru, &en, &[])
+            .expect("ru->en Два человека видят дом"),
+        "Two men see house."
+    );
 
     // 5. Linguistic honesty: reject Russian numeral gender/case mismatches and
     //    refuse animate accusative paucal until oblique numeral forms are seeded.
