@@ -163,10 +163,50 @@ fn coordination_compound_subjects_and_adversative_clauses_cross_translate() {
         "House is big, but book is not big."
     );
 
-    // 6. Agreement validation: reject singular verb with additive compound subject.
+    // 6. Agreement validation: reject singular verb with additive compound subject
+    //    and reject finite plural/infinitive verb with uniformly singular disjunction,
+    //    while accepting nearest-conjunct disjunctive agreement and coordinated clauses
+    //    following direct objects (`The dog sees the house or the child reads the book.`).
     assert!(
         SentenceAnalysis::read("The dog and the child sees the house.", &en).is_err(),
         "additive compound subject must reject singular verb `sees`"
+    );
+    assert!(
+        SentenceAnalysis::read("The dog or the child see the house.", &en).is_err(),
+        "infinitive `see` must not mask finite singular agreement error on `The dog or the child`"
+    );
+    assert!(
+        SentenceAnalysis::read("You or the dog sees the house.", &en).is_ok(),
+        "disjunctive subject must allow nearest-conjunct agreement (`the dog sees`)"
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog sees the house or the child reads the book.", &en)
+            .expect("reads coordinated clauses after direct object")
+            .realize(&en, &ru, &[])
+            .expect("en->ru coordinated clauses after direct object"),
+        "Собака видит дом или ребёнок читает книгу."
+    );
+    // Cyclic `Conj` graph must return an error promptly instead of hanging.
+    let mut cyclic = SentenceAnalysis::read("The dog and the child see the house.", &en).unwrap();
+    let dog_idx = cyclic
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.form.eq_ignore_ascii_case("dog"))
+        .unwrap();
+    let child_idx = cyclic
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.form.eq_ignore_ascii_case("child"))
+        .unwrap();
+    cyclic.analysis.words[dog_idx].head = Some(child_idx);
+    cyclic.analysis.words[dog_idx].relation = "conj".parse().unwrap();
+    assert!(
+        uast_natural_language::Realizer::new(&uast_natural_language::Catalog::seed_english())
+            .realize(&cyclic.analysis, &en, &LanguageProfile::english())
+            .is_err(),
+        "cyclic Conj graph must return Err rather than hanging"
     );
 }
 
@@ -331,6 +371,38 @@ fn reflexive_pronouns_and_binding_cross_translate_honestly() {
             .realize(&es, &ru, &[])
             .expect("es->ru se"),
         "Собака видит себя."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Yo me veo.", &es)
+            .expect("reads es bound me")
+            .realize(&es, &en, &[])
+            .expect("es->en bound me"),
+        "I see myself."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog and I see ourselves.", &en)
+            .expect("reads compound subject reflexive")
+            .realize(&en, &ru, &[])
+            .expect("en->ru compound subject reflexive"),
+        "Собака и я видим себя."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Weil ich mich sehe, ist das Haus groß.", &de)
+            .expect("reads fronted German weil reflexive")
+            .realize(&de, &en, &[])
+            .expect("de->en fronted weil reflexive"),
+        "The house is big because I see myself."
+    );
+    // Malagasy non-pro-drop declarative with a lone NP reads that NP as Nsubj, not Obj.
+    let mg = tag("mg");
+    let mg_lone =
+        SentenceAnalysis::read("Mahita ny alika.", &mg).expect("reads Malagasy lone subject");
+    assert!(
+        mg_lone.analysis.words.iter().any(|w| {
+            w.form == "alika" && w.relation.relation == uast_core::UniversalRelation::Nsubj
+        }),
+        "Malagasy lone NP `ny alika` must be Nsubj, not Obj: {:?}",
+        mg_lone.analysis.words
     );
     assert_eq!(
         SentenceAnalysis::read("Mi vidas min.", &eo)

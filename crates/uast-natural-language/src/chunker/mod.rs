@@ -977,6 +977,7 @@ impl<'a> Chunker<'a> {
             let mut at = 0;
             let root = self.gerund_clause(&words, &mut nodes, &mut at, language)?;
             self.case_from_relation(&words, &mut nodes, language)?;
+            self.resolve_reflexive_binding(&mut nodes)?;
             self.finish(
                 &forms,
                 words.len(),
@@ -1049,6 +1050,7 @@ impl<'a> Chunker<'a> {
             let root = self.v2_subordinate_clause(&words, &mut nodes, &mut at, language)?;
             self.predicate_agreement(&words, &mut nodes, root, language)?;
             self.case_from_relation(&words, &mut nodes, language)?;
+            self.resolve_reflexive_binding(&mut nodes)?;
             self.finish(
                 &forms,
                 words.len(),
@@ -1152,6 +1154,7 @@ impl<'a> Chunker<'a> {
             };
             self.predicate_agreement(&words, &mut nodes, root, language)?;
             self.case_from_relation(&words, &mut nodes, language)?;
+            self.resolve_reflexive_binding(&mut nodes)?;
             self.finish(
                 &forms,
                 words.len(),
@@ -3779,6 +3782,7 @@ impl<'a> Chunker<'a> {
                     let nominative = nom_check == Some(true);
                     let non_nominative = nom_check == Some(false);
                     let dropped_subject = verb_initial
+                        && self.profile.null_subject.allows(&nodes[verb].features)
                         && !more_follows
                         && !nominative
                         && self.valency_of(&words[verb], language) == Some(true);
@@ -4952,6 +4956,12 @@ impl<'a> Chunker<'a> {
             }) && (ClauseOrder::of(self.profile) != ClauseOrder::VerbLast
                 || self.starts_noun_phrase(words, *at + 1))
             {
+                let saved_at = *at;
+                let saved_nodes = nodes.to_vec();
+                let has_preceding_predicate = nodes[..noun].iter().any(|n| {
+                    n.upos == UPos::Verb
+                        || (n.head.is_none() && n.relation.relation == UniversalRelation::Root)
+                });
                 let conjunction = *at;
                 *at += 1;
                 let other = self.noun_phrase_inner(
@@ -4961,6 +4971,22 @@ impl<'a> Chunker<'a> {
                     language,
                     stop_before_predicative_adj,
                 )?;
+                let followed_by_clause_pred = has_preceding_predicate
+                    && words.get(*at).is_some_and(|next| {
+                        matches!(next.upos, UPos::Verb | UPos::Aux)
+                            || (next.upos == UPos::Part
+                                && next
+                                    .features
+                                    .iter()
+                                    .any(|f| f.name == FeatureName::POLARITY))
+                            || (next.upos == UPos::Pron && self.clitic_inflection(next).is_some())
+                            || (!self.profile.predicate.needs_a_verb() && next.upos == UPos::Adj)
+                    });
+                if followed_by_clause_pred {
+                    *at = saved_at;
+                    nodes.clone_from_slice(&saved_nodes);
+                    break;
+                }
                 self.attach(nodes, conjunction, other, UniversalRelation::Cc);
                 // 静岡県に: in a language that marks its phrases with
                 // particles, the particle right after the second noun marks
@@ -5211,11 +5237,15 @@ impl<'a> Chunker<'a> {
                 // A coordinated nominal (`Conj`) inherits the syntactic case role
                 // of its coordination head (`Nsubj`, `Obj`, `Iobj`, `Obl`).
                 let mut role_node = noun;
-                while nodes[role_node].relation.relation == UniversalRelation::Conj
+                let mut steps = 0;
+                while steps < nodes.len()
+                    && nodes[role_node].relation.relation == UniversalRelation::Conj
                     && let Some(h) = nodes[role_node].head
+                    && h < nodes.len()
                     && matches!(nodes[h].upos, UPos::Noun | UPos::Propn | UPos::Pron)
                 {
                     role_node = h;
+                    steps += 1;
                 }
                 self.profile
                     .case
@@ -5418,7 +5448,62 @@ impl<'a> Chunker<'a> {
             }) else {
                 continue;
             };
-            let subj_person = if matches!(nodes[subj_idx].upos, UPos::Noun | UPos::Propn) {
+            let mut subj_conjuncts = Vec::new();
+            let mut subj_stack = vec![subj_idx];
+            while let Some(curr) = subj_stack.pop() {
+                for (c_idx, dep) in nodes.iter().enumerate() {
+                    if dep.head == Some(curr)
+                        && dep.relation.relation == UniversalRelation::Conj
+                        && !subj_conjuncts.contains(&c_idx)
+                    {
+                        subj_conjuncts.push(c_idx);
+                        subj_stack.push(c_idx);
+                    }
+                }
+            }
+            let subj_has_and_conj = subj_conjuncts.iter().any(|&c_idx| {
+                nodes.iter().any(|cc| {
+                    cc.head == Some(c_idx)
+                        && cc.relation.relation == UniversalRelation::Cc
+                        && (cc.concept.as_ref().map(|c| c.as_str()) == Some("uast:and")
+                            || matches!(
+                                cc.lemma
+                                    .as_deref()
+                                    .unwrap_or(&cc.form)
+                                    .to_lowercase()
+                                    .as_str(),
+                                "and" | "und" | "y" | "e" | "et" | "и" | "kaj"
+                            ))
+                })
+            });
+            let subj_person = if subj_has_and_conj {
+                let mut best_rank: Option<u8> = None;
+                for c_idx in std::iter::once(subj_idx).chain(subj_conjuncts.iter().copied()) {
+                    let rank = if matches!(nodes[c_idx].upos, UPos::Noun | UPos::Propn) {
+                        Some(3)
+                    } else {
+                        nodes[c_idx]
+                            .features
+                            .iter()
+                            .find(|f| f.name == FeatureName::PERSON && f.values.len() == 1)
+                            .and_then(|f| f.values.first())
+                            .and_then(|v| match v.as_str() {
+                                "1" => Some(1),
+                                "2" => Some(2),
+                                "3" => Some(3),
+                                _ => None,
+                            })
+                    };
+                    if let Some(r) = rank {
+                        best_rank = Some(best_rank.map_or(r, |b| b.min(r)));
+                    }
+                }
+                best_rank.map(|r| match r {
+                    1 => Feature::new(FeatureName::PERSON, FeatureValue::FIRST),
+                    2 => Feature::new(FeatureName::PERSON, FeatureValue::SECOND),
+                    _ => Feature::new(FeatureName::PERSON, FeatureValue::THIRD),
+                })
+            } else if matches!(nodes[subj_idx].upos, UPos::Noun | UPos::Propn) {
                 Some(Feature::new(FeatureName::PERSON, FeatureValue::THIRD))
             } else {
                 nodes[subj_idx]
@@ -5427,15 +5512,6 @@ impl<'a> Chunker<'a> {
                     .find(|f| f.name == FeatureName::PERSON && f.values.len() == 1)
                     .cloned()
             };
-            let subj_has_and_conj = nodes.iter().any(|dep| {
-                dep.head == Some(subj_idx)
-                    && dep.relation.relation == UniversalRelation::Conj
-                    && nodes.iter().any(|cc| {
-                        cc.head == Some(dep.head.unwrap_or(subj_idx))
-                            || (cc.relation.relation == UniversalRelation::Cc
-                                && cc.concept.as_ref().map(|c| c.as_str()) == Some("uast:and"))
-                    })
-            });
             let subj_number = if subj_has_and_conj {
                 Some(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR))
             } else {
@@ -5644,43 +5720,74 @@ impl<'a> Chunker<'a> {
             } else {
                 None
             };
-            let mut highest_person: Option<u8> = None;
-            for idx in std::iter::once(subject).chain(conjuncts.iter().copied()) {
-                let p = if matches!(nodes[idx].upos, UPos::Noun | UPos::Propn) {
-                    Some(3)
+            let expected_person: Option<Feature> = if saw_disjunctive {
+                // Disjunctive coordination (`You or the dog sees the house.`)
+                // follows nearest-conjunct (last-conjunct) person agreement.
+                let nearest = conjuncts.iter().copied().max().unwrap_or(subject);
+                if matches!(nodes[nearest].upos, UPos::Noun | UPos::Propn) {
+                    Some(Feature::new(FeatureName::PERSON, FeatureValue::THIRD))
                 } else {
-                    nodes[idx]
+                    nodes[nearest]
                         .features
                         .iter()
                         .find(|f| f.name == FeatureName::PERSON && f.values.len() == 1)
-                        .and_then(|f| f.values.first())
-                        .and_then(|v| match v.as_str() {
-                            "1" => Some(1),
-                            "2" => Some(2),
-                            "3" => Some(3),
-                            _ => None,
-                        })
-                };
-                if let Some(rank) = p {
-                    highest_person = Some(highest_person.map_or(rank, |best| best.min(rank)));
+                        .cloned()
                 }
-            }
-            let expected_person: Option<Feature> = highest_person.map(|rank| match rank {
-                1 => Feature::new(FeatureName::PERSON, FeatureValue::FIRST),
-                2 => Feature::new(FeatureName::PERSON, FeatureValue::SECOND),
-                _ => Feature::new(FeatureName::PERSON, FeatureValue::THIRD),
-            });
+            } else {
+                let mut highest_person: Option<u8> = None;
+                for idx in std::iter::once(subject).chain(conjuncts.iter().copied()) {
+                    let p = if matches!(nodes[idx].upos, UPos::Noun | UPos::Propn) {
+                        Some(3)
+                    } else {
+                        nodes[idx]
+                            .features
+                            .iter()
+                            .find(|f| f.name == FeatureName::PERSON && f.values.len() == 1)
+                            .and_then(|f| f.values.first())
+                            .and_then(|v| match v.as_str() {
+                                "1" => Some(1),
+                                "2" => Some(2),
+                                "3" => Some(3),
+                                _ => None,
+                            })
+                    };
+                    if let Some(rank) = p {
+                        highest_person = Some(highest_person.map_or(rank, |best| best.min(rank)));
+                    }
+                }
+                highest_person.map(|rank| match rank {
+                    1 => Feature::new(FeatureName::PERSON, FeatureValue::FIRST),
+                    2 => Feature::new(FeatureName::PERSON, FeatureValue::SECOND),
+                    _ => Feature::new(FeatureName::PERSON, FeatureValue::THIRD),
+                })
+            };
             if let Some(expected_number) = expected_number
                 && self.profile.agreement.marked.contains(&FeatureName::NUMBER)
                 && let Some(entry) = self.catalog.lexicon.get(words[target].lexeme_index)
             {
+                let require_finite = !predicate_is_nonfinite
+                    && nodes[target].upos == UPos::Verb
+                    && !nodes.iter().any(|dep| {
+                        dep.head == Some(target) && dep.relation.relation == UniversalRelation::Aux
+                    });
                 let mut matching: Vec<_> = entry
                     .matching_inflections(&words[target].form)
                     .filter(|inf| {
-                        inf.features
-                            .iter()
-                            .find(|f| f.name == FeatureName::NUMBER)
-                            .is_none_or(|num| num.covers(&expected_number))
+                        let finite_ok = !require_finite
+                            || !inf.features.iter().any(|f| {
+                                (f.name == FeatureName::VERB_FORM
+                                    && f.values
+                                        .iter()
+                                        .any(|v| matches!(v.as_str(), "Inf" | "Part" | "Ger")))
+                                    || (f.name == FeatureName::MOOD
+                                        && f.values.iter().any(|v| v.as_str() == "Imp"))
+                            });
+                        finite_ok
+                            && inf
+                                .features
+                                .iter()
+                                .find(|f| f.name == FeatureName::NUMBER)
+                                .is_none_or(|num| num.covers(&expected_number))
                             && expected_person.as_ref().is_none_or(|ep| {
                                 inf.features
                                     .iter()
@@ -5700,17 +5807,10 @@ impl<'a> Chunker<'a> {
                         words[target].form
                     )));
                 }
-                if let Some(best) = matching.drain(..).find(|feats| {
-                    feats.iter().any(|f| f.covers(&expected_number))
-                        && !feats.iter().any(|f| {
-                            (f.name == FeatureName::VERB_FORM
-                                && f.values
-                                    .iter()
-                                    .any(|v| matches!(v.as_str(), "Inf" | "Part")))
-                                || (f.name == FeatureName::MOOD
-                                    && f.values.iter().any(|v| v.as_str() == "Imp"))
-                        })
-                }) {
+                if let Some(best) = matching
+                    .drain(..)
+                    .find(|feats| feats.iter().any(|f| f.covers(&expected_number)))
+                {
                     nodes[target].features = best;
                 }
             }

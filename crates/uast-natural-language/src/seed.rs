@@ -2055,14 +2055,16 @@ impl Catalog {
                     )),
                     seed_concept("give"),
                 ),
-                entry_in(es, UPos::Pron, "me", &[("me", &["Clitic=Yes"])]),
                 entry_in(es, UPos::Pron, "lo", &[("lo", &["Clitic=Yes"])]),
                 concept(
                     entry_in(
                         es,
                         UPos::Pron,
                         "yo",
-                        &[("yo", &["Case=Nom", "Number=Sing", "Person=1"])],
+                        &[
+                            ("yo", &["Case=Nom", "Number=Sing", "Person=1"]),
+                            ("me", &["Case=Acc", "Clitic=Yes", "Number=Sing", "Person=1"]),
+                        ],
                     ),
                     seed_concept("i"),
                 ),

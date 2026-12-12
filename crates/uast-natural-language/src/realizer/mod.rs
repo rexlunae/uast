@@ -2813,18 +2813,22 @@ fn assign_case(
     let conj_heads: Vec<usize> = (0..analysis.words.len())
         .map(|idx| {
             let mut curr = idx;
-            while analysis.words[curr].relation.relation == UniversalRelation::Conj
+            let mut steps = 0;
+            while steps < analysis.words.len()
+                && analysis.words[curr].relation.relation == UniversalRelation::Conj
                 && matches!(
                     analysis.words[curr].upos,
                     UPos::Noun | UPos::Propn | UPos::Pron
                 )
                 && let Some(h) = analysis.words[curr].head
+                && h < analysis.words.len()
                 && matches!(
                     analysis.words[h].upos,
                     UPos::Noun | UPos::Propn | UPos::Pron
                 )
             {
                 curr = h;
+                steps += 1;
             }
             curr
         })
