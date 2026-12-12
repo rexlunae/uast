@@ -685,4 +685,59 @@ fn devin_review_regression_cases_for_indirect_wh_and_hiligaynon() {
         en_saw.realize(&en, &hil, &[]).is_err(),
         "Hiligaynon past `saw` must be refused instead of reversing roles with patient-focus `nakita`"
     );
+
+    // 7. French and Spanish direct object `wh`-questions with a control verb
+    //    invert cleanly (`Que veut voir le chien?`, `Qué quiere ver el perro?`),
+    //    while French indirect `qui` under a control verb keeps non-inverted order.
+    let es = tag("es");
+    let en_want_see_q = SentenceAnalysis::read("What does the dog want to see?", &en)
+        .expect("reads en What does the dog want to see?");
+    assert_eq!(
+        en_want_see_q.realize(&en, &fr, &[]).unwrap(),
+        "Que veut voir le chien?"
+    );
+    assert_eq!(
+        en_want_see_q.realize(&en, &es, &[]).unwrap(),
+        "Qué quiere ver el perro?"
+    );
+    let en_indirect_want_see =
+        SentenceAnalysis::read("The child knows who the dog wants to see.", &en)
+            .expect("reads en The child knows who the dog wants to see.");
+    assert_eq!(
+        en_indirect_want_see.realize(&en, &fr, &[]).unwrap(),
+        "L'enfant sait qui le chien veut voir."
+    );
+
+    // 8. Nested German `fragen will, wen der Hund sieht.` attaches the inner
+    //    `Ccomp` to `fragen` (not `will`) and still linearizes it after `will`.
+    let de_fragen_will = SentenceAnalysis::read(
+        "Das Kind weiß, dass der Mann fragen will, wen der Hund sieht.",
+        &de,
+    )
+    .expect("reads de Das Kind weiß, dass der Mann fragen will, wen der Hund sieht.");
+    let fragen_idx = de_fragen_will
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.form == "fragen")
+        .expect("fragen token");
+    let sieht_idx = de_fragen_will
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.form == "sieht")
+        .expect("sieht token");
+    assert_eq!(
+        de_fragen_will.analysis.words[sieht_idx].head,
+        Some(fragen_idx),
+        "inner indirect question `sieht` must attach to `fragen`, not `will`"
+    );
+    assert_eq!(
+        de_fragen_will.realize(&de, &de, &[]).unwrap(),
+        "Das Kind weiß, dass der Mann fragen will, wen der Hund sieht."
+    );
+    assert_eq!(
+        de_fragen_will.realize(&de, &en, &[]).unwrap(),
+        "The child knows that the man wants to ask who the dog sees."
+    );
 }

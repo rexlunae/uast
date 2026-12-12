@@ -817,10 +817,62 @@ impl Linearization {
                     )
                 })
                 .unwrap_or(after_kids.len());
+            // When a German verb-final control verb (`will`) governs an
+            // infinitival `Xcomp` (`fragen`) that itself takes an extraposed
+            // `Ccomp`/`Advcl` (`Das Kind weiß, dass der Mann fragen will, wen
+            // der Hund sieht.`), emit the infinitive before `will` and emit its
+            // clausal complement after `will`.
+            let mut deferred_xcomp_clauses: Vec<usize> = Vec::new();
             for &kid in &after_kids[..post_verb_start] {
+                if analysis.words[kid].relation.relation == UniversalRelation::Xcomp {
+                    let xcomp_clause = children[kid].iter().copied().find(|&xkid| {
+                        matches!(
+                            analysis.words[xkid].relation.relation,
+                            UniversalRelation::Ccomp | UniversalRelation::Advcl
+                        )
+                    });
+                    if let Some(clause_kid) = xcomp_clause {
+                        deferred_xcomp_clauses.push(clause_kid);
+                        // Emit `kid` while skipping `clause_kid` (and keeping
+                        // any `child_skip` from `wh`-extraction).
+                        let effective_skip = Some(clause_kid);
+                        if child_skip.is_none() {
+                            self.emit(analysis, ordering, kid, false, effective_skip, seen, out)?;
+                        } else {
+                            // Emit `kid`'s non-skipped children and `kid` directly.
+                            if !std::mem::replace(&mut seen[kid], true) {
+                                for &xkid in &children[kid] {
+                                    if Some(xkid) == child_skip || xkid == clause_kid {
+                                        continue;
+                                    }
+                                    if keys[xkid].0 == Side::Before {
+                                        self.emit(
+                                            analysis, ordering, xkid, false, None, seen, out,
+                                        )?;
+                                    }
+                                }
+                                out.push(kid);
+                                for &xkid in &children[kid] {
+                                    if Some(xkid) == child_skip || xkid == clause_kid {
+                                        continue;
+                                    }
+                                    if keys[xkid].0 == Side::After {
+                                        self.emit(
+                                            analysis, ordering, xkid, false, None, seen, out,
+                                        )?;
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
                 self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
             }
             out.push(at);
+            for clause_kid in deferred_xcomp_clauses {
+                self.emit(analysis, ordering, clause_kid, false, None, seen, out)?;
+            }
             for &kid in &after_kids[post_verb_start..] {
                 self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
             }

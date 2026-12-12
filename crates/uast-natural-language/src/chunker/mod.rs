@@ -2923,10 +2923,12 @@ impl<'a> Chunker<'a> {
                         verb
                     };
                     // Nested German verb-final `Ccomp` (`Das Kind weiß, dass der
-                    // Hund denkt, dass das Haus groß ist.` or `Das Kind weiß,
-                    // dass der Mann weiß, wen der Hund sieht.`): attach the inner
-                    // complement clause to this subordinate verb rather than
-                    // leaving `dass` or the `wh`-pronoun for the outer matrix loop.
+                    // Hund denkt, dass das Haus groß ist.`, `Das Kind weiß, dass
+                    // der Mann fragen will, wen der Hund sieht.`): attach the
+                    // inner complement clause to the lexical `verb` (e.g.,
+                    // `fragen` under `will`, or `weiß` directly) rather than
+                    // leaving it for the outer matrix loop or attaching it to
+                    // the control verb `will`.
                     loop {
                         if words.get(*at).is_some_and(|next| {
                             next.upos == UPos::Sconj
@@ -2947,7 +2949,7 @@ impl<'a> Chunker<'a> {
                                 self.v2_subordinate_clause(words, nodes, at, language)?;
                             self.predicate_agreement(words, nodes, reported, language)?;
                             self.attach(nodes, marker, reported, UniversalRelation::Mark);
-                            self.attach(nodes, reported, clause_head, UniversalRelation::Ccomp);
+                            self.attach(nodes, reported, verb, UniversalRelation::Ccomp);
                         } else if words.get(*at).is_some_and(|next| {
                             next.upos == UPos::Pron
                                 && next.features.iter().any(|f| {
@@ -2959,7 +2961,7 @@ impl<'a> Chunker<'a> {
                             let reported =
                                 self.v2_subordinate_clause(words, nodes, at, language)?;
                             self.predicate_agreement(words, nodes, reported, language)?;
-                            self.attach(nodes, reported, clause_head, UniversalRelation::Ccomp);
+                            self.attach(nodes, reported, verb, UniversalRelation::Ccomp);
                         } else {
                             break;
                         }
