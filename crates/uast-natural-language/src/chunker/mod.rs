@@ -4041,12 +4041,22 @@ impl<'a> Chunker<'a> {
                 .features
                 .iter()
                 .any(|f| f.name == FeatureName::VOICE);
+            // Only strip default passive agreement when falling back from an
+            // unmarked masculine singular form; preserve overt feminine/plural
+            // object agreement in French (`que le chien a vue`).
+            let overt_french_agreement = lang_base == "fr"
+                && part_inf.features.iter().any(|f| {
+                    (f.name == FeatureName::GENDER && f.values.iter().any(|v| v.as_str() == "Fem"))
+                        || (f.name == FeatureName::NUMBER
+                            && f.values.iter().any(|v| v.as_str() == "Plur"))
+                });
             let mut feats: Vec<Feature> = part_inf
                 .features
                 .iter()
                 .filter(|f| {
                     f.name != FeatureName::VOICE
                         && (!fell_back_to_passive
+                            || overt_french_agreement
                             || !matches!(f.name.as_str(), "Gender" | "Number"))
                 })
                 .cloned()
@@ -4520,7 +4530,10 @@ impl<'a> Chunker<'a> {
                 });
                 let lang_base = language.as_str().split('-').next().unwrap_or("");
                 let deg_feat: Feature = if !has_than && noun_has_def_det && lang_base == "es" {
-                    "Degree=Sup".parse().expect("Degree=Sup")
+                    // Spanish `la casa más grande` without an explicit standard
+                    // (`que ...`) is genuinely ambiguous between comparative
+                    // ("the bigger house") and superlative ("the biggest house").
+                    "Degree=Cmp,Sup".parse().expect("Degree=Cmp,Sup")
                 } else {
                     "Degree=Cmp".parse().expect("Degree=Cmp")
                 };

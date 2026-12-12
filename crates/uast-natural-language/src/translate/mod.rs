@@ -1133,6 +1133,39 @@ impl Translator {
                 source_perf_origins.insert(idx);
             }
         }
+        // Nonpast completive (`Aspect=Perf` without `Tense=Past` and without a
+        // perfect auxiliary, e.g. Japanese `読んじゃう` = `Tense=Pres, Aspect=Perf`)
+        // carries distinct completive meaning. Refuse rather than silently
+        // dropping `Aspect=Perf` to plain present in a target that lacks it.
+        if from_base != to_base {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.upos == UPos::Verb
+                    && word.features.contains(&aspect_perf_feature)
+                    && !word.features.contains(&past_feature)
+                    && !source_perf_origins.contains(&idx)
+                {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot express nonpast completive aspect for {:?}",
+                        word.form
+                    )));
+                }
+            }
+        }
+        // Preserve genuine comparative/superlative surface ambiguity (e.g.
+        // Spanish `la casa más grande` without an explicit `que` standard):
+        // refuse when crossing into a target that forces a choice.
+        let has_ambiguous_cmp_sup = out.words.iter().any(|word| {
+            word.features.iter().any(|f| {
+                f.name == FeatureName::DEGREE
+                    && f.values.iter().any(|v| v.as_str() == "Cmp")
+                    && f.values.iter().any(|v| v.as_str() == "Sup")
+            })
+        });
+        if has_ambiguous_cmp_sup && from_base != to_base && to_base != "es" {
+            return Err(LanguageError::new(format!(
+                "ambiguous comparative/superlative degree in {from} cannot be disambiguated for {to}"
+            )));
+        }
         for &verb_idx in &source_perf_origins {
             let have_aux_idx = out.words.iter().position(|dep| {
                 dep.head == Some(verb_idx)

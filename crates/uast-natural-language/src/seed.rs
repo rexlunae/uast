@@ -909,6 +909,18 @@ impl Catalog {
                                 ],
                             ),
                             ("vu", &["Tense=Past", "VerbForm=Part"]),
+                            (
+                                "vue",
+                                &["Gender=Fem", "Number=Sing", "Tense=Past", "VerbForm=Part"],
+                            ),
+                            (
+                                "vus",
+                                &["Gender=Masc", "Number=Plur", "Tense=Past", "VerbForm=Part"],
+                            ),
+                            (
+                                "vues",
+                                &["Gender=Fem", "Number=Plur", "Tense=Past", "VerbForm=Part"],
+                            ),
                             ("voir", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -1161,6 +1173,18 @@ impl Catalog {
                                 ],
                             ),
                             ("lu", &["Tense=Past", "VerbForm=Part"]),
+                            (
+                                "lue",
+                                &["Gender=Fem", "Number=Sing", "Tense=Past", "VerbForm=Part"],
+                            ),
+                            (
+                                "lus",
+                                &["Gender=Masc", "Number=Plur", "Tense=Past", "VerbForm=Part"],
+                            ),
+                            (
+                                "lues",
+                                &["Gender=Fem", "Number=Plur", "Tense=Past", "VerbForm=Part"],
+                            ),
                             ("lire", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -2077,7 +2101,11 @@ impl Catalog {
                         es,
                         UPos::Adv,
                         "más",
-                        &[("más", &["Degree=Cmp"]), ("más", &["Degree=Sup"])],
+                        &[
+                            ("más", &["Degree=Cmp"]),
+                            ("más", &["Degree=Sup"]),
+                            ("más", &["Degree=Cmp,Sup"]),
+                        ],
                     ),
                     seed_concept("more"),
                 ),

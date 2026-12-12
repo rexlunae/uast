@@ -560,22 +560,26 @@ fn review_fixes_romance_superlatives_chained_hops_same_lang_perfect_and_ja_compl
         "Le chien voit la maison la plus grande."
     );
 
-    // 2. Spanish generated superlative (`El perro ve la casa más grande.`)
-    //    reads cleanly and round-trips both `es -> es` and `es -> en` / `es -> ru`,
-    //    while indefinite `una casa más grande` stays comparative (`a bigger house`).
-    let es_sup = SentenceAnalysis::read("El perro ve la casa más grande.", &es)
-        .expect("reads Spanish superlative");
+    // 2. Spanish definite `la casa más grande` without an explicit `que` standard
+    //    is genuinely ambiguous between comparative ("the bigger house") and
+    //    superlative ("the biggest house"): preserve `Degree=Cmp,Sup` for `es -> es`
+    //    round-trips and refuse honestly when crossing into targets that must choose,
+    //    while explicit standards (`que el libro`) and indefinites (`una casa más grande`)
+    //    disambiguate cleanly as comparative — and heavy comparative phrases follow
+    //    the head noun in English (`the house bigger than the book`).
+    let es_ambig =
+        SentenceAnalysis::read("El perro ve la casa más grande.", &es).expect("reads Spanish más");
     assert_eq!(
-        es_sup.realize(&es, &es, &[]).expect("es->es superlative"),
+        es_ambig.realize(&es, &es, &[]).expect("es->es round-trip"),
         "El perro ve la casa más grande."
     );
-    assert_eq!(
-        es_sup.realize(&es, &en, &[]).expect("es->en superlative"),
-        "The dog sees the biggest house."
+    assert!(
+        es_ambig.realize(&es, &en, &[]).is_err(),
+        "ambiguous Spanish `la casa más grande` must not guess comparative vs superlative in English"
     );
-    assert_eq!(
-        es_sup.realize(&es, &ru, &[]).expect("es->ru superlative"),
-        "Собака видит самый большой дом."
+    assert!(
+        es_ambig.realize(&es, &ru, &[]).is_err(),
+        "ambiguous Spanish `la casa más grande` must not guess comparative vs superlative in Russian"
     );
     assert_eq!(
         SentenceAnalysis::read("El perro ve una casa más grande.", &es)
@@ -584,9 +588,24 @@ fn review_fixes_romance_superlatives_chained_hops_same_lang_perfect_and_ja_compl
             .expect("es->en indefinite comparative"),
         "The dog sees a bigger house."
     );
+    let es_heavy_cmp = SentenceAnalysis::read("El perro ve la casa más grande que el libro.", &es)
+        .expect("reads Spanish comparative with explicit standard");
+    assert_eq!(
+        es_heavy_cmp
+            .realize(&es, &en, &[])
+            .expect("es->en heavy comparative"),
+        "The dog sees the house bigger than the book."
+    );
+    assert_eq!(
+        es_heavy_cmp
+            .realize(&es, &ru, &[])
+            .expect("es->ru heavy comparative"),
+        "Собака видит дом больше книги."
+    );
 
     // 3. French & Spanish perfect same-language round-trips (`fr -> fr`, `es -> es`)
-    //    keep the active invariant participle reading cleanly.
+    //    keep the active invariant participle reading cleanly, AND French active
+    //    object-agreeing past participles (`que le chien a vue`) preserve Gender/Number.
     assert_eq!(
         SentenceAnalysis::read("El perro ha visto la casa.", &es)
             .expect("reads Spanish perfect")
@@ -600,6 +619,31 @@ fn review_fixes_romance_superlatives_chained_hops_same_lang_perfect_and_ja_compl
             .realize(&fr, &fr, &[])
             .expect("fr->fr perfect round-trip"),
         "Le chien a vu la maison."
+    );
+    let fr_rel_perf = SentenceAnalysis::read("Le chien voit la maison que le chien a vue.", &fr)
+        .expect("reads French relative clause with agreeing active participle vue");
+    let vue_word = fr_rel_perf
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form == "vue")
+        .expect("vue word present");
+    assert!(
+        vue_word
+            .features
+            .iter()
+            .any(|f| f.name.as_str() == "Gender" && f.values.iter().any(|v| v.as_str() == "Fem"))
+            && vue_word.features.iter().any(|f| {
+                f.name.as_str() == "Number" && f.values.iter().any(|v| v.as_str() == "Sing")
+            }),
+        "French `que le chien a vue` must preserve Gender=Fem and Number=Sing on `vue`: {:?}",
+        vue_word.features
+    );
+    assert_eq!(
+        fr_rel_perf
+            .realize(&fr, &fr, &[])
+            .expect("fr->fr relative perfect round-trip"),
+        "Le chien voit la maison que le chien a vue."
     );
 
     // 4. Chained hops (`en -> es -> en` and `en -> fr -> en` via `Translator::translate`
@@ -651,14 +695,17 @@ fn review_fixes_romance_superlatives_chained_hops_same_lang_perfect_and_ja_compl
     assert_eq!(back_from_fr.text, "The dog sees the biggest house.");
 
     // 5. Japanese nonpast completive (`子供は本を読んじゃう。`, `Aspect=Perf, Tense=Pres`)
-    //    must NOT be shifted into English past-completed present perfect (`has read`).
+    //    must NOT be shifted into English past-completed present perfect (`has read`)
+    //    and must NOT silently drop completive aspect into plain present in Esperanto.
+    let eo = tag("eo");
     let ja_completive = SentenceAnalysis::read("子供は本を読んじゃう。", &ja)
         .expect("reads Japanese nonpast completive");
-    let ja_en = ja_completive.realize(&ja, &en, &[]);
-    if let Ok(ref text) = ja_en {
-        assert!(
-            !text.contains("has read"),
-            "Japanese nonpast completive must not shift into past perfect: got {text:?}"
-        );
-    }
+    assert!(
+        ja_completive.realize(&ja, &en, &[]).is_err(),
+        "Japanese nonpast completive must refuse rather than shifting to English past perfect or dropping completion"
+    );
+    assert!(
+        ja_completive.realize(&ja, &eo, &[]).is_err(),
+        "Japanese nonpast completive must refuse rather than silently dropping completion in Esperanto"
+    );
 }

@@ -223,6 +223,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Aux, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8).only(&["Polarity=Neg"]),
         ];
@@ -526,6 +529,9 @@ impl LanguageProfile {
             Rule::after(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
@@ -624,6 +630,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Nsubj, 2),
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 4).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Cmp"]),
@@ -1389,6 +1396,9 @@ impl LanguageProfile {
             Rule::after(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
@@ -1639,6 +1649,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
@@ -2162,6 +2175,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
@@ -2213,6 +2229,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+            // Heavy comparative adjective phrases with an explicit standard
+            // follow their head noun.
+            Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
