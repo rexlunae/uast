@@ -49,6 +49,17 @@ fn is_become_verb(word: &Word) -> bool {
         || matches!(word.lemma.as_str(), "become" | "なる" | "werden")
 }
 
+/// Whether `word` is a modal, future, or dummy-do auxiliary that cannot serve
+/// as a bare copula (`UniversalRelation::Cop`) in verbal-predicate languages.
+fn is_non_copula_aux(word: &Word) -> bool {
+    word.concept.as_ref().is_some_and(|c| {
+        matches!(
+            c.as_str(),
+            "uast:will_aux" | "uast:can_modal" | "uast:do_aux"
+        )
+    })
+}
+
 /// Returns the index of the first `,` token outside any balanced quotation.
 fn find_comma_outside_quotes(tokens: &[(String, TokenKind, Span)]) -> Option<usize> {
     let mut double_ascii = false;
@@ -2010,7 +2021,7 @@ impl<'a> Chunker<'a> {
                 UPos::Adj
                     if words
                         .get(*at + 1)
-                        .is_some_and(|next| next.upos == UPos::Aux) =>
+                        .is_some_and(|next| next.upos == UPos::Aux && !is_non_copula_aux(next)) =>
                 {
                     let adj = *at;
                     let cop = *at + 1;
@@ -2024,7 +2035,7 @@ impl<'a> Chunker<'a> {
                     }
                     return Ok(adj);
                 }
-                UPos::Aux if object.is_some() => {
+                UPos::Aux if object.is_some() && !is_non_copula_aux(word) => {
                     let pred = object.take().expect("checked");
                     let cop = *at;
                     *at += 1;
@@ -2482,10 +2493,14 @@ impl<'a> Chunker<'a> {
                 // over the complement verb rather than the modal itself. Refuse
                 // that distinct scope honestly until complement-scope negation
                 // is represented separately.
-                let is_modal_aux = words[copula]
-                    .concept
-                    .as_ref()
-                    .is_some_and(|c| c.as_str() == "uast:can_modal");
+                let is_modal_aux = words[copula].concept.as_ref().is_some_and(|c| {
+                    matches!(c.as_str(), "uast:can_modal" | "uast:will_aux")
+                        || (*c == uast_core::ConceptId::COPULA
+                            && words[copula].features.iter().any(|f| {
+                                f.name == FeatureName::TENSE
+                                    && f.values.iter().any(|v| v.as_str() == "Fut")
+                            }))
+                });
                 let has_post_modal_neg = post_copula_modifiers.iter().any(|&m| {
                     words[m].features.iter().any(|f| {
                         f.name == FeatureName::POLARITY
@@ -2505,12 +2520,43 @@ impl<'a> Chunker<'a> {
                 }
                 return Ok(verb);
             }
-            Some(UPos::Adj) => {
+            Some(UPos::Aux)
+                if words[*at]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| *c == uast_core::ConceptId::COPULA) =>
+            {
+                // Modal/future auxiliary + infinitive copula + predicate
+                // (e.g. English *will be big*, *will not be big*, *can be big*).
+                let inner_cop = *at;
+                let pred = self.copular(words, nodes, at, subject, language)?;
+                if !nodes[inner_cop]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::VERB_FORM)
+                {
+                    nodes[inner_cop]
+                        .features
+                        .push("VerbForm=Inf".parse().expect("VerbForm=Inf"));
+                }
+                self.attach(nodes, copula, pred, UniversalRelation::Aux);
+                for modifier in post_copula_modifiers {
+                    self.attach(nodes, modifier, pred, UniversalRelation::Advmod);
+                }
+                return Ok(pred);
+            }
+            Some(UPos::Adj)
+                if !(self.profile.predicate.needs_a_verb()
+                    && is_non_copula_aux(&words[copula])) =>
+            {
                 let adjective = *at;
                 *at += 1;
                 adjective
             }
-            Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
+            Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num)
+                if !(self.profile.predicate.needs_a_verb()
+                    && is_non_copula_aux(&words[copula])) =>
+            {
                 self.noun_phrase(words, nodes, at, language)?
             }
             _ => {
@@ -2888,10 +2934,14 @@ impl<'a> Chunker<'a> {
     ) -> Result<(), LanguageError> {
         let lang_base = language.as_str().split('-').next().unwrap_or("");
         if lang_base != "en" {
-            let is_modal = words[aux]
-                .concept
-                .as_ref()
-                .is_some_and(|c| c.as_str() == "uast:can_modal");
+            let is_modal = words[aux].concept.as_ref().is_some_and(|c| {
+                matches!(c.as_str(), "uast:can_modal" | "uast:will_aux")
+                    || (*c == uast_core::ConceptId::COPULA
+                        && words[aux].features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() == "Fut")
+                        }))
+            });
             if !is_modal || !self.profile.inflects.contains(&FeatureName::VERB_FORM) {
                 return Ok(());
             }
