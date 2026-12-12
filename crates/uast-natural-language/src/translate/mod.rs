@@ -1867,6 +1867,21 @@ impl Translator {
                 rewritten_cop_indices.insert(idx);
             }
         }
+        // Directional interrogative `uast:whither` (`куда`/`wohin`/`adónde`/`kien`)
+        // lowers to `uast:where` (`where`/`où`) when the target language has no
+        // dedicated directional `whither` adverb in its catalog.
+        let whither_concept: ConceptId = "uast:whither".parse().expect("uast:whither");
+        let where_concept: ConceptId = "uast:where".parse().expect("uast:where");
+        let target_has_whither = lexicon.iter().any(|lex| {
+            lex.language.is_compatible_with(to) && lex.concepts.contains(&whither_concept)
+        });
+        if !target_has_whither {
+            for word in &mut out.words {
+                if word.concept.as_ref() == Some(&whither_concept) {
+                    word.concept = Some(where_concept.clone());
+                }
+            }
+        }
         // Preserve semantic deontic negation scope concepts (`uast:prohibit_modal`,
         // `uast:lack_obligation_modal`, `uast:may_not_ambiguous`) on the
         // transferred words across chained hops, bypassing untyped phrase

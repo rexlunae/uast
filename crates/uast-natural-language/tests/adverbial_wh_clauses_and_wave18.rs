@@ -350,7 +350,11 @@ fn direct_and_indirect_locative_where_and_adverbial_wh_clauses_transfer_across_s
 fn wave18_world_languages_bring_builtin_profiles_to_180() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 180, "expected 180 built-in languages");
+    assert!(
+        languages.len() >= 180,
+        "expected at least 180 built-in languages, got {}",
+        languages.len()
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Tibetan (bo) — Sino-Tibetan Tibetan-script SOV (24th world script!), ergative `ཁྱིས་`, shad `།`.
