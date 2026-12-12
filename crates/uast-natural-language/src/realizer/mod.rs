@@ -85,7 +85,7 @@ impl<'a> Realizer<'a> {
         // Case belongs to the relation, and a determiner agrees in it, so it
         // is assigned before anything is ordered or inflected.
         let mut analysis = analysis.clone();
-        assign_case(&mut analysis, language, profile);
+        assign_case(&mut analysis, language, profile, &self.catalog.lexicon);
         // Mark object pronouns as `Clitic=Yes` before linearization when the
         // target language's lexeme realizes that case as a pre-verbal clitic
         // (e.g. French `L'enfant le voit.`, `L'enfant ne le voit pas.`).
@@ -2871,6 +2871,7 @@ fn assign_case(
     analysis: &mut DependencyAnalysis,
     language: &LanguageTag,
     profile: &LanguageProfile,
+    lexicon: &[uast_core::Lexeme],
 ) {
     let lang_base = language.as_str().split('-').next().unwrap_or("");
     let adp_cases: Vec<Option<uast_core::Feature>> = (0..analysis.words.len())
@@ -2922,10 +2923,22 @@ fn assign_case(
                     && word.relation.relation == UniversalRelation::Nsubj
                     && word.head.is_some_and(|h| {
                         analysis.words[h].upos == UPos::Verb
-                            && analysis.words.iter().any(|dep| {
+                            && (analysis.words.iter().any(|dep| {
                                 dep.head == Some(h)
                                     && dep.relation.relation == UniversalRelation::Obj
-                            })
+                            }) || analysis.words[h]
+                                .lemma
+                                .as_deref()
+                                .and_then(|lemma| {
+                                    lexicon_entry_for_word(
+                                        lexicon,
+                                        language,
+                                        lemma,
+                                        Some(analysis.words[h].upos),
+                                        analysis.words[h].concept.as_ref(),
+                                    )
+                                })
+                                .is_some_and(|lex| lex.valency == uast_core::Valency::Transitive))
                     }))
             {
                 return Some("Case=Erg".parse().expect("Case=Erg"));

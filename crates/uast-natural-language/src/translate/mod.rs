@@ -2876,7 +2876,34 @@ impl Translator {
             if is_adp_governed_obl {
                 carried.retain(|feature| feature.name != FeatureName::CASE);
             }
-            let writeable = says.writeable(&carried);
+            // Evaluate clause-level `Mood=Int` separately from inflectional
+            // moods (`Mood=Cnd`, `Mood=Pot`) so a combined `Mood=Cnd,Int`
+            // does not prevent `Says::writeable` from matching a synthetic
+            // conditional row (`vería`, `verrait`, `vidus`).
+            let writeable_query: Vec<uast_core::Feature> = carried
+                .iter()
+                .map(|feature| {
+                    if feature.name == FeatureName::MOOD
+                        && feature.values.len() > 1
+                        && feature.values.iter().any(|v| v.as_str() == "Int")
+                    {
+                        let non_int: Vec<FeatureValue> = feature
+                            .values
+                            .iter()
+                            .filter(|v| v.as_str() != "Int")
+                            .cloned()
+                            .collect();
+                        if !non_int.is_empty() {
+                            return Feature {
+                                name: feature.name.clone(),
+                                values: non_int,
+                            };
+                        }
+                    }
+                    feature.clone()
+                })
+                .collect();
+            let writeable = says.writeable(&writeable_query);
             let mut kept: Vec<uast_core::Feature> = Vec::new();
             let mut lost: Vec<uast_core::FeatureName> = Vec::new();
             for feature in &carried {
@@ -2894,6 +2921,38 @@ impl Translator {
                         && matches!(out.words[at].upos, UPos::Verb | UPos::Aux | UPos::Adj));
                 if writeable.contains(feature) {
                     kept.push(feature.clone());
+                } else if feature.name == FeatureName::MOOD
+                    && feature.values.len() > 1
+                    && feature.values.iter().any(|v| v.as_str() == "Int")
+                {
+                    let non_int = Feature {
+                        name: FeatureName::MOOD,
+                        values: feature
+                            .values
+                            .iter()
+                            .filter(|v| v.as_str() != "Int")
+                            .cloned()
+                            .collect(),
+                    };
+                    let mut kept_values: Vec<FeatureValue> = Vec::new();
+                    if !non_int.values.is_empty() && writeable.contains(&non_int) {
+                        kept_values.extend(non_int.values);
+                    }
+                    if order_uses(target, &int_feature) {
+                        let int_val: FeatureValue = "Int".parse().expect("Int");
+                        if !kept_values.contains(&int_val) {
+                            kept_values.push(int_val);
+                        }
+                    }
+                    if kept_values.is_empty() {
+                        lost.push(feature.name.clone());
+                    } else {
+                        kept_values.sort();
+                        kept.push(Feature {
+                            name: FeatureName::MOOD,
+                            values: kept_values,
+                        });
+                    }
                 } else if used_by_order {
                     // When a multi-valued feature (e.g. `Mood=Int,Pot`) is kept
                     // solely for word order (`Mood=Int`), retain only the

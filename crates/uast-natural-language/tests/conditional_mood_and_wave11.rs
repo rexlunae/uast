@@ -391,6 +391,17 @@ fn conditional_mood_cross_translates_across_en_ru_de_fr_es_and_eo() {
         read_word.features
     );
 
+    let en_cnd_q = SentenceAnalysis::read("Would the dog see the house?", &en)
+        .expect("reads en conditional question");
+    assert_eq!(
+        en_cnd_q.realize(&en, &es, &[]).expect("en->es cnd q"),
+        "El perro vería la casa?"
+    );
+    assert_eq!(
+        en_cnd_q.realize(&en, &fr, &[]).expect("en->fr cnd q"),
+        "Le chien verrait la maison?"
+    );
+
     let ru_modal_cnd = SentenceAnalysis::read("Собака могла бы видеть дом.", &ru)
         .expect("reads ru modal conditional могла бы");
     assert_eq!(
@@ -399,6 +410,14 @@ fn conditional_mood_cross_translates_across_en_ru_de_fr_es_and_eo() {
             .expect("ru->ru могла бы round-trip"),
         "Собака могла бы видеть дом."
     );
+    let ru_modal_cop_cnd = SentenceAnalysis::read("Собака могла бы быть в доме.", &ru)
+        .expect("reads ru modal copular conditional могла бы быть");
+    let ru_modal_cop_rt = ru_modal_cop_cnd
+        .realize(&ru, &ru, &[])
+        .expect("ru->ru могла бы быть round-trip");
+    assert_eq!(ru_modal_cop_rt, "Собака могла бы быть в доме.");
+    SentenceAnalysis::read(&ru_modal_cop_rt, &ru)
+        .expect("re-parses realized ru modal copular conditional");
     assert!(
         ru_modal_cnd.realize(&ru, &fr, &[]).is_err(),
         "unsupported cross-target modal conditional should fail explicitly instead of producing an invalid tree"
@@ -667,11 +686,33 @@ fn wave11_world_languages_bring_builtin_profiles_to_110() {
         "Luganda should refuse missing class-9 form of `okusoma`"
     );
 
-    // Kalaallisut rejects absolutive subject on transitive verb and ergative on intransitive.
+    // Kalaallisut rejects absolutive subject on transitive verb and ergative on intransitive,
+    // while accepting ergative subjects on transitive verbs with an implicit object (`Qimmip takuaa.`).
     let kl = tag("kl");
     assert!(
         SentenceAnalysis::read("Qimmeq illu takuaa.", &kl).is_err(),
         "Kalaallisut transitive verb must require ergative `qimmip`, not absolutive `qimmeq`"
+    );
+    let kl_implicit_obj = SentenceAnalysis::read("Qimmip takuaa.", &kl).expect(
+        "Kalaallisut ergative subject on transitive verb with implicit object should parse",
+    );
+    assert_eq!(
+        kl_implicit_obj.analysis.words[0].relation.relation,
+        uast_core::UniversalRelation::Nsubj,
+        "ergative `Qimmip` in `Qimmip takuaa.` must be Nsubj"
+    );
+    assert_eq!(
+        kl_implicit_obj
+            .realize(&kl, &kl, &[])
+            .expect("kl->kl Qimmip takuaa round-trip"),
+        "Qimmip takuaa."
+    );
+    let kl_implicit_subj = SentenceAnalysis::read("Qimmeq takuaa.", &kl)
+        .expect("Kalaallisut absolutive object with dropped subject should parse");
+    assert_eq!(
+        kl_implicit_subj.analysis.words[0].relation.relation,
+        uast_core::UniversalRelation::Obj,
+        "absolutive `Qimmeq` in `Qimmeq takuaa.` must be Obj, not Nsubj"
     );
     assert!(
         SentenceAnalysis::read("Qimmip angivoq.", &kl).is_err(),

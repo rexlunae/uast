@@ -5310,10 +5310,14 @@ impl<'a> Chunker<'a> {
                 || (base_lang == Some("kl")
                     && nodes[noun].head.is_some_and(|head| {
                         nodes[head].upos == UPos::Verb
-                            && nodes.iter().any(|dep| {
+                            && (nodes.iter().any(|dep| {
                                 dep.head == Some(head)
                                     && dep.relation.relation == UniversalRelation::Obj
-                            })
+                            }) || self
+                                .catalog
+                                .lexicon
+                                .get(words[head].lexeme_index)
+                                .is_some_and(|lex| lex.valency == uast_core::Valency::Transitive))
                     }));
             let is_georgian_past_verb = matches!(base_lang, Some("ka" | "ne"))
                 && nodes[noun].head.is_some_and(|head| {

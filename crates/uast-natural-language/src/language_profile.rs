@@ -684,6 +684,7 @@ impl LanguageProfile {
                 .only(&["Mood=Cnd"])
                 .when_head_upos(&[UPos::Verb]),
             Rule::before(UniversalRelation::Aux, 8).only(&["Mood=Cnd"]),
+            Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Cmp"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
             Rule::before(UniversalRelation::Advmod, 3),
