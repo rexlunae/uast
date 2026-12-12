@@ -426,13 +426,16 @@ fn company_designation_records_shared_concepts_and_missing_categories_still_fail
         Some(ConceptId::COMPANY_NAME)
     );
 
-    // Japanese has no definite article: English "The house is big." must still
-    // be refused instead of mapping `the` to a topic particle.
-    assert!(
-        translation::translate_sentence("The house is big.", &tag("en"), &tag("ja"), &[]).is_none()
+    // Japanese has no definite article and plain i-adjectives take no copula
+    // `だ`: English "The house is big." lowers cleanly to `家が大きい。` without
+    // mapping `the` to a topic particle or attaching `だ`.
+    assert_eq!(
+        translation::translate_sentence("The house is big.", &tag("en"), &tag("ja"), &[])
+            .as_deref(),
+        Some("家が大きい。")
     );
-    // German seed has no past tense for `sehen`: `saw` must still fail.
-    assert!(translation::translate_sentence("saw", &tag("en"), &tag("de"), &[]).is_none());
+    // German seed has no participle for `sehen`: `seeing` must still fail.
+    assert!(translation::translate_sentence("seeing", &tag("en"), &tag("de"), &[]).is_none());
     // Distinct profiled pairs are supported via the shared concept layer; same
     // base language is not.
     assert!(translation::supports_pair(&tag("es"), &tag("de")));
@@ -557,12 +560,14 @@ fn japanese_copula_refuses_adjectival_predicate_and_places_nominal_copula_after_
     let ja = tag("ja");
 
     // Spanish "Es grande." has `ser` (`Cop`) on `grande` (`Adj`). Japanese plain
-    // i-adjectives (`大きい`) do not take `だ`, so transfer must refuse rather
-    // than emit ungrammatical `だ大きい`.
+    // i-adjectives (`大きい`) do not take `だ`, so transfer drops the copula and
+    // realizes `大きい。` rather than ungrammatical `だ大きい` or `大きいだ`.
     let adj_clause = SentenceAnalysis::read("Es grande.", &es).expect("reads Spanish");
-    assert!(
-        adj_clause.realize(&es, &ja, &[]).is_err(),
-        "must not attach Japanese copula `だ` to an i-adjective predicate"
+    assert_eq!(
+        adj_clause
+            .realize(&es, &ja, &[])
+            .expect("drops copula on Japanese i-adjective"),
+        "大きい。"
     );
 
     // Nominal predicates in Japanese (`家だ`) place `だ` after the nominal head.

@@ -255,7 +255,7 @@ impl<'a> Realizer<'a> {
                 previous = Edge::Attached;
             }
             // The longest run the language fuses wins; anything else is one word.
-            let width = (1..=emit_len - at)
+            let mut width = (1..=emit_len - at)
                 .rev()
                 .find(|&width| {
                     profile
@@ -265,7 +265,22 @@ impl<'a> Realizer<'a> {
                 })
                 .unwrap_or(1);
             let mut token = if width == 1 {
-                forms[at].clone()
+                if language.as_str().split('-').next() == Some("fr")
+                    && at + 1 < emit_len
+                    && starts_with_french_vowel(&forms[at + 1])
+                {
+                    if forms[at].eq_ignore_ascii_case("ne") {
+                        width = 2;
+                        format!("n'{}", forms[at + 1])
+                    } else if matches!(forms[at].to_lowercase().as_str(), "le" | "la") {
+                        width = 2;
+                        format!("l'{}", forms[at + 1])
+                    } else {
+                        forms[at].clone()
+                    }
+                } else {
+                    forms[at].clone()
+                }
             } else {
                 profile
                     .fusions
@@ -704,28 +719,166 @@ impl<'a> Realizer<'a> {
                     }
                 }
             }
-            // A copula's subject is not its dependent. In a UD copular clause
-            // the predicate is the root and both the subject and the copula
-            // hang from it -- *The dogs are white* is `dogs -> white (nsubj)`
-            // and `are -> white (cop)`, never `dogs -> are` -- so the scan
-            // above finds no dependent on the copula and the lexicon's default
-            // form is written, a plural subject taking a singular copula. What
-            // the copula agrees with is its head's subject, reached through the
-            // head rather than through its own edges.
+            // A copula's or modal/tense auxiliary's subject is not its
+            // dependent. In a UD clause, both the subject and the `cop`/`aux`
+            // hang from the predicate (`dogs -> white (nsubj)` and
+            // `are -> white (cop)`, or `Человек -> читать (nsubj)` and
+            // `может -> читать (aux)`), so agreement reaches the subject
+            // through `word.head`.
             if word.upos == UPos::Aux
-                && word.relation.relation == UniversalRelation::Cop
-                && profile
-                    .agreement
-                    .marked
-                    .iter()
-                    .any(|name| name.as_str() == "Number")
+                && matches!(
+                    word.relation.relation,
+                    UniversalRelation::Cop | UniversalRelation::Aux
+                )
                 && let Some(predicate) = word.head
             {
                 let subject = analysis.dependents(predicate).find(|&dependent| {
                     analysis.words[dependent].relation.relation == UniversalRelation::Nsubj
                 });
                 if let Some(subject) = subject {
-                    let mut subject_numbers = subject_number_candidates(
+                    if profile
+                        .agreement
+                        .marked
+                        .iter()
+                        .any(|name| name.as_str() == "Number")
+                    {
+                        let mut subject_numbers = subject_number_candidates(
+                            analysis,
+                            subject,
+                            &self.catalog.lexicon,
+                            language,
+                            profile,
+                            trust_surface_evidence,
+                        )?;
+                        let number_index = features
+                            .iter()
+                            .position(|feature| feature.name.as_str() == "Number");
+                        if let Some(index) = number_index {
+                            let requested = features[index].clone();
+                            if subject_numbers.is_empty() {
+                                subject_numbers = single_value_features(&requested);
+                            } else {
+                                subject_numbers = subject_numbers
+                                    .iter()
+                                    .filter_map(|candidate| candidate.intersection(&requested))
+                                    .collect();
+                                if subject_numbers.is_empty() {
+                                    return Err(LanguageError::new(
+                                        "the copula's Number conflicts with its subject's readings",
+                                    ));
+                                }
+                            }
+                        } else if trust_surface_evidence
+                            && subject_numbers.len() != 1
+                            && let Some(surface_number) = surface_features(lexeme, &word.form)
+                                .into_iter()
+                                .find(|feature| feature.name.as_str() == "Number")
+                        {
+                            if subject_numbers.is_empty() {
+                                subject_numbers.push(surface_number);
+                            } else {
+                                let narrowed: Vec<_> = subject_numbers
+                                    .iter()
+                                    .filter_map(|candidate| candidate.intersection(&surface_number))
+                                    .collect();
+                                if !narrowed.is_empty() {
+                                    subject_numbers = narrowed;
+                                }
+                            }
+                        }
+
+                        if subject_numbers.len() == 1
+                            && lexeme.inflections.iter().any(|inflection| {
+                                inflection.features.iter().any(|feature| {
+                                    feature.name == subject_numbers[0].name
+                                        && feature.covers(&subject_numbers[0])
+                                })
+                            })
+                        {
+                            if let Some(index) = number_index {
+                                features[index] = subject_numbers.remove(0);
+                            } else {
+                                features.push(subject_numbers.remove(0));
+                            }
+                        }
+                    }
+
+                    // Gender agreement on gendered copulas/auxiliaries (such as
+                    // Russian past `был`/`была`/`было`, `мог`/`могла`/`могло`):
+                    // apply only when the lexeme has an inflection matching ALL
+                    // current features plus the subject's gender (so plural
+                    // `были`/`могли` and present `может` are never blocked).
+                    if profile.agreement.marked.contains(&FeatureName::GENDER)
+                        && !features.iter().any(|f| f.name == FeatureName::GENDER)
+                        && let Some(subj_gender) = subject_gender_feature(
+                            analysis,
+                            subject,
+                            &self.catalog.lexicon,
+                            language,
+                        )
+                    {
+                        let compatible = lexeme.inflections.iter().any(|infl| {
+                            infl.features.iter().any(|f| f.covers(&subj_gender))
+                                && features.iter().all(|known| {
+                                    infl.features.iter().any(|listed| listed.covers(known))
+                                })
+                        });
+                        if compatible {
+                            features.push(subj_gender);
+                        }
+                    }
+
+                    // Person agreement on person-inflecting copulas/auxiliaries
+                    // (such as `может`/`могут`/`могу`, `kann`/`können`,
+                    // `puede`/`pueden`, `peut`/`peuvent`), guarded so
+                    // person-less past forms (`был`/`мог`) stay unaffected.
+                    if profile.inflects.contains(&FeatureName::PERSON)
+                        && !features.iter().any(|f| f.name == FeatureName::PERSON)
+                    {
+                        let subj_word = &analysis.words[subject];
+                        let subj_person = subj_word
+                            .features
+                            .iter()
+                            .find(|f| f.name == FeatureName::PERSON)
+                            .cloned()
+                            .or_else(|| {
+                                matches!(subj_word.upos, UPos::Noun | UPos::Propn).then(|| {
+                                    uast_core::Feature::new(
+                                        FeatureName::PERSON,
+                                        FeatureValue::THIRD,
+                                    )
+                                })
+                            });
+                        if let Some(subj_person) = subj_person {
+                            let compatible = lexeme.inflections.iter().any(|infl| {
+                                infl.features.iter().any(|f| f.covers(&subj_person))
+                                    && features.iter().all(|known| {
+                                        infl.features.iter().any(|listed| listed.covers(known))
+                                    })
+                            });
+                            if compatible {
+                                features.push(subj_person);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Predicate `Xcomp` adjectives (e.g. Russian `Дом стал большим.`,
+            // `Книга стала большой.`, French `La maison devient grande.`,
+            // Spanish `La casa se hace grande.`) agree in Gender and Number
+            // with their governing verb's subject.
+            if word.upos == UPos::Adj
+                && word.relation.relation == UniversalRelation::Xcomp
+                && let Some(verb) = word.head
+                && let Some(subject) = analysis.dependents(verb).find(|&dependent| {
+                    analysis.words[dependent].relation.relation == UniversalRelation::Nsubj
+                })
+            {
+                if profile.agreement.marked.contains(&FeatureName::NUMBER)
+                    && !features.iter().any(|f| f.name == FeatureName::NUMBER)
+                {
+                    let subject_numbers = subject_number_candidates(
                         analysis,
                         subject,
                         &self.catalog.lexicon,
@@ -733,57 +886,16 @@ impl<'a> Realizer<'a> {
                         profile,
                         trust_surface_evidence,
                     )?;
-                    let number_index = features
-                        .iter()
-                        .position(|feature| feature.name.as_str() == "Number");
-                    if let Some(index) = number_index {
-                        let requested = features[index].clone();
-                        if subject_numbers.is_empty() {
-                            subject_numbers = single_value_features(&requested);
-                        } else {
-                            subject_numbers = subject_numbers
-                                .iter()
-                                .filter_map(|candidate| candidate.intersection(&requested))
-                                .collect();
-                            if subject_numbers.is_empty() {
-                                return Err(LanguageError::new(
-                                    "the copula's Number conflicts with its subject's readings",
-                                ));
-                            }
-                        }
-                    } else if trust_surface_evidence
-                        && subject_numbers.len() != 1
-                        && let Some(surface_number) = surface_features(lexeme, &word.form)
-                            .into_iter()
-                            .find(|feature| feature.name.as_str() == "Number")
-                    {
-                        if subject_numbers.is_empty() {
-                            subject_numbers.push(surface_number);
-                        } else {
-                            let narrowed: Vec<_> = subject_numbers
-                                .iter()
-                                .filter_map(|candidate| candidate.intersection(&surface_number))
-                                .collect();
-                            if !narrowed.is_empty() {
-                                subject_numbers = narrowed;
-                            }
-                        }
+                    if subject_numbers.len() == 1 {
+                        features.push(subject_numbers[0].clone());
                     }
-
-                    if subject_numbers.len() == 1
-                        && lexeme.inflections.iter().any(|inflection| {
-                            inflection.features.iter().any(|feature| {
-                                feature.name == subject_numbers[0].name
-                                    && feature.covers(&subject_numbers[0])
-                            })
-                        })
-                    {
-                        if let Some(index) = number_index {
-                            features[index] = subject_numbers.remove(0);
-                        } else {
-                            features.push(subject_numbers.remove(0));
-                        }
-                    }
+                }
+                if profile.agreement.marked.contains(&FeatureName::GENDER)
+                    && !features.iter().any(|f| f.name == FeatureName::GENDER)
+                    && let Some(subj_gender) =
+                        subject_gender_feature(analysis, subject, &self.catalog.lexicon, language)
+                {
+                    features.push(subj_gender);
                 }
             }
         }
@@ -816,8 +928,55 @@ impl<'a> Realizer<'a> {
                 if features.iter().any(|own| &own.name == name) {
                     continue;
                 }
-                if let Some(feature) = lexeme
+                let compatible_infls: Vec<_> = lexeme
                     .inflections
+                    .iter()
+                    .filter(|inflection| {
+                        features.iter().all(|known| {
+                            let lexeme_marks = lexeme
+                                .inflections
+                                .iter()
+                                .any(|i| i.features.iter().any(|f| f.name == known.name));
+                            !lexeme_marks
+                                || inflection
+                                    .features
+                                    .iter()
+                                    .any(|listed| listed.covers(known))
+                        })
+                    })
+                    .collect();
+                if *name == FeatureName::GENDER {
+                    // Only treat `Gender` as inherent when all compatible
+                    // inflections agree on a single gender value (e.g. a noun's
+                    // lexical gender `casa` = Fem). Never guess masculine for a
+                    // gendered past verb/modal/copula/adjective (`мог`/`могла`,
+                    // `видел`/`видела`, `был`/`была`) whose subject (`я`) does
+                    // not identify a gender.
+                    let mut genders: Vec<&uast_core::Feature> = Vec::new();
+                    for infl in &compatible_infls {
+                        if let Some(g) = infl.features.iter().find(|f| &f.name == name)
+                            && !genders.contains(&g)
+                        {
+                            genders.push(g);
+                        }
+                    }
+                    if genders.len() == 1 {
+                        features.push(genders[0].clone());
+                    } else if genders.len() > 1
+                        && matches!(word.upos, UPos::Verb | UPos::Aux | UPos::Adj)
+                    {
+                        let distinct_forms: std::collections::BTreeSet<&str> = compatible_infls
+                            .iter()
+                            .filter(|infl| infl.features.iter().any(|f| &f.name == name))
+                            .map(|infl| infl.form.as_str())
+                            .collect();
+                        if distinct_forms.len() > 1 {
+                            return Err(LanguageError::new(format!(
+                                "the target language cannot determine the Gender of {lemma:?} without subject gender evidence"
+                            )));
+                        }
+                    }
+                } else if let Some(feature) = compatible_infls
                     .iter()
                     .flat_map(|inflection| inflection.features.iter())
                     .find(|feature| &feature.name == name)
@@ -1426,6 +1585,18 @@ fn assign_case(
     let adp_cases: Vec<Option<uast_core::Feature>> = (0..analysis.words.len())
         .map(|idx| {
             let word = &analysis.words[idx];
+            if lang_base == "ru"
+                && word.relation.relation == UniversalRelation::Xcomp
+                && matches!(word.upos, UPos::Adj | UPos::Noun)
+                && word.head.is_some_and(|h| {
+                    analysis.words[h]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:become")
+                })
+            {
+                return Some("Case=Ins".parse().expect("Case=Ins"));
+            }
             if word.relation.relation != UniversalRelation::Obl {
                 return None;
             }
@@ -1442,6 +1613,19 @@ fn assign_case(
                     "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu"
                 ) =>
                 {
+                    Some("Case=Dat".parse().expect("Case=Dat"))
+                }
+                "ru" if matches!(adp_lemma.as_str(), "с" | "со") => {
+                    Some("Case=Ins".parse().expect("Case=Ins"))
+                }
+                "ru" if matches!(
+                    adp_lemma.as_str(),
+                    "без" | "после" | "из" | "от" | "у" | "до"
+                ) =>
+                {
+                    Some("Case=Gen".parse().expect("Case=Gen"))
+                }
+                "ru" if matches!(adp_lemma.as_str(), "к" | "ко") => {
                     Some("Case=Dat".parse().expect("Case=Dat"))
                 }
                 _ => None,
@@ -1472,6 +1656,87 @@ fn assign_case(
         {
             word.features.push(case.clone());
         }
+    }
+}
+
+/// Whether `word` begins with a French orthographic vowel that triggers `ne` -> `n'` elision.
+fn starts_with_french_vowel(word: &str) -> bool {
+    let Some(first) = word.chars().next() else {
+        return false;
+    };
+    first.to_lowercase().next().is_some_and(|ch| {
+        matches!(
+            ch,
+            'a' | 'e'
+                | 'i'
+                | 'o'
+                | 'u'
+                | 'y'
+                | 'à'
+                | 'â'
+                | 'é'
+                | 'è'
+                | 'ê'
+                | 'ë'
+                | 'î'
+                | 'ï'
+                | 'ô'
+                | 'ù'
+                | 'û'
+                | 'ü'
+                | 'œ'
+        )
+    })
+}
+
+/// Resolves an unambiguous grammatical `Gender` feature for `subject`, either
+/// from its tree features or from its target lexicon paradigm.
+fn subject_gender_feature(
+    analysis: &DependencyAnalysis,
+    subject: usize,
+    lexicon: &[uast_core::Lexeme],
+    language: &LanguageTag,
+) -> Option<uast_core::Feature> {
+    let word = &analysis.words[subject];
+    if let Some(gender) = word
+        .features
+        .iter()
+        .find(|f| f.name == FeatureName::GENDER && f.values.len() == 1)
+    {
+        return Some(gender.clone());
+    }
+    let lemma = word.lemma.as_deref().unwrap_or(&word.form);
+    let entry = lexicon_entry_for_word(
+        lexicon,
+        language,
+        lemma,
+        Some(word.upos),
+        word.concept.as_ref(),
+    )?;
+    let mut genders: Vec<uast_core::Feature> = Vec::new();
+    for infl in &entry.inflections {
+        let compatible = word.features.iter().all(|known| {
+            infl.features
+                .iter()
+                .find(|listed| listed.name == known.name)
+                .is_none_or(|listed| listed.covers(known))
+        });
+        if !compatible {
+            continue;
+        }
+        if let Some(g) = infl
+            .features
+            .iter()
+            .find(|f| f.name == FeatureName::GENDER && f.values.len() == 1)
+            && !genders.contains(g)
+        {
+            genders.push(g.clone());
+        }
+    }
+    if genders.len() == 1 {
+        Some(genders.remove(0))
+    } else {
+        None
     }
 }
 

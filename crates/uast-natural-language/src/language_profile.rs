@@ -253,6 +253,20 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::after(UniversalRelation::Amod, 1),
+            // French bipartite negation: clitic `ne` precedes the finite
+            // verb/copula/auxiliary, while `pas` follows it (standing before
+            // predicate adjectives/nominals and modal infinitives, and
+            // immediately after finite lexical verbs before their objects).
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg", "Clitic=Yes"]),
+            Rule::before(UniversalRelation::Cop, 6),
+            Rule::before(UniversalRelation::Aux, 7),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Inf"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
+                .when_head_upos(&[UPos::Adj, UPos::Noun, UPos::Propn]),
+            Rule::after(UniversalRelation::Advmod, 0).only(&["Polarity=Neg"]),
         ];
         rules.extend(shared());
         Self {
@@ -261,7 +275,10 @@ impl LanguageProfile {
                 &[FeatureName::GENDER, FeatureName::NUMBER],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
             )
-            .taking_from(&[(UniversalRelation::Nsubj, UPos::Adj)]),
+            .taking_from(&[
+                (UniversalRelation::Nsubj, UPos::Adj),
+                (UniversalRelation::Nsubj, UPos::Verb),
+            ]),
             suffixes: vec![SuffixRule::of(
                 &[UPos::Noun, UPos::Adj],
                 &["Number=Plur"],
@@ -271,6 +288,10 @@ impl LanguageProfile {
             fusions: vec![
                 Fusion::new(&["de", "le"], "du"),
                 Fusion::new(&["à", "le"], "au"),
+                Fusion::new(&["le", "homme"], "l'homme"),
+                Fusion::new(&["ne", "est"], "n'est"),
+                Fusion::new(&["ne", "était"], "n'était"),
+                Fusion::new(&["ne", "étaient"], "n'étaient"),
             ],
             relatives: ["qui", "que", "dont", "où"]
                 .iter()
@@ -304,6 +325,7 @@ impl LanguageProfile {
     /// subject that may be dropped, and two contractions.
     pub fn spanish() -> Self {
         let mut rules = vec![
+            Rule::before(UniversalRelation::Case, 0),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::after(UniversalRelation::Amod, 1),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
@@ -326,7 +348,10 @@ impl LanguageProfile {
                 &[FeatureName::GENDER, FeatureName::NUMBER],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
             )
-            .taking_from(&[(UniversalRelation::Nsubj, uast_core::UPos::Adj)]),
+            .taking_from(&[
+                (UniversalRelation::Nsubj, uast_core::UPos::Adj),
+                (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+            ]),
             // Spanish's plural is the noun's and the adjective's: *casa* is
             // *casas* and the *verde* agreeing with it is *verdes*, one rule
             // writing both. The gender is named by the plural too, because a
@@ -403,6 +428,7 @@ impl LanguageProfile {
                 FeatureName::TENSE,
                 FeatureName::MOOD,
                 FeatureName::PERSON,
+                FeatureName::VERB_FORM,
             ],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::Definite,
@@ -418,7 +444,13 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Amod, 3),
-            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 7)
+                .only(&["Polarity=Neg"])
+                .when_head_upos(&[UPos::Adj, UPos::Noun, UPos::Propn]),
+            Rule::before(UniversalRelation::Advmod, 7)
+                .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Inf"]),
+            Rule::after(UniversalRelation::Advmod, 2).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Advmod, 1),
             Rule::after(UniversalRelation::Compound, 9),
         ];
@@ -428,7 +460,8 @@ impl LanguageProfile {
             agreement: Agreement::new(
                 &[FeatureName::GENDER, FeatureName::NUMBER, FeatureName::CASE],
                 &[UniversalRelation::Det, UniversalRelation::Amod],
-            ),
+            )
+            .taking_from(&[(UniversalRelation::Nsubj, UPos::Verb)]),
             // German's plural in `e` / `er` is the noun's and the adjective's:
             // *Haus* is *Häuser* and *rot* is *Rote* before one.
             suffixes: vec![
@@ -461,6 +494,7 @@ impl LanguageProfile {
                 FeatureName::TENSE,
                 FeatureName::MOOD,
                 FeatureName::PERSON,
+                FeatureName::VERB_FORM,
             ],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::Definite,
@@ -489,9 +523,12 @@ impl LanguageProfile {
     pub fn russian() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Nsubj, 2),
             Rule::before(UniversalRelation::Amod, 3),
-            Rule::before(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
-            Rule::before(UniversalRelation::Advmod, 0),
+            Rule::before(UniversalRelation::Advmod, 4).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 6).only(&["Degree=Cmp"]),
+            Rule::before(UniversalRelation::Advmod, 3),
         ];
         rules.extend(shared());
         Self {
@@ -535,6 +572,7 @@ impl LanguageProfile {
                 FeatureName::TENSE,
                 FeatureName::MOOD,
                 FeatureName::PERSON,
+                FeatureName::VERB_FORM,
             ],
             predicate: Predicate::Bare,
             articles: ArticleSystem::None,

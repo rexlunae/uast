@@ -439,6 +439,43 @@ impl SentenceAnalysis {
                     ));
                 }
             }
+            // Finite modal/auxiliary clauses (e.g. Spanish `Puede ver la casa.`
+            // lowered to English `can see`) require an explicit subject in
+            // non-null-subject targets rather than emitting `*Can see the house.`.
+            for (head_idx, head) in translated.analysis.words.iter().enumerate() {
+                if head.upos != UPos::Verb {
+                    continue;
+                }
+                let finite_aux = translated.analysis.words.iter().find(|dep| {
+                    dep.head == Some(head_idx)
+                        && dep.relation.relation == UniversalRelation::Aux
+                        && !dep.features.iter().any(|f| {
+                            f.name == FeatureName::VERB_FORM
+                                && f.values
+                                    .iter()
+                                    .any(|v| matches!(v.as_str(), "Inf" | "Ger" | "Part" | "Conv"))
+                        })
+                });
+                let Some(aux) = finite_aux else {
+                    continue;
+                };
+                let has_subject = translated.analysis.words.iter().any(|dep| {
+                    dep.head == Some(head_idx)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Nsubj | UniversalRelation::Csubj
+                        )
+                });
+                if !has_subject
+                    && !target_profile.null_subject.allows(&head.features)
+                    && !target_profile.null_subject.allows(&aux.features)
+                {
+                    return Err(LanguageError::new(format!(
+                        "the target language requires an explicit subject for auxiliary clause {:?}, but the source does not identify one",
+                        head.form
+                    )));
+                }
+            }
             // English negation of a finite lexical verb without an auxiliary
             // requires do-support (`does not see` / `did not see`), not `not sees`.
             if target_language.as_str() == "en" {
@@ -612,10 +649,50 @@ impl SentenceAnalysis {
                         .any(|v| matches!(v.as_str(), "Inf" | "Conv"))
             });
             for feature in &source.features {
-                // Nominal gender belongs to the target noun and its agreement,
-                // not to the referent: masculine дом becomes feminine casa.
-                let nominal_gender = feature.name == FeatureName::GENDER
-                    && matches!(source.upos, UPos::Noun | UPos::Adj | UPos::Det);
+                // Agreement gender belongs to the target noun and its
+                // grammatical agreement, not to the referent: masculine `дом`
+                // becomes feminine `casa`, and Russian past-verb gender
+                // (`видела`/`была`) agrees with the target subject. Semantic
+                // gender on pronouns (`UPos::Pron`) is still preserved.
+                let agreement_gender = feature.name == FeatureName::GENDER
+                    && matches!(
+                        source.upos,
+                        UPos::Noun | UPos::Adj | UPos::Det | UPos::Verb | UPos::Aux
+                    );
+                // Verbs and auxiliaries in languages where a given tense does
+                // not inflect `Person` or `Number` (such as English modal `can`
+                // in present/past, English lexical `saw` in past, or Russian
+                // past `был`/`видел` which omits `Person`) must not have those
+                // uninflected agreement categories restored from the source.
+                let uninflected_verbal_agreement =
+                    matches!(feature.name.as_str(), "Person" | "Number")
+                        && matches!(word.upos, UPos::Verb | UPos::Aux)
+                        && word.lemma.as_ref().is_some_and(|lemma| {
+                            crate::translate::lexicon_entry_for_word(
+                                &target_catalog.lexicon,
+                                &target_tag,
+                                lemma,
+                                Some(word.upos),
+                                word.concept.as_ref(),
+                            )
+                            .is_some_and(|entry| {
+                                let word_tense =
+                                    word.features.iter().find(|f| f.name == FeatureName::TENSE);
+                                let matching_infls: Vec<_> = entry
+                                    .inflections
+                                    .iter()
+                                    .filter(|infl| {
+                                        word_tense.is_none_or(|t| {
+                                            infl.features.iter().any(|f| f.covers(t))
+                                        })
+                                    })
+                                    .collect();
+                                !matching_infls.is_empty()
+                                    && matching_infls.iter().all(|infl| {
+                                        !infl.features.iter().any(|f| f.name == feature.name)
+                                    })
+                            })
+                        });
                 // Adjective number agreement does not apply when the target
                 // adjective is invariant in number (neither its lexicon entry
                 // nor any target suffix rule marks `Number` on `UPos::Adj`,
@@ -650,18 +727,24 @@ impl SentenceAnalysis {
                         && (has_neg_advmod[word_idx] || has_without_mark[word_idx]))
                     || (feature.name == FeatureName::TENSE && has_aux_or_cop_tense[word_idx])
                     || (feature.name == FeatureName::MOOD && has_modal_aux[word_idx])
-                    || (feature.name == FeatureName::CASE && is_adp_governed_obl[word_idx])
+                    || (feature.name == FeatureName::CASE
+                        && (is_adp_governed_obl[word_idx]
+                            || word.relation.relation == UniversalRelation::Xcomp))
                     || (feature.name == FeatureName::VERB_FORM
                         && source.upos == UPos::Adj
                         && word.upos == UPos::Adj
                         && word.relation.relation == UniversalRelation::Xcomp)
                     || (feature.name == FeatureName::VERB_FORM
-                        && feature
-                            .values
-                            .iter()
-                            .any(|v| matches!(v.as_str(), "Inf" | "Part" | "Conv"))
-                        && (word.features.iter().any(|f| f.name == FeatureName::TENSE)
-                            || word.features.iter().any(|f| f.name == FeatureName::ASPECT)));
+                        && ((feature.values.iter().any(|v| v.as_str() == "Inf")
+                            && word.features.iter().any(|f| f.name == FeatureName::TENSE))
+                            || (feature.values.iter().any(|v| v.as_str() == "Part")
+                                && (word.relation.relation == UniversalRelation::Advcl
+                                    || word
+                                        .features
+                                        .iter()
+                                        .any(|f| f.name == FeatureName::ASPECT)))
+                            || (feature.values.iter().any(|v| v.as_str() == "Conv")
+                                && word.features.iter().any(|f| f.name == FeatureName::TENSE))));
                 // Indicative (`Mood=Ind`) and clause-level interrogative
                 // (`Mood=Int`, expressed via punctuation, word order, or
                 // particles) are unmarked on verb paradigms in most languages.
@@ -680,7 +763,8 @@ impl SentenceAnalysis {
                         })
                     });
                 if target_profile.inflects.contains(&feature.name)
-                    && !nominal_gender
+                    && !agreement_gender
+                    && !uninflected_verbal_agreement
                     && !uninflected_adj_number
                     && !realized_structurally
                     && !unmarked_clause_mood
