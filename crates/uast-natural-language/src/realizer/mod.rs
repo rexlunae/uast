@@ -775,22 +775,37 @@ impl<'a> Realizer<'a> {
                     features.push(feature);
                 }
             }
-            // Russian oblique numerals (`двух`/`двум`/`двумя`/`трёх`/`пяти`)
-            // and animate accusative paucals (`двух детей`, `трёх собак`) do
-            // not inflect for Gender; drop Gender on non-Nom/non-Inan-Acc
-            // numerals, and drop Animacy on non-Acc numerals or `пять`.
+            // Russian numerals inflect by the phrase's syntactic role, not the
+            // counted noun's surface genitive: nominative subjects and
+            // inanimate direct objects keep `Gender` (`два`/`две`) and drop
+            // `Animacy`; animate paucal direct objects take `Case=Acc` +
+            // `Animacy=Anim` (`двух`/`трёх`/`четырёх`) without `Gender`; true
+            // oblique phrases (`в двух домах`, `с двумя собаками`, `без двух
+            // собак`) inherit the noun's oblique case and drop `Gender` and
+            // `Animacy`.
             if language.as_str().split('-').next() == Some("ru")
                 && word.relation.relation == UniversalRelation::Nummod
             {
-                let head_case_str = head_features
-                    .iter()
-                    .find(|f| f.name == FeatureName::CASE)
-                    .map(|f| f.to_string());
-                let head_is_oblique = matches!(
-                    head_case_str.as_deref(),
-                    Some("Case=Dat" | "Case=Gen" | "Case=Ins" | "Case=Loc")
-                );
-                let head_is_acc = head_case_str.as_deref() == Some("Case=Acc");
+                let mut role_head = effective_head;
+                let mut steps = 0;
+                while steps < analysis.words.len()
+                    && analysis.words[role_head].relation.relation == UniversalRelation::Conj
+                    && let Some(h) = analysis.words[role_head].head
+                    && h < analysis.words.len()
+                    && matches!(
+                        analysis.words[h].upos,
+                        UPos::Noun | UPos::Propn | UPos::Pron
+                    )
+                {
+                    role_head = h;
+                    steps += 1;
+                }
+                let head_rel = analysis.words[role_head].relation.relation;
+                let head_has_adp = analysis.words.iter().any(|dep| {
+                    dep.head == Some(effective_head)
+                        && dep.relation.relation == UniversalRelation::Case
+                        && dep.upos == UPos::Adp
+                });
                 let head_is_anim = head_features.iter().any(|f| {
                     f.name == FeatureName::ANIMACY && f.values.iter().any(|v| v.as_str() == "Anim")
                 }) || analysis.words[effective_head]
@@ -813,24 +828,28 @@ impl<'a> Realizer<'a> {
                             })
                         })
                     });
-                let head_rel = analysis.words[effective_head].relation.relation;
                 let is_paucal_num = word
                     .concept
                     .as_ref()
                     .is_some_and(|c| matches!(c.as_str(), "uast:two" | "uast:three" | "uast:four"));
-                let is_anim_obj_roundtrip = head_case_str.as_deref() == Some("Case=Gen")
-                    && head_rel == UniversalRelation::Obj
-                    && head_is_anim
-                    && is_paucal_num;
-                if head_is_oblique || ((head_is_acc || is_anim_obj_roundtrip) && head_is_anim) {
-                    features.retain(|f| f.name != FeatureName::GENDER);
-                }
-                if is_anim_obj_roundtrip {
+                if !head_has_adp
+                    && matches!(head_rel, UniversalRelation::Nsubj | UniversalRelation::Root)
+                {
+                    features
+                        .retain(|f| f.name != FeatureName::CASE && f.name != FeatureName::ANIMACY);
+                    features.push("Case=Nom".parse().expect("Case=Nom"));
+                } else if !head_has_adp && head_rel == UniversalRelation::Obj {
                     features.retain(|f| f.name != FeatureName::CASE);
                     features.push("Case=Acc".parse().expect("Case=Acc"));
-                }
-                if !is_paucal_num || !(head_is_acc || is_anim_obj_roundtrip) {
-                    features.retain(|f| f.name != FeatureName::ANIMACY);
+                    if is_paucal_num && head_is_anim {
+                        features.retain(|f| f.name != FeatureName::GENDER);
+                    } else {
+                        features.retain(|f| f.name != FeatureName::ANIMACY);
+                    }
+                } else {
+                    features.retain(|f| {
+                        f.name != FeatureName::GENDER && f.name != FeatureName::ANIMACY
+                    });
                 }
             }
             // Slavic accusative animacy agreement: adjectives/determiners whose
@@ -2719,6 +2738,45 @@ pub(crate) fn select_form(
 
 /// Gives each word the case its relation or governing adposition asks for,
 /// unless it already has one.
+pub(crate) fn adposition_governed_case(
+    lang_base: &str,
+    adp_lemma: &str,
+) -> Option<uast_core::Feature> {
+    match lang_base {
+        "en" => Some("Case=Acc".parse().expect("Case=Acc")),
+        "de" if matches!(
+            adp_lemma,
+            "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu" | "in" | "auf"
+        ) =>
+        {
+            Some("Case=Dat".parse().expect("Case=Dat"))
+        }
+        "de" if matches!(adp_lemma, "ohne" | "für" | "durch") => {
+            Some("Case=Acc".parse().expect("Case=Acc"))
+        }
+        "de" if adp_lemma == "als" => Some("Case=Nom".parse().expect("Case=Nom")),
+        "ru" if matches!(adp_lemma, "с" | "со") => Some("Case=Ins".parse().expect("Case=Ins")),
+        "ru" if matches!(adp_lemma, "без" | "после" | "из" | "от" | "у" | "до") => {
+            Some("Case=Gen".parse().expect("Case=Gen"))
+        }
+        "ru" if matches!(adp_lemma, "к" | "ко") => Some("Case=Dat".parse().expect("Case=Dat")),
+        "ru" if matches!(adp_lemma, "в" | "во" | "на" | "о" | "об") => {
+            Some("Case=Loc".parse().expect("Case=Loc"))
+        }
+        "uk" if matches!(adp_lemma, "з" | "із" | "зі") => {
+            Some("Case=Ins".parse().expect("Case=Ins"))
+        }
+        "uk" if matches!(adp_lemma, "без" | "після" | "від" | "до") => {
+            Some("Case=Gen".parse().expect("Case=Gen"))
+        }
+        "pl" if matches!(adp_lemma, "z" | "ze") => Some("Case=Ins".parse().expect("Case=Ins")),
+        "pl" if matches!(adp_lemma, "bez" | "od" | "do") => {
+            Some("Case=Gen".parse().expect("Case=Gen"))
+        }
+        _ => None,
+    }
+}
+
 fn assign_case(
     analysis: &mut DependencyAnalysis,
     language: &LanguageTag,
@@ -2817,49 +2875,7 @@ fn assign_case(
                     && dep.upos == UPos::Adp
             })?;
             let adp_lemma = adp.lemma.as_deref().unwrap_or(&adp.form).to_lowercase();
-            match lang_base {
-                "en" => Some("Case=Acc".parse().expect("Case=Acc")),
-                "de" if matches!(
-                    adp_lemma.as_str(),
-                    "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu" | "in" | "auf"
-                ) =>
-                {
-                    Some("Case=Dat".parse().expect("Case=Dat"))
-                }
-                "de" if matches!(adp_lemma.as_str(), "ohne" | "für" | "durch") => {
-                    Some("Case=Acc".parse().expect("Case=Acc"))
-                }
-                "de" if adp_lemma.as_str() == "als" => Some("Case=Nom".parse().expect("Case=Nom")),
-                "ru" if matches!(adp_lemma.as_str(), "с" | "со") => {
-                    Some("Case=Ins".parse().expect("Case=Ins"))
-                }
-                "ru" if matches!(
-                    adp_lemma.as_str(),
-                    "без" | "после" | "из" | "от" | "у" | "до"
-                ) =>
-                {
-                    Some("Case=Gen".parse().expect("Case=Gen"))
-                }
-                "ru" if matches!(adp_lemma.as_str(), "к" | "ко") => {
-                    Some("Case=Dat".parse().expect("Case=Dat"))
-                }
-                "ru" if matches!(adp_lemma.as_str(), "в" | "во" | "на" | "о" | "об") => {
-                    Some("Case=Loc".parse().expect("Case=Loc"))
-                }
-                "uk" if matches!(adp_lemma.as_str(), "з" | "із" | "зі") => {
-                    Some("Case=Ins".parse().expect("Case=Ins"))
-                }
-                "uk" if matches!(adp_lemma.as_str(), "без" | "після" | "від" | "до") => {
-                    Some("Case=Gen".parse().expect("Case=Gen"))
-                }
-                "pl" if matches!(adp_lemma.as_str(), "z" | "ze") => {
-                    Some("Case=Ins".parse().expect("Case=Ins"))
-                }
-                "pl" if matches!(adp_lemma.as_str(), "bez" | "od" | "do") => {
-                    Some("Case=Gen".parse().expect("Case=Gen"))
-                }
-                _ => None,
-            }
+            adposition_governed_case(lang_base, &adp_lemma)
         })
         .collect();
     // Walk up any `Conj` chain on coordinated nominals so the second conjunct

@@ -199,6 +199,10 @@ impl Catalog {
                     seed_concept("must_modal"),
                 ),
                 concept(
+                    entry(UPos::Aux, "may", &[("may", &["Tense=Pres"])]),
+                    seed_concept("may_modal"),
+                ),
+                concept(
                     entry(UPos::Aux, "will", &[("will", &["Tense=Fut"])]),
                     seed_concept("will_aux"),
                 ),
@@ -3100,6 +3104,25 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("must_modal"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Aux,
+                        "dürfen",
+                        &[
+                            ("darf", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("darfst", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("darf", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("dürfen", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("dürfen", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("durfte", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("durfte", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("durften", &["Number=Plur", "Person=1", "Tense=Past"]),
+                            ("durften", &["Number=Plur", "Person=3", "Tense=Past"]),
+                        ],
+                    ),
+                    seed_concept("may_modal"),
                 ),
                 concept(
                     entry_in(

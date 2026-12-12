@@ -179,12 +179,75 @@ fn necessity_modal_must_cross_translates_with_russian_gender_and_v2_brackets() {
     );
     assert_eq!(
         neg_must.realize(&en, &de, &[]).expect("en->de must not"),
-        "Der Hund muss das Haus nicht sehen."
+        "Der Hund darf das Haus nicht sehen."
     );
     assert_eq!(
         neg_must.realize(&en, &fr, &[]).expect("en->fr must not"),
         "Le chien ne doit pas voir la maison."
     );
+
+    // 3b. German prohibition (`darf ... nicht`) vs lack of obligation (`muss ... nicht`):
+    //     prohibition translates across all languages, while lack of obligation
+    //     round-trips in German and is honestly refused into targets without a
+    //     dedicated lack-of-obligation modal construction.
+    let de_prohib = SentenceAnalysis::read("Der Hund darf das Haus nicht sehen.", &de)
+        .expect("reads de prohibition darf nicht");
+    assert_eq!(
+        de_prohib.realize(&de, &en, &[]).expect("de->en darf nicht"),
+        "The dog must not see the house."
+    );
+    assert_eq!(
+        de_prohib.realize(&de, &ru, &[]).expect("de->ru darf nicht"),
+        "Собака не должна видеть дом."
+    );
+    assert_eq!(
+        de_prohib.realize(&de, &de, &[]).expect("de->de darf nicht"),
+        "Der Hund darf das Haus nicht sehen."
+    );
+    let de_no_oblig = SentenceAnalysis::read("Der Hund muss das Haus nicht sehen.", &de)
+        .expect("reads de lack of obligation muss nicht");
+    assert_eq!(
+        de_no_oblig
+            .realize(&de, &de, &[])
+            .expect("de->de muss nicht round-trip"),
+        "Der Hund muss das Haus nicht sehen."
+    );
+    assert!(
+        de_no_oblig.realize(&de, &en, &[]).is_err(),
+        "German `muss nicht` (lack of obligation) must not become English prohibition `must not`"
+    );
+    assert!(
+        de_no_oblig.realize(&de, &ru, &[]).is_err(),
+        "German `muss nicht` must not become Russian prohibition `не должна`"
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Der Hund darf das Haus sehen.", &de)
+            .expect("reads de permission darf")
+            .realize(&de, &en, &[])
+            .expect("de->en permission darf"),
+        "The dog may see the house."
+    );
+
+    // 3c. Necessity modals reject finite-only complements across Romance and
+    //     German V2 brackets while accepting valid (including ambiguous) infinitives.
+    assert!(
+        SentenceAnalysis::read("Le chien doit voit la maison.", &fr).is_err(),
+        "French `doit` must reject finite `voit`"
+    );
+    assert!(
+        SentenceAnalysis::read("Der Hund muss das Haus sieht.", &de).is_err(),
+        "German `muss` V2 bracket must reject finite `sieht`"
+    );
+    assert!(
+        SentenceAnalysis::read("El perro debe ve la casa.", &es).is_err(),
+        "Spanish `debe` must reject finite `ve`"
+    );
+    SentenceAnalysis::read("Le chien doit voir la maison.", &fr)
+        .expect("French `doit voir` should parse");
+    SentenceAnalysis::read("Der Hund muss das Haus sehen.", &de)
+        .expect("German `muss ... sehen` should parse");
+    SentenceAnalysis::read("The dog must read the book.", &en)
+        .expect("English `must` with ambiguous `read` should parse");
 
     // 4. Reverse from Russian `должна`, German subordinate `weil ... sehen muss`,
     //    French `ne doit pas`, Spanish `debe`, and Esperanto `devas`.
@@ -426,6 +489,88 @@ fn wave10_world_languages_bring_builtin_profiles_to_100() {
             detected.as_str(),
             expected,
             "wrong detection for {sample:?}"
+        );
+    }
+
+    // Bare-predicate languages with postnominal adjectives must still parse
+    // a trailing attributive adjective on an argument of an established verb.
+    for (code, sentence, english_back) in [
+        ("mt", "Kelb jara dar kbira.", "Dog sees big house."),
+        (
+            "sm",
+            "Vaai le taifau le fale tele.",
+            "The dog sees the big house.",
+        ),
+        (
+            "to",
+            "Sio he kulī he fale lahi.",
+            "The dog sees the big house.",
+        ),
+        (
+            "fj",
+            "Raica na vale levu na koli.",
+            "The dog sees the big house.",
+        ),
+        ("ny", "Galu amaona nyumba yaikulu.", "Dog sees big house."),
+    ] {
+        let lang = tag(code);
+        let translated = SentenceAnalysis::read(sentence, &lang)
+            .unwrap_or_else(|e| panic!("failed to read {code} {sentence:?}: {e}"))
+            .realize(&lang, &en, &[])
+            .unwrap_or_else(|e| panic!("failed {code} -> en on {sentence:?}: {e}"));
+        assert_eq!(translated, english_back, "{code} -> en on {sentence:?}");
+    }
+}
+
+#[test]
+fn russian_counted_numerals_roundtrip_feminine_genitive_and_reject_oblique_direct_roles() {
+    let en = tag("en");
+    let ru = tag("ru");
+
+    // Feminine `две книги` round-trips cleanly in both direct-object and subject roles.
+    assert_eq!(
+        SentenceAnalysis::read("Собака видит две книги.", &ru)
+            .expect("reads ru две книги obj")
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru две книги obj"),
+        "Собака видит две книги."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Две книги большие.", &ru)
+            .expect("reads ru две книги subj")
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru две книги subj"),
+        "Две книги большие."
+    );
+
+    // Preposition-governed genitive (`без двух собак`) narrows `собак` (`Acc,Gen`)
+    // to `Gen` before checking numeral agreement.
+    let without_two_dogs = SentenceAnalysis::read("Ребёнок читает книгу без двух собак.", &ru)
+        .expect("reads ru без двух собак");
+    assert_eq!(
+        without_two_dogs
+            .realize(&ru, &en, &[])
+            .expect("ru->en без двух собак"),
+        "Child reads book without two dogs."
+    );
+    assert_eq!(
+        without_two_dogs
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru без двух собак"),
+        "Ребёнок читает книгу без двух собак."
+    );
+
+    // Oblique numeral forms must be rejected in nominative subject and
+    // inanimate direct-object roles.
+    for bad in [
+        "Собака видит двух дома.",
+        "Собака видит пяти домов.",
+        "Двух дома большие.",
+        "Пяти домов большие.",
+    ] {
+        assert!(
+            SentenceAnalysis::read(bad, &ru).is_err(),
+            "expected Russian parser to reject oblique numeral in direct role: {bad:?}"
         );
     }
 }

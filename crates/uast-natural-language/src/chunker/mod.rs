@@ -78,9 +78,23 @@ fn is_non_copula_aux(word: &Word) -> bool {
             "uast:will_aux"
                 | "uast:can_modal"
                 | "uast:must_modal"
+                | "uast:may_modal"
                 | "uast:do_aux"
                 | "uast:have_aux"
         )
+    })
+}
+
+/// Whether `word` is an infinitive-taking modal or future auxiliary.
+fn is_modal_or_future_aux(word: &Word) -> bool {
+    word.concept.as_ref().is_some_and(|c| {
+        matches!(
+            c.as_str(),
+            "uast:can_modal" | "uast:must_modal" | "uast:may_modal" | "uast:will_aux"
+        ) || (*c == uast_core::ConceptId::COPULA
+            && word.features.iter().any(|f| {
+                f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Fut")
+            }))
     })
 }
 
@@ -982,6 +996,7 @@ impl<'a> Chunker<'a> {
             let root = self.gerund_clause(&words, &mut nodes, &mut at, language)?;
             self.case_from_relation(&words, &mut nodes, language)?;
             self.resolve_reflexive_binding(&mut nodes)?;
+            self.normalize_modal_negation_semantics(&mut nodes, language);
             self.finish(
                 &forms,
                 words.len(),
@@ -1055,6 +1070,7 @@ impl<'a> Chunker<'a> {
             self.predicate_agreement(&words, &mut nodes, root, language)?;
             self.case_from_relation(&words, &mut nodes, language)?;
             self.resolve_reflexive_binding(&mut nodes)?;
+            self.normalize_modal_negation_semantics(&mut nodes, language);
             self.finish(
                 &forms,
                 words.len(),
@@ -1159,6 +1175,7 @@ impl<'a> Chunker<'a> {
             self.predicate_agreement(&words, &mut nodes, root, language)?;
             self.case_from_relation(&words, &mut nodes, language)?;
             self.resolve_reflexive_binding(&mut nodes)?;
+            self.normalize_modal_negation_semantics(&mut nodes, language);
             self.finish(
                 &forms,
                 words.len(),
@@ -3350,16 +3367,7 @@ impl<'a> Chunker<'a> {
                 // over the complement verb rather than the modal itself. Refuse
                 // that distinct scope honestly until complement-scope negation
                 // is represented separately.
-                let is_modal_aux = words[copula].concept.as_ref().is_some_and(|c| {
-                    matches!(
-                        c.as_str(),
-                        "uast:can_modal" | "uast:must_modal" | "uast:will_aux"
-                    ) || (*c == uast_core::ConceptId::COPULA
-                        && words[copula].features.iter().any(|f| {
-                            f.name == FeatureName::TENSE
-                                && f.values.iter().any(|v| v.as_str() == "Fut")
-                        }))
-                });
+                let is_modal_aux = is_modal_or_future_aux(&words[copula]);
                 let has_post_modal_neg = post_copula_modifiers.iter().any(|&m| {
                     words[m].features.iter().any(|f| {
                         f.name == FeatureName::POLARITY
@@ -4253,14 +4261,7 @@ impl<'a> Chunker<'a> {
                 }
                 return Ok(());
             }
-            let is_modal = words[aux].concept.as_ref().is_some_and(|c| {
-                matches!(c.as_str(), "uast:can_modal" | "uast:will_aux")
-                    || (*c == uast_core::ConceptId::COPULA
-                        && words[aux].features.iter().any(|f| {
-                            f.name == FeatureName::TENSE
-                                && f.values.iter().any(|v| v.as_str() == "Fut")
-                        }))
-            });
+            let is_modal = is_modal_or_future_aux(&words[aux]);
             if !is_modal || !self.profile.inflects.contains(&FeatureName::VERB_FORM) {
                 return Ok(());
             }
@@ -4581,7 +4582,8 @@ impl<'a> Chunker<'a> {
             // in an inverted copular question (*Is the house big?*), stop
             // before a predicative adjective so the clause can take it as root.
             let ends_the_clause = matches!(word.upos, UPos::Adj)
-                && ((!self.profile.predicate.needs_a_verb()
+                && ((!after_predicate
+                    && !self.profile.predicate.needs_a_verb()
                     && !words.get(*at + 1).is_some_and(|next| {
                         matches!(
                             next.upos,
@@ -5155,6 +5157,7 @@ impl<'a> Chunker<'a> {
         }
         self.case_from_relation(&words, &mut nodes, language)?;
         self.resolve_reflexive_binding(&mut nodes)?;
+        self.normalize_modal_negation_semantics(&mut nodes, language);
         self.finish(
             &forms,
             words.len(),
@@ -5280,6 +5283,19 @@ impl<'a> Chunker<'a> {
                 })
             })
             .flatten();
+            let adp_case = base_lang.and_then(|lb| {
+                nodes.iter().find_map(|dep| {
+                    (dep.head == Some(noun)
+                        && dep.relation.relation == UniversalRelation::Case
+                        && dep.upos == UPos::Adp)
+                        .then(|| {
+                            let adp_lemma =
+                                dep.lemma.as_deref().unwrap_or(&dep.form).to_lowercase();
+                            crate::realizer::adposition_governed_case(lb, &adp_lemma)
+                        })
+                        .flatten()
+                })
+            });
             let is_ru_num_gen = ru_num_dep.is_some();
             let case = if is_gen_negated_obj || is_ru_cmp_gen_obl || is_ru_num_gen {
                 Some(&gen_case)
@@ -5295,6 +5311,8 @@ impl<'a> Chunker<'a> {
                 || is_de_als_obl
             {
                 Some(&nom_case)
+            } else if let Some(ref governed) = adp_case {
+                Some(governed)
             } else {
                 // A coordinated nominal (`Conj`) inherits the syntactic case role
                 // of its coordination head (`Nsubj`, `Obj`, `Iobj`, `Obl`).
@@ -5344,6 +5362,7 @@ impl<'a> Chunker<'a> {
             };
             reading.apply(nodes, words);
             if let Some(num_idx) = ru_num_dep {
+                let acc_case: Feature = "Case=Acc".parse().expect("Case=Acc");
                 let num_concept = nodes[num_idx]
                     .concept
                     .as_ref()
@@ -5351,6 +5370,7 @@ impl<'a> Chunker<'a> {
                     .unwrap_or("");
                 let is_paucal = matches!(num_concept, "uast:two" | "uast:three" | "uast:four");
                 let noun_entry = self.catalog.lexicon.get(words[noun].lexeme_index);
+                let num_entry = self.catalog.lexicon.get(words[num_idx].lexeme_index);
                 let noun_has_gen_sing = noun_entry.is_some_and(|entry| {
                     entry.matching_inflections(&nodes[noun].form).any(|inf| {
                         inf.features.iter().any(|f| f.covers(&gen_case))
@@ -5369,6 +5389,8 @@ impl<'a> Chunker<'a> {
                             })
                     })
                 });
+                let is_direct_obj = nodes[noun].relation.relation == UniversalRelation::Obj;
+                let required_num_case = if is_direct_obj { &acc_case } else { &nom_case };
                 if is_paucal {
                     let noun_is_animate = nodes[noun].features.iter().any(|f| {
                         f.name == FeatureName::ANIMACY
@@ -5381,39 +5403,51 @@ impl<'a> Chunker<'a> {
                             })
                         })
                     });
-                    if nodes[noun].relation.relation == UniversalRelation::Obj && noun_is_animate {
+                    if is_direct_obj && noun_is_animate {
                         // Russian animate accusative paucal (`двух детей`, `трёх собак`)
                         // requires the animate-accusative numeral (`двух`/`трёх`/`четырёх`)
                         // + genitive plural noun (`детей`/`собак`), rejecting inanimate
                         // `*два ребёнка`.
-                        let num_is_anim_acc = self
-                            .catalog
-                            .lexicon
-                            .get(words[num_idx].lexeme_index)
-                            .is_some_and(|num_lex| {
-                                num_lex
-                                    .matching_inflections(&nodes[num_idx].form)
-                                    .any(|inf| {
-                                        inf.features.iter().any(|f| {
-                                            f.name == FeatureName::ANIMACY
-                                                && f.values.iter().any(|v| v.as_str() == "Anim")
-                                        }) && inf.features.iter().any(|f| {
-                                            f.name == FeatureName::CASE
-                                                && f.values.iter().any(|v| v.as_str() == "Acc")
-                                        })
-                                    })
-                            });
+                        let num_is_anim_acc = num_entry.is_some_and(|num_lex| {
+                            num_lex
+                                .matching_inflections(&nodes[num_idx].form)
+                                .any(|inf| {
+                                    inf.features.iter().any(|f| {
+                                        f.name == FeatureName::ANIMACY
+                                            && f.values.iter().any(|v| v.as_str() == "Anim")
+                                    }) && inf.features.iter().any(|f| f.covers(&acc_case))
+                                })
+                        });
                         if !num_is_anim_acc || !noun_has_gen_plur {
                             return Err(LanguageError::new(format!(
                                 "Russian animate accusative with paucal numeral {:?} requires genitive numeral and genitive plural noun, not {:?}",
                                 nodes[num_idx].form, nodes[noun].form
                             )));
                         }
-                    } else if !noun_has_gen_sing {
-                        return Err(LanguageError::new(format!(
-                            "Russian paucal numeral {:?} requires genitive singular, not {:?}",
-                            nodes[num_idx].form, nodes[noun].form
-                        )));
+                    } else {
+                        let num_matches_role = num_entry.is_some_and(|num_lex| {
+                            num_lex
+                                .matching_inflections(&nodes[num_idx].form)
+                                .any(|inf| {
+                                    inf.features.iter().any(|f| f.covers(required_num_case))
+                                        && !inf.features.iter().any(|f| {
+                                            f.name == FeatureName::ANIMACY
+                                                && f.values.iter().any(|v| v.as_str() == "Anim")
+                                        })
+                                })
+                        });
+                        if !num_matches_role {
+                            return Err(LanguageError::new(format!(
+                                "Russian numeral {:?} does not match required {required_num_case} for {:?}",
+                                nodes[num_idx].form, nodes[noun].form
+                            )));
+                        }
+                        if !noun_has_gen_sing {
+                            return Err(LanguageError::new(format!(
+                                "Russian paucal numeral {:?} requires genitive singular, not {:?}",
+                                nodes[num_idx].form, nodes[noun].form
+                            )));
+                        }
                     }
                     // Validate attributive adjectives modifying a Russian paucal
                     // counted noun (`два больших дома`, `две большие/больших книги`):
@@ -5459,7 +5493,7 @@ impl<'a> Chunker<'a> {
                                 .push(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR));
                         }
                     }
-                    if let Some(num_lex) = self.catalog.lexicon.get(words[num_idx].lexeme_index)
+                    if let Some(num_lex) = num_entry
                         && let Some(noun_gender) = nodes[noun]
                             .features
                             .iter()
@@ -5471,7 +5505,10 @@ impl<'a> Chunker<'a> {
                         if form_marks_gender
                             && !num_lex
                                 .matching_inflections(&nodes[num_idx].form)
-                                .any(|inf| inf.features.iter().any(|f| f.covers(noun_gender)))
+                                .any(|inf| {
+                                    inf.features.iter().any(|f| f.covers(required_num_case))
+                                        && inf.features.iter().any(|f| f.covers(noun_gender))
+                                })
                         {
                             return Err(LanguageError::new(format!(
                                 "Russian numeral {:?} does not agree in gender with {:?}",
@@ -5487,11 +5524,24 @@ impl<'a> Chunker<'a> {
                     nodes[noun]
                         .features
                         .push(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR));
-                } else if !noun_has_gen_plur {
-                    return Err(LanguageError::new(format!(
-                        "Russian numeral {:?} requires genitive plural, not {:?}",
-                        nodes[num_idx].form, nodes[noun].form
-                    )));
+                } else {
+                    let num_matches_role = num_entry.is_some_and(|num_lex| {
+                        num_lex
+                            .matching_inflections(&nodes[num_idx].form)
+                            .any(|inf| inf.features.iter().any(|f| f.covers(required_num_case)))
+                    });
+                    if !num_matches_role {
+                        return Err(LanguageError::new(format!(
+                            "Russian numeral {:?} does not match required {required_num_case} for {:?}",
+                            nodes[num_idx].form, nodes[noun].form
+                        )));
+                    }
+                    if !noun_has_gen_plur {
+                        return Err(LanguageError::new(format!(
+                            "Russian numeral {:?} requires genitive plural, not {:?}",
+                            nodes[num_idx].form, nodes[noun].form
+                        )));
+                    }
                 }
             } else if base_lang == Some("ru")
                 && let Some(oblique_num_idx) =
@@ -5510,6 +5560,7 @@ impl<'a> Chunker<'a> {
                     .features
                     .iter()
                     .find(|f| f.name == FeatureName::CASE)
+                    .cloned()
             {
                 let num_agrees = self
                     .catalog
@@ -5518,7 +5569,7 @@ impl<'a> Chunker<'a> {
                     .is_some_and(|num_lex| {
                         num_lex
                             .matching_inflections(&nodes[oblique_num_idx].form)
-                            .any(|inf| inf.features.iter().any(|f| f.covers(noun_case)))
+                            .any(|inf| inf.features.iter().any(|f| f.covers(&noun_case)))
                     });
                 let noun_is_plur = nodes[noun].features.iter().any(|f| {
                     f.name == FeatureName::NUMBER && f.values.contains(&FeatureValue::PLUR)
@@ -5529,6 +5580,10 @@ impl<'a> Chunker<'a> {
                         nodes[oblique_num_idx].form, nodes[noun].form
                     )));
                 }
+                nodes[oblique_num_idx]
+                    .features
+                    .retain(|f| f.name != FeatureName::CASE);
+                nodes[oblique_num_idx].features.push(noun_case);
             }
             if is_turkish_unmarked_obj
                 && !nodes[noun]
@@ -5540,6 +5595,57 @@ impl<'a> Chunker<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Disambiguates deontic negation scope in the shared semantic layer:
+    /// - Prohibition (`□¬P ≡ ¬◊P`): English `must not` / `may not`, Russian
+    ///   `не должен`, French `ne doit pas`, Spanish `no debe`, Esperanto
+    ///   `ne devas`, and German `darf ... nicht` all normalize to
+    ///   `uast:prohibit_modal`.
+    /// - Lack of obligation (`¬□P`): German `muss ... nicht` normalizes to
+    ///   `uast:lack_obligation_modal` so it is never conflated with prohibition.
+    fn normalize_modal_negation_semantics(
+        &self,
+        nodes: &mut [SyntacticWord],
+        language: &LanguageTag,
+    ) {
+        let lang_base = language.as_str().split('-').next().unwrap_or("");
+        let prohibit: uast_core::ConceptId =
+            "uast:prohibit_modal".parse().expect("uast:prohibit_modal");
+        let lack_obligation: uast_core::ConceptId = "uast:lack_obligation_modal"
+            .parse()
+            .expect("uast:lack_obligation_modal");
+        for idx in 0..nodes.len() {
+            if nodes[idx].relation.relation != UniversalRelation::Aux {
+                continue;
+            }
+            let Some(head) = nodes[idx].head else {
+                continue;
+            };
+            let clause_negated = nodes.iter().any(|dep| {
+                (dep.head == Some(head) || dep.head == Some(idx))
+                    && dep.features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            && f.values.iter().any(|v| v.as_str() == "Neg")
+                    })
+            });
+            if !clause_negated {
+                continue;
+            }
+            match nodes[idx].concept.as_ref().map(|c| c.as_str()) {
+                Some("uast:must_modal") => {
+                    nodes[idx].concept = Some(if lang_base == "de" {
+                        lack_obligation.clone()
+                    } else {
+                        prohibit.clone()
+                    });
+                }
+                Some("uast:may_modal") => {
+                    nodes[idx].concept = Some(prohibit.clone());
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Principle A/B reflexive binding: promotes 1st/2nd-person object pronouns
@@ -6424,6 +6530,7 @@ impl<'a> Chunker<'a> {
         self.predicate_agreement(&words, &mut nodes, root, language)?;
         self.case_from_relation(&words, &mut nodes, language)?;
         self.resolve_reflexive_binding(&mut nodes)?;
+        self.normalize_modal_negation_semantics(&mut nodes, language);
         self.finish(
             &forms,
             words.len(),
