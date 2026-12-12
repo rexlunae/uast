@@ -4575,6 +4575,7 @@ impl Catalog {
                                 "самых",
                                 &["Animacy=Anim", "Case=Acc", "Degree=Sup", "Number=Plur"],
                             ),
+                            ("самых", &["Case=Gen,Loc", "Degree=Sup", "Number=Plur"]),
                             (
                                 "самого",
                                 &["Case=Gen", "Degree=Sup", "Gender=Masc", "Number=Sing"],

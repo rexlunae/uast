@@ -1850,14 +1850,30 @@ impl<'a> Realizer<'a> {
                 );
             }
         }
-        // Attributive adjectives modifying a Russian numeral-counted noun in
-        // Nominative/Accusative position (`два больших дома`, `пять больших
-        // домов`) take genitive plural rather than the noun's surface singular
-        // or clause-level accusative.
-        if language.as_str().split('-').next() == Some("ru")
-            && word.upos == UPos::Adj
-            && word.relation.relation == UniversalRelation::Amod
-            && let Some(head_idx) = word.head
+        // Attributive adjectives and superlative modifiers (`самый`) modifying
+        // a Russian numeral-counted noun in Nominative/Accusative position
+        // (`два больших дома`, `два самых больших дома`, `пять больших домов`)
+        // take genitive plural rather than the noun's surface singular or
+        // clause-level accusative.
+        let ru_counted_noun_head = if language.as_str().split('-').next() == Some("ru") {
+            if word.upos == UPos::Adj && word.relation.relation == UniversalRelation::Amod {
+                word.head
+            } else if word.relation.relation == UniversalRelation::Advmod
+                && word.features.iter().any(|f| {
+                    f.name == FeatureName::DEGREE && f.values.iter().any(|v| v.as_str() == "Sup")
+                })
+                && let Some(adj_idx) = word.head
+                && analysis.words[adj_idx].upos == UPos::Adj
+                && analysis.words[adj_idx].relation.relation == UniversalRelation::Amod
+            {
+                analysis.words[adj_idx].head
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(head_idx) = ru_counted_noun_head
             && matches!(
                 analysis.words[head_idx].relation.relation,
                 UniversalRelation::Nsubj | UniversalRelation::Obj

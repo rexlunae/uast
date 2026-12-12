@@ -184,6 +184,13 @@ fn cardinal_numerals_and_russian_paucal_genitive_cross_translate_honestly() {
         "Собака видит два больших дома."
     );
     assert_eq!(
+        SentenceAnalysis::read("The dog sees two biggest houses.", &en)
+            .expect("reads en two biggest houses")
+            .realize(&en, &ru, &[])
+            .expect("en->ru два самых больших дома"),
+        "Собака видит два самых больших дома."
+    );
+    assert_eq!(
         SentenceAnalysis::read("Собака видит два больших дома.", &ru)
             .expect("reads ru два больших дома")
             .realize(&ru, &en, &[])
@@ -286,7 +293,15 @@ fn locative_prepositions_german_im_fusion_and_spanish_estar_cross_translate() {
             .expect("es->en modal estar"),
         "The dog can be in the house."
     );
-    // Possessive `de` predicates keep Spanish `ser` (`es`), never `estar` (`*está`).
+    // Accompaniment (`with`) takes Spanish `estar` (`está con`), while
+    // possessive `de` predicates keep Spanish `ser` (`es`), never `estar`.
+    assert_eq!(
+        SentenceAnalysis::read("The dog is with the man.", &en)
+            .expect("reads en accompaniment predicate")
+            .realize(&en, &es, &[])
+            .expect("en->es accompaniment estar con"),
+        "El perro está con el hombre."
+    );
     let pt = tag("pt");
     assert_eq!(
         SentenceAnalysis::read("O livro é de um homem.", &pt)

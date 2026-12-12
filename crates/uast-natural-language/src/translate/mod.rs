@@ -1467,7 +1467,7 @@ impl Translator {
                             && dep
                                 .concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:in")
+                                .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
                     })
                 })
             {
@@ -2904,7 +2904,7 @@ impl Translator {
                             && dep
                                 .concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:in")
+                                .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
                     });
                 let cop_concept = if is_locative_pred {
                     &loc_copula_concept
