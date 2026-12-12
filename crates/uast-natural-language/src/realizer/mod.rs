@@ -86,6 +86,34 @@ impl<'a> Realizer<'a> {
         // is assigned before anything is ordered or inflected.
         let mut analysis = analysis.clone();
         assign_case(&mut analysis, language, profile);
+        // Mark object pronouns as `Clitic=Yes` before linearization when the
+        // target language's lexeme realizes that case as a pre-verbal clitic
+        // (e.g. French `L'enfant le voit.`, `L'enfant ne le voit pas.`).
+        let clitic_feat: uast_core::Feature = "Clitic=Yes".parse().expect("Clitic=Yes");
+        for word in &mut analysis.words {
+            if word.upos == UPos::Pron
+                && matches!(
+                    word.relation.relation,
+                    UniversalRelation::Obj | UniversalRelation::Iobj
+                )
+                && !word.features.contains(&clitic_feat)
+                && let Some(lemma) = &word.lemma
+                && let Some(lexeme) = lexicon_entry_for_word(
+                    &self.catalog.lexicon,
+                    language,
+                    lemma,
+                    Some(word.upos),
+                    word.concept.as_ref(),
+                )
+                && let Some(case_feat) = word.features.iter().find(|f| f.name == FeatureName::CASE)
+                && lexeme.inflections.iter().any(|inf| {
+                    inf.features.iter().any(|f| f.covers(case_feat))
+                        && inf.features.contains(&clitic_feat)
+                })
+            {
+                word.features.push(clitic_feat.clone());
+            }
+        }
         let analysis = &analysis;
 
         let mut order = profile.order.order(analysis)?;
@@ -321,8 +349,32 @@ impl<'a> Realizer<'a> {
                     } else if matches!(forms[at].to_lowercase().as_str(), "le" | "la") {
                         width = 2;
                         format!("l'{}", forms[at + 1])
+                    } else if forms[at].eq_ignore_ascii_case("je") {
+                        width = 2;
+                        format!("j'{}", forms[at + 1])
+                    } else if forms[at].eq_ignore_ascii_case("me") {
+                        width = 2;
+                        format!("m'{}", forms[at + 1])
+                    } else if forms[at].eq_ignore_ascii_case("te") {
+                        width = 2;
+                        format!("t'{}", forms[at + 1])
                     } else {
                         forms[at].clone()
+                    }
+                } else if lang_base == "lt"
+                    && at + 1 < emit_len
+                    && forms[at].eq_ignore_ascii_case("ne")
+                    && analysis.words[order[at]].features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            && f.values.iter().any(|v| v.as_str() == "Neg")
+                    })
+                    && matches!(analysis.words[order[at + 1]].upos, UPos::Verb | UPos::Aux)
+                {
+                    width = 2;
+                    if forms[at + 1].eq_ignore_ascii_case("yra") {
+                        "nėra".to_string()
+                    } else {
+                        format!("ne{}", forms[at + 1])
                     }
                 } else if let Some(prefix) = proclitic_def
                     && at + 1 < emit_len
@@ -1182,18 +1234,13 @@ impl<'a> Realizer<'a> {
             }
 
             // Finnic (`fi`, `et`) connegative verb/copula agreement: under
-            // negative auxiliary `ei`, the copula (`ole`) and main verb
-            // (`näe`, `loe`) take the invariant connegative stem rather than
-            // the affirmative finite form (`on`, `näeb`, `loeb`).
+            // negative auxiliary `ei`, the copula (`ole`/`ollut`/`olnud`) and
+            // main verb (`näe`/`nähnyt`/`näinud`, `lue`/`lukenut`/`lugenud`)
+            // MUST take a connegative form rather than falling back to an
+            // affirmative finite form (`on`, `oli`, `näkee`, `näeb`).
             if matches!(language.as_str().split('-').next(), Some("fi" | "et"))
                 && is_verbal
                 && !features.iter().any(|own| own.name == FeatureName::POLARITY)
-                && lexeme.inflections.iter().any(|inf| {
-                    inf.features.iter().any(|f| {
-                        f.name == FeatureName::POLARITY
-                            && f.values.iter().any(|v| v.as_str() == "Neg")
-                    })
-                })
             {
                 let clause_head = if word.relation.relation == UniversalRelation::Cop {
                     word.head.unwrap_or(at)
@@ -1209,8 +1256,22 @@ impl<'a> Realizer<'a> {
                         })
                 });
                 if clause_has_neg {
-                    features.retain(|f| !matches!(f.name.as_str(), "Person" | "Number"));
-                    features.push("Polarity=Neg".parse().expect("Polarity=Neg"));
+                    let is_finnish_past = language.as_str().split('-').next() == Some("fi")
+                        && features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() == "Past")
+                        });
+                    features.retain(|f| {
+                        f.name != FeatureName::PERSON
+                            && (is_finnish_past || f.name != FeatureName::NUMBER)
+                    });
+                    own_features.retain(|f| {
+                        f.name != FeatureName::PERSON
+                            && (is_finnish_past || f.name != FeatureName::NUMBER)
+                    });
+                    let neg: uast_core::Feature = "Polarity=Neg".parse().expect("Polarity=Neg");
+                    features.push(neg.clone());
+                    own_features.push(neg);
                 }
             }
 

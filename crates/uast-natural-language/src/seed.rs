@@ -104,7 +104,7 @@ impl Catalog {
                         "give",
                         &[
                             ("give", &["Number=Sing", "Person=1", "Tense=Pres"]),
-                            ("give", &["Person=2", "Tense=Pres"]),
+                            ("give", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
                             ("give", &["Number=Plur", "Tense=Pres"]),
                             ("gives", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("gave", &["Tense=Past"]),
@@ -157,12 +157,8 @@ impl Catalog {
                             ("was", &["Number=Sing", "Person=1", "Tense=Past"]),
                             ("are", &["Number=Plur", "Person=1", "Tense=Pres"]),
                             ("were", &["Number=Plur", "Person=1", "Tense=Past"]),
-                            ("are", &["Number=Sing", "Person=2", "Tense=Pres"]),
-                            ("are", &["Number=Plur", "Person=2", "Tense=Pres"]),
-                            ("are", &["Person=2", "Tense=Pres"]),
-                            ("were", &["Number=Sing", "Person=2", "Tense=Past"]),
-                            ("were", &["Number=Plur", "Person=2", "Tense=Past"]),
-                            ("were", &["Person=2", "Tense=Past"]),
+                            ("are", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
+                            ("were", &["Number=Plur,Sing", "Person=2", "Tense=Past"]),
                             ("be", &["VerbForm=Inf"]),
                         ],
                     ),
@@ -178,9 +174,7 @@ impl Catalog {
                             ("did", &["Tense=Past"]),
                             ("do", &["Number=Sing", "Person=1", "Tense=Pres"]),
                             ("do", &["Number=Plur", "Person=1", "Tense=Pres"]),
-                            ("do", &["Number=Sing", "Person=2", "Tense=Pres"]),
-                            ("do", &["Number=Plur", "Person=2", "Tense=Pres"]),
-                            ("do", &["Person=2", "Tense=Pres"]),
+                            ("do", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
                         ],
                     ),
                     seed_concept("do_aux"),
@@ -337,14 +331,16 @@ impl Catalog {
                     ),
                     seed_concept("i"),
                 ),
-                concept(
-                    entry(
+                {
+                    let mut you = entry(
                         UPos::Pron,
                         "you",
-                        &[("you", &["Case=Acc,Nom", "Number=Sing", "Person=2"])],
-                    ),
-                    seed_concept("you_sg"),
-                ),
+                        &[("you", &["Case=Acc,Nom", "Number=Plur,Sing", "Person=2"])],
+                    );
+                    you.concepts.push(seed_concept("you_sg"));
+                    you.concepts.push(seed_concept("you_pl"));
+                    you
+                },
                 concept(
                     entry(
                         UPos::Pron,
@@ -442,8 +438,8 @@ impl Catalog {
                         &[
                             ("like", &["Tense=Pres"]),
                             ("like", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("like", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
                             ("like", &["Number=Plur", "Tense=Pres"]),
-                            ("like", &["Person=2", "Tense=Pres"]),
                             ("likes", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("liked", &["Tense=Past"]),
                             ("like", &["VerbForm=Inf"]),
@@ -468,7 +464,7 @@ impl Catalog {
                         "see",
                         &[
                             ("see", &["Number=Sing", "Person=1", "Tense=Pres"]),
-                            ("see", &["Person=2", "Tense=Pres"]),
+                            ("see", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
                             ("see", &["Number=Plur", "Person=1", "Tense=Pres"]),
                             ("see", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             ("see", &["Number=Plur", "Tense=Pres"]),
@@ -496,7 +492,7 @@ impl Catalog {
                             ("read", &["Number=Plur", "Person=1", "Tense=Pres"]),
                             ("read", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             ("read", &["Number=Plur", "Tense=Pres"]),
-                            ("read", &["Person=2", "Tense=Pres"]),
+                            ("read", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
                             ("reads", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("read", &["Tense=Past"]),
                             ("reading", &["Tense=Pres", "VerbForm=Part"]),
@@ -583,7 +579,7 @@ impl Catalog {
                             ("become", &["Tense=Pres"]),
                             ("become", &["Number=Sing", "Person=1", "Tense=Pres"]),
                             ("become", &["Number=Plur", "Tense=Pres"]),
-                            ("become", &["Person=2", "Tense=Pres"]),
+                            ("become", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
                             ("becomes", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("became", &["Tense=Past"]),
                             ("becoming", &["Tense=Pres", "VerbForm=Part"]),
@@ -826,7 +822,10 @@ impl Catalog {
                         fr,
                         UPos::Pron,
                         "je",
-                        &[("je", &["Number=Sing", "Person=1"])],
+                        &[
+                            ("je", &["Case=Nom", "Number=Sing", "Person=1"]),
+                            ("me", &["Case=Acc", "Clitic=Yes", "Number=Sing", "Person=1"]),
+                        ],
                     ),
                     seed_concept("i"),
                 ),
@@ -835,7 +834,10 @@ impl Catalog {
                         fr,
                         UPos::Pron,
                         "tu",
-                        &[("tu", &["Number=Sing", "Person=2"])],
+                        &[
+                            ("tu", &["Case=Nom", "Number=Sing", "Person=2"]),
+                            ("te", &["Case=Acc", "Clitic=Yes", "Number=Sing", "Person=2"]),
+                        ],
                     ),
                     seed_concept("you_sg"),
                 ),
@@ -844,7 +846,22 @@ impl Catalog {
                         fr,
                         UPos::Pron,
                         "il",
-                        &[("il", &["Gender=Masc", "Number=Sing", "Person=3"])],
+                        &[
+                            (
+                                "il",
+                                &["Case=Nom", "Gender=Masc", "Number=Sing", "Person=3"],
+                            ),
+                            (
+                                "le",
+                                &[
+                                    "Case=Acc",
+                                    "Clitic=Yes",
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "Person=3",
+                                ],
+                            ),
+                        ],
                     ),
                     seed_concept("he"),
                 ),
@@ -853,7 +870,22 @@ impl Catalog {
                         fr,
                         UPos::Pron,
                         "elle",
-                        &[("elle", &["Gender=Fem", "Number=Sing", "Person=3"])],
+                        &[
+                            (
+                                "elle",
+                                &["Case=Nom", "Gender=Fem", "Number=Sing", "Person=3"],
+                            ),
+                            (
+                                "la",
+                                &[
+                                    "Case=Acc",
+                                    "Clitic=Yes",
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Person=3",
+                                ],
+                            ),
+                        ],
                     ),
                     seed_concept("she"),
                 ),
@@ -862,7 +894,22 @@ impl Catalog {
                         fr,
                         UPos::Pron,
                         "nous",
-                        &[("nous", &["Gender=Masc", "Number=Plur", "Person=1"])],
+                        &[
+                            (
+                                "nous",
+                                &["Case=Nom", "Gender=Masc", "Number=Plur", "Person=1"],
+                            ),
+                            (
+                                "nous",
+                                &[
+                                    "Case=Acc",
+                                    "Clitic=Yes",
+                                    "Gender=Masc",
+                                    "Number=Plur",
+                                    "Person=1",
+                                ],
+                            ),
+                        ],
                     ),
                     seed_concept("we"),
                 ),
@@ -871,7 +918,22 @@ impl Catalog {
                         fr,
                         UPos::Pron,
                         "ils",
-                        &[("ils", &["Gender=Masc", "Number=Plur", "Person=3"])],
+                        &[
+                            (
+                                "ils",
+                                &["Case=Nom", "Gender=Masc", "Number=Plur", "Person=3"],
+                            ),
+                            (
+                                "les",
+                                &[
+                                    "Case=Acc",
+                                    "Clitic=Yes",
+                                    "Gender=Masc",
+                                    "Number=Plur",
+                                    "Person=3",
+                                ],
+                            ),
+                        ],
                     ),
                     seed_concept("they"),
                 ),
@@ -5221,6 +5283,8 @@ impl Catalog {
                             ("ovat", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             ("oli", &["Number=Sing", "Person=3", "Tense=Past"]),
                             ("ole", &["Polarity=Neg", "Tense=Pres"]),
+                            ("ollut", &["Number=Sing", "Polarity=Neg", "Tense=Past"]),
+                            ("olleet", &["Number=Plur", "Polarity=Neg", "Tense=Past"]),
                         ],
                     ),
                     ConceptId::COPULA,
@@ -5294,6 +5358,8 @@ impl Catalog {
                         &[
                             ("näkee", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("näki", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("näe", &["Polarity=Neg", "Tense=Pres"]),
+                            ("nähnyt", &["Number=Sing", "Polarity=Neg", "Tense=Past"]),
                             ("nähdä", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -5307,6 +5373,8 @@ impl Catalog {
                         &[
                             ("lukee", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("luki", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("lue", &["Polarity=Neg", "Tense=Pres"]),
+                            ("lukenut", &["Number=Sing", "Polarity=Neg", "Tense=Past"]),
                             ("lukea", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -6958,6 +7026,7 @@ impl Catalog {
                             ("on", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             ("oli", &["Number=Sing", "Person=3", "Tense=Past"]),
                             ("ole", &["Polarity=Neg", "Tense=Pres"]),
+                            ("olnud", &["Polarity=Neg", "Tense=Past"]),
                             ("olla", &["VerbForm=Inf"]),
                         ],
                     ),
@@ -7045,6 +7114,7 @@ impl Catalog {
                             ("näevad", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             ("nägi", &["Number=Sing", "Person=3", "Tense=Past"]),
                             ("näe", &["Polarity=Neg", "Tense=Pres"]),
+                            ("näinud", &["Polarity=Neg", "Tense=Past"]),
                             ("näha", &["VerbForm=Inf"]),
                         ],
                     )),
@@ -7061,6 +7131,7 @@ impl Catalog {
                             ("loevad", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             ("luges", &["Number=Sing", "Person=3", "Tense=Past"]),
                             ("loe", &["Polarity=Neg", "Tense=Pres"]),
+                            ("lugenud", &["Polarity=Neg", "Tense=Past"]),
                             ("loe", &["Mood=Imp", "Number=Sing", "Person=2"]),
                             ("lugeda", &["VerbForm=Inf"]),
                         ],

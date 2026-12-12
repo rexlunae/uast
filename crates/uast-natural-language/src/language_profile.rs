@@ -299,6 +299,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj, UPos::Noun, UPos::Propn]),
+            Rule::before(UniversalRelation::Obj, 9).only(&["Clitic=Yes"]),
             Rule::after(UniversalRelation::Advmod, 0).only(&["Polarity=Neg"]),
         ];
         rules.extend(shared());
@@ -330,7 +331,10 @@ impl LanguageProfile {
                 .iter()
                 .map(|word| word.to_string())
                 .collect(),
-            case: Vec::new(),
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+            ],
             null_subject: NullSubject::when(&["Mood=Imp"]),
             clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
@@ -342,6 +346,7 @@ impl LanguageProfile {
             },
             inflects: vec![
                 FeatureName::NUMBER,
+                FeatureName::CASE,
                 FeatureName::GENDER,
                 FeatureName::TENSE,
                 FeatureName::MOOD,
@@ -2378,7 +2383,20 @@ impl LanguageProfile {
                 (UniversalRelation::Nsubj, uast_core::UPos::Aux),
             ]),
             suffixes: Vec::new(),
-            fusions: Vec::new(),
+            fusions: vec![
+                Fusion::new(&["ne", "esu"], "nesu"),
+                Fusion::new(&["ne", "yra"], "nėra"),
+                Fusion::new(&["ne", "buvo"], "nebuvo"),
+                Fusion::new(&["ne", "bus"], "nebus"),
+                Fusion::new(&["ne", "matau"], "nematau"),
+                Fusion::new(&["ne", "mato"], "nemato"),
+                Fusion::new(&["ne", "matė"], "nematė"),
+                Fusion::new(&["ne", "matys"], "nematys"),
+                Fusion::new(&["ne", "skaitau"], "neskaitau"),
+                Fusion::new(&["ne", "skaito"], "neskaito"),
+                Fusion::new(&["ne", "skaitė"], "neskaitė"),
+                Fusion::new(&["ne", "skaitys"], "neskaitys"),
+            ],
             relatives: vec!["kuris".to_string(), "kuri".to_string()],
             case: vec![
                 (UniversalRelation::Nsubj, feature("Case=Nom")),
@@ -2467,7 +2485,7 @@ impl LanguageProfile {
             clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
-            numbers: NumberFormat::german(),
+            numbers: NumberFormat::english(),
             inflects: Vec::new(),
             predicate: Predicate::Bare,
             articles: ArticleSystem::None,

@@ -2156,9 +2156,26 @@ impl Translator {
                 })
                 .collect();
             for (root_idx, subject_idx, root_is_past, root_is_future) in bare_predicates {
+                let has_future_or_modal_aux = out.words.iter().any(|dep| {
+                    dep.head == Some(root_idx)
+                        && dep.relation.relation == UniversalRelation::Aux
+                        && (dep.concept.as_ref() == Some(&will_aux_concept)
+                            || dep.concept.as_ref() == Some(&can_modal_concept))
+                });
                 let Some(subject_idx) = subject_idx else {
                     let is_interrogative = origins[root_idx]
                         .is_some_and(|orig| source_interrogative_origins.contains(&orig));
+                    // Targets whose adjectival predicates carry an analytic
+                    // future/modal auxiliary without a copula and permit an
+                    // omitted subject (e.g. Chinese `会大。`, Vietnamese `Sẽ lớn.`)
+                    // do not need a copula inserted.
+                    if has_future_or_modal_aux
+                        && matches!(to_base, "zh" | "vi" | "id" | "ms")
+                        && out.words[root_idx].upos == UPos::Adj
+                        && target.null_subject.allows(&out.words[root_idx].features)
+                    {
+                        continue;
+                    }
                     if root_is_future
                         || (is_interrogative
                             && !target.null_subject.allows(&out.words[root_idx].features))
@@ -2170,14 +2187,8 @@ impl Translator {
                     }
                     continue;
                 };
-                let has_future_or_modal_aux = out.words.iter().any(|dep| {
-                    dep.head == Some(root_idx)
-                        && dep.relation.relation == UniversalRelation::Aux
-                        && (dep.concept.as_ref() == Some(&will_aux_concept)
-                            || dep.concept.as_ref() == Some(&can_modal_concept))
-                });
                 if has_future_or_modal_aux
-                    && matches!(to_base, "id" | "ms")
+                    && matches!(to_base, "zh" | "vi" | "id" | "ms")
                     && out.words[root_idx].upos == UPos::Adj
                 {
                     continue;

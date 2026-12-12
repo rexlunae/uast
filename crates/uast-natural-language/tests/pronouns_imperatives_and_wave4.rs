@@ -154,24 +154,55 @@ fn personal_pronouns_transfer_person_number_and_gender_across_families() {
         "Nosotros veremos la casa."
     );
 
-    // 3. Second-person singular present lowered from one English analysis into 4 languages.
-    let you_see =
-        SentenceAnalysis::read("You see the house.", &en).expect("reads 2sg present clause");
+    // 3. English `you` leaves number and formality unresolved, so translating it
+    //    into languages that distinguish singular/plural or informal/formal is
+    //    explicitly refused rather than guessing informal singular `tu`/`du`/`ты`.
+    let en_you =
+        SentenceAnalysis::read("You see the house.", &en).expect("reads ambiguous English you");
+    assert!(
+        en_you.realize(&en, &fr, &[]).is_err(),
+        "ambiguous English `you` must not invent informal singular French `tu`"
+    );
+    assert!(
+        en_you.realize(&en, &ru, &[]).is_err(),
+        "ambiguous English `you` must not invent informal singular Russian `ты`"
+    );
+    assert!(
+        en_you.realize(&en, &de, &[]).is_err(),
+        "ambiguous English `you` must not invent informal singular German `du`"
+    );
+
+    // Unambiguous informal singular 2sg from French/German/Russian lowers cleanly
+    // across all targets including English.
+    let ru_ty = SentenceAnalysis::read("Ты видишь дом.", &ru).expect("reads unambiguous 2sg");
     assert_eq!(
-        you_see.realize(&en, &ru, &[]).expect("en->ru you"),
-        "Ты видишь дом."
+        ru_ty.realize(&ru, &en, &[]).expect("ru->en 2sg"),
+        "You see house."
     );
     assert_eq!(
-        you_see.realize(&en, &de, &[]).expect("en->de you"),
+        ru_ty.realize(&ru, &de, &[]).expect("ru->de 2sg"),
+        "Du siehst Haus."
+    );
+    assert_eq!(
+        ru_ty.realize(&ru, &fr, &[]).expect("ru->fr 2sg"),
+        "Tu vois maison."
+    );
+    assert_eq!(
+        ru_ty.realize(&ru, &es, &[]).expect("ru->es 2sg"),
+        "Tú ves casa."
+    );
+    let fr_tu = SentenceAnalysis::read("Tu vois la maison.", &fr).expect("reads French 2sg");
+    assert_eq!(
+        fr_tu.realize(&fr, &en, &[]).expect("fr->en 2sg"),
+        "You see the house."
+    );
+    assert_eq!(
+        fr_tu.realize(&fr, &de, &[]).expect("fr->de 2sg"),
         "Du siehst das Haus."
     );
     assert_eq!(
-        you_see.realize(&en, &fr, &[]).expect("en->fr you"),
-        "Tu vois la maison."
-    );
-    assert_eq!(
-        you_see.realize(&en, &es, &[]).expect("en->es you"),
-        "Tú ves la casa."
+        fr_tu.realize(&fr, &ru, &[]).expect("fr->ru 2sg"),
+        "Ты видишь дом."
     );
 
     // 4. Reverse Russian -> English pronoun & tense recovery.
@@ -511,4 +542,251 @@ fn wave4_world_languages_bring_builtin_profiles_to_40() {
         ur_read.realize(&ur, &en, &[]).expect("ur->en"),
         "Child reads book."
     );
+}
+
+#[test]
+fn milestone14_pass2_linguistic_edge_cases() {
+    let en = tag("en");
+    let ru = tag("ru");
+    let de = tag("de");
+    let fr = tag("fr");
+    let es = tag("es");
+    let fi = tag("fi");
+    let lt = tag("lt");
+    let ms = tag("ms");
+    let tl = tag("tl");
+    let vi = tag("vi");
+    let zh = tag("zh");
+
+    // 1. German `sie` disambiguates 3sg fem (`she`) vs 3pl (`they`) via verb
+    //    agreement, and refuses when syntax does not disambiguate (`Der Hund sieht sie.`).
+    let de_she = SentenceAnalysis::read("Sie liest das Buch.", &de).expect("reads German 3sg sie");
+    assert_eq!(
+        de_she.realize(&de, &en, &[]).expect("de->en she"),
+        "She reads the book."
+    );
+    assert_eq!(
+        de_she.realize(&de, &ru, &[]).expect("de->ru she"),
+        "Она читает книгу."
+    );
+    let de_they = SentenceAnalysis::read("Sie lesen das Buch.", &de).expect("reads German 3pl sie");
+    assert_eq!(
+        de_they.realize(&de, &en, &[]).expect("de->en they"),
+        "They read the book."
+    );
+    assert_eq!(
+        de_they.realize(&de, &ru, &[]).expect("de->ru they"),
+        "Они читают книгу."
+    );
+    let de_ambig = SentenceAnalysis::read("Der Hund sieht sie.", &de)
+        .expect("reads German object sie with ambiguity preserved");
+    assert!(
+        de_ambig.realize(&de, &en, &[]).is_err(),
+        "ambiguous German object `sie` must not guess `her` vs `them`"
+    );
+
+    // 2. Spanish negative indicative `No lee el libro!` must NOT become an affirmative command.
+    let es_neg_ind =
+        SentenceAnalysis::read("No lee el libro!", &es).expect("reads Spanish negative indicative");
+    assert!(
+        es_neg_ind.realize(&es, &de, &[]).is_err(),
+        "Spanish `No lee el libro!` is 3sg indicative (not imperative `no leas`) and must not become `Lies das Buch nicht!`"
+    );
+
+    // 3. Finnish connegative verb and past copula forms (`ei näe`, `ei ollut`),
+    //    never falling back to affirmative `ei näkee` / `ei oli`.
+    assert_eq!(
+        SentenceAnalysis::read("The dog does not see the house.", &en)
+            .unwrap()
+            .realize(&en, &fi, &[])
+            .expect("en->fi pres neg verb"),
+        "Koira ei näe talon."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The house was not big.", &en)
+            .unwrap()
+            .realize(&en, &fi, &[])
+            .expect("en->fi past neg cop"),
+        "Talo ei ollut suuri."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog did not see the house.", &en)
+            .unwrap()
+            .realize(&en, &fi, &[])
+            .expect("en->fi past neg verb"),
+        "Koira ei nähnyt talon."
+    );
+
+    // 4. German future nominal predicate takes nominative (`ein Mann`), rejecting accusative (`einen Mann`).
+    let de_nom_pred = SentenceAnalysis::read("Das Kind wird ein Mann sein.", &de)
+        .expect("reads German future nominative predicate");
+    assert_eq!(
+        de_nom_pred.realize(&de, &en, &[]).expect("de->en fut pred"),
+        "The child will be a man."
+    );
+    assert!(
+        SentenceAnalysis::read("Das Kind wird einen Mann sein.", &de).is_err(),
+        "German copular future predicate must reject accusative `einen Mann`"
+    );
+
+    // 5. French object pronouns use pre-verbal accusative clitics (`L'enfant le voit.`),
+    //    never post-verbal subject `il`.
+    assert_eq!(
+        SentenceAnalysis::read("The child sees him.", &en)
+            .unwrap()
+            .realize(&en, &fr, &[])
+            .expect("en->fr obj clitic him"),
+        "L'enfant le voit."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The child sees her.", &en)
+            .unwrap()
+            .realize(&en, &fr, &[])
+            .expect("en->fr obj clitic her"),
+        "L'enfant la voit."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The child does not see him.", &en)
+            .unwrap()
+            .realize(&en, &fr, &[])
+            .expect("en->fr neg obj clitic"),
+        "L'enfant ne le voit pas."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The child can see him.", &en)
+            .unwrap()
+            .realize(&en, &fr, &[])
+            .expect("en->fr modal obj clitic"),
+        "L'enfant peut le voir."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("He sees the house.", &en)
+            .unwrap()
+            .realize(&en, &fr, &[])
+            .expect("en->fr subj he"),
+        "Il voit la maison."
+    );
+
+    // 6. Lithuanian verbal negation fuses `ne-` (`nėra`, `nemato`) bidirectionally.
+    assert_eq!(
+        SentenceAnalysis::read("The house is not big.", &en)
+            .unwrap()
+            .realize(&en, &lt, &[])
+            .expect("en->lt neg cop"),
+        "Namas nėra didelis."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog does not see the house.", &en)
+            .unwrap()
+            .realize(&en, &lt, &[])
+            .expect("en->lt neg verb"),
+        "Šuo nemato namą."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Namas nėra didelis.", &lt)
+            .unwrap()
+            .realize(&lt, &en, &[])
+            .expect("lt->en neg cop"),
+        "House is not big."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Šuo nemato namą.", &lt)
+            .unwrap()
+            .realize(&lt, &en, &[])
+            .expect("lt->en neg verb"),
+        "Dog does not see house."
+    );
+
+    // 7. Tagalog case-marked arguments (`ang` Nom vs `ng` Acc) and completed past (`nakakita`)
+    //    vs ongoing present (`nakakakita`).
+    assert_eq!(
+        SentenceAnalysis::read("The dog saw the house.", &en)
+            .unwrap()
+            .realize(&en, &tl, &[])
+            .expect("en->tl past"),
+        "Nakakita ang aso ng bahay."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Nakakita ang aso ng bahay.", &tl)
+            .unwrap()
+            .realize(&tl, &en, &[])
+            .expect("tl->en past"),
+        "The dog saw the house."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Nakakakita ang aso.", &tl)
+            .unwrap()
+            .realize(&tl, &en, &[])
+            .expect("tl->en lone ang subject"),
+        "The dog sees."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Nakakakita ng bahay ang aso.", &tl)
+            .unwrap()
+            .realize(&tl, &en, &[])
+            .expect("tl->en VOS ng obj before ang subj"),
+        "The dog sees the house."
+    );
+
+    // 8. Subjectless Vietnamese future `Sẽ lớn.` translates to Chinese `会大。`
+    //    while still refusing Spanish/English.
+    let vi_bare_fut =
+        SentenceAnalysis::read("Sẽ lớn.", &vi).expect("reads subjectless Vietnamese future");
+    assert_eq!(
+        vi_bare_fut.realize(&vi, &zh, &[]).expect("vi->zh bare fut"),
+        "会大。"
+    );
+    assert!(
+        vi_bare_fut.realize(&vi, &es, &[]).is_err(),
+        "Spanish requires an explicit subject for future predicates"
+    );
+
+    // 9. Malay number formatting uses comma grouping and period decimal (`3,775` / `3.775`).
+    let ms_profile = uast_natural_language::LanguageProfile::malay();
+    assert_eq!(ms_profile.numbers.grouping_separator, Some(','));
+    assert_eq!(ms_profile.numbers.decimal_separator, '.');
+    let parsed_int = uast_natural_language::Number::parse("3,775", &ms_profile.numbers)
+        .expect("parses Malay grouped integer");
+    assert_eq!(parsed_int.write(&ms_profile.numbers), "3,775");
+    assert_eq!(
+        parsed_int.write(&uast_natural_language::LanguageProfile::german().numbers),
+        "3.775"
+    );
+    let parsed_dec = uast_natural_language::Number::parse("3.775", &ms_profile.numbers)
+        .expect("parses Malay decimal");
+    assert_eq!(parsed_dec.write(&ms_profile.numbers), "3.775");
+    assert_eq!(
+        parsed_dec.write(&uast_natural_language::LanguageProfile::german().numbers),
+        "3,775"
+    );
+    let en_profile = uast_natural_language::LanguageProfile::english();
+    let en_parsed = uast_natural_language::Number::parse("3,775", &en_profile.numbers)
+        .expect("parses English grouped integer");
+    assert_eq!(en_parsed.write(&ms_profile.numbers), "3,775");
+    // Bidirectional Translator transfer of grouped integers and decimals for Malay.
+    let de_profile = uast_natural_language::LanguageProfile::german();
+    let en_num_tree = uast_core::DependencyAnalysis::from_conllu(
+        "1\t3,775\t_\tNUM\t_\t_\t2\tnummod\t_\t_\n\
+         2\thouses\thouse\tNOUN\t_\tNumber=Plur\t0\troot\t_\t_\n",
+    )
+    .expect("valid CoNLL-U");
+    let translator = uast_natural_language::Translator::new()
+        .in_profile(&en, en_profile.clone())
+        .in_profile(&ms, ms_profile.clone())
+        .in_profile(&de, de_profile.clone())
+        .say(&en, &ms, "house", "rumah")
+        .say(&ms, &de, "rumah", "Haus");
+    let ms_num_tree = translator
+        .translate(&en_num_tree, &en, &ms)
+        .expect("en->ms number transfer");
+    assert_eq!(ms_num_tree.words[0].form, "3,775");
+    let ms_dec_tree = uast_core::DependencyAnalysis::from_conllu(
+        "1\t3.775\t_\tNUM\t_\t_\t2\tnummod\t_\t_\n\
+         2\trumah\trumah\tNOUN\t_\t_\t0\troot\t_\t_\n",
+    )
+    .expect("valid CoNLL-U");
+    let de_dec_tree = translator
+        .translate(&ms_dec_tree, &ms, &de)
+        .expect("ms->de decimal transfer");
+    assert_eq!(de_dec_tree.words[0].form, "3,775");
 }
