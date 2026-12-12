@@ -356,6 +356,7 @@ impl LanguageProfile {
             case: vec![
                 (UniversalRelation::Nsubj, feature("Case=Nom")),
                 (UniversalRelation::Obj, feature("Case=Acc")),
+                (UniversalRelation::Iobj, feature("Case=Acc")),
             ],
             null_subject: NullSubject::when(&["Mood=Imp"]),
             clause_order: ClauseOrder::SubjectFirst,

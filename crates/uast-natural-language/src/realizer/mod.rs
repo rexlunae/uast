@@ -2245,23 +2245,22 @@ impl<'a> Realizer<'a> {
                     f.name == FeatureName::ANIMACY && f.values.iter().any(|v| v.as_str() == "Anim")
                 })
             });
-            let governed_by_ru_gen_verb =
-                analysis.words[role_node].relation.relation == UniversalRelation::Obj
-                    && analysis.words[role_node].head.is_some_and(|v_idx| {
-                        let v = &analysis.words[v_idx];
-                        v.upos == UPos::Verb
-                            && (v.lemma.as_deref() == Some("бояться")
-                                || v.concept
-                                    .as_ref()
-                                    .is_some_and(|c| c.as_str() == "uast:fear"))
-                    });
-            let num_is_gen_obj =
-                analysis.words[role_node].relation.relation == UniversalRelation::Obj
-                    && (governed_by_ru_gen_verb
-                        || analysis.words[num_dep].features.iter().any(|f| {
-                            f.name == FeatureName::CASE
-                                && f.values.iter().any(|v| v.as_str() == "Gen")
-                        }));
+            let governed_by_ru_gen_verb = analysis.words[role_node].relation.relation
+                == UniversalRelation::Obj
+                && analysis.words[role_node].head.is_some_and(|v_idx| {
+                    let v = &analysis.words[v_idx];
+                    v.upos == UPos::Verb
+                        && (v.lemma.as_deref() == Some("бояться")
+                            || v.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:fear"))
+                });
+            let num_is_gen_obj = analysis.words[role_node].relation.relation
+                == UniversalRelation::Obj
+                && (governed_by_ru_gen_verb
+                    || analysis.words[num_dep].features.iter().any(|f| {
+                        f.name == FeatureName::CASE && f.values.iter().any(|v| v.as_str() == "Gen")
+                    }));
             let is_animate_paucal_obj = is_paucal
                 && is_animate
                 && (is_acc

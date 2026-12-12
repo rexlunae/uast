@@ -319,7 +319,9 @@ fn want_nominal_and_infinitival_complements_cross_translate_across_six_languages
         "German dative recipient `dem Kind` must attach to infinitive `geben`, not `will`"
     );
     assert_eq!(
-        de_give.realize(&de, &en, &[]).expect("de->en wants to give"),
+        de_give
+            .realize(&de, &en, &[])
+            .expect("de->en wants to give"),
         "The man wants to give the child the book."
     );
     assert_eq!(
@@ -344,23 +346,31 @@ fn want_nominal_and_infinitival_complements_cross_translate_across_six_languages
     let en_refl = SentenceAnalysis::read("I want to see myself.", &en)
         .expect("reads en I want to see myself");
     assert_eq!(
-        en_refl.realize(&en, &fr, &[]).expect("en->fr Je veux me voir"),
+        en_refl
+            .realize(&en, &fr, &[])
+            .expect("en->fr Je veux me voir"),
         "Je veux me voir."
     );
     assert_eq!(
-        en_refl.realize(&en, &de, &[]).expect("en->de Ich will mich sehen"),
+        en_refl
+            .realize(&en, &de, &[])
+            .expect("en->de Ich will mich sehen"),
         "Ich will mich sehen."
     );
     assert_eq!(
-        en_refl.realize(&en, &es, &[]).expect("en->es Yo quiero verme"),
+        en_refl
+            .realize(&en, &es, &[])
+            .expect("en->es Yo quiero verme"),
         "Yo quiero verme."
     );
 
     // Spanish infinitival enclitic fusion (`verme`) & reanalysis.
-    let en_see_me = SentenceAnalysis::read("The dog wants to see me.", &en)
-        .expect("reads en wants to see me");
+    let en_see_me =
+        SentenceAnalysis::read("The dog wants to see me.", &en).expect("reads en wants to see me");
     assert_eq!(
-        en_see_me.realize(&en, &es, &[]).expect("en->es quiere verme"),
+        en_see_me
+            .realize(&en, &es, &[])
+            .expect("en->es quiere verme"),
         "El perro quiere verme."
     );
     assert_eq!(
@@ -376,6 +386,75 @@ fn want_nominal_and_infinitival_complements_cross_translate_across_six_languages
             .realize(&es, &en, &[])
             .expect("es->en Yo quiero verme"),
         "I want to see myself."
+    );
+    // Spanish ditransitive enclitic (`darme el libro`) assigns `Iobj(me)` + `Obj(libro)`.
+    let es_darme = SentenceAnalysis::read("El niño quiere darme el libro.", &es)
+        .expect("reads es quiere darme el libro");
+    let dar_idx = es_darme
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.lemma.as_deref() == Some("dar"))
+        .expect("dar node");
+    let me_node = es_darme
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form.eq_ignore_ascii_case("me"))
+        .expect("me node");
+    let libro_node = es_darme
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form.eq_ignore_ascii_case("libro"))
+        .expect("libro node");
+    assert_eq!(me_node.head, Some(dar_idx));
+    assert_eq!(
+        me_node.relation.relation,
+        uast_core::UniversalRelation::Iobj
+    );
+    assert_eq!(libro_node.head, Some(dar_idx));
+    assert_eq!(
+        libro_node.relation.relation,
+        uast_core::UniversalRelation::Obj
+    );
+    assert_eq!(
+        es_darme
+            .realize(&es, &en, &[])
+            .expect("es->en darme el libro"),
+        "The child wants to give me the book."
+    );
+    // Spanish spurious `se` (`Yo quiero dárselo.`) is non-reflexive dative `Iobj`
+    // rather than a 3rd-person reflexive clashing with 1sg `yo`; unknown recipient
+    // gender/number is honestly preserved rather than guessed into English.
+    let es_darselo =
+        SentenceAnalysis::read("Yo quiero dárselo.", &es).expect("reads es Yo quiero dárselo");
+    let se_node = es_darselo
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form.eq_ignore_ascii_case("se"))
+        .expect("se node");
+    assert_eq!(
+        se_node.relation.relation,
+        uast_core::UniversalRelation::Iobj
+    );
+    assert!(
+        !se_node
+            .features
+            .iter()
+            .any(|f| f.name == uast_core::FeatureName::REFLEX),
+        "spurious dative `se` in `dárselo` must not be tagged reflexive"
+    );
+    assert!(
+        es_darselo.realize(&es, &en, &[]).is_err(),
+        "ambiguous 3rd-person recipient `se` in `dárselo` must not guess English gender/number"
+    );
+    // German V2 copular infinitive with multiple obliques (`im Haus mit dem Kind sein`)
+    // honestly declines rather than silently attaching `im Haus` to matrix `will`.
+    assert!(
+        SentenceAnalysis::read("Der Mann will im Haus mit dem Kind sein.", &de).is_err(),
+        "ambiguous multi-oblique attachment before German infinitive copula `sein` must be refused"
     );
 
     // German V2 & Spanish locative/adjectival copular infinitives round-trip.

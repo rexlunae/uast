@@ -4115,15 +4115,53 @@ impl<'a> Chunker<'a> {
                             break;
                         }
                     }
+                    let lang_base = language.as_str().split('-').next().unwrap_or("");
+                    let single_clitic_is_iobj = run.len() == 1
+                        && indirect_object.is_none()
+                        && is_ditransitive_verb(&words[verb])
+                        && self.starts_noun_phrase(words, *at);
                     for (position, (clitic, clitic_feats)) in run.iter().enumerate() {
                         nodes[*clitic].features = clitic_feats.clone();
-                        // Spanish writes the dative first: "me lo da".
-                        let relation = if run.len() > 1 && position == 0 {
+                        // Spanish writes the dative first: "me lo da", "dámelo",
+                        // "dárselo". A single clitic on a ditransitive verb
+                        // followed by an explicit direct-object NP (`darme el
+                        // libro`) fills `Iobj`.
+                        let relation = if (run.len() > 1 && position == 0) || single_clitic_is_iobj
+                        {
                             UniversalRelation::Iobj
                         } else {
                             UniversalRelation::Obj
                         };
+                        // Spanish spurious `se` before a 3rd-person accusative
+                        // clitic (`dárselo`) stands for non-reflexive dative
+                        // `le`/`les` (unknown recipient gender/number), not
+                        // reflexive `uast:self`.
+                        if lang_base == "es"
+                            && relation == UniversalRelation::Iobj
+                            && run.len() > 1
+                            && words[*clitic].form.eq_ignore_ascii_case("se")
+                        {
+                            nodes[*clitic].features.retain(|f| {
+                                f.name != FeatureName::REFLEX && f.name != FeatureName::CASE
+                            });
+                            nodes[*clitic]
+                                .features
+                                .push("Case=Dat".parse().expect("Case=Dat"));
+                            nodes[*clitic].concept = None;
+                        } else if relation == UniversalRelation::Iobj {
+                            nodes[*clitic]
+                                .features
+                                .retain(|f| f.name != FeatureName::CASE);
+                            nodes[*clitic]
+                                .features
+                                .push("Case=Dat".parse().expect("Case=Dat"));
+                        }
                         self.attach(nodes, *clitic, verb, relation);
+                        if relation == UniversalRelation::Iobj {
+                            indirect_object = Some(*clitic);
+                        } else {
+                            object = Some(*clitic);
+                        }
                     }
                     // Postverbal enclitics on a subjectless finite verb (such as
                     // Spanish `Dámelo.`) license its imperative reading rather
@@ -4253,16 +4291,33 @@ impl<'a> Chunker<'a> {
                     let cop_idx = *at;
                     *at += 1;
                     self.require_infinitive_form(words, nodes, cop_idx)?;
+                    let obl_indices: Vec<usize> = nodes
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, node)| {
+                            (node.head == Some(verb)
+                                && node.relation.relation == UniversalRelation::Obl)
+                                .then_some(i)
+                        })
+                        .collect();
                     if let Some(adj) = pending_pred_adj.take() {
+                        if !obl_indices.is_empty() {
+                            return Err(LanguageError::new(
+                                "ambiguous attachment of oblique phrase between control verb and copular adjective predicate",
+                            ));
+                        }
                         self.attach(nodes, cop_idx, adj, UniversalRelation::Cop);
                         self.attach(nodes, adj, verb, UniversalRelation::Xcomp);
                         break;
-                    } else if let Some(obl_idx) = nodes.iter().rposition(|node| {
-                        node.head == Some(verb) && node.relation.relation == UniversalRelation::Obl
-                    }) {
+                    } else if obl_indices.len() == 1 {
+                        let obl_idx = obl_indices[0];
                         nodes[obl_idx].relation.relation = UniversalRelation::Xcomp;
                         self.attach(nodes, cop_idx, obl_idx, UniversalRelation::Cop);
                         break;
+                    } else if obl_indices.len() > 1 {
+                        return Err(LanguageError::new(
+                            "ambiguous attachment of multiple oblique phrases before infinitive copula",
+                        ));
                     } else {
                         return Err(LanguageError::new(format!(
                             "infinitive copula {:?} requires a predicate before it",

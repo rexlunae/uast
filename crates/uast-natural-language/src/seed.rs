@@ -2368,6 +2368,7 @@ impl Catalog {
                                 ],
                             ),
                             ("se", &["Case=Acc", "Clitic=Yes", "Person=3", "Reflex=Yes"]),
+                            ("se", &["Case=Dat", "Clitic=Yes", "Person=3"]),
                             (
                                 "nos",
                                 &[
