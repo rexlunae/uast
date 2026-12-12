@@ -683,6 +683,11 @@ impl<'a> Realizer<'a> {
         let mut features = own_features.clone();
         if let Some(head) = word.head.filter(|&head| {
             profile.agreement.agrees(&word.relation)
+                || (word.relation.relation == UniversalRelation::Nummod
+                    && lexeme
+                        .inflections
+                        .iter()
+                        .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::GENDER)))
                 || (word.relation.relation == UniversalRelation::Advmod
                     && analysis.words[head].upos == UPos::Adj
                     && word.features.iter().any(|f| {
@@ -754,6 +759,11 @@ impl<'a> Realizer<'a> {
                 }
             }
             for feature in profile.agreement.of(&head_features) {
+                if word.relation.relation == UniversalRelation::Nummod
+                    && feature.name == FeatureName::NUMBER
+                {
+                    continue;
+                }
                 if !features.iter().any(|own| own.name == feature.name) {
                     features.push(feature);
                 }
@@ -1772,6 +1782,66 @@ impl<'a> Realizer<'a> {
             features.retain(|f| f.name != FeatureName::ASPECT);
         }
 
+        // Russian numeral-governed genitive on counted nouns in Nominative or
+        // Accusative position:
+        // - Paucal `2`/`3`/`4` (`два`/`две`/`три`/`четыре`) govern `Case=Gen,
+        //   Number=Sing` (`два дома`, `две книги`); animate accusative objects
+        //   require genitive numerals (`двух детей`) and refuse rather than
+        //   emitting ungrammatical `*два ребёнка`.
+        // - `5`+ (`пять`) govern `Case=Gen, Number=Plur` (`пять домов`, `пять книг`).
+        if language.as_str().split('-').next() == Some("ru")
+            && word.upos == UPos::Noun
+            && let Some(num_dep) = analysis.dependents(at).find(|&dep| {
+                analysis.words[dep].relation.relation == UniversalRelation::Nummod
+                    && analysis.words[dep].concept.as_ref().is_some_and(|c| {
+                        matches!(
+                            c.as_str(),
+                            "uast:two" | "uast:three" | "uast:four" | "uast:five"
+                        )
+                    })
+            })
+        {
+            let num_concept = analysis.words[num_dep]
+                .concept
+                .as_ref()
+                .map(|c| c.as_str())
+                .unwrap_or("");
+            let is_paucal = matches!(num_concept, "uast:two" | "uast:three" | "uast:four");
+            let current_case = features
+                .iter()
+                .find(|f| f.name == FeatureName::CASE)
+                .map(|f| f.to_string());
+            let is_nom = current_case.as_deref() == Some("Case=Nom");
+            let is_acc = current_case.as_deref() == Some("Case=Acc");
+            let is_animate = lexeme.inflections.iter().any(|inf| {
+                inf.features.iter().any(|f| {
+                    f.name == FeatureName::ANIMACY && f.values.iter().any(|v| v.as_str() == "Anim")
+                })
+            });
+            if is_paucal && is_acc && is_animate {
+                return Err(LanguageError::new(format!(
+                    "Russian animate accusative with paucal numeral for {lemma:?} requires genitive numeral forms"
+                )));
+            }
+            if is_nom || is_acc {
+                features.retain(|f| {
+                    f.name != FeatureName::CASE
+                        && f.name != FeatureName::NUMBER
+                        && f.name != FeatureName::ANIMACY
+                });
+                features.push("Case=Gen".parse().expect("Case=Gen"));
+                features.push(
+                    if is_paucal {
+                        "Number=Sing"
+                    } else {
+                        "Number=Plur"
+                    }
+                    .parse()
+                    .expect("Number"),
+                );
+            }
+        }
+
         // Attributive adjective definiteness (e.g. Dutch `de grote hond` /
         // `het grote huis` vs. indefinite neuter `groot huis`): when an
         // attributive `Amod` adjective's paradigm distinguishes `Definite=Def`
@@ -2468,7 +2538,11 @@ fn assign_case(
             {
                 return Some("Case=Gen".parse().expect("Case=Gen"));
             }
-            if word.relation.relation != UniversalRelation::Obl {
+            if !analysis.words.iter().any(|dep| {
+                dep.head == Some(idx)
+                    && dep.relation.relation == UniversalRelation::Case
+                    && dep.upos == UPos::Adp
+            }) {
                 return None;
             }
             let adp = analysis.words.iter().find(|dep| {

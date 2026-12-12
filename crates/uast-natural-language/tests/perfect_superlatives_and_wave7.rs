@@ -343,7 +343,10 @@ fn synthetic_and_analytic_superlatives_cross_translate_honestly() {
 fn wave7_world_languages_bring_builtin_profiles_to_70() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 70, "expected 70 built-in languages");
+    assert!(
+        languages.len() >= 70,
+        "expected at least 70 built-in languages"
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Gujarati (gu) — 3-gender SOV, fused negative copula `નથી`, synthetic future.

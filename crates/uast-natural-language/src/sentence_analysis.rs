@@ -674,12 +674,11 @@ impl SentenceAnalysis {
             .collect();
         let is_adp_governed_obl: Vec<bool> = (0..translated.analysis.words.len())
             .map(|idx| {
-                translated.analysis.words[idx].relation.relation == UniversalRelation::Obl
-                    && translated.analysis.words.iter().any(|dep| {
-                        dep.head == Some(idx)
-                            && dep.relation.relation == UniversalRelation::Case
-                            && dep.upos == UPos::Adp
-                    })
+                translated.analysis.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Case
+                        && dep.upos == UPos::Adp
+                })
             })
             .collect();
         for (word_idx, (word, origin)) in translated
@@ -825,7 +824,7 @@ impl SentenceAnalysis {
                     || (matches!(
                         feature.name.as_str(),
                         "Gender" | "Number" | "Case" | "Animacy"
-                    ) && word.upos == UPos::Adv)
+                    ) && matches!(word.upos, UPos::Adv | UPos::Num))
                     || (matches!(feature.name.as_str(), "Gender" | "Number" | "Case")
                         && word.upos == UPos::Adj
                         && word.features.iter().any(|f| {
