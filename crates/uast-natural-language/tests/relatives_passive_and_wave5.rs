@@ -460,3 +460,190 @@ fn wave5_world_languages_bring_builtin_profiles_to_50() {
         "The dog will see the house."
     );
 }
+
+#[test]
+fn review_fixes_future_passives_german_relatives_georgian_ergative_and_supplementary_clauses() {
+    let en = tag("en");
+    let ru = tag("ru");
+    let de = tag("de");
+    let fr = tag("fr");
+    let es = tag("es");
+    let eo = tag("eo");
+    let ka = tag("ka");
+
+    // 1. Future passives preserve passive auxiliary across synthetic/analytic future targets.
+    let fr_fut_pass = SentenceAnalysis::read("La maison sera vue par le chien.", &fr)
+        .expect("reads French future passive");
+    assert_eq!(
+        fr_fut_pass.realize(&fr, &en, &[]).expect("fr->en fut pass"),
+        "The house will be seen by the dog."
+    );
+    assert_eq!(
+        fr_fut_pass.realize(&fr, &es, &[]).expect("fr->es fut pass"),
+        "La casa será vista por el perro."
+    );
+    assert_eq!(
+        fr_fut_pass.realize(&fr, &eo, &[]).expect("fr->eo fut pass"),
+        "La domo estos vidata de la hundo."
+    );
+    let en_fut_pass = SentenceAnalysis::read("The house will be seen by the dog.", &en)
+        .expect("reads English future passive");
+    assert_eq!(
+        en_fut_pass.realize(&en, &fr, &[]).expect("en->fr fut pass"),
+        "La maison sera vue par le chien."
+    );
+    assert_eq!(
+        en_fut_pass.realize(&en, &es, &[]).expect("en->es fut pass"),
+        "La casa será vista por el perro."
+    );
+
+    // 2. German V2 relative clauses disambiguate roles via verb agreement and refuse genuine ambiguity.
+    let de_kinder_rel = SentenceAnalysis::read("Das Haus, das die Kinder sehen, ist groß.", &de)
+        .expect("reads German object relative disambiguated by plural verb");
+    assert_eq!(
+        de_kinder_rel
+            .realize(&de, &en, &[])
+            .expect("de->en kinder rel"),
+        "The house which the children see is big."
+    );
+    let de_hunde_rel = SentenceAnalysis::read("Das Haus, das die Hunde sehen, ist groß.", &de)
+        .expect("reads German object relative with plural dogs");
+    assert_eq!(
+        de_hunde_rel
+            .realize(&de, &en, &[])
+            .expect("de->en hunde rel"),
+        "The house which the dogs see is big."
+    );
+    assert!(
+        SentenceAnalysis::read("Das Haus, das das Kind sieht, ist groß.", &de).is_err(),
+        "genuinely ambiguous neuter singular German relative must not silently guess roles"
+    );
+
+    // 3. Passive relative clauses attach the relative pronoun as Nsubj, realizing French `qui`.
+    let pass_rel = SentenceAnalysis::read("The house which is seen by the dog is big.", &en)
+        .expect("reads English passive subject relative");
+    assert!(
+        pass_rel.analysis.words.iter().any(|w| {
+            w.form.eq_ignore_ascii_case("which")
+                && w.relation.relation == uast_core::UniversalRelation::Nsubj
+        }),
+        "passive relative pronoun `which` must attach as Nsubj"
+    );
+    assert_eq!(
+        pass_rel.realize(&en, &fr, &[]).expect("en->fr pass rel"),
+        "La maison qui est vue par le chien est grande."
+    );
+    assert_eq!(
+        pass_rel.realize(&en, &ru, &[]).expect("en->ru pass rel"),
+        "Дом, который видится собакой, большой."
+    );
+    assert_eq!(
+        pass_rel.realize(&en, &es, &[]).expect("en->es pass rel"),
+        "La casa que es vista por el perro es grande."
+    );
+
+    // 4. Georgian split ergativity: Series I present (Nom + Dat) vs Series II aorist (Erg + Nom).
+    assert_eq!(
+        SentenceAnalysis::read("The dog sees the house.", &en)
+            .unwrap()
+            .realize(&en, &ka, &[])
+            .expect("en->ka pres"),
+        "ძაღლი სახლს ხედავს."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog saw the house.", &en)
+            .unwrap()
+            .realize(&en, &ka, &[])
+            .expect("en->ka aorist erg"),
+        "ძაღლმა სახლი ნახა."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("ძაღლმა სახლი ნახა.", &ka)
+            .expect("reads Georgian ergative aorist")
+            .realize(&ka, &en, &[])
+            .expect("ka->en aorist erg"),
+        "Dog saw house."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The child read the book.", &en)
+            .unwrap()
+            .realize(&en, &ka, &[])
+            .expect("en->ka aorist read"),
+        "ბავშვმა წიგნი წაიკითხა."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The house was big.", &en)
+            .unwrap()
+            .realize(&en, &ka, &[])
+            .expect("en->ka past copula stays Nom"),
+        "სახლი დიდი იყო."
+    );
+    assert!(
+        SentenceAnalysis::read("ძაღლი სახლს ნახა.", &ka).is_err(),
+        "Georgian aorist with Nom subject and Dat object must be rejected"
+    );
+
+    // 5. Supplementary (non-restrictive) relative clauses preserve comma distinction without
+    //    over-inferring it from German mandatory commas.
+    let supp_rel = SentenceAnalysis::read("The house, which the dog sees, is big.", &en)
+        .expect("reads English supplementary relative");
+    assert_eq!(
+        supp_rel.realize(&en, &fr, &[]).expect("en->fr supp rel"),
+        "La maison, que le chien voit, est grande."
+    );
+    assert_eq!(
+        supp_rel.realize(&en, &es, &[]).expect("en->es supp rel"),
+        "La casa, que el perro ve, es grande."
+    );
+    assert_eq!(
+        supp_rel.realize(&en, &en, &[]).expect("en->en supp rel"),
+        "The house, which the dog sees, is big."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Das Haus, das der Hund sieht, ist groß.", &de)
+            .unwrap()
+            .realize(&de, &fr, &[])
+            .expect("de->fr mandatory commas do not force supplementary"),
+        "La maison que le chien voit est grande."
+    );
+
+    // 6. Russian plural animate object relatives accept commas before inflected `которых`.
+    let ru_pl_rel = SentenceAnalysis::read("Дети, которых собака видит, большие.", &ru)
+        .expect("reads Russian plural animate object relative");
+    assert_eq!(
+        ru_pl_rel.realize(&ru, &en, &[]).expect("ru->en pl rel"),
+        "Children which dog sees are big."
+    );
+
+    // 7. French passive negation places `pas` between `est` and `vue`.
+    let fr_neg_pass = SentenceAnalysis::read("La maison n'est pas vue.", &fr)
+        .expect("reads French negated passive");
+    assert_eq!(
+        fr_neg_pass.realize(&fr, &fr, &[]).expect("fr->fr neg pass"),
+        "La maison n'est pas vue."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The house is not seen by the dog.", &en)
+            .unwrap()
+            .realize(&en, &fr, &[])
+            .expect("en->fr neg pass"),
+        "La maison n'est pas vue par le chien."
+    );
+
+    // 8. Esperanto plural passive participle agrees in number (`vidataj`).
+    assert_eq!(
+        SentenceAnalysis::read("The houses are seen.", &en)
+            .unwrap()
+            .realize(&en, &eo, &[])
+            .expect("en->eo pl pass"),
+        "La domoj estas vidataj."
+    );
+
+    // 9. German copular relative clauses parse and translate cleanly.
+    let de_cop_rel = SentenceAnalysis::read("Der Hund, der groß ist, sieht das Haus.", &de)
+        .expect("reads German copular relative clause");
+    assert_eq!(
+        de_cop_rel.realize(&de, &en, &[]).expect("de->en cop rel"),
+        "The dog which is big sees the house."
+    );
+}

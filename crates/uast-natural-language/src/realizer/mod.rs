@@ -286,30 +286,42 @@ impl<'a> Realizer<'a> {
         // Identify marked `advcl` and `acl` relative-clause boundaries when the
         // target orthography sets subordinate clauses off with commas (e.g.
         // German `..., weil ...`, `Der Hund, der das Haus sieht, ist groß.`,
-        // Russian `Собака, которая видит дом, большая.`).
-        let marked_advcl_owner: Vec<Option<usize>> =
-            if profile.orthography.separates_subordinate_clauses_with_comma {
-                let marked_advcls: std::collections::HashSet<usize> = analysis
-                    .words
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, word)| {
-                        ((word.relation.relation == UniversalRelation::Advcl
-                            && analysis.words.iter().any(|dep| {
-                                dep.head == Some(idx)
-                                    && dep.relation.relation == UniversalRelation::Mark
-                            }))
-                            || (word.relation.relation == UniversalRelation::Acl
-                                && analysis.words.iter().any(|dep| {
-                                    dep.head == Some(idx)
-                                        && dep.features.iter().any(|f| {
-                                            f.name == FeatureName::PRON_TYPE
-                                                && f.values.iter().any(|v| v.as_str() == "Rel")
-                                        })
-                                })))
-                        .then_some(idx)
-                    })
-                    .collect();
+        // Russian `Собака, которая видит дом, большая.`), or when an `acl`
+        // carries the semantic `nonrestrictive` subtype (e.g. `The house, which
+        // the dog sees, is big.` -> `La maison, que le chien voit, est grande.`).
+        let marked_advcl_owner: Vec<Option<usize>> = {
+            let separates = profile.orthography.separates_subordinate_clauses_with_comma;
+            let marked_advcls: std::collections::HashSet<usize> = analysis
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, word)| {
+                    let is_marked_advcl = separates
+                        && word.relation.relation == UniversalRelation::Advcl
+                        && analysis.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Mark
+                        });
+                    let is_comma_rel = word.relation.relation == UniversalRelation::Acl
+                        && (separates
+                            || word
+                                .relation
+                                .subtype
+                                .as_ref()
+                                .is_some_and(|s| s.as_str() == "nonrestrictive"))
+                        && analysis.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.features.iter().any(|f| {
+                                    f.name == FeatureName::PRON_TYPE
+                                        && f.values.iter().any(|v| v.as_str() == "Rel")
+                                })
+                        });
+                    (is_marked_advcl || is_comma_rel).then_some(idx)
+                })
+                .collect();
+            if marked_advcls.is_empty() {
+                Vec::new()
+            } else {
                 (0..analysis.words.len())
                     .map(|idx| {
                         let mut curr = Some(idx);
@@ -322,14 +334,12 @@ impl<'a> Realizer<'a> {
                         None
                     })
                     .collect()
-            } else {
-                Vec::new()
-            };
+            }
+        };
         while at < emit_len {
             let needs_advcl_comma = at > 0
                 && (fronted_en_if_comma_at == Some(at)
-                    || (profile.orthography.separates_subordinate_clauses_with_comma
-                        && !marked_advcl_owner.is_empty()
+                    || (!marked_advcl_owner.is_empty()
                         && marked_advcl_owner[order[at]] != marked_advcl_owner[order[at - 1]]));
             if needs_advcl_comma
                 && !matches!(forms[at - 1].as_str(), "," | ";" | ":" | "." | "!" | "?")
@@ -1604,8 +1614,20 @@ impl<'a> Realizer<'a> {
                         })
                     })
                 });
+            let is_georgian_past_verb = language.as_str().split('-').next() == Some("ka")
+                && word.head.is_some_and(|head| {
+                    analysis.words[head].upos == UPos::Verb
+                        && analysis.words[head].features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() == "Past")
+                        })
+                });
             if is_polish_negated_obj {
                 features.push("Case=Gen".parse().expect("Case=Gen"));
+            } else if is_georgian_past_verb && word.relation.relation == UniversalRelation::Nsubj {
+                features.push("Case=Erg".parse().expect("Case=Erg"));
+            } else if is_georgian_past_verb && word.relation.relation == UniversalRelation::Obj {
+                features.push("Case=Nom".parse().expect("Case=Nom"));
             } else if let Some((_, case)) = profile
                 .case
                 .iter()
@@ -2246,6 +2268,22 @@ fn assign_case(
                 })
             {
                 return Some("Case=Ins".parse().expect("Case=Ins"));
+            }
+            if lang_base == "ka"
+                && word.head.is_some_and(|h| {
+                    analysis.words[h].upos == UPos::Verb
+                        && analysis.words[h].features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() == "Past")
+                        })
+                })
+            {
+                if word.relation.relation == UniversalRelation::Nsubj {
+                    return Some("Case=Erg".parse().expect("Case=Erg"));
+                }
+                if word.relation.relation == UniversalRelation::Obj {
+                    return Some("Case=Nom".parse().expect("Case=Nom"));
+                }
             }
             if word.relation.relation != UniversalRelation::Obl {
                 return None;

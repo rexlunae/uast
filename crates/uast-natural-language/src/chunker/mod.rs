@@ -341,6 +341,7 @@ fn neg_precedes_aux(profile: &LanguageProfile) -> bool {
     let aux_rule = profile.order.rules.iter().find(|rule| {
         rule.relation == UniversalRelation::Aux
             && rule.side == uast_core::Side::Before
+            && rule.when.is_empty()
             && rule.when_head.is_empty()
     });
     match (neg_rule, aux_rule) {
@@ -494,7 +495,10 @@ impl<'a> Chunker<'a> {
         // Strip optional clause-boundary commas before trailing subordinating
         // conjunctions (e.g. German *Das Haus ist groß, weil ...*) and commas
         // framing relative clauses (e.g. German *Der Hund, der das Haus sieht,
-        // ist groß.*, Russian *Книга, которую ребёнок читает, большая.*).
+        // ist groß.*, Russian *Книга, которую ребёнок читает, большая.*,
+        // English supplementary *The house, which the dog sees, is big.*).
+        let mut supplementary_rel_spans: std::collections::HashSet<Span> =
+            std::collections::HashSet::new();
         if ClauseOrder::of(self.profile) != ClauseOrder::VerbLast {
             let mut cleaned = Vec::with_capacity(tokens.len());
             let mut i = 0;
@@ -505,21 +509,27 @@ impl<'a> Chunker<'a> {
                     && i > 0
                     && i + 1 < tokens.len()
                 {
-                    let next_lower = tokens[i + 1].0.to_lowercase();
                     let starts_sconj = self
                         .sconj_candidate(&tokens[i + 1].0, tokens[i + 1].2, language)
                         .is_some();
-                    let starts_rel = self
-                        .profile
-                        .relatives
-                        .iter()
-                        .any(|r| r.to_lowercase() == next_lower);
+                    let starts_rel = self.is_relative_marker_token(&tokens[i + 1].0, language);
                     if starts_sconj {
                         i += 1;
                         continue;
                     }
                     if starts_rel {
                         in_rel_clause = true;
+                        // In languages whose orthography does NOT require commas
+                        // around restrictive relative clauses (e.g. English,
+                        // French, Spanish, Esperanto), comma-framing carries
+                        // the semantic supplementary (non-restrictive) meaning.
+                        if !self
+                            .profile
+                            .orthography
+                            .separates_subordinate_clauses_with_comma
+                        {
+                            supplementary_rel_spans.insert(tokens[i + 1].2);
+                        }
                         i += 1;
                         continue;
                     }
@@ -589,6 +599,33 @@ impl<'a> Chunker<'a> {
             }
         })?;
         attach_quoted_ccomps(&mut analysis, quoted_ccomps, false, self.catalog, language)?;
+        if !supplementary_rel_spans.is_empty() {
+            let nonrestrictive_heads: Vec<usize> = analysis
+                .words
+                .iter()
+                .filter_map(|word| {
+                    let is_rel_marker = word
+                        .span
+                        .is_some_and(|s| supplementary_rel_spans.contains(&s))
+                        && word.features.iter().any(|f| {
+                            f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| v.as_str() == "Rel")
+                        });
+                    if is_rel_marker
+                        && let Some(head) = word.head
+                        && analysis.words[head].relation.relation == UniversalRelation::Acl
+                    {
+                        Some(head)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for head in nonrestrictive_heads {
+                analysis.words[head].relation.subtype =
+                    Some("nonrestrictive".parse().expect("nonrestrictive"));
+            }
+        }
         // In pro-drop languages (e.g. Spanish `Lee el libro!`, Turkish
         // `Kitabı oku!`), an exclamation mark disambiguates a subjectless
         // finite verb that has an explicit `Mood=Imp` inflection.
@@ -1190,6 +1227,108 @@ impl<'a> Chunker<'a> {
         }
         self.reject_ambiguous_polar_if(&analysis, language)?;
         Ok(analysis)
+    }
+
+    fn is_relative_marker_token(&self, surface: &str, language: &LanguageTag) -> bool {
+        let lower = surface.to_lowercase();
+        if self
+            .profile
+            .relatives
+            .iter()
+            .any(|r| r.to_lowercase() == lower)
+        {
+            return true;
+        }
+        self.catalog.lexicon.iter().any(|entry| {
+            entry.language.is_compatible_with(language)
+                && (self
+                    .profile
+                    .relatives
+                    .iter()
+                    .any(|r| r.to_lowercase() == entry.headword.to_lowercase())
+                    || entry.inflections.iter().any(|inf| {
+                        inf.features.iter().any(|f| {
+                            f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| v.as_str() == "Rel")
+                        })
+                    }))
+                && (entry.headword.to_lowercase() == lower
+                    || entry.matching_inflections(surface).next().is_some())
+        })
+    }
+
+    /// Whether a finite verb or copula in a verb-final relative clause has at
+    /// least one finite inflection compatible in `Number` and `Person` with
+    /// `subject` (either the antecedent noun or an inner NP).
+    fn relative_verb_agrees_with(
+        &self,
+        words: &[Word],
+        nodes: &[SyntacticWord],
+        verb: usize,
+        subject: usize,
+        language: &LanguageTag,
+    ) -> Result<bool, LanguageError> {
+        let Some(entry) = self.catalog.lexicon.get(words[verb].lexeme_index) else {
+            return Ok(true);
+        };
+        let finite_inflections: Vec<&[Feature]> = entry
+            .matching_inflections(&words[verb].form)
+            .filter(|inf| {
+                !inf.features.iter().any(|f| {
+                    f.name == FeatureName::VERB_FORM
+                        && f.values
+                            .iter()
+                            .any(|v| matches!(v.as_str(), "Inf" | "Part" | "Ger"))
+                })
+            })
+            .map(|inf| inf.features.as_slice())
+            .collect();
+        if finite_inflections.is_empty() {
+            return Ok(false);
+        }
+        let Ok((_, subj_candidates)) = self.nominal_readings(words, nodes, subject, language, None)
+        else {
+            return Ok(true);
+        };
+        if subj_candidates.is_empty() {
+            return Ok(true);
+        }
+        let subject_person = if matches!(nodes[subject].upos, UPos::Noun | UPos::Propn) {
+            Some(Feature::new(FeatureName::PERSON, FeatureValue::THIRD))
+        } else {
+            nodes[subject]
+                .features
+                .iter()
+                .find(|f| f.name == FeatureName::PERSON)
+                .cloned()
+        };
+        let matching_verb_readings: Vec<Vec<Feature>> = finite_inflections
+            .into_iter()
+            .filter(|verb_feats| {
+                subject_person.as_ref().is_none_or(|sp| {
+                    verb_feats
+                        .iter()
+                        .find(|f| f.name == FeatureName::PERSON)
+                        .is_none_or(|vp| sp.intersection(vp).is_some())
+                })
+            })
+            .map(|verb_feats| {
+                verb_feats
+                    .iter()
+                    .filter(|f| f.name == FeatureName::NUMBER)
+                    .cloned()
+                    .collect()
+            })
+            .collect();
+        if matching_verb_readings.is_empty() {
+            return Ok(false);
+        }
+        let mut combined = subj_candidates;
+        combined.push((verb, matching_verb_readings));
+        Ok(NominalReading::admits(
+            &combined,
+            &self.profile.agreement.marked,
+        ))
     }
 
     fn sconj_candidate(&self, surface: &str, span: Span, language: &LanguageTag) -> Option<Word> {
@@ -3802,9 +3941,11 @@ impl<'a> Chunker<'a> {
                         break;
                     }
                     let mut inner_np: Option<usize> = None;
+                    let mut pred_adj: Option<usize> = None;
                     let mut obliques = Vec::new();
                     let mut mods = Vec::new();
                     let mut found_verb: Option<usize> = None;
+                    let mut found_cop: Option<usize> = None;
                     while let Some(w) = words.get(*at) {
                         match w.upos {
                             UPos::Verb => {
@@ -3825,6 +3966,30 @@ impl<'a> Chunker<'a> {
                                 }
                                 break;
                             }
+                            UPos::Aux
+                                if w.concept.as_ref() == Some(&uast_core::ConceptId::COPULA) =>
+                            {
+                                let has_finite =
+                                    self.catalog.lexicon.get(w.lexeme_index).is_none_or(|lex| {
+                                        lex.matching_inflections(&w.form).any(|inf| {
+                                            !inf.features.iter().any(|f| {
+                                                f.name == FeatureName::VERB_FORM
+                                                    && f.values.iter().any(|v| {
+                                                        matches!(v.as_str(), "Inf" | "Part" | "Ger")
+                                                    })
+                                            })
+                                        })
+                                    });
+                                if has_finite {
+                                    found_cop = Some(*at);
+                                    *at += 1;
+                                }
+                                break;
+                            }
+                            UPos::Adj if pred_adj.is_none() && inner_np.is_none() => {
+                                pred_adj = Some(*at);
+                                *at += 1;
+                            }
                             UPos::Adp => {
                                 if let Ok(obl) =
                                     self.adpositional_phrase(words, nodes, at, language)
@@ -3844,7 +4009,10 @@ impl<'a> Chunker<'a> {
                                 mods.push(*at);
                                 *at += 1;
                             }
-                            _ if inner_np.is_none() && self.starts_noun_phrase(words, *at) => {
+                            _ if inner_np.is_none()
+                                && pred_adj.is_none()
+                                && self.starts_noun_phrase(words, *at) =>
+                            {
                                 if let Ok(np) =
                                     self.noun_phrase_inner(words, nodes, at, language, true)
                                 {
@@ -3855,6 +4023,38 @@ impl<'a> Chunker<'a> {
                             }
                             _ => break,
                         }
+                    }
+                    if let Some(cop) = found_cop
+                        && let Some(pred) = pred_adj.or(inner_np)
+                    {
+                        nodes[marker].upos = UPos::Pron;
+                        nodes[marker].concept =
+                            Some("uast:rel_pron".parse().expect("uast:rel_pron"));
+                        if !nodes[marker]
+                            .features
+                            .iter()
+                            .any(|f| f.name == FeatureName::PRON_TYPE)
+                        {
+                            nodes[marker]
+                                .features
+                                .push(Feature::new(FeatureName::PRON_TYPE, FeatureValue::REL));
+                        }
+                        if !self.relative_verb_agrees_with(words, nodes, cop, noun, language)? {
+                            return Err(LanguageError::new(format!(
+                                "relative copula {:?} does not agree with antecedent {:?}",
+                                words[cop].form, words[noun].form
+                            )));
+                        }
+                        self.attach(nodes, marker, pred, UniversalRelation::Nsubj);
+                        self.attach(nodes, cop, pred, UniversalRelation::Cop);
+                        for obl in obliques {
+                            self.attach(nodes, obl, pred, UniversalRelation::Obl);
+                        }
+                        for m in mods {
+                            self.attach(nodes, m, pred, UniversalRelation::Advmod);
+                        }
+                        self.attach(nodes, pred, noun, UniversalRelation::Acl);
+                        continue;
                     }
                     if let Some(relative) = found_verb {
                         nodes[marker].upos = UPos::Pron;
@@ -3870,28 +4070,74 @@ impl<'a> Chunker<'a> {
                                 .push(Feature::new(FeatureName::PRON_TYPE, FeatureValue::REL));
                         }
                         if let Some(np) = inner_np {
-                            let marker_is_acc_only = self.nominal_case(
+                            let marker_can_be_nom = self.nominal_case(
                                 words,
                                 nodes,
                                 marker,
                                 UniversalRelation::Nsubj,
                                 language,
-                            )? == Some(false);
-                            let np_is_nom_only = self.nominal_case(
+                            )? != Some(false);
+                            let np_can_be_acc = self.nominal_case(
                                 words,
                                 nodes,
                                 np,
                                 UniversalRelation::Obj,
                                 language,
-                            )? == Some(false);
-                            if marker_is_acc_only || np_is_nom_only {
-                                self.attach(nodes, np, relative, UniversalRelation::Nsubj);
-                                self.attach(nodes, marker, relative, UniversalRelation::Obj);
-                            } else {
-                                self.attach(nodes, marker, relative, UniversalRelation::Nsubj);
-                                self.attach(nodes, np, relative, UniversalRelation::Obj);
+                            )? != Some(false);
+                            let np_can_be_nom = self.nominal_case(
+                                words,
+                                nodes,
+                                np,
+                                UniversalRelation::Nsubj,
+                                language,
+                            )? != Some(false);
+                            let marker_can_be_acc = self.nominal_case(
+                                words,
+                                nodes,
+                                marker,
+                                UniversalRelation::Obj,
+                                language,
+                            )? != Some(false);
+                            let verb_agrees_with_antecedent = self.relative_verb_agrees_with(
+                                words, nodes, relative, noun, language,
+                            )?;
+                            let verb_agrees_with_np = self
+                                .relative_verb_agrees_with(words, nodes, relative, np, language)?;
+                            let marker_as_subj =
+                                marker_can_be_nom && np_can_be_acc && verb_agrees_with_antecedent;
+                            let np_as_subj =
+                                np_can_be_nom && marker_can_be_acc && verb_agrees_with_np;
+                            match (marker_as_subj, np_as_subj) {
+                                (true, false) => {
+                                    self.attach(nodes, marker, relative, UniversalRelation::Nsubj);
+                                    self.attach(nodes, np, relative, UniversalRelation::Obj);
+                                }
+                                (false, true) => {
+                                    self.attach(nodes, np, relative, UniversalRelation::Nsubj);
+                                    self.attach(nodes, marker, relative, UniversalRelation::Obj);
+                                }
+                                (true, true) => {
+                                    return Err(LanguageError::new(format!(
+                                        "ambiguous subject/object assignment in relative clause headed by {:?}",
+                                        words[relative].form
+                                    )));
+                                }
+                                (false, false) => {
+                                    return Err(LanguageError::new(format!(
+                                        "neither subject nor object role satisfies case and agreement in relative clause headed by {:?}",
+                                        words[relative].form
+                                    )));
+                                }
                             }
                         } else {
+                            if !self
+                                .relative_verb_agrees_with(words, nodes, relative, noun, language)?
+                            {
+                                return Err(LanguageError::new(format!(
+                                    "relative verb {:?} does not agree with antecedent {:?}",
+                                    words[relative].form, words[noun].form
+                                )));
+                            }
                             self.attach(nodes, marker, relative, UniversalRelation::Nsubj);
                         }
                         for obl in obliques {
@@ -3937,12 +4183,15 @@ impl<'a> Chunker<'a> {
                 let governs_an_object = nodes.iter().any(|node| {
                     node.head == Some(relative) && node.relation.relation == UniversalRelation::Obj
                 });
+                let is_passive = nodes[relative].features.iter().any(|f| {
+                    f.name == FeatureName::VOICE && f.values.iter().any(|v| v.as_str() == "Pass")
+                });
                 let valency = self.valency_of(&words[relative], language);
                 let person_rules_it_out =
                     valency.is_none() && is_first_or_second_person(&words[relative]);
                 let relation = if with_subject {
                     UniversalRelation::Obj
-                } else if governs_an_object {
+                } else if governs_an_object || is_passive {
                     UniversalRelation::Nsubj
                 } else if valency == Some(true) || person_rules_it_out {
                     UniversalRelation::Obj
@@ -4098,11 +4347,20 @@ impl<'a> Chunker<'a> {
         let base_lang = language.as_str().split('-').next();
         let gen_case: Feature = "Case=Gen".parse().expect("Case=Gen");
         let nom_case: Feature = "Case=Nom".parse().expect("Case=Nom");
+        let erg_case: Feature = "Case=Erg".parse().expect("Case=Erg");
         let ind_def: Feature = "Definite=Ind".parse().expect("Definite=Ind");
         for noun in 0..nodes.len() {
             if self.profile.agreement.agrees(&nodes[noun].relation) {
                 continue;
             }
+            let is_georgian_past_verb = base_lang == Some("ka")
+                && nodes[noun].head.is_some_and(|head| {
+                    nodes[head].upos == UPos::Verb
+                        && nodes[head].features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() == "Past")
+                        })
+                });
             let is_polish_negated_obj = base_lang == Some("pl")
                 && nodes[noun].relation.relation == UniversalRelation::Obj
                 && nodes[noun].head.is_some_and(|head| {
@@ -4145,7 +4403,14 @@ impl<'a> Chunker<'a> {
                     });
             let case = if is_polish_negated_obj {
                 Some(&gen_case)
-            } else if is_turkish_unmarked_obj {
+            } else if is_georgian_past_verb
+                && nodes[noun].relation.relation == UniversalRelation::Nsubj
+            {
+                Some(&erg_case)
+            } else if (is_georgian_past_verb
+                && nodes[noun].relation.relation == UniversalRelation::Obj)
+                || is_turkish_unmarked_obj
+            {
                 Some(&nom_case)
             } else {
                 self.profile
@@ -4253,12 +4518,21 @@ impl<'a> Chunker<'a> {
         }) {
             return Ok(());
         }
-        let subject_case = self
-            .profile
-            .case
-            .iter()
-            .find(|(relation, _)| *relation == nodes[subject].relation.relation)
-            .map(|(_, case)| case);
+        let erg_case: Feature = "Case=Erg".parse().expect("Case=Erg");
+        let is_georgian_past_verb = language.as_str().split('-').next() == Some("ka")
+            && nodes[predicate].upos == UPos::Verb
+            && nodes[predicate].features.iter().any(|f| {
+                f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")
+            });
+        let subject_case = if is_georgian_past_verb {
+            Some(&erg_case)
+        } else {
+            self.profile
+                .case
+                .iter()
+                .find(|(relation, _)| *relation == nodes[subject].relation.relation)
+                .map(|(_, case)| case)
+        };
         let (_, mut candidates) =
             self.nominal_readings(words, nodes, subject, language, subject_case)?;
         let entry = self
@@ -5153,6 +5427,9 @@ impl<'a> Chunker<'a> {
             }
         }
 
+        if language.as_str().split('-').next() == Some("ka") {
+            self.case_from_relation(&words, &mut nodes, language)?;
+        }
         let words_len = words.len();
         let root = clause_root;
         self.finish(

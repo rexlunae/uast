@@ -7784,7 +7784,8 @@ impl Catalog {
                         "სახლი",
                         &[
                             ("სახლი", &["Case=Nom", "Number=Sing"]),
-                            ("სახლს", &["Case=Acc", "Number=Sing"]),
+                            ("სახლს", &["Case=Dat", "Number=Sing"]),
+                            ("სახლმა", &["Case=Erg", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("house"),
@@ -7800,7 +7801,8 @@ impl Catalog {
                         "ძაღლი",
                         &[
                             ("ძაღლი", &["Case=Nom", "Number=Sing"]),
-                            ("ძაღლს", &["Case=Acc", "Number=Sing"]),
+                            ("ძაღლს", &["Case=Dat", "Number=Sing"]),
+                            ("ძაღლმა", &["Case=Erg", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("dog"),
@@ -7812,7 +7814,8 @@ impl Catalog {
                         "წიგნი",
                         &[
                             ("წიგნი", &["Case=Nom", "Number=Sing"]),
-                            ("წიგნს", &["Case=Acc", "Number=Sing"]),
+                            ("წიგნს", &["Case=Dat", "Number=Sing"]),
+                            ("წიგნმა", &["Case=Erg", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("book"),
@@ -7824,7 +7827,8 @@ impl Catalog {
                         "ბავშვი",
                         &[
                             ("ბავშვი", &["Case=Nom", "Number=Sing"]),
-                            ("ბავშვს", &["Case=Acc", "Number=Sing"]),
+                            ("ბავშვს", &["Case=Dat", "Number=Sing"]),
+                            ("ბავშვმა", &["Case=Erg", "Number=Sing"]),
                         ],
                     ),
                     seed_concept("child"),

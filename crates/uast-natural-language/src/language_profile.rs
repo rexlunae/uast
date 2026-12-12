@@ -199,6 +199,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
+            Rule::before(UniversalRelation::Aux, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Amod, 3),
@@ -308,6 +309,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head(&["VerbForm=Inf"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Part"]),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj, UPos::Noun, UPos::Propn]),
@@ -2640,7 +2644,7 @@ impl LanguageProfile {
             relatives: Vec::new(),
             case: vec![
                 (UniversalRelation::Nsubj, feature("Case=Nom")),
-                (UniversalRelation::Obj, feature("Case=Acc")),
+                (UniversalRelation::Obj, feature("Case=Dat")),
             ],
             null_subject: NullSubject::Always,
             clause_order: ClauseOrder::VerbLast,
@@ -3012,7 +3016,10 @@ impl LanguageProfile {
                 &[FeatureName::NUMBER, FeatureName::CASE],
                 &[UniversalRelation::Amod],
             )
-            .taking_from(&[(UniversalRelation::Nsubj, uast_core::UPos::Adj)]),
+            .taking_from(&[
+                (UniversalRelation::Nsubj, uast_core::UPos::Adj),
+                (UniversalRelation::Nsubj, uast_core::UPos::Verb),
+            ]),
             suffixes: Vec::new(),
             fusions: Vec::new(),
             relatives: vec!["kiu".to_string(), "kiun".to_string()],
