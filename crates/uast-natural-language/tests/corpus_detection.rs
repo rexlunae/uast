@@ -214,18 +214,19 @@ fn two_languages_of_one_script_and_no_evidence_are_all_reported() {
 }
 
 #[test]
-fn german_is_not_named_because_the_catalog_does_not_hold_it() {
-    // German is supported as a reader and a writer and is not a language the
-    // built-in catalog names, so a German sentence is read as a Latin one: the
-    // analysis does not decide, and what it offers is the Latin default.
-    for text in texts("de.txt") {
-        let (best, decided) = detected(text);
-        assert!(
-            !decided,
-            "{text:?} is decided as {best:?} by a catalog that does not hold German"
-        );
-    }
-    // With a catalog that names German, the same sentence is named.
+fn german_is_named_when_the_evidence_is_strong_and_the_catalog_holds_it() {
+    // German is supported as a reader and a writer, and the built-in catalog
+    // holds a German record. A German sentence is therefore named when the
+    // evidence supports it: "Über mögliche Größe." carries letters no other
+    // Latin-script language of the catalog writes, and the detector is sure of
+    // it. A sentence whose German is only a matter of word order is not
+    // decided, because nothing in the letters separates it from the languages
+    // beside it.
+    let (best, decided) = detected("Über mögliche Größe.");
+    assert_eq!((best.as_deref(), decided), (Some("de"), true));
+
+    // With a catalog that carries German's own words, the words do the work
+    // and word order is no longer the only evidence.
     let (catalog, _) = corpus::seed("de").expect("a supported language");
     let analysis = NaturalLanguageParser::parse_with(&catalog, "Der Hund sieht den Mann.");
     assert!(
