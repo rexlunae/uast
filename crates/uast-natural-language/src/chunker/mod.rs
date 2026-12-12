@@ -81,6 +81,8 @@ fn is_non_copula_aux(word: &Word) -> bool {
                 | "uast:can_modal"
                 | "uast:must_modal"
                 | "uast:may_modal"
+                | "uast:need_modal"
+                | "uast:prohibit_modal"
                 | "uast:do_aux"
                 | "uast:have_aux"
         )
@@ -95,6 +97,8 @@ fn is_modal_or_future_aux(word: &Word) -> bool {
             "uast:can_modal"
                 | "uast:must_modal"
                 | "uast:may_modal"
+                | "uast:need_modal"
+                | "uast:prohibit_modal"
                 | "uast:will_aux"
                 | "uast:would_aux"
         ) || (*c == uast_core::ConceptId::COPULA
@@ -460,8 +464,16 @@ impl<'a> Chunker<'a> {
             && comma_idx >= 2
             && comma_idx + 1 < tokens.len()
         {
-            let sub_tokens = tokens[1..comma_idx].to_vec();
+            let mut sub_tokens = tokens[1..comma_idx].to_vec();
             let main_tokens = tokens[comma_idx + 1..].to_vec();
+            let fronted_ru_cnd = if language.as_str().split('-').next() == Some("ru")
+                && sub_tokens.len() >= 2
+                && sub_tokens[0].0.to_lowercase() == "бы"
+            {
+                Some(sub_tokens.remove(0))
+            } else {
+                None
+            };
             let is_without = sconj_word
                 .concept
                 .as_ref()
@@ -491,7 +503,49 @@ impl<'a> Chunker<'a> {
                 } else {
                     self.analyse_tokens(sub_tokens, language)
                 };
-                sub_result.and_then(|sub| {
+                sub_result.and_then(|mut sub| {
+                    if let Some((cnd_form, _, cnd_span)) = fronted_ru_cnd {
+                        let sub_root = sub
+                            .root()
+                            .ok_or_else(|| LanguageError::new("subordinate clause has no root"))?;
+                        let has_past_carrier = sub.words[sub_root].features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() == "Past")
+                        }) || sub.words.iter().any(|dep| {
+                            dep.head == Some(sub_root)
+                                && matches!(
+                                    dep.relation.relation,
+                                    UniversalRelation::Cop | UniversalRelation::Aux
+                                )
+                                && dep.features.iter().any(|f| {
+                                    f.name == FeatureName::TENSE
+                                        && f.values.iter().any(|v| v.as_str() == "Past")
+                                })
+                        });
+                        let already_has_cnd = sub.words.iter().any(|dep| {
+                            dep.head == Some(sub_root)
+                                && dep.concept.as_ref().is_some_and(|c| c.as_str() == "uast:cnd_part")
+                        });
+                        if !has_past_carrier || already_has_cnd {
+                            return Err(LanguageError::new(
+                                "Russian fronted conditional particle `бы` requires a single past-tense carrier",
+                            ));
+                        }
+                        sub.words.push(SyntacticWord {
+                            form: cnd_form,
+                            lemma: Some("бы".to_string()),
+                            upos: UPos::Aux,
+                            xpos: None,
+                            features: vec!["Mood=Cnd".parse().expect("Mood=Cnd")],
+                            head: Some(sub_root),
+                            relation: "aux".parse().expect("aux"),
+                            span: Some(cnd_span),
+                            misc: None,
+                            concept: Some("uast:cnd_part".parse().expect("uast:cnd_part")),
+                            morphemes: Vec::new(),
+                        });
+                        sub.check()?;
+                    }
                     self.analyse_tokens(main_tokens, language)
                         .map(|main| (sub, main))
                 })
@@ -1141,8 +1195,29 @@ impl<'a> Chunker<'a> {
                 Some(UPos::Aux) => {
                     let cop = at;
                     at += 1;
-                    let subject =
-                        self.noun_phrase_inner(&words, &mut nodes, &mut at, language, true, false)?;
+                    let is_copular_aux = words[cop].concept.as_ref()
+                        == Some(&uast_core::ConceptId::COPULA)
+                        || (!is_non_copula_aux(&words[cop])
+                            && !matches!(
+                                words[cop].lemma.as_str(),
+                                "do" | "can"
+                                    | "could"
+                                    | "will"
+                                    | "would"
+                                    | "shall"
+                                    | "should"
+                                    | "may"
+                                    | "might"
+                                    | "must"
+                            ));
+                    let subject = self.noun_phrase_inner(
+                        &words,
+                        &mut nodes,
+                        &mut at,
+                        language,
+                        is_copular_aux,
+                        false,
+                    )?;
                     let mut post_modifiers = Vec::new();
                     while words.get(at).is_some_and(|word| {
                         word.upos == UPos::Adv
@@ -1155,29 +1230,47 @@ impl<'a> Chunker<'a> {
                         post_modifiers.push(at);
                         at += 1;
                     }
-                    let pred = match words.get(at).map(|w| w.upos) {
-                        Some(UPos::Adj) => {
-                            let adj = at;
-                            at += 1;
-                            adj
+                    if let Some(verb) = self.v2_modal_bracket(
+                        &words,
+                        &mut nodes,
+                        &mut at,
+                        cop,
+                        Some(subject),
+                        &post_modifiers,
+                        language,
+                    )? {
+                        verb
+                    } else if !is_copular_aux {
+                        return Err(LanguageError::new(
+                            "expected a verbal bracket after fronted-clause V2 auxiliary",
+                        ));
+                    } else {
+                        let pred = match words.get(at).map(|w| w.upos) {
+                            Some(UPos::Adj) => {
+                                let adj = at;
+                                at += 1;
+                                adj
+                            }
+                            Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
+                                self.noun_phrase_after_predicate(
+                                    &words, &mut nodes, &mut at, language,
+                                )?
+                            }
+                            _ => {
+                                return Err(LanguageError::new(
+                                    "expected a predicate after fronted-clause V2 copula",
+                                ));
+                            }
+                        };
+                        nodes[pred].head = None;
+                        nodes[pred].relation = "root".parse().expect("a relation");
+                        self.attach(&mut nodes, subject, pred, UniversalRelation::Nsubj);
+                        self.attach(&mut nodes, cop, pred, UniversalRelation::Cop);
+                        for modifier in post_modifiers {
+                            self.attach(&mut nodes, modifier, pred, UniversalRelation::Advmod);
                         }
-                        Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
-                            self.noun_phrase_after_predicate(&words, &mut nodes, &mut at, language)?
-                        }
-                        _ => {
-                            return Err(LanguageError::new(
-                                "expected a predicate after fronted-clause V2 copula",
-                            ));
-                        }
-                    };
-                    nodes[pred].head = None;
-                    nodes[pred].relation = "root".parse().expect("a relation");
-                    self.attach(&mut nodes, subject, pred, UniversalRelation::Nsubj);
-                    self.attach(&mut nodes, cop, pred, UniversalRelation::Cop);
-                    for modifier in post_modifiers {
-                        self.attach(&mut nodes, modifier, pred, UniversalRelation::Advmod);
+                        pred
                     }
-                    pred
                 }
                 _ => {
                     return Err(LanguageError::new(
@@ -5223,6 +5316,15 @@ impl<'a> Chunker<'a> {
         while words.get(at).is_some_and(|word| word.upos == UPos::Sconj) {
             let mark = at;
             at += 1;
+            let sconj_cnd = if language.as_str().split('-').next() == Some("ru")
+                && words.get(at).is_some_and(is_cnd_part)
+            {
+                let c = at;
+                at += 1;
+                Some(c)
+            } else {
+                None
+            };
             let is_without = words[mark]
                 .concept
                 .as_ref()
@@ -5250,6 +5352,34 @@ impl<'a> Chunker<'a> {
                 self.clause(&words, &mut nodes, &mut at, true, language)?
             };
             self.predicate_agreement(&words, &mut nodes, sub, language)?;
+            if let Some(cnd_idx) = sconj_cnd {
+                let has_past_carrier = nodes[sub].features.iter().any(|f| {
+                    f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")
+                }) || nodes.iter().any(|dep| {
+                    dep.head == Some(sub)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Cop | UniversalRelation::Aux
+                        )
+                        && dep.features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() == "Past")
+                        })
+                });
+                let already_has_cnd = nodes.iter().any(|dep| {
+                    dep.head == Some(sub)
+                        && dep
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:cnd_part")
+                });
+                if !has_past_carrier || already_has_cnd {
+                    return Err(LanguageError::new(
+                        "Russian conditional particle `бы` after subordinator requires a single past-tense carrier",
+                    ));
+                }
+                self.attach(&mut nodes, cnd_idx, sub, UniversalRelation::Aux);
+            }
             self.attach(&mut nodes, mark, sub, UniversalRelation::Mark);
             self.attach(&mut nodes, sub, root, UniversalRelation::Advcl);
         }
@@ -5295,10 +5425,35 @@ impl<'a> Chunker<'a> {
     ) -> Result<(), LanguageError> {
         let base_lang = language.as_str().split('-').next();
         let gen_case: Feature = "Case=Gen".parse().expect("Case=Gen");
+        let dat_case: Feature = "Case=Dat".parse().expect("Case=Dat");
         let par_case: Feature = "Case=Par".parse().expect("Case=Par");
         let nom_case: Feature = "Case=Nom".parse().expect("Case=Nom");
         let erg_case: Feature = "Case=Erg".parse().expect("Case=Erg");
         let ind_def: Feature = "Definite=Ind".parse().expect("Definite=Ind");
+        // Reject redundant negation particle alongside inherently negative
+        // Russian predicative modal `нельзя` (`*Собаке не нельзя видеть дом.`).
+        if base_lang == Some("ru") {
+            for (idx, node) in nodes.iter().enumerate() {
+                if node.relation.relation == UniversalRelation::Aux
+                    && node.lemma.as_deref() == Some("нельзя")
+                    && let Some(head) = node.head
+                {
+                    let has_extra_neg = nodes.iter().enumerate().any(|(j, dep)| {
+                        j != idx
+                            && (dep.head == Some(head) || dep.head == Some(idx))
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::POLARITY
+                                    && f.values.iter().any(|v| v.as_str() == "Neg")
+                            })
+                    });
+                    if has_extra_neg {
+                        return Err(LanguageError::new(
+                            "Russian `нельзя` is already negative and cannot take a second `не`",
+                        ));
+                    }
+                }
+            }
+        }
         for noun in 0..nodes.len() {
             if self.profile.agreement.agrees(&nodes[noun].relation) {
                 continue;
@@ -5392,7 +5547,34 @@ impl<'a> Chunker<'a> {
                             .as_ref()
                             .is_some_and(|c| c.as_str() == "uast:than")
                 });
+            // Resolve coordinated nominal (`Conj`) to its coordination head so
+            // dative-experiencer modals (`Собаке и ребёнку можно видеть дом.`)
+            // govern every conjunct uniformly.
+            let mut role_node = noun;
+            let mut steps = 0;
+            while steps < nodes.len()
+                && nodes[role_node].relation.relation == UniversalRelation::Conj
+                && let Some(h) = nodes[role_node].head
+                && h < nodes.len()
+                && matches!(nodes[h].upos, UPos::Noun | UPos::Propn | UPos::Pron)
+            {
+                role_node = h;
+                steps += 1;
+            }
+            let is_ru_dative_experiencer_subj = base_lang == Some("ru")
+                && nodes[role_node].relation.relation == UniversalRelation::Nsubj
+                && nodes[role_node].head.is_some_and(|head| {
+                    nodes.iter().any(|dep| {
+                        dep.head == Some(head)
+                            && dep.relation.relation == UniversalRelation::Aux
+                            && dep
+                                .lemma
+                                .as_deref()
+                                .is_some_and(|l| matches!(l, "можно" | "нельзя" | "нужно"))
+                    })
+                });
             let ru_num_dep = (base_lang == Some("ru")
+                && !is_ru_dative_experiencer_subj
                 && matches!(
                     nodes[noun].relation.relation,
                     UniversalRelation::Nsubj | UniversalRelation::Obj
@@ -5427,6 +5609,8 @@ impl<'a> Chunker<'a> {
             let is_ru_num_gen = ru_num_dep.is_some();
             let case = if is_gen_negated_obj || is_ru_cmp_gen_obl || is_ru_num_gen {
                 Some(&gen_case)
+            } else if is_ru_dative_experiencer_subj {
+                Some(&dat_case)
             } else if is_par_negated_obj {
                 Some(&par_case)
             } else if (is_georgian_past_verb || is_ergative_verb)
@@ -5442,19 +5626,6 @@ impl<'a> Chunker<'a> {
             } else if let Some(ref governed) = adp_case {
                 Some(governed)
             } else {
-                // A coordinated nominal (`Conj`) inherits the syntactic case role
-                // of its coordination head (`Nsubj`, `Obj`, `Iobj`, `Obl`).
-                let mut role_node = noun;
-                let mut steps = 0;
-                while steps < nodes.len()
-                    && nodes[role_node].relation.relation == UniversalRelation::Conj
-                    && let Some(h) = nodes[role_node].head
-                    && h < nodes.len()
-                    && matches!(nodes[h].upos, UPos::Noun | UPos::Propn | UPos::Pron)
-                {
-                    role_node = h;
-                    steps += 1;
-                }
                 self.profile
                     .case
                     .iter()
@@ -5848,6 +6019,9 @@ impl<'a> Chunker<'a> {
                     } else {
                         may_not_ambiguous.clone()
                     });
+                }
+                Some("uast:need_modal") if lang_base == "ru" => {
+                    nodes[idx].concept = Some(lack_obligation.clone());
                 }
                 _ => {}
             }
