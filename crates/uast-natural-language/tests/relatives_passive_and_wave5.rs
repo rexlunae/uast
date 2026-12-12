@@ -113,6 +113,18 @@ fn relative_clauses_cross_translate_subject_and_object_roles_across_families() {
         ru_rel.realize(&ru, &en, &[]).expect("ru->en obj rel"),
         "Book which child reads is big."
     );
+    // Built-in phrase table convenience API (`translation::translate_sentence`)
+    // must not let `("der", "the")` clobber German relative pronoun `der`.
+    assert_eq!(
+        uast_natural_language::translation::translate_sentence(
+            "Der Hund, der das Haus sieht, ist groß.",
+            &de,
+            &en,
+            &[],
+        )
+        .as_deref(),
+        Some("The dog which sees the house is big.")
+    );
 }
 
 #[test]

@@ -1544,7 +1544,34 @@ impl Translator {
             if word_features.contains(&past_feature) {
                 source_past_origins.insert(at);
             }
-            let entry = self.choose(from, to, &lemma, &word_features, lexicon);
+            let entry = self
+                .choose(from, to, &lemma, &word_features, lexicon)
+                .filter(|(_, _, phrase)| {
+                    // Do not let an untyped phrase override (such as `de->en`
+                    // `("der", "the")` or `fr->en` `("le", "the")`) clobber a
+                    // different part of speech (e.g. relative/object pronoun
+                    // `UPos::Pron`) when the target lexicon knows `phrase.to`
+                    // exclusively under another UPos and the word carries a
+                    // semantic concept.
+                    if phrase.upos.is_some() || out.words[at].concept.is_none() {
+                        return true;
+                    }
+                    let word_upos = out.words[at].upos;
+                    let mut saw_any = false;
+                    let mut saw_matching_upos = false;
+                    for lex in lexicon {
+                        if lex.language.is_compatible_with(to)
+                            && lex.headword.eq_ignore_ascii_case(&phrase.to)
+                        {
+                            saw_any = true;
+                            if lex.upos.is_none() || lex.upos == Some(word_upos) {
+                                saw_matching_upos = true;
+                                break;
+                            }
+                        }
+                    }
+                    !saw_any || saw_matching_upos
+                });
             let mut resolved_lexically = false;
             let mut drop_nara_copula = false;
             let mut drop_i_adj_copula = false;
