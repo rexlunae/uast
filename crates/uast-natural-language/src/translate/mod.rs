@@ -566,6 +566,9 @@ impl Translator {
         let not_concept: ConceptId = "uast:not".parse().expect("uast:not");
         let not_pre_concept: ConceptId = "uast:not_pre".parse().expect("uast:not_pre");
         let personal_a_concept: ConceptId = "uast:personal_a".parse().expect("uast:personal_a");
+        let direct_obj_marker_concept: ConceptId = "uast:direct_object_marker"
+            .parse()
+            .expect("uast:direct_object_marker");
         let do_aux_concept: ConceptId = "uast:do_aux".parse().expect("uast:do_aux");
         let can_modal_concept: ConceptId = "uast:can_modal".parse().expect("uast:can_modal");
         let will_aux_concept: ConceptId = "uast:will_aux".parse().expect("uast:will_aux");
@@ -1003,6 +1006,24 @@ impl Translator {
                 }
             }
         }
+        let mut drop_hebrew_et = std::collections::HashSet::new();
+        if from_base == "he" && to_base != "he" {
+            for (idx, word) in out.words.iter().enumerate() {
+                let lemma = word.lemma.as_deref().unwrap_or(&word.form);
+                let is_he_et = word.relation.relation == UniversalRelation::Case
+                    && (word.concept.as_ref() == Some(&direct_obj_marker_concept)
+                        || (word.upos == UPos::Adp && lemma == "את"))
+                    && word.head.is_some_and(|h| {
+                        out.words
+                            .get(h)
+                            .is_some_and(|head| head.relation.relation == UniversalRelation::Obj)
+                    })
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx));
+                if is_he_et {
+                    drop_hebrew_et.insert(idx);
+                }
+            }
+        }
         if to_base == "ja" {
             for (idx, word) in out.words.iter().enumerate() {
                 if word.relation.relation == UniversalRelation::Aux
@@ -1319,6 +1340,7 @@ impl Translator {
                 || drop_future_aux.contains(&at)
                 || drop_french_neg_clitics.contains(&at)
                 || drop_spanish_personal_a.contains(&at)
+                || drop_hebrew_et.contains(&at)
                 || fold_neg_words.contains(&at)
             {
                 *dropped = true;
@@ -2556,6 +2578,70 @@ impl Translator {
                         span: None,
                         misc: None,
                         concept: Some(personal_a_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
+        }
+
+        // Structural insertion 2d: Hebrew definite direct-object marker `את`
+        // (`הכלב רואה את הבית.`, `הילד קורא את הספר.`). Indefinite direct
+        // objects (`הילד קורא ספר.`) remain bare.
+        if to_base == "he" {
+            let et_targets: Vec<usize> = (0..out.words.len())
+                .filter(|&obj_idx| {
+                    let word = &out.words[obj_idx];
+                    if word.relation.relation != UniversalRelation::Obj {
+                        return false;
+                    }
+                    let is_definite = word.upos == UPos::Propn
+                        || word.features.iter().any(|f| {
+                            f.name == FeatureName::DEFINITE
+                                && f.values.iter().any(|v| v.as_str() == "Def")
+                        })
+                        || out.words.iter().any(|dep| {
+                            dep.head == Some(obj_idx)
+                                && dep.relation.relation == UniversalRelation::Det
+                                && (dep.concept.as_ref() == Some(&ConceptId::DEFINITE_ARTICLE)
+                                    || dep.features.iter().any(|f| {
+                                        (f.name == FeatureName::DEFINITE
+                                            && f.values.iter().any(|v| v.as_str() == "Def"))
+                                            || f.name == FeatureName::POSS
+                                    }))
+                        });
+                    let has_et = out.words.iter().any(|dep| {
+                        dep.head == Some(obj_idx)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && (dep.concept.as_ref() == Some(&direct_obj_marker_concept)
+                                || dep.lemma.as_deref() == Some("את"))
+                    });
+                    is_definite && !has_et
+                })
+                .collect();
+            for obj_idx in et_targets {
+                if let Some(et_expr) = self.choose_concept(
+                    to,
+                    &direct_obj_marker_concept,
+                    UPos::Adp,
+                    UniversalRelation::Case,
+                    &[],
+                    lexicon,
+                ) {
+                    out.words.push(SyntacticWord {
+                        form: et_expr.lemma.clone(),
+                        lemma: Some(et_expr.lemma),
+                        upos: et_expr.upos.unwrap_or(UPos::Adp),
+                        xpos: None,
+                        features: et_expr.features,
+                        head: Some(obj_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Case,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(direct_obj_marker_concept.clone()),
                         morphemes: Vec::new(),
                     });
                     origins.push(None);

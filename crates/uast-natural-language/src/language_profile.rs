@@ -127,7 +127,7 @@ fn shared() -> Vec<Rule> {
         Rule::after(UniversalRelation::Punct, 11).only(&["PunctSide=Fin"]),
         Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
         Rule::before(UniversalRelation::Advmod, 2).when_head_upos(&[UPos::Adj, UPos::Adv]),
-        Rule::before(UniversalRelation::Case, 1),
+        Rule::before(UniversalRelation::Case, 0),
         Rule::before(UniversalRelation::Det, 1),
         Rule::before(UniversalRelation::Clf, 1),
         Rule::before(UniversalRelation::Nummod, 2),
@@ -204,6 +204,7 @@ impl LanguageProfile {
             // written language-wide, the plural rule answered a verb asked for
             // a plural and a copula came out *bes*.
             suffixes: vec![
+                SuffixRule::of(&[UPos::Noun], &["Number=Plur"], &["child"], "ren"),
                 SuffixRule::replacing_within(&[UPos::Noun], &["Number=Plur"], &["fe"], "ves"),
                 SuffixRule::replacing_within(&[UPos::Noun], &["Number=Plur"], &["y"], "ies"),
                 SuffixRule::of(
@@ -1551,6 +1552,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Inf"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj]),
             Rule::after(UniversalRelation::Advmod, 0).only(&["Polarity=Neg"]),
         ];
@@ -1805,7 +1809,7 @@ impl LanguageProfile {
         let rules = vec![
             Rule::before(UniversalRelation::Det, 1),
             Rule::before(UniversalRelation::Advmod, 0).only(&["PronType=Int"]),
-            Rule::after(UniversalRelation::Advmod, 1).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Advmod, 3).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Nsubj, 1),
             Rule::before(UniversalRelation::Obj, 2),
             Rule::before(UniversalRelation::Obl, 3),
@@ -2040,6 +2044,7 @@ impl LanguageProfile {
             numbers: NumberFormat::spanish(),
             inflects: vec![
                 FeatureName::CASE,
+                FeatureName::DEFINITE,
                 FeatureName::NUMBER,
                 FeatureName::TENSE,
                 FeatureName::PERSON,
@@ -2060,6 +2065,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj]),
@@ -2105,6 +2113,9 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Cop, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
+                .when_head(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj]),

@@ -172,16 +172,36 @@ impl<'a> Realizer<'a> {
             let mut form = self.form(analysis, language, profile, at, trust_surface_evidence)?;
             // In Semitic languages with bound definite proclitics (Arabic `ال-`,
             // Hebrew `ה-`), morphological definiteness (`Definite=Def` on a bare
-            // noun/adjective without a separate `Det` node) attaches the proclitic
-            // directly onto the form unless it already starts with it.
+            // noun/adjective without a separate `Det` node, or a Hebrew
+            // attributive `Amod` whose head noun is definite) attaches the
+            // proclitic directly onto the form unless it already starts with it.
+            let word_is_definite = analysis.words[at].features.iter().any(|f| {
+                f.name == FeatureName::DEFINITE && f.values.iter().any(|v| v.as_str() == "Def")
+            });
+            let hebrew_definite_amod = lang_base == "he"
+                && analysis.words[at].upos == UPos::Adj
+                && analysis.words[at].relation.relation == UniversalRelation::Amod
+                && analysis.words[at].head.is_some_and(|head_idx| {
+                    analysis.words[head_idx].features.iter().any(|f| {
+                        f.name == FeatureName::DEFINITE
+                            && f.values.iter().any(|v| v.as_str() == "Def")
+                    }) || analysis.words.iter().any(|dep| {
+                        dep.head == Some(head_idx)
+                            && dep.relation.relation == UniversalRelation::Det
+                            && (dep.concept.as_ref()
+                                == Some(&uast_core::ConceptId::DEFINITE_ARTICLE)
+                                || dep.features.iter().any(|f| {
+                                    f.name == FeatureName::DEFINITE
+                                        && f.values.iter().any(|v| v.as_str() == "Def")
+                                }))
+                    })
+                });
             if let Some(prefix) = proclitic_def
                 && matches!(
                     analysis.words[at].upos,
                     UPos::Noun | UPos::Adj | UPos::Propn
                 )
-                && analysis.words[at].features.iter().any(|f| {
-                    f.name == FeatureName::DEFINITE && f.values.iter().any(|v| v.as_str() == "Def")
-                })
+                && (word_is_definite || hebrew_definite_amod)
                 && !analysis.words.iter().any(|dep| {
                     dep.head == Some(at) && dep.relation.relation == UniversalRelation::Det
                 })
@@ -501,8 +521,10 @@ impl<'a> Realizer<'a> {
         // Hebrew `ה-`), `Definite=Def` on a bare noun/adjective is realized by
         // attaching the proclitic onto the stem rather than as an internal
         // inflection row when the lexeme itself does not list `Definite`.
-        if matches!(language.as_str().split('-').next(), Some("ar" | "he"))
-            && matches!(word.upos, UPos::Noun | UPos::Adj | UPos::Propn)
+        if matches!(
+            language.as_str().split('-').next(),
+            Some("ar" | "he" | "hu")
+        ) && matches!(word.upos, UPos::Noun | UPos::Adj | UPos::Propn)
             && !lexeme
                 .inflections
                 .iter()
@@ -546,6 +568,59 @@ impl<'a> Realizer<'a> {
             for feature in profile.agreement.of(&head_features) {
                 if !features.iter().any(|own| own.name == feature.name) {
                     features.push(feature);
+                }
+            }
+            // Slavic accusative animacy agreement: adjectives/determiners whose
+            // paradigm distinguishes `Animacy=Anim` vs `Animacy=Inan` (e.g.
+            // Russian `большого ребёнка` vs `большой дом`, `больших детей` vs
+            // `большие дома`) inherit `Animacy` from the head noun.
+            if !features.iter().any(|own| own.name == FeatureName::ANIMACY)
+                && lexeme
+                    .inflections
+                    .iter()
+                    .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::ANIMACY))
+            {
+                let head_animacy = head_features
+                    .iter()
+                    .find(|f| f.name == FeatureName::ANIMACY)
+                    .cloned()
+                    .or_else(|| {
+                        analysis.words[head].lemma.as_ref().and_then(|head_lemma| {
+                            lexicon_entry_for_word(
+                                &self.catalog.lexicon,
+                                language,
+                                head_lemma,
+                                Some(analysis.words[head].upos),
+                                analysis.words[head].concept.as_ref(),
+                            )
+                            .and_then(|head_lexeme| {
+                                head_lexeme
+                                    .inflections
+                                    .iter()
+                                    .flat_map(|inf| inf.features.iter())
+                                    .find(|f| f.name == FeatureName::ANIMACY)
+                                    .cloned()
+                            })
+                        })
+                    });
+                if let Some(animacy) = head_animacy {
+                    let has_matching_animacy_row = lexeme.inflections.iter().any(|inf| {
+                        inf.features.iter().any(|f| f.covers(&animacy))
+                            && features.iter().all(|req| {
+                                !lexeme
+                                    .inflections
+                                    .iter()
+                                    .any(|i| i.features.iter().any(|f| f.name == req.name))
+                                    || inf
+                                        .features
+                                        .iter()
+                                        .find(|listed| listed.name == req.name)
+                                        .is_none_or(|listed| listed.covers(req))
+                            })
+                    });
+                    if has_matching_animacy_row {
+                        features.push(animacy);
+                    }
                 }
             }
         }
@@ -762,6 +837,24 @@ impl<'a> Realizer<'a> {
                 }
             }
             let is_verbal = matches!(word.upos, UPos::Verb | UPos::Aux);
+            if is_verbal
+                && !features.iter().any(|own| own.name == FeatureName::PERSON)
+                && !agreement.iter().any(|own| own.name == FeatureName::PERSON)
+                && lexeme
+                    .inflections
+                    .iter()
+                    .any(|infl| infl.features.iter().any(|f| f.name == FeatureName::PERSON))
+                && analysis.words.iter().any(|dep| {
+                    dep.head == Some(at)
+                        && dep.relation.relation == UniversalRelation::Nsubj
+                        && matches!(dep.upos, UPos::Noun | UPos::Propn)
+                })
+            {
+                agreement.push(uast_core::Feature::new(
+                    FeatureName::PERSON,
+                    FeatureValue::THIRD,
+                ));
+            }
             let mut deferred_gender: Vec<uast_core::Feature> = Vec::new();
             for feature in agreement {
                 if features.iter().any(|own| own.name == feature.name) {
@@ -804,6 +897,45 @@ impl<'a> Realizer<'a> {
                 if compatible {
                     features.push(gender);
                 }
+            }
+            // Hungarian objective/subjective conjugation: transitive verbs select
+            // `Definite=Def` (`látja`, `olvassa`) when their direct object is
+            // definite (`a házat`, proper noun, possessive) and `Definite=Ind`
+            // (`lát`, `olvas`) for indefinite objects (`egy házat`) or no object.
+            if language.as_str().split('-').next() == Some("hu")
+                && word.upos == UPos::Verb
+                && !features.iter().any(|own| own.name == FeatureName::DEFINITE)
+                && lexeme
+                    .inflections
+                    .iter()
+                    .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::DEFINITE))
+            {
+                let obj_is_definite = analysis.words.iter().enumerate().any(|(obj_idx, dep)| {
+                    dep.head == Some(at)
+                        && dep.relation.relation == UniversalRelation::Obj
+                        && (dep.upos == UPos::Propn
+                            || dep.features.iter().any(|f| {
+                                f.name == FeatureName::DEFINITE
+                                    && f.values.iter().any(|v| v.as_str() == "Def")
+                            })
+                            || analysis.words.iter().any(|det| {
+                                det.head == Some(obj_idx)
+                                    && det.relation.relation == UniversalRelation::Det
+                                    && (det.concept.as_ref()
+                                        == Some(&uast_core::ConceptId::DEFINITE_ARTICLE)
+                                        || det.features.iter().any(|f| {
+                                            (f.name == FeatureName::DEFINITE
+                                                && f.values.iter().any(|v| v.as_str() == "Def"))
+                                                || f.name == FeatureName::POSS
+                                        }))
+                            }))
+                });
+                let def_feat: uast_core::Feature = if obj_is_definite {
+                    "Definite=Def".parse().expect("Definite=Def")
+                } else {
+                    "Definite=Ind".parse().expect("Definite=Ind")
+                };
+                features.push(def_feat);
             }
             // Inherent lexical features of an agreeing dependent (such as a
             // target noun's grammatical gender, which a source language like

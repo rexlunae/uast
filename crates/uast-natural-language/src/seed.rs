@@ -425,6 +425,7 @@ impl Catalog {
                             ("read", &["Number=Plur", "Tense=Pres"]),
                             ("read", &["Person=2", "Tense=Pres"]),
                             ("reads", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("read", &["Tense=Past"]),
                             ("reading", &["Tense=Pres", "VerbForm=Part"]),
                             ("read", &["VerbForm=Inf"]),
                         ],
@@ -2443,16 +2444,46 @@ impl Catalog {
                         UPos::Noun,
                         "книга",
                         &[
-                            ("книга", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
-                            ("книгу", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
-                            ("книги", &["Gender=Fem", "Number=Sing", "Case=Gen"]),
-                            ("книге", &["Gender=Fem", "Number=Sing", "Case=Dat,Loc"]),
-                            ("книгой", &["Gender=Fem", "Number=Sing", "Case=Ins"]),
-                            ("книги", &["Gender=Fem", "Number=Plur", "Case=Acc,Nom"]),
-                            ("книг", &["Gender=Fem", "Number=Plur", "Case=Gen"]),
-                            ("книгам", &["Gender=Fem", "Number=Plur", "Case=Dat"]),
-                            ("книгами", &["Gender=Fem", "Number=Plur", "Case=Ins"]),
-                            ("книгах", &["Gender=Fem", "Number=Plur", "Case=Loc"]),
+                            (
+                                "книга",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Nom"],
+                            ),
+                            (
+                                "книгу",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Acc"],
+                            ),
+                            (
+                                "книги",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "книге",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Dat,Loc"],
+                            ),
+                            (
+                                "книгой",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "книги",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "книг",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Gen"],
+                            ),
+                            (
+                                "книгам",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Dat"],
+                            ),
+                            (
+                                "книгами",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Ins"],
+                            ),
+                            (
+                                "книгах",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Loc"],
+                            ),
                         ],
                     ),
                     seed_concept("book"),
@@ -2463,11 +2494,21 @@ impl Catalog {
                         UPos::Adj,
                         "большой",
                         &[
-                            ("большой", &["Gender=Masc", "Number=Sing", "Case=Acc,Nom"]),
+                            ("большой", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "большой",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            (
+                                "большого",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
                             ("большая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
                             ("большую", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
                             ("большое", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
-                            ("большие", &["Number=Plur", "Case=Acc,Nom"]),
+                            ("большие", &["Number=Plur", "Case=Nom"]),
+                            ("большие", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("больших", &["Animacy=Anim", "Number=Plur", "Case=Acc"]),
                             ("большого", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
                             (
                                 "большой",
@@ -2584,15 +2625,42 @@ impl Catalog {
                         UPos::Noun,
                         "собака",
                         &[
-                            ("собака", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
-                            ("собаку", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
-                            ("собаки", &["Gender=Fem", "Number=Sing", "Case=Gen"]),
-                            ("собаке", &["Gender=Fem", "Number=Sing", "Case=Dat,Loc"]),
-                            ("собакой", &["Gender=Fem", "Number=Sing", "Case=Ins"]),
-                            ("собаки", &["Gender=Fem", "Number=Plur", "Case=Nom"]),
-                            ("собак", &["Gender=Fem", "Number=Plur", "Case=Acc,Gen"]),
-                            ("собакам", &["Gender=Fem", "Number=Plur", "Case=Dat"]),
-                            ("собаками", &["Gender=Fem", "Number=Plur", "Case=Ins"]),
+                            (
+                                "собака",
+                                &["Animacy=Anim", "Gender=Fem", "Number=Sing", "Case=Nom"],
+                            ),
+                            (
+                                "собаку",
+                                &["Animacy=Anim", "Gender=Fem", "Number=Sing", "Case=Acc"],
+                            ),
+                            (
+                                "собаки",
+                                &["Animacy=Anim", "Gender=Fem", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "собаке",
+                                &["Animacy=Anim", "Gender=Fem", "Number=Sing", "Case=Dat,Loc"],
+                            ),
+                            (
+                                "собакой",
+                                &["Animacy=Anim", "Gender=Fem", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "собаки",
+                                &["Animacy=Anim", "Gender=Fem", "Number=Plur", "Case=Nom"],
+                            ),
+                            (
+                                "собак",
+                                &["Animacy=Anim", "Gender=Fem", "Number=Plur", "Case=Acc,Gen"],
+                            ),
+                            (
+                                "собакам",
+                                &["Animacy=Anim", "Gender=Fem", "Number=Plur", "Case=Dat"],
+                            ),
+                            (
+                                "собаками",
+                                &["Animacy=Anim", "Gender=Fem", "Number=Plur", "Case=Ins"],
+                            ),
                         ],
                     ),
                     seed_concept("dog"),
@@ -2603,17 +2671,50 @@ impl Catalog {
                         UPos::Noun,
                         "дом",
                         &[
-                            ("дом", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
-                            ("дом", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
-                            ("дома", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
-                            ("дому", &["Gender=Masc", "Number=Sing", "Case=Dat"]),
-                            ("домом", &["Gender=Masc", "Number=Sing", "Case=Ins"]),
-                            ("доме", &["Gender=Masc", "Number=Sing", "Case=Loc"]),
-                            ("дома", &["Gender=Masc", "Number=Plur", "Case=Acc,Nom"]),
-                            ("домов", &["Gender=Masc", "Number=Plur", "Case=Gen"]),
-                            ("домам", &["Gender=Masc", "Number=Plur", "Case=Dat"]),
-                            ("домами", &["Gender=Masc", "Number=Plur", "Case=Ins"]),
-                            ("домах", &["Gender=Masc", "Number=Plur", "Case=Loc"]),
+                            (
+                                "дом",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Nom"],
+                            ),
+                            (
+                                "дом",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            (
+                                "дома",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "дому",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "домом",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "доме",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Loc"],
+                            ),
+                            (
+                                "дома",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "домов",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Gen"],
+                            ),
+                            (
+                                "домам",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Dat"],
+                            ),
+                            (
+                                "домами",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Ins"],
+                            ),
+                            (
+                                "домах",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Loc"],
+                            ),
                         ],
                     ),
                     seed_concept("house"),
@@ -2641,14 +2742,38 @@ impl Catalog {
                         UPos::Noun,
                         "человек",
                         &[
-                            ("человек", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
-                            ("человека", &["Gender=Masc", "Number=Sing", "Case=Acc,Gen"]),
-                            ("человеку", &["Gender=Masc", "Number=Sing", "Case=Dat"]),
-                            ("человеком", &["Gender=Masc", "Number=Sing", "Case=Ins"]),
-                            ("человеке", &["Gender=Masc", "Number=Sing", "Case=Loc"]),
-                            ("люди", &["Gender=Masc", "Number=Plur", "Case=Nom"]),
-                            ("людей", &["Gender=Masc", "Number=Plur", "Case=Acc,Gen"]),
-                            ("людям", &["Gender=Masc", "Number=Plur", "Case=Dat"]),
+                            (
+                                "человек",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Sing", "Case=Nom"],
+                            ),
+                            (
+                                "человека",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Sing", "Case=Acc,Gen"],
+                            ),
+                            (
+                                "человеку",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "человеком",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "человеке",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Sing", "Case=Loc"],
+                            ),
+                            (
+                                "люди",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Plur", "Case=Nom"],
+                            ),
+                            (
+                                "людей",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Plur", "Case=Acc,Gen"],
+                            ),
+                            (
+                                "людям",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Plur", "Case=Dat"],
+                            ),
                         ],
                     ),
                     seed_concept("man"),
@@ -2659,9 +2784,18 @@ impl Catalog {
                         UPos::Noun,
                         "кот",
                         &[
-                            ("кот", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
-                            ("кота", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
-                            ("котом", &["Gender=Masc", "Number=Sing", "Case=Ins"]),
+                            (
+                                "кот",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Sing", "Case=Nom"],
+                            ),
+                            (
+                                "кота",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Sing", "Case=Acc,Gen"],
+                            ),
+                            (
+                                "котом",
+                                &["Animacy=Anim", "Gender=Masc", "Number=Sing", "Case=Ins"],
+                            ),
                         ],
                     ),
                     seed_concept("cat"),
@@ -2775,14 +2909,38 @@ impl Catalog {
                         UPos::Noun,
                         "ребёнок",
                         &[
-                            ("ребёнок", &["Case=Nom", "Gender=Masc", "Number=Sing"]),
-                            ("ребёнка", &["Case=Acc,Gen", "Gender=Masc", "Number=Sing"]),
-                            ("ребёнку", &["Case=Dat", "Gender=Masc", "Number=Sing"]),
-                            ("ребёнком", &["Case=Ins", "Gender=Masc", "Number=Sing"]),
-                            ("ребёнке", &["Case=Loc", "Gender=Masc", "Number=Sing"]),
-                            ("дети", &["Case=Nom", "Gender=Masc", "Number=Plur"]),
-                            ("детей", &["Case=Acc,Gen", "Gender=Masc", "Number=Plur"]),
-                            ("детям", &["Case=Dat", "Gender=Masc", "Number=Plur"]),
+                            (
+                                "ребёнок",
+                                &["Animacy=Anim", "Case=Nom", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
+                                "ребёнка",
+                                &["Animacy=Anim", "Case=Acc,Gen", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
+                                "ребёнку",
+                                &["Animacy=Anim", "Case=Dat", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
+                                "ребёнком",
+                                &["Animacy=Anim", "Case=Ins", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
+                                "ребёнке",
+                                &["Animacy=Anim", "Case=Loc", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
+                                "дети",
+                                &["Animacy=Anim", "Case=Nom", "Gender=Masc", "Number=Plur"],
+                            ),
+                            (
+                                "детей",
+                                &["Animacy=Anim", "Case=Acc,Gen", "Gender=Masc", "Number=Plur"],
+                            ),
+                            (
+                                "детям",
+                                &["Animacy=Anim", "Case=Dat", "Gender=Masc", "Number=Plur"],
+                            ),
                         ],
                     ),
                     seed_concept("child"),
@@ -5097,6 +5255,10 @@ impl Catalog {
                     seed_concept("read"),
                 ),
                 concept(
+                    entry_in(he, UPos::Adp, "את", &[("את", &[])]),
+                    seed_concept("direct_object_marker"),
+                ),
+                concept(
                     entry_in(he, UPos::Adv, "למה", &[("למה", &["PronType=Int"])]),
                     seed_concept("why"),
                 ),
@@ -5360,8 +5522,22 @@ impl Catalog {
                         UPos::Verb,
                         "lát",
                         &[
-                            ("látja", &["Number=Sing", "Person=3", "Tense=Pres"]),
-                            ("látta", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            (
+                                "látja",
+                                &["Definite=Def", "Number=Sing", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "lát",
+                                &["Definite=Ind", "Number=Sing", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "látta",
+                                &["Definite=Def", "Number=Sing", "Person=3", "Tense=Past"],
+                            ),
+                            (
+                                "látott",
+                                &["Definite=Ind", "Number=Sing", "Person=3", "Tense=Past"],
+                            ),
                         ],
                     )),
                     seed_concept("see"),
@@ -5372,8 +5548,22 @@ impl Catalog {
                         UPos::Verb,
                         "olvas",
                         &[
-                            ("olvassa", &["Number=Sing", "Person=3", "Tense=Pres"]),
-                            ("olvasta", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            (
+                                "olvassa",
+                                &["Definite=Def", "Number=Sing", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "olvas",
+                                &["Definite=Ind", "Number=Sing", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "olvasta",
+                                &["Definite=Def", "Number=Sing", "Person=3", "Tense=Past"],
+                            ),
+                            (
+                                "olvasott",
+                                &["Definite=Ind", "Number=Sing", "Person=3", "Tense=Past"],
+                            ),
                         ],
                     )),
                     seed_concept("read"),

@@ -53,7 +53,7 @@ fn indefinite_articles_cross_translate_and_govern_agreement_and_turkish_dom() {
     );
     assert_eq!(
         en_indef.realize(&en, &hu, &[]).expect("en->hu indef"),
-        "Egy kutya látja egy házat."
+        "Egy kutya lát egy házat."
     );
     assert_eq!(
         en_indef.realize(&en, &ru, &[]).expect("en->ru indef"),
@@ -408,5 +408,204 @@ fn wave3_world_languages_cross_translate_through_shared_concepts() {
     assert_eq!(
         uast_natural_language::translation::detected_language("Huset er stort."),
         None
+    );
+}
+
+#[test]
+fn milestone13_review_regressions_ditransitives_hungarian_animacy_hebrew_and_word_order() {
+    let en = tag("en");
+    let ru = tag("ru");
+    let de = tag("de");
+    let hu = tag("hu");
+    let bn = tag("bn");
+    let sv = tag("sv");
+    let nb = tag("nb");
+    let da = tag("da");
+    let he = tag("he");
+
+    // 1. Dative recipient after direct object (`Obj + Iobj`) in Russian and German.
+    let ru_obj_first = SentenceAnalysis::read("Человек даёт книгу ребёнку.", &ru)
+        .expect("reads Russian Obj+Iobj ditransitive");
+    assert_eq!(
+        ru_obj_first
+            .realize(&ru, &en, &[])
+            .expect("ru->en obj-first"),
+        "Man gives child book."
+    );
+    let de_obj_first = SentenceAnalysis::read("Der Mann gibt das Buch dem Kind.", &de)
+        .expect("reads German Obj+Iobj ditransitive");
+    assert_eq!(
+        de_obj_first
+            .realize(&de, &en, &[])
+            .expect("de->en obj-first"),
+        "The man gives the child the book."
+    );
+    assert_eq!(
+        de_obj_first
+            .realize(&de, &ru, &[])
+            .expect("de->ru obj-first"),
+        "Человек даёт ребёнку книгу."
+    );
+
+    // 2. Hungarian definite vs indefinite verb conjugation in both directions & tenses.
+    assert_eq!(
+        SentenceAnalysis::read("The dog sees the house.", &en)
+            .unwrap()
+            .realize(&en, &hu, &[])
+            .expect("en->hu def pres"),
+        "A kutya látja a házat."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("A dog sees a house.", &en)
+            .unwrap()
+            .realize(&en, &hu, &[])
+            .expect("en->hu indef pres"),
+        "Egy kutya lát egy házat."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The child read the book.", &en)
+            .unwrap()
+            .realize(&en, &hu, &[])
+            .expect("en->hu def past"),
+        "A gyerek olvasta a könyvet."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The child read a book.", &en)
+            .unwrap()
+            .realize(&en, &hu, &[])
+            .expect("en->hu indef past"),
+        "A gyerek olvasott egy könyvet."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Egy kutya lát egy házat.", &hu)
+            .expect("reads Hungarian indefinite conjugation")
+            .realize(&hu, &en, &[])
+            .expect("hu->en indef"),
+        "A dog sees a house."
+    );
+
+    // 3. Russian accusative animacy on singular & plural adjectives (`большого ребёнка` vs `большой дом`).
+    assert_eq!(
+        SentenceAnalysis::read("The dog sees the big child.", &en)
+            .unwrap()
+            .realize(&en, &ru, &[])
+            .expect("en->ru animate sg acc adj"),
+        "Собака видит большого ребёнка."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog sees the big house.", &en)
+            .unwrap()
+            .realize(&en, &ru, &[])
+            .expect("en->ru inanimate sg acc adj"),
+        "Собака видит большой дом."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собака видит большого ребёнка.", &ru)
+            .expect("reads Russian animate sg acc adj")
+            .realize(&ru, &en, &[])
+            .expect("ru->en animate sg acc adj"),
+        "Dog sees big child."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собака видит больших детей.", &ru)
+            .expect("reads Russian animate plur acc adj")
+            .realize(&ru, &en, &[])
+            .expect("ru->en animate plur acc adj"),
+        "Dog sees big children."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собака видит большие дома.", &ru)
+            .expect("reads Russian inanimate plur acc adj")
+            .realize(&ru, &en, &[])
+            .expect("ru->en inanimate plur acc adj"),
+        "Dog sees big houses."
+    );
+    assert!(
+        SentenceAnalysis::read("Собака видит большой ребёнка.", &ru).is_err(),
+        "inanimate accusative adjective must not agree with animate masculine object"
+    );
+    assert!(
+        SentenceAnalysis::read("Собака видит большого дом.", &ru).is_err(),
+        "animate accusative adjective must not agree with inanimate masculine object"
+    );
+
+    // 4. Irregular English plural `children` (`Дети читают книги.` -> `Children read books.`).
+    assert_eq!(
+        SentenceAnalysis::read("Дети читают книги.", &ru)
+            .unwrap()
+            .realize(&ru, &en, &[])
+            .expect("ru->en children"),
+        "Children read books."
+    );
+
+    // 5. Bengali past predicate negation places `না` after `ছিল`.
+    assert_eq!(
+        SentenceAnalysis::read("The house was not big.", &en)
+            .unwrap()
+            .realize(&en, &bn, &[])
+            .expect("en->bn past neg"),
+        "বাড়ি বড় ছিল না।"
+    );
+
+    // 6. Scandinavian negative futures place `inte`/`ikke` between future aux and infinitive.
+    let en_neg_fut = SentenceAnalysis::read("The dog will not see the house.", &en).unwrap();
+    assert_eq!(
+        en_neg_fut.realize(&en, &sv, &[]).expect("en->sv neg fut"),
+        "Hunden ska inte se huset."
+    );
+    assert_eq!(
+        en_neg_fut.realize(&en, &nb, &[]).expect("en->nb neg fut"),
+        "Hunden skal ikke se huset."
+    );
+    assert_eq!(
+        en_neg_fut.realize(&en, &da, &[]).expect("en->da neg fut"),
+        "Hunden vil ikke se huset."
+    );
+
+    // 7. Hebrew attributive adjectives take definite `ה-` when their head noun is definite,
+    // while predicate adjectives stay bare.
+    assert_eq!(
+        SentenceAnalysis::read("The big house is big.", &en)
+            .unwrap()
+            .realize(&en, &he, &[])
+            .expect("en->he def amod vs bare pred"),
+        "הבית הגדול גדול."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("A big house is big.", &en)
+            .unwrap()
+            .realize(&en, &he, &[])
+            .expect("en->he indef amod vs bare pred"),
+        "בית גדול גדול."
+    );
+
+    // 8. Hebrew definite direct-object marker `את` on definite objects vs bare indefinite objects.
+    assert_eq!(
+        SentenceAnalysis::read("The dog sees the house.", &en)
+            .unwrap()
+            .realize(&en, &he, &[])
+            .expect("en->he def obj with et"),
+        "הכלב רואה את הבית."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The child reads the book.", &en)
+            .unwrap()
+            .realize(&en, &he, &[])
+            .expect("en->he def book with et"),
+        "הילד קורא את הספר."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The child reads a book.", &en)
+            .unwrap()
+            .realize(&en, &he, &[])
+            .expect("en->he indef book bare"),
+        "הילד קורא ספר."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("הילד קורא את הספר.", &he)
+            .expect("reads Hebrew definite object with את")
+            .realize(&he, &en, &[])
+            .expect("he->en def obj"),
+        "The child reads the book."
     );
 }
