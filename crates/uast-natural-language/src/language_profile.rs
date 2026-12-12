@@ -592,6 +592,7 @@ impl LanguageProfile {
     pub fn german() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Iobj, 4).when_head(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Obj, 5).when_head(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Obl, 5).when_head(&["VerbForm=Inf"]),
             Rule::after(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
@@ -1469,6 +1470,7 @@ impl LanguageProfile {
     pub fn dutch() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Iobj, 4).when_head(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Obj, 5).when_head(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Obl, 5).when_head(&["VerbForm=Inf"]),
             Rule::after(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
@@ -5884,7 +5886,7 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::spanish(),
-            inflects: vec![FeatureName::TENSE],
+            inflects: vec![FeatureName::NUMBER, FeatureName::TENSE],
             predicate: Predicate::Bare,
             articles: ArticleSystem::None,
         }

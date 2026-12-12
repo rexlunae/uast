@@ -5531,7 +5531,10 @@ impl Translator {
             let inf_feature: Feature = "VerbForm=Inf".parse().expect("VerbForm=Inf");
             let part_feature: Feature = "VerbForm=Part".parse().expect("VerbForm=Part");
             let verb_indices: Vec<usize> = (0..out.words.len())
-                .filter(|&idx| out.words[idx].upos == UPos::Verb)
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Verb
+                        && !out.words[idx].features.contains(&inf_feature)
+                })
                 .collect();
             for verb_idx in verb_indices {
                 let has_aux = out.words.iter().any(|dep| {
@@ -6520,9 +6523,7 @@ impl Translator {
             let Some(verb_idx) = out.words[idx].head else {
                 continue;
             };
-            let Some(subj_idx) = out.words.iter().position(|dep| {
-                dep.head == Some(verb_idx) && dep.relation.relation == UniversalRelation::Nsubj
-            }) else {
+            let Some(subj_idx) = crate::chunker::controlling_subject(&out.words, verb_idx) else {
                 continue;
             };
             let (subj_person, subj_number) = subject_agreement(&out.words, subj_idx, to, lexicon);
@@ -6585,6 +6586,31 @@ impl Translator {
 
         // The target's order is the target profile's; a listed lemma has to be
         // a form the target writes, or the realizer names the word it cannot.
+        // Refuse negated infinitival `Xcomp` complements under German V2
+        // `wollen` (`Der Hund will das Haus nicht sehen.` conflates complement
+        // negation with matrix negation `does not want to see`).
+        if to_base == "de" {
+            let has_negated_want_xcomp = out.words.iter().enumerate().any(|(xcomp_idx, word)| {
+                word.relation.relation == UniversalRelation::Xcomp
+                    && word.head.is_some_and(|h| {
+                        out.words[h]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:want")
+                    })
+                    && out.words.iter().any(|dep| {
+                        dep.head == Some(xcomp_idx)
+                            && dep.relation.relation == UniversalRelation::Advmod
+                            && dep.features.contains(&neg_feature)
+                    })
+            });
+            if has_negated_want_xcomp {
+                return Err(LanguageError::new(
+                    "cannot unambiguously express a negated infinitival complement under German V2 `wollen`",
+                ));
+            }
+        }
+
         // Structural insertion: English infinitive marker `to` (`uast:inf_to`)
         // on infinitival `Xcomp` complements of control verbs (`want to see`,
         // `want to be big`).
@@ -6737,6 +6763,17 @@ impl Translator {
         } else {
             std::collections::HashSet::new()
         };
+        let is_ru_gen_obj_nummod: Vec<bool> = (0..out.words.len())
+            .map(|idx| {
+                to_base == "ru"
+                    && out.words[idx].relation.relation == UniversalRelation::Nummod
+                    && out.words[idx].head.is_some_and(|h| {
+                        let (h_rel, h_head) = effective_roles[h];
+                        h_rel == UniversalRelation::Obj
+                            && h_head.is_some_and(|v| ru_gen_obj_verbs.contains(&v))
+                    })
+            })
+            .collect();
         for (idx, word) in out.words.iter_mut().enumerate() {
             let (eff_rel, eff_head) = effective_roles[idx];
             let assigned_case: Option<Feature> = if to_base == "ru"
@@ -6744,9 +6781,10 @@ impl Translator {
                 && eff_head.is_some_and(|head| ru_dative_modal_heads.contains(&head))
             {
                 Some(dat_case.clone())
-            } else if (to_base == "ru"
-                && eff_rel == UniversalRelation::Obj
-                && eff_head.is_some_and(|head| ru_gen_obj_verbs.contains(&head)))
+            } else if is_ru_gen_obj_nummod[idx]
+                || (to_base == "ru"
+                    && eff_rel == UniversalRelation::Obj
+                    && eff_head.is_some_and(|head| ru_gen_obj_verbs.contains(&head)))
                 || (matches!(to_base, "pl" | "lt")
                     && word.relation.relation == UniversalRelation::Obj
                     && word.head.is_some_and(|head| negated_heads.contains(&head)))

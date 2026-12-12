@@ -547,7 +547,11 @@ impl SentenceAnalysis {
                         continue;
                     };
                     let head = &translated.analysis.words[head_idx];
-                    if head.upos == UPos::Verb {
+                    let is_inf = head.features.iter().any(|f| {
+                        f.name == FeatureName::VERB_FORM
+                            && f.values.iter().any(|v| v.as_str() == "Inf")
+                    });
+                    if head.upos == UPos::Verb && !is_inf {
                         let has_aux = translated.analysis.words.iter().any(|dep| {
                             dep.head == Some(head_idx)
                                 && matches!(

@@ -235,6 +235,192 @@ fn want_nominal_and_infinitival_complements_cross_translate_across_six_languages
         SentenceAnalysis::read("Le chien veut voit la maison.", &fr).is_err(),
         "French `veut` must reject finite `voit`"
     );
+
+    // 7. Review fixes: complement negation scope, German V2 dative recipients,
+    //    subject-control reflexive binding, German/Spanish locative/adjectival
+    //    infinitives, and Spanish infinitival enclitic fusion.
+    let ru_comp_neg = SentenceAnalysis::read("Собака хочет не видеть дом.", &ru)
+        .expect("reads ru complement negation хочет не видеть");
+    assert_eq!(
+        ru_comp_neg
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru хочет не видеть preserves scope"),
+        "Собака хочет не видеть дом."
+    );
+    assert_eq!(
+        ru_comp_neg
+            .realize(&ru, &en, &[])
+            .expect("ru->en wants not to see"),
+        "Dog wants not to see house."
+    );
+    assert!(
+        ru_comp_neg.realize(&ru, &de, &[]).is_err(),
+        "German V2 `wollen` must refuse negated infinitival complement rather than conflating scope"
+    );
+
+    let en_comp_neg = SentenceAnalysis::read("The dog wants not to see the house.", &en)
+        .expect("reads en wants not to see");
+    assert_eq!(
+        en_comp_neg
+            .realize(&en, &en, &[])
+            .expect("en->en wants not to see"),
+        "The dog wants not to see the house."
+    );
+    assert_eq!(
+        en_comp_neg
+            .realize(&en, &ru, &[])
+            .expect("en->ru хочет не видеть"),
+        "Собака хочет не видеть дом."
+    );
+    assert_eq!(
+        en_comp_neg
+            .realize(&en, &fr, &[])
+            .expect("en->fr veut ne pas voir"),
+        "Le chien veut ne pas voir la maison."
+    );
+    assert_eq!(
+        en_comp_neg
+            .realize(&en, &es, &[])
+            .expect("en->es quiere no ver"),
+        "El perro quiere no ver la casa."
+    );
+    assert_eq!(
+        en_comp_neg
+            .realize(&en, &eo, &[])
+            .expect("en->eo volas ne vidi"),
+        "La hundo volas ne vidi la domon."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Le chien veut ne pas voir la maison.", &fr)
+            .expect("reads fr veut ne pas voir")
+            .realize(&fr, &en, &[])
+            .expect("fr->en wants not to see"),
+        "The dog wants not to see the house."
+    );
+
+    // German V2 `will` with dative recipient (`dem Kind`) attaches `Iobj` to `geben`, not `will`.
+    let de_give = SentenceAnalysis::read("Der Mann will dem Kind das Buch geben.", &de)
+        .expect("reads de will dem Kind das Buch geben");
+    let geben_idx = de_give
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.lemma.as_deref() == Some("geben"))
+        .expect("geben node");
+    let kind_node = de_give
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form.eq_ignore_ascii_case("Kind"))
+        .expect("Kind node");
+    assert_eq!(
+        kind_node.head,
+        Some(geben_idx),
+        "German dative recipient `dem Kind` must attach to infinitive `geben`, not `will`"
+    );
+    assert_eq!(
+        de_give.realize(&de, &en, &[]).expect("de->en wants to give"),
+        "The man wants to give the child the book."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The man wants to give the child the book.", &en)
+            .expect("reads en wants to give")
+            .realize(&en, &de, &[])
+            .expect("en->de will dem Kind das Buch geben"),
+        "Der Mann will dem Kind das Buch geben."
+    );
+
+    // Subject-control reflexive binding across `Xcomp` (`Je veux me voir.` <-> `I want to see myself.`).
+    let fr_refl =
+        SentenceAnalysis::read("Je veux me voir.", &fr).expect("reads fr Je veux me voir");
+    assert_eq!(
+        fr_refl.realize(&fr, &en, &[]).expect("fr->en myself"),
+        "I want to see myself."
+    );
+    assert_eq!(
+        fr_refl.realize(&fr, &ru, &[]).expect("fr->ru себя"),
+        "Я хочу видеть себя."
+    );
+    let en_refl = SentenceAnalysis::read("I want to see myself.", &en)
+        .expect("reads en I want to see myself");
+    assert_eq!(
+        en_refl.realize(&en, &fr, &[]).expect("en->fr Je veux me voir"),
+        "Je veux me voir."
+    );
+    assert_eq!(
+        en_refl.realize(&en, &de, &[]).expect("en->de Ich will mich sehen"),
+        "Ich will mich sehen."
+    );
+    assert_eq!(
+        en_refl.realize(&en, &es, &[]).expect("en->es Yo quiero verme"),
+        "Yo quiero verme."
+    );
+
+    // Spanish infinitival enclitic fusion (`verme`) & reanalysis.
+    let en_see_me = SentenceAnalysis::read("The dog wants to see me.", &en)
+        .expect("reads en wants to see me");
+    assert_eq!(
+        en_see_me.realize(&en, &es, &[]).expect("en->es quiere verme"),
+        "El perro quiere verme."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("El perro quiere verme.", &es)
+            .expect("reads es quiere verme")
+            .realize(&es, &en, &[])
+            .expect("es->en quiere verme"),
+        "The dog wants to see me."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Yo quiero verme.", &es)
+            .expect("reads es Yo quiero verme")
+            .realize(&es, &en, &[])
+            .expect("es->en Yo quiero verme"),
+        "I want to see myself."
+    );
+
+    // German V2 & Spanish locative/adjectival copular infinitives round-trip.
+    let en_want_loc = SentenceAnalysis::read("The dog wants to be in the house.", &en)
+        .expect("reads en wants to be in house");
+    assert_eq!(
+        en_want_loc
+            .realize(&en, &de, &[])
+            .expect("en->de will im Haus sein"),
+        "Der Hund will im Haus sein."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Der Hund will im Haus sein.", &de)
+            .expect("reads de will im Haus sein")
+            .realize(&de, &en, &[])
+            .expect("de->en will im Haus sein"),
+        "The dog wants to be in the house."
+    );
+    assert_eq!(
+        en_want_loc
+            .realize(&en, &es, &[])
+            .expect("en->es quiere estar en la casa"),
+        "El perro quiere estar en la casa."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("El perro quiere estar en la casa.", &es)
+            .expect("reads es quiere estar en la casa")
+            .realize(&es, &en, &[])
+            .expect("es->en quiere estar en la casa"),
+        "The dog wants to be in the house."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog wants to be big.", &en)
+            .expect("reads en wants to be big")
+            .realize(&en, &de, &[])
+            .expect("en->de will groß sein"),
+        "Der Hund will groß sein."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Der Hund will groß sein.", &de)
+            .expect("reads de will groß sein")
+            .realize(&de, &en, &[])
+            .expect("de->en will groß sein"),
+        "The dog wants to be big."
+    );
 }
 
 #[test]
@@ -305,6 +491,43 @@ fn russian_reflexive_middle_and_genitive_governing_verbs_cross_translate_honestl
     assert!(
         SentenceAnalysis::read("Ребёнок боится собаку.", &ru).is_err(),
         "Russian `бояться` must reject accusative `собаку` and require genitive `собаки`"
+    );
+
+    // Russian `бояться` with counted numeral objects (five, paucal two, and coordinated).
+    assert_eq!(
+        SentenceAnalysis::read("The dog fears five houses.", &en)
+            .expect("reads en fears five houses")
+            .realize(&en, &ru, &[])
+            .expect("en->ru боится пяти домов"),
+        "Собака боится пяти домов."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog fears two houses.", &en)
+            .expect("reads en fears two houses")
+            .realize(&en, &ru, &[])
+            .expect("en->ru боится двух домов"),
+        "Собака боится двух домов."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The dog fears two houses and five books.", &en)
+            .expect("reads en fears two houses and five books")
+            .realize(&en, &ru, &[])
+            .expect("en->ru coordinated genitive numerals"),
+        "Собака боится двух домов и пяти книг."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собака боится пяти домов.", &ru)
+            .expect("reads ru боится пяти домов")
+            .realize(&ru, &en, &[])
+            .expect("ru->en боится пяти домов"),
+        "Dog fears five houses."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собака боится двух домов.", &ru)
+            .expect("reads ru боится двух домов")
+            .realize(&ru, &en, &[])
+            .expect("ru->en боится двух домов"),
+        "Dog fears two houses."
     );
 
     // 2. Russian intransitive `-ся`/`-сь` middle verbs (`смеяться`, `учиться`)
@@ -392,7 +615,8 @@ fn wave13_world_languages_bring_builtin_profiles_to_130() {
             "U cane vede a casa.",
             "The dog sees the house.",
         ),
-        // Manx (gv) — Goidelic Celtic VSO with `ta`/`cha nel` and `hee`/`cha vaik`.
+        // Manx (gv) — Goidelic Celtic VSO with `ta`/`cha nel`, future `hee`,
+        // past `honnick`, and negative past `cha vaik`.
         (
             "gv",
             "The house is big.",
@@ -407,15 +631,21 @@ fn wave13_world_languages_bring_builtin_profiles_to_130() {
         ),
         (
             "gv",
-            "The dog sees the house.",
+            "The dog will see the house.",
             "Hee yn moddey yn thie.",
-            "The dog sees the house.",
+            "The dog will see the house.",
         ),
         (
             "gv",
-            "The dog does not see the house.",
+            "The dog saw the house.",
+            "Honnick yn moddey yn thie.",
+            "The dog saw the house.",
+        ),
+        (
+            "gv",
+            "The dog did not see the house.",
             "Cha vaik yn moddey yn thie.",
-            "The dog does not see the house.",
+            "The dog did not see the house.",
         ),
         // Cornish (kw) — Brythonic Celtic SVO with `an`, `yw`, `nyns`.
         (
@@ -492,7 +722,7 @@ fn wave13_world_languages_bring_builtin_profiles_to_130() {
             "Нохой гэр харана.",
             "Dog sees house.",
         ),
-        // Fula (ff) — Atlantic Niger-Congo SVO with `wonaa`.
+        // Fula (ff) — Atlantic Niger-Congo SVO with `wonaa` and singular/plural nouns.
         ("ff", "The house is big.", "Suudu mawndu.", "House is big."),
         (
             "ff",
@@ -505,6 +735,18 @@ fn wave13_world_languages_bring_builtin_profiles_to_130() {
             "The dog sees the house.",
             "Rawaandu yiyata suudu.",
             "Dog sees house.",
+        ),
+        (
+            "ff",
+            "The child reads the book.",
+            "Suka jangata deftere.",
+            "Child reads book.",
+        ),
+        (
+            "ff",
+            "The children read the books.",
+            "Sukaaɓe jangata defte.",
+            "Children read books.",
         ),
         // Nahuatl (nah) — Uto-Aztecan SVO with `amo` & object-prefixed verbs.
         ("nah", "The house is big.", "Kalli weyi.", "House is big."),
@@ -566,4 +808,15 @@ fn wave13_world_languages_bring_builtin_profiles_to_130() {
             "wrong detection for {sample:?}"
         );
     }
+
+    // Manx present tense on lexical `see` (`fakin`) is honestly refused until
+    // periphrastic `ta ... fakin` is modeled, rather than emitting future `hee`.
+    let gv = tag("gv");
+    assert!(
+        SentenceAnalysis::read("The dog sees the house.", &en)
+            .expect("reads en present")
+            .realize(&en, &gv, &[])
+            .is_err(),
+        "Manx must not emit future `hee` for present-tense English `sees`"
+    );
 }
