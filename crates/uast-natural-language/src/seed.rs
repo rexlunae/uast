@@ -746,8 +746,11 @@ impl Catalog {
                     seed_concept("q_particle"),
                 ),
                 concept(
-                    entry_in(ja, UPos::Sconj, "から", &[("から", &[])]),
-                    seed_concept("because"),
+                    concept(
+                        entry_in(ja, UPos::Sconj, "から", &[("から", &[])]),
+                        seed_concept("because"),
+                    ),
+                    seed_concept("after"),
                 ),
                 concept(
                     entry_in(ja, UPos::Sconj, "と", &[("と", &[])]),
@@ -1350,6 +1353,10 @@ impl Catalog {
                             ("das", &["Gender=Neut", "Number=Sing", "Case=Nom"]),
                             ("das", &["Gender=Neut", "Number=Sing", "Case=Acc"]),
                             ("den", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                            ("dem", &["Gender=Masc", "Number=Sing", "Case=Dat"]),
+                            ("dem", &["Gender=Neut", "Number=Sing", "Case=Dat"]),
+                            ("der", &["Gender=Fem", "Number=Sing", "Case=Dat"]),
+                            ("den", &["Number=Plur", "Case=Dat"]),
                         ],
                     ),
                     ConceptId::DEFINITE_ARTICLE,

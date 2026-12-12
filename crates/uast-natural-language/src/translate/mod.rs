@@ -757,11 +757,23 @@ impl Translator {
         //    `Advcl`) -> English `without` + verified `-ing` participle.
         // 4. Non-Japanese `without V-ing` (`Mark` `uast:without`) ->
         //    Japanese `Vず` (`Polarity=Neg`, `VerbForm=Conv`) + `に`.
-        let mut ja_without_en_verbs = std::collections::HashSet::new();
+        let mut ja_gerund_en_verbs = std::collections::HashSet::new();
         let mut ja_without_en_marks = std::collections::HashSet::new();
         let mut to_ja_after_marks = std::collections::HashSet::new();
         let mut to_ja_without_marks = std::collections::HashSet::new();
+        let inf_feature: Feature = "VerbForm=Inf".parse().expect("VerbForm=Inf");
         for idx in 0..out.words.len() {
+            // Strip Japanese adverbial `VerbForm=Inf` (`大きく` -> `big`) when
+            // lowering an i-adjective `Xcomp` out of Japanese.
+            if from_base == "ja"
+                && to_base != "ja"
+                && out.words[idx].upos == UPos::Adj
+                && out.words[idx].relation.relation == UniversalRelation::Xcomp
+            {
+                out.words[idx]
+                    .features
+                    .retain(|f| f.name != FeatureName::VERB_FORM);
+            }
             if out.words[idx].relation.relation != UniversalRelation::Advcl
                 || out.words[idx].upos != UPos::Verb
             {
@@ -788,15 +800,25 @@ impl Translator {
                         .as_ref()
                         == Some(&without_concept)
             });
+            let has_sub_subject = out.words.iter().any(|dep| {
+                dep.head == Some(idx)
+                    && matches!(
+                        dep.relation.relation,
+                        UniversalRelation::Nsubj | UniversalRelation::Csubj
+                    )
+            });
             if from_base == "ja" && to_base != "ja" && mark_is_after {
-                out.words[idx]
-                    .features
-                    .retain(|f| f.name != FeatureName::VERB_FORM);
-                if !out.words[idx]
-                    .features
-                    .iter()
-                    .any(|f| f.name == FeatureName::TENSE)
-                {
+                if has_sub_subject {
+                    // A Japanese `-te` converb (`VerbForm=Conv`) is tenseless
+                    // and inherits its tense from the matrix clause (stripping
+                    // any citation-form `Tense=Pres` copied from a single-form
+                    // lexicon entry).
+                    out.words[idx].features.retain(|f| {
+                        f.name != FeatureName::VERB_FORM && f.name != FeatureName::TENSE
+                    });
+                    // Resolve matrix tense from the matrix head OR its
+                    // finite `Cop`/`Aux` dependent (`静かだった` carries
+                    // `Tense=Past` on `だった`, not on `静か`).
                     let matrix_tense = out.words[idx]
                         .head
                         .and_then(|h| {
@@ -805,9 +827,40 @@ impl Translator {
                                 .iter()
                                 .find(|f| f.name == FeatureName::TENSE)
                                 .cloned()
+                                .or_else(|| {
+                                    out.words.iter().find_map(|dep| {
+                                        (dep.head == Some(h)
+                                            && matches!(
+                                                dep.relation.relation,
+                                                UniversalRelation::Cop | UniversalRelation::Aux
+                                            ))
+                                        .then(|| {
+                                            dep.features
+                                                .iter()
+                                                .find(|f| f.name == FeatureName::TENSE)
+                                                .cloned()
+                                        })
+                                        .flatten()
+                                    })
+                                })
                         })
                         .unwrap_or_else(|| pres_feature.clone());
                     out.words[idx].features.push(matrix_tense);
+                } else if to_base == "en" {
+                    // Subjectless Japanese `〜てから` (`本を読んでから、子供は家を見る。`)
+                    // lowers to English `after + V-ing` (`after reading book`)
+                    // rather than an ungrammatical subjectless finite verb.
+                    out.words[idx].features.retain(|f| {
+                        f.name != FeatureName::VERB_FORM && f.name != FeatureName::TENSE
+                    });
+                    out.words[idx].features.push(pres_feature.clone());
+                    out.words[idx].features.push(part_feature.clone());
+                    ja_gerund_en_verbs.insert(idx);
+                } else if !target.null_subject.allows(&out.words[idx].features) {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} requires an explicit subject for temporal subordinate verb {:?}",
+                        out.words[idx].form
+                    )));
                 }
             } else if from_base != "ja" && to_base == "ja" && mark_is_after {
                 out.words[idx].features.retain(|f| {
@@ -824,13 +877,7 @@ impl Translator {
                 && to_base == "en"
                 && out.words[idx].features.contains(&conv_feature)
                 && out.words[idx].features.contains(&neg_feature)
-                && !out.words.iter().any(|dep| {
-                    dep.head == Some(idx)
-                        && matches!(
-                            dep.relation.relation,
-                            UniversalRelation::Nsubj | UniversalRelation::Csubj
-                        )
-                })
+                && !has_sub_subject
             {
                 out.words[idx].features.retain(|f| {
                     f.name != FeatureName::POLARITY
@@ -839,7 +886,7 @@ impl Translator {
                 });
                 out.words[idx].features.push(pres_feature.clone());
                 out.words[idx].features.push(part_feature.clone());
-                ja_without_en_verbs.insert(idx);
+                ja_gerund_en_verbs.insert(idx);
                 if let Some(m) = mark_idx
                     && out.words[m].lemma.as_deref().unwrap_or(&out.words[m].form) == "に"
                 {
@@ -921,7 +968,7 @@ impl Translator {
                 out.words[at].upos = UPos::Sconj;
                 out.words[at].lemma = Some("から".to_string());
                 out.words[at].form = "から".to_string();
-                out.words[at].concept = None;
+                out.words[at].concept = Some(after_concept.clone());
             } else if to_ja_without_marks.contains(&at) {
                 resolved_lexically = true;
                 explicit_origins.insert(at);
@@ -1250,6 +1297,18 @@ impl Translator {
                     }));
             if inherits_noun_gender {
                 carried.retain(|feature| feature.name != FeatureName::GENDER);
+            }
+            // Oblique nominal case is governed by the target adposition
+            // (`with me` Acc in English vs `mit mir` Dat in German), not the
+            // source adposition.
+            let is_adp_governed_obl = out.words[at].relation.relation == UniversalRelation::Obl
+                && out.words.iter().any(|dep| {
+                    dep.head == Some(at)
+                        && dep.relation.relation == UniversalRelation::Case
+                        && dep.upos == UPos::Adp
+                });
+            if is_adp_governed_obl {
+                carried.retain(|feature| feature.name != FeatureName::CASE);
             }
             let writeable = says.writeable(&carried);
             let mut kept: Vec<uast_core::Feature> = Vec::new();
@@ -1644,7 +1703,15 @@ impl Translator {
                         .collect();
                     writeable = says.writeable(&without_number);
                 }
-                if !writeable.is_empty() {
+                // Never let subject-agreement enrichment drop an existing
+                // `Tense` (e.g. English past `saw`, which carries only
+                // `Tense=Past` without `Person`/`Number`).
+                let existing_tense = out.words[idx]
+                    .features
+                    .iter()
+                    .find(|f| f.name == FeatureName::TENSE);
+                let kept_tense = existing_tense.is_none_or(|t| writeable.contains(t));
+                if !writeable.is_empty() && kept_tense {
                     out.words[idx].features = writeable;
                 }
             }
@@ -1992,12 +2059,12 @@ impl Translator {
             }
         }
 
-        // Verify every Japanese negative-converb (`〜ずに`) verb lowered into
-        // English `without + V-ing` actually has a verified present participle
-        // form, and insert `without` if the source used bare `〜ず` without `に`.
+        // Verify every Japanese converb (`〜ずに` / subjectless `〜てから`) verb
+        // lowered into English `without`/`after + V-ing` actually has a verified
+        // present participle form, and insert `without` if bare `〜ず` lacked `に`.
         let initial_len = out.words.len();
         for idx in 0..initial_len {
-            if !origins[idx].is_some_and(|orig| ja_without_en_verbs.contains(&orig)) {
+            if !origins[idx].is_some_and(|orig| ja_gerund_en_verbs.contains(&orig)) {
                 continue;
             }
             let verb_lemma = out.words[idx]
@@ -2016,7 +2083,7 @@ impl Translator {
             };
             if !verb_says.states(&part_request) {
                 return Err(LanguageError::new(format!(
-                    "target language {to} has no verified present participle form for {verb_lemma:?} after `without`"
+                    "target language {to} has no verified present participle form for {verb_lemma:?}"
                 )));
             }
             let has_mark = out.words.iter().any(|dep| {
@@ -2040,6 +2107,22 @@ impl Translator {
                     morphemes: Vec::new(),
                 });
                 origins.push(None);
+            }
+        }
+
+        // In Japanese, a resultative i-adjective `Xcomp` before `なる`
+        // (`The house becomes big.` -> `家が大きくなる。`) takes the adverbial
+        // `〜く` form (`VerbForm=Inf`), while `na`-adjectives and nominals take
+        // the particle `に` below.
+        if to_base == "ja" {
+            for word in &mut out.words {
+                if word.upos == UPos::Adj
+                    && word.relation.relation == UniversalRelation::Xcomp
+                    && word.lemma.as_deref().is_some_and(is_japanese_i_adjective)
+                    && !word.features.contains(&inf_feature)
+                {
+                    word.features.push(inf_feature.clone());
+                }
             }
         }
 

@@ -85,7 +85,7 @@ impl<'a> Realizer<'a> {
         // Case belongs to the relation, and a determiner agrees in it, so it
         // is assigned before anything is ordered or inflected.
         let mut analysis = analysis.clone();
-        assign_case(&mut analysis, profile);
+        assign_case(&mut analysis, language, profile);
         let analysis = &analysis;
 
         let mut order = profile.order.order(analysis)?;
@@ -1386,9 +1386,40 @@ pub(crate) fn select_form(
     None
 }
 
-/// Gives each word the case its relation asks for, unless it already has one.
-fn assign_case(analysis: &mut DependencyAnalysis, profile: &LanguageProfile) {
-    for word in &mut analysis.words {
+/// Gives each word the case its relation or governing adposition asks for,
+/// unless it already has one.
+fn assign_case(
+    analysis: &mut DependencyAnalysis,
+    language: &LanguageTag,
+    profile: &LanguageProfile,
+) {
+    let lang_base = language.as_str().split('-').next().unwrap_or("");
+    let adp_cases: Vec<Option<uast_core::Feature>> = (0..analysis.words.len())
+        .map(|idx| {
+            let word = &analysis.words[idx];
+            if word.relation.relation != UniversalRelation::Obl {
+                return None;
+            }
+            let adp = analysis.words.iter().find(|dep| {
+                dep.head == Some(idx)
+                    && dep.relation.relation == UniversalRelation::Case
+                    && dep.upos == UPos::Adp
+            })?;
+            let adp_lemma = adp.lemma.as_deref().unwrap_or(&adp.form).to_lowercase();
+            match lang_base {
+                "en" => Some("Case=Acc".parse().expect("Case=Acc")),
+                "de" if matches!(
+                    adp_lemma.as_str(),
+                    "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu"
+                ) =>
+                {
+                    Some("Case=Dat".parse().expect("Case=Dat"))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    for (idx, word) in analysis.words.iter_mut().enumerate() {
         // A word that carries a case of its own keeps it: an analysis written
         // out by hand says more than a relation does.
         if word
@@ -1396,6 +1427,10 @@ fn assign_case(analysis: &mut DependencyAnalysis, profile: &LanguageProfile) {
             .iter()
             .any(|feature| feature.name == FeatureName::CASE)
         {
+            continue;
+        }
+        if let Some(adp_case) = &adp_cases[idx] {
+            word.features.push(adp_case.clone());
             continue;
         }
         // Even a word whose paradigm has no case takes one, because the words

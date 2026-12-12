@@ -379,6 +379,11 @@ impl<'a> Chunker<'a> {
                 .as_ref()
                 .is_some_and(|c| c.as_str() == "uast:without")
                 || sconj_word.lemma.eq_ignore_ascii_case("without");
+            let is_after = sconj_word
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:after")
+                || sconj_word.lemma.eq_ignore_ascii_case("after");
             let parsed_pair = if is_without {
                 self.analyse_gerund_tokens(sub_tokens, language)
                     .and_then(|sub| {
@@ -392,7 +397,13 @@ impl<'a> Chunker<'a> {
                             .map(|main| (sub, main))
                     })
             } else {
-                self.analyse_tokens(sub_tokens, language).and_then(|sub| {
+                let sub_result = if is_after {
+                    self.analyse_tokens(sub_tokens.clone(), language)
+                        .or_else(|_| self.analyse_gerund_tokens(sub_tokens, language))
+                } else {
+                    self.analyse_tokens(sub_tokens, language)
+                };
+                sub_result.and_then(|sub| {
                     self.analyse_tokens(main_tokens, language)
                         .map(|main| (sub, main))
                 })
@@ -2882,7 +2893,21 @@ impl<'a> Chunker<'a> {
                 .as_ref()
                 .is_some_and(|c| c.as_str() == "uast:without")
                 || words[mark].lemma.eq_ignore_ascii_case("without");
-            let sub = if is_without {
+            let is_after_gerund = (words[mark]
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:after")
+                || words[mark].lemma.eq_ignore_ascii_case("after"))
+                && words.get(at).is_some_and(|w| {
+                    w.upos == UPos::Verb
+                        && w.features.iter().any(|f| {
+                            f.name == FeatureName::VERB_FORM
+                                && f.values
+                                    .iter()
+                                    .any(|v| matches!(v.as_str(), "Part" | "Ger"))
+                        })
+                });
+            let sub = if is_without || is_after_gerund {
                 self.gerund_clause(&words, &mut nodes, &mut at, language)?
             } else if self.profile.order.verb_second {
                 self.v2_subordinate_clause(&words, &mut nodes, &mut at, language)?
@@ -3174,16 +3199,20 @@ impl<'a> Chunker<'a> {
         // 2. Converb clause (`VerbForm=Conv`, optionally followed by `に` for `〜ずに`,
         //    e.g. `子供は本を読まずに、家を見る。`) preceding a matrix clause.
         let is_ja = language.as_str().split('-').next() == Some("ja");
-        for split_idx in 1..words.len().saturating_sub(1) {
-            let prev_is_pred = matches!(
-                words[split_idx - 1].upos,
-                UPos::Verb | UPos::Aux | UPos::Adj
-            );
+        // Scan from index 0 so sentence-initial converb clauses (`走ってから、
+        // 子供は本を読む。`, `読まずに、子供は家を見る。`) match before the
+        // following `から` can be misread as causal `because`.
+        for split_idx in 0..words.len().saturating_sub(1) {
+            let prev_is_pred = split_idx > 0
+                && matches!(
+                    words[split_idx - 1].upos,
+                    UPos::Verb | UPos::Aux | UPos::Adj
+                );
             let is_sconj_split = prev_is_pred
                 && (words[split_idx].upos == UPos::Sconj
                     || (is_ja && words[split_idx].form == "と"));
             if is_sconj_split {
-                let mark_word = if words[split_idx].upos == UPos::Sconj {
+                let mut mark_word = if words[split_idx].upos == UPos::Sconj {
                     words[split_idx].clone()
                 } else {
                     self.sconj_candidate(
@@ -3193,6 +3222,12 @@ impl<'a> Chunker<'a> {
                     )
                     .unwrap_or_else(|| words[split_idx].clone())
                 };
+                // Japanese `から` carries both causal (`uast:because`) and
+                // temporal (`uast:after`) senses in the lexicon; after a finite
+                // predicate it is unambiguously causal.
+                if is_ja && mark_word.lemma == "から" {
+                    mark_word.concept = Some("uast:because".parse().expect("uast:because"));
+                }
                 let sub_words = words[..split_idx].to_vec();
                 let main_words = words[split_idx + 1..].to_vec();
                 let allow_bare_na = is_ja && mark_word.lemma == "なら";
@@ -3381,6 +3416,20 @@ impl<'a> Chunker<'a> {
                     continue;
                 }
                 self.attach(&mut nodes, at, clause_root, UniversalRelation::Advmod);
+                at += 1;
+                continue;
+            }
+            // Japanese resultative i-adjective `〜く` (`大きくなる`, `よくなる`,
+            // carrying `VerbForm=Inf`) before change-of-state `なる` attaches as
+            // `xcomp`.
+            if is_ja
+                && words[at].upos == UPos::Adj
+                && words[at].features.iter().any(|f| {
+                    f.name == FeatureName::VERB_FORM && f.values.contains(&FeatureValue::INF)
+                })
+                && is_become_verb(&words[predicate])
+            {
+                self.attach(&mut nodes, at, clause_root, UniversalRelation::Xcomp);
                 at += 1;
                 continue;
             }

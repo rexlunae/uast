@@ -552,6 +552,16 @@ impl SentenceAnalysis {
                 })
             })
             .collect();
+        let is_adp_governed_obl: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words[idx].relation.relation == UniversalRelation::Obl
+                    && translated.analysis.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep.upos == UPos::Adp
+                    })
+            })
+            .collect();
         for (word_idx, (word, origin)) in translated
             .analysis
             .words
@@ -640,6 +650,11 @@ impl SentenceAnalysis {
                         && (has_neg_advmod[word_idx] || has_without_mark[word_idx]))
                     || (feature.name == FeatureName::TENSE && has_aux_or_cop_tense[word_idx])
                     || (feature.name == FeatureName::MOOD && has_modal_aux[word_idx])
+                    || (feature.name == FeatureName::CASE && is_adp_governed_obl[word_idx])
+                    || (feature.name == FeatureName::VERB_FORM
+                        && source.upos == UPos::Adj
+                        && word.upos == UPos::Adj
+                        && word.relation.relation == UniversalRelation::Xcomp)
                     || (feature.name == FeatureName::VERB_FORM
                         && feature
                             .values

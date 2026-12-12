@@ -250,10 +250,16 @@ fn temporal_after_comitative_with_and_negative_converb_without() {
     let store = milestone8_store();
 
     // 1. Temporal `〜てから` <-> `after` / `nachdem`: one Japanese analysis
-    // realizes to both English and German without reparsing.
+    // realizes to Japanese (round-trip), English, and German without reparsing.
     let ja_after = store
         .read_sentence("子供は本を読んでから、家は静かだ。", &ja)
         .expect("reads Japanese 〜てから temporal clause");
+    assert_eq!(
+        store
+            .realize_analysis(&ja_after, &ja, &ja, &[])
+            .expect("ja 〜てから round-trip"),
+        "子供は本を読んでから家は静かだ。"
+    );
     assert_eq!(
         store
             .realize_analysis(&ja_after, &ja, &en, &[])
@@ -265,6 +271,56 @@ fn temporal_after_comitative_with_and_negative_converb_without() {
             .realize_analysis(&ja_after, &ja, &de, &[])
             .expect("ja 〜てから -> de"),
         "Haus ist ruhig, nachdem Kind Buch liest."
+    );
+    // Past matrix copula (`静かだった`) propagates Tense=Past onto the `after` verb (`saw`).
+    assert_eq!(
+        store
+            .translate_sentence("子供は家を見てから、家は静かだった。", &ja, &en, &[])
+            .expect("ja 〜てから with past matrix copula -> en"),
+        "House was quiet after child saw house."
+    );
+    // Sentence-initial converb `走ってから` is temporal (`after running`), while
+    // finite `走るから` stays causal (`because`); subjectless Japanese `〜てから`
+    // lowers to English `after + V-ing` and refuses subject-requiring German.
+    assert_eq!(
+        store
+            .translate_sentence("走ってから、子供は本を読む。", &ja, &en, &[])
+            .expect("sentence-initial ja 走ってから -> en after running"),
+        "Child reads book after running."
+    );
+    assert_eq!(
+        store
+            .translate_sentence("本を読んでから、子供は家を見る。", &ja, &en, &[])
+            .expect("subjectless ja 〜てから -> en after V-ing"),
+        "Child sees house after reading book."
+    );
+    assert!(
+        store
+            .translate_sentence("本を読んでから、子供は家を見る。", &ja, &de, &[])
+            .is_err(),
+        "subjectless temporal clause must not emit subjectless German `nachdem`"
+    );
+    assert_eq!(
+        store
+            .translate_sentence(
+                "After reading the book, the child sees the house.",
+                &en,
+                &ja,
+                &[]
+            )
+            .expect("en leading after V-ing -> ja"),
+        "本を読んでから子供が家を見る。"
+    );
+    assert_eq!(
+        store
+            .translate_sentence(
+                "The child sees the house after reading the book.",
+                &en,
+                &ja,
+                &[]
+            )
+            .expect("en trailing after V-ing -> ja"),
+        "本を読んでから子供が家を見る。"
     );
     assert_eq!(
         store
@@ -311,12 +367,26 @@ fn temporal_after_comitative_with_and_negative_converb_without() {
         "犬が男を見てから家が静かだ。"
     );
 
-    // 2. Comitative `と` <-> `with` (preserving `AとB` noun coordination).
+    // 2. Comitative `と` <-> `with` / German `mit` with target adposition case
+    // (`with me` Acc in English, `mit dem Hund` Dat in German).
     assert_eq!(
         store
             .translate_sentence("子供は犬と走る。", &ja, &en, &[])
             .expect("ja comitative と -> en"),
         "Child runs with dog."
+    );
+    assert_eq!(
+        store
+            .translate_sentence("子供は本を私と読む。", &ja, &en, &[])
+            .expect("ja comitative 私と -> en accusative `with me`"),
+        "Child reads book with me."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The man sees the house with the dog.", &en)
+            .expect("reads en with NP")
+            .realize(&en, &de, &[])
+            .expect("en with -> de dative `mit dem Hund`"),
+        "Der Mann sieht das Haus mit dem Hund."
     );
     assert_eq!(
         store
@@ -411,6 +481,28 @@ fn change_of_state_become_and_colloquial_completive() {
             .translate_sentence("The house became quiet.", &en, &ja, &[])
             .expect("en past became -> ja"),
         "家が静かになった。"
+    );
+    // Resultative Japanese i-adjective `〜く` (`大きくなる`) crosses bidirectionally.
+    assert_eq!(
+        SentenceAnalysis::read("The house becomes big.", &en)
+            .expect("reads English becomes big")
+            .realize(&en, &ja, &[])
+            .expect("en becomes big -> ja 大きくなる"),
+        "家が大きくなる。"
+    );
+    let ja_big_become =
+        SentenceAnalysis::read("家は大きくなる。", &ja).expect("reads Japanese 大きくなる");
+    assert_eq!(
+        ja_big_become
+            .realize(&ja, &en, &[])
+            .expect("ja 大きくなる -> en"),
+        "House becomes big."
+    );
+    assert_eq!(
+        ja_big_become
+            .realize(&ja, &de, &[])
+            .expect("ja 大きくなる -> de"),
+        "Haus wird groß."
     );
     assert_eq!(
         store
