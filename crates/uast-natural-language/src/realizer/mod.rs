@@ -131,9 +131,18 @@ impl<'a> Realizer<'a> {
         } else {
             std::collections::HashSet::new()
         };
-        for word in &mut analysis.words {
+        let coordinated_nodes: std::collections::HashSet<usize> = analysis
+            .words
+            .iter()
+            .filter_map(|dep| {
+                (dep.relation.relation == UniversalRelation::Conj).then_some(dep.head)
+            })
+            .flatten()
+            .collect();
+        for (idx, word) in analysis.words.iter_mut().enumerate() {
             let is_es_like_subj = lang_base_pre == "es"
                 && word.relation.relation == UniversalRelation::Nsubj
+                && !coordinated_nodes.contains(&idx)
                 && word.head.is_some_and(|h| es_like_heads.contains(&h));
             if word.upos == UPos::Pron
                 && (matches!(

@@ -7179,13 +7179,40 @@ impl Translator {
         // Structural insertion: Spanish dative `a` (`uast:dat_a`) and doubling
         // dative clitic `le`/`les` (`uast:dat_clitic`) for non-clitic
         // experiencers of `gustar` (`Al niño le gusta el libro.`, `A los niños
-        // les gustan los libros.`, `A él le gusta el libro.`, `¿A quién le
-        // gusta el libro?`). Pronominal clitic experiencers (`yo`/`me`,
-        // `tú`/`te`, `nosotros`/`nos`, `ellos`/`les`) realize directly as
-        // clitics without `a` or `le`/`les`.
+        // les gustan los libros.`, `A él le gusta el libro.`, `A ellos les
+        // gustan los libros.`, `¿A quién le gusta el libro?`). Pronominal
+        // clitic experiencers (`yo`/`me`, `tú`/`te`, `nosotros`/`nos`) realize
+        // directly as clitics without `a` or `le`/`les`.
         if to_base == "es" {
             let es_dat_case: Feature = "Case=Dat".parse().expect("Case=Dat");
-            let es_like_subjs: Vec<(usize, usize)> = (0..out.words.len())
+            // Reject controlled infinitive `gustar` complements (`The child
+            // wants to like the book.`), which require a finite subjunctive
+            // clause (`que le guste`) rather than `*quiere gustar el libro`.
+            for (v_idx, v) in out.words.iter().enumerate() {
+                let is_es_gustar = v.upos == UPos::Verb
+                    && (v
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:like")
+                        || v.lemma.as_deref() == Some("gustar"));
+                if !is_es_gustar {
+                    continue;
+                }
+                let has_local_subj = out.words.iter().any(|dep| {
+                    dep.head == Some(v_idx) && dep.relation.relation == UniversalRelation::Nsubj
+                });
+                let is_inf_or_xcomp = v.relation.relation == UniversalRelation::Xcomp
+                    || v.features.iter().any(|f| {
+                        f.name == FeatureName::VERB_FORM
+                            && f.values.iter().any(|val| val.as_str() == "Inf")
+                    });
+                if is_inf_or_xcomp && !has_local_subj {
+                    return Err(LanguageError::new(
+                        "Spanish `gustar` in a controlled infinitive complement requires a finite subjunctive clause (`que le guste`), which is not supported",
+                    ));
+                }
+            }
+            let es_like_subjs: Vec<(usize, usize, Vec<usize>)> = (0..out.words.len())
                 .filter_map(|subj_idx| {
                     let word = &out.words[subj_idx];
                     if word.relation.relation != UniversalRelation::Nsubj {
@@ -7202,7 +7229,22 @@ impl Translator {
                     {
                         return None;
                     }
-                    let is_clitic_dative_pron = word.upos == UPos::Pron
+                    // Gather any coordinated conjuncts hanging from `subj_idx`.
+                    let mut conjuncts = Vec::new();
+                    let mut stack = vec![subj_idx];
+                    while let Some(curr) = stack.pop() {
+                        for (idx, dep) in out.words.iter().enumerate() {
+                            if dep.head == Some(curr)
+                                && dep.relation.relation == UniversalRelation::Conj
+                                && !conjuncts.contains(&idx)
+                            {
+                                conjuncts.push(idx);
+                                stack.push(idx);
+                            }
+                        }
+                    }
+                    let is_lone_clitic_dative_pron = conjuncts.is_empty()
+                        && word.upos == UPos::Pron
                         && word
                             .lemma
                             .as_deref()
@@ -7221,49 +7263,69 @@ impl Translator {
                                         && inf.features.contains(&clitic_feature)
                                 })
                             });
-                    if is_clitic_dative_pron {
+                    if is_lone_clitic_dative_pron {
                         return None;
                     }
-                    Some((v_idx, subj_idx))
+                    Some((v_idx, subj_idx, conjuncts))
                 })
                 .collect();
-            for (v_idx, subj_idx) in es_like_subjs {
-                let has_dat_a = out.words.iter().any(|dep| {
-                    dep.head == Some(subj_idx)
-                        && dep.relation.relation == UniversalRelation::Case
-                        && (dep.concept.as_ref() == Some(&dat_a_concept)
-                            || dep
-                                .lemma
-                                .as_deref()
-                                .is_some_and(|l| l.eq_ignore_ascii_case("a")))
-                });
-                if !has_dat_a
-                    && let Some(a_expr) = self.choose_concept(
-                        to,
-                        &dat_a_concept,
-                        UPos::Adp,
-                        UniversalRelation::Case,
-                        &[],
-                        lexicon,
-                    )
-                {
-                    out.words.push(SyntacticWord {
-                        form: a_expr.lemma.clone(),
-                        lemma: Some(a_expr.lemma),
-                        upos: a_expr.upos.unwrap_or(UPos::Adp),
-                        xpos: None,
-                        features: a_expr.features,
-                        head: Some(subj_idx),
-                        relation: DependencyRelation {
-                            relation: UniversalRelation::Case,
-                            subtype: None,
-                        },
-                        span: None,
-                        misc: None,
-                        concept: Some(dat_a_concept.clone()),
-                        morphemes: Vec::new(),
+            for (v_idx, subj_idx, conjuncts) in es_like_subjs {
+                if !conjuncts.is_empty() {
+                    let all_exp: Vec<usize> = std::iter::once(subj_idx)
+                        .chain(conjuncts.iter().copied())
+                        .collect();
+                    let has_non_third_person = all_exp.iter().any(|&idx| {
+                        let w = &out.words[idx];
+                        w.upos == UPos::Pron
+                            && w.features.iter().any(|f| {
+                                f.name == FeatureName::PERSON
+                                    && f.values.iter().any(|v| matches!(v.as_str(), "1" | "2"))
+                            })
                     });
-                    origins.push(None);
+                    if has_non_third_person {
+                        return Err(LanguageError::new(
+                            "Spanish coordinated dative experiencers with 1st/2nd-person pronouns require stressed oblique forms (`mí`/`ti`) and mixed-person clitic agreement, which are not supported",
+                        ));
+                    }
+                }
+                for target_exp in std::iter::once(subj_idx).chain(conjuncts.iter().copied()) {
+                    let has_dat_a = out.words.iter().any(|dep| {
+                        dep.head == Some(target_exp)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && (dep.concept.as_ref() == Some(&dat_a_concept)
+                                || dep
+                                    .lemma
+                                    .as_deref()
+                                    .is_some_and(|l| l.eq_ignore_ascii_case("a")))
+                    });
+                    if !has_dat_a
+                        && let Some(a_expr) = self.choose_concept(
+                            to,
+                            &dat_a_concept,
+                            UPos::Adp,
+                            UniversalRelation::Case,
+                            &[],
+                            lexicon,
+                        )
+                    {
+                        out.words.push(SyntacticWord {
+                            form: a_expr.lemma.clone(),
+                            lemma: Some(a_expr.lemma),
+                            upos: a_expr.upos.unwrap_or(UPos::Adp),
+                            xpos: None,
+                            features: a_expr.features,
+                            head: Some(target_exp),
+                            relation: DependencyRelation {
+                                relation: UniversalRelation::Case,
+                                subtype: None,
+                            },
+                            span: None,
+                            misc: None,
+                            concept: Some(dat_a_concept.clone()),
+                            morphemes: Vec::new(),
+                        });
+                        origins.push(None);
+                    }
                 }
                 let has_dat_clitic = out.words.iter().any(|dep| {
                     dep.head == Some(v_idx)

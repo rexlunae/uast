@@ -64,7 +64,7 @@ fn spanish_gustar_pronominal_and_full_np_forward_and_reverse() {
     );
     assert_eq!(
         translate_one("en", "es", "They like the books."),
-        "Les gustan los libros."
+        "A ellos les gustan los libros."
     );
     assert_eq!(
         translate_one("en", "es", "He likes the book."),
@@ -153,8 +153,32 @@ fn spanish_gustar_pronominal_and_full_np_forward_and_reverse() {
         "Do you like the book?"
     );
     assert_eq!(
-        translate_one("es", "en", "Les gustan los libros."),
+        translate_one("es", "en", "A ellos les gustan los libros."),
         "They like the books."
+    );
+    // Fronted nominative stimulus with pronominal dative experiencer (`El libro
+    // me gusta.`, `Los libros me gustan.`, `El libro no me gusta.`).
+    assert_eq!(
+        translate_one("es", "en", "El libro me gusta."),
+        "I like the book."
+    );
+    assert_eq!(
+        translate_one("es", "en", "Los libros me gustan."),
+        "I like the books."
+    );
+    assert_eq!(
+        translate_one("es", "en", "El libro no me gusta."),
+        "I do not like the book."
+    );
+    // Trailing modifiers after doubled `gustar`.
+    assert_eq!(
+        translate_one("es", "en", "Al niño le gusta el libro en la casa."),
+        "The child likes the book in the house."
+    );
+    // Coordinated 3rd-person NP experiencer (`Al niño y al perro les gusta el libro.`).
+    assert_eq!(
+        translate_one("en", "es", "The child and the dog like the book."),
+        "Al niño y al perro les gusta el libro."
     );
     assert_eq!(
         translate_one("es", "en", "A él le gusta el libro."),
@@ -221,12 +245,34 @@ fn spanish_gustar_wh_questions_and_honest_rejections() {
     );
 
     // Honest rejections: clitic number mismatch, stimulus-verb number mismatch,
-    // missing dative experiencer structure, and ambiguous bare `le`.
+    // missing dative experiencer structure, ambiguous bare `le`/`les`,
+    // controlled infinitive `gustar` complements, and mixed-person coordinated
+    // experiencers (`I and the child` / `the child and I`).
     assert!(SentenceAnalysis::read("Al niño les gusta el libro.", &tag("es")).is_err());
     assert!(SentenceAnalysis::read("A los niños le gusta el libro.", &tag("es")).is_err());
     assert!(SentenceAnalysis::read("Me gustan el libro.", &tag("es")).is_err());
     assert!(SentenceAnalysis::read("El niño gusta el libro.", &tag("es")).is_err());
     assert!(SentenceAnalysis::read("Le gusta el libro.", &tag("es")).is_err());
+    assert!(SentenceAnalysis::read("Les gustan los libros.", &tag("es")).is_err());
+    assert!(SentenceAnalysis::read("¿Les gusta el libro?", &tag("es")).is_err());
+    assert!(
+        SentenceAnalysis::read("The child wants to like the book.", &tag("en"))
+            .expect("reads en")
+            .realize(&tag("en"), &tag("es"), &[])
+            .is_err()
+    );
+    assert!(
+        SentenceAnalysis::read("I and the child like the book.", &tag("en"))
+            .expect("reads en")
+            .realize(&tag("en"), &tag("es"), &[])
+            .is_err()
+    );
+    assert!(
+        SentenceAnalysis::read("The child and I like the book.", &tag("en"))
+            .expect("reads en")
+            .realize(&tag("en"), &tag("es"), &[])
+            .is_err()
+    );
 }
 
 #[test]
@@ -404,4 +450,32 @@ fn wave20_world_languages_bring_builtin_profiles_to_200() {
             "script mismatch for {code}"
         );
     }
+
+    // Papiamento past tense on both lexical verbs (`tabata mira`) and copula (`tabata grandi`).
+    assert_eq!(
+        translate_one("en", "pap", "The dog saw the house."),
+        "E kachó tabata mira e kas."
+    );
+    assert_eq!(
+        translate_one("pap", "en", "E kachó tabata mira e kas."),
+        "The dog saw the house."
+    );
+    assert_eq!(
+        translate_one("en", "pap", "The house was big."),
+        "E kas tabata grandi."
+    );
+    assert_eq!(
+        translate_one("pap", "en", "E kas tabata grandi."),
+        "The house was big."
+    );
+
+    // Sichuan Yi modified object (`ꈌꑳꃆꂿ。`) round-trips cleanly through SOV argument parsing.
+    assert_eq!(
+        translate_one("en", "ii", "The dog sees the big house."),
+        "ꈌꑳꃆꂿ。"
+    );
+    assert_eq!(
+        translate_one("ii", "en", "ꈌꑳꃆꂿ。"),
+        "Dog sees big house."
+    );
 }

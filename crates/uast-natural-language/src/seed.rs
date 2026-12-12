@@ -2712,8 +2712,8 @@ impl Catalog {
                                 &["Case=Nom", "Gender=Masc", "Number=Plur", "Person=3"],
                             ),
                             (
-                                "les",
-                                &["Case=Dat", "Clitic=Yes", "Number=Plur", "Person=3"],
+                                "ellos",
+                                &["Case=Dat", "Gender=Masc", "Number=Plur", "Person=3"],
                             ),
                         ],
                     ),
@@ -23072,7 +23072,12 @@ impl Catalog {
                     ConceptId::COPULA,
                 ),
                 concept(
-                    entry_in(pap, UPos::Aux, "ta", &[("ta", &["Tense=Pres"])]),
+                    entry_in(
+                        pap,
+                        UPos::Aux,
+                        "ta",
+                        &[("ta", &["Tense=Pres"]), ("tabata", &["Tense=Past"])],
+                    ),
                     seed_concept("subj_concord"),
                 ),
                 concept(
@@ -23100,7 +23105,7 @@ impl Catalog {
                         pap,
                         UPos::Verb,
                         "mira",
-                        &[("mira", &["Tense=Pres"])],
+                        &[("mira", &["Tense=Pres,Past"])],
                     )),
                     seed_concept("see"),
                 ),
@@ -23109,7 +23114,7 @@ impl Catalog {
                         pap,
                         UPos::Verb,
                         "lesa",
-                        &[("lesa", &["Tense=Pres"])],
+                        &[("lesa", &["Tense=Pres,Past"])],
                     )),
                     seed_concept("read"),
                 ),

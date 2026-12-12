@@ -4075,6 +4075,19 @@ impl<'a> Chunker<'a> {
                     }
                     let stimulus = self.noun_phrase_after_predicate(words, nodes, at, language)?;
                     self.attach(nodes, stimulus, verb, UniversalRelation::Obj);
+                    while *at < words.len() {
+                        if words[*at].upos == UPos::Adp {
+                            let obl = self
+                                .adpositional_phrase_after_predicate(words, nodes, at, language)?;
+                            self.attach(nodes, obl, verb, UniversalRelation::Obl);
+                        } else if words[*at].upos == UPos::Adv {
+                            let adv = *at;
+                            *at += 1;
+                            self.attach(nodes, adv, verb, UniversalRelation::Advmod);
+                        } else {
+                            break;
+                        }
+                    }
                     if is_question {
                         add_mood_int(&mut nodes[verb].features);
                     }
@@ -4266,9 +4279,13 @@ impl<'a> Chunker<'a> {
                                 .as_ref()
                                 .is_some_and(|c| c.as_str() == "uast:like"));
                     if is_es_gustar {
-                        if subject.is_some() || pre_clitics.len() != 1 {
+                        let already_has_obj = nodes.iter().any(|dep| {
+                            dep.head == Some(verb)
+                                && dep.relation.relation == UniversalRelation::Obj
+                        });
+                        if pre_clitics.len() != 1 || (subject.is_some() && already_has_obj) {
                             return Err(LanguageError::new(format!(
-                                "Spanish {:?} requires a dative clitic experiencer (`me`/`te`/`nos`/`les`) or `a ... le/les`",
+                                "Spanish {:?} requires a dative clitic experiencer (`me`/`te`/`nos`) or `a ... le/les`",
                                 words[verb].form
                             )));
                         }
@@ -4287,6 +4304,16 @@ impl<'a> Chunker<'a> {
                                 "Spanish {:?} requires an unambiguous dative pronominal experiencer clitic, not {:?}",
                                 words[verb].form, words[clitic].form
                             )));
+                        }
+                        // Fronted nominative stimulus (`El libro me gusta.`,
+                        // `Los libros nos gustan.`, `El libro no me gusta.`):
+                        // normalize opening NP from `Nsubj` -> `Obj` (stimulus)
+                        // and attach the dative clitic as `Nsubj` (experiencer).
+                        if let Some(fronted_stim) = subject {
+                            nodes[fronted_stim].relation = DependencyRelation {
+                                relation: UniversalRelation::Obj,
+                                subtype: None,
+                            };
                         }
                         nodes[clitic].features = clitic_feats;
                         self.attach(nodes, clitic, verb, UniversalRelation::Nsubj);
@@ -7354,6 +7381,19 @@ impl<'a> Chunker<'a> {
                         nodes[idx].concept = Some(uast_core::ConceptId::COPULA);
                     } else if nodes[idx].relation.relation == UniversalRelation::Aux {
                         nodes[idx].concept = Some(subj_concord_concept.clone());
+                        if let Some(head_idx) = nodes[idx].head
+                            && nodes[head_idx].upos == UPos::Verb
+                            && let Some(aux_tense) = nodes[idx]
+                                .features
+                                .iter()
+                                .find(|f| f.name == FeatureName::TENSE)
+                                .cloned()
+                        {
+                            nodes[head_idx]
+                                .features
+                                .retain(|f| f.name != FeatureName::TENSE);
+                            nodes[head_idx].features.push(aux_tense);
+                        }
                     }
                 }
                 if !source_has_whither
@@ -9042,7 +9082,12 @@ impl<'a> Chunker<'a> {
                 words[at].upos,
                 UPos::Det | UPos::Num | UPos::Adj | UPos::Noun | UPos::Propn | UPos::Pron
             ) {
-                let np = self.noun_phrase(&words[..tail], &mut nodes, &mut at, language)?;
+                let np = self.noun_phrase_after_predicate(
+                    &words[..tail],
+                    &mut nodes,
+                    &mut at,
+                    language,
+                )?;
                 if at < tail && words[at].upos == UPos::Adp {
                     let adp = at;
                     at += 1;
