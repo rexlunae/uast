@@ -464,7 +464,12 @@ impl SentenceAnalysis {
                         )
                 });
                 let has_copula = translated.analysis.words.iter().any(|word| {
-                    word.head == Some(root) && word.relation.relation == UniversalRelation::Cop
+                    word.head == Some(root)
+                        && (word.relation.relation == UniversalRelation::Cop
+                            || (matches!(
+                                target_language.as_str().split('-').next(),
+                                Some("id" | "ms")
+                            ) && word.relation.relation == UniversalRelation::Aux))
                 });
                 if has_subject && !has_copula && !japanese_i_adj_root && !korean_adj_root {
                     return Err(LanguageError::new(

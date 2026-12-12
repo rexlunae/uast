@@ -785,11 +785,25 @@ impl<'a> Realizer<'a> {
                             }
                         }
                         if candidates.len() != 1 {
+                            let mut effective_known: Vec<uast_core::Feature> = features.clone();
+                            for agreed in &agreement {
+                                if !effective_known.iter().any(|k| k.name == agreed.name) {
+                                    effective_known.push(agreed.clone());
+                                }
+                            }
+                            for dep_feat in &dependent.features {
+                                if profile.agreement.marked.contains(&dep_feat.name)
+                                    && dep_feat.name != *name
+                                    && !effective_known.iter().any(|k| k.name == dep_feat.name)
+                                {
+                                    effective_known.push(dep_feat.clone());
+                                }
+                            }
                             let mut compatible_forms: Vec<_> = lexeme
                                 .inflections
                                 .iter()
                                 .filter(|inflection| {
-                                    features.iter().all(|known| {
+                                    effective_known.iter().all(|known| {
                                         inflection
                                             .features
                                             .iter()
@@ -802,7 +816,7 @@ impl<'a> Realizer<'a> {
                             // A lone listed form can still change productively
                             // once the subject's lexicon supplies agreement.
                             for candidate in &candidates {
-                                let mut requested = features.clone();
+                                let mut requested = effective_known.clone();
                                 requested.push(candidate.clone());
                                 if let Some(form) =
                                     select_form(lexeme, lemma, &requested, Some(word.upos), profile)
@@ -837,23 +851,35 @@ impl<'a> Realizer<'a> {
                 }
             }
             let is_verbal = matches!(word.upos, UPos::Verb | UPos::Aux);
+            let person_is_exact = features
+                .iter()
+                .any(|own| own.name == FeatureName::PERSON && own.values.len() == 1);
             if is_verbal
-                && !features.iter().any(|own| own.name == FeatureName::PERSON)
+                && !person_is_exact
                 && !agreement.iter().any(|own| own.name == FeatureName::PERSON)
                 && lexeme
                     .inflections
                     .iter()
                     .any(|infl| infl.features.iter().any(|f| f.name == FeatureName::PERSON))
-                && analysis.words.iter().any(|dep| {
-                    dep.head == Some(at)
-                        && dep.relation.relation == UniversalRelation::Nsubj
-                        && matches!(dep.upos, UPos::Noun | UPos::Propn)
+                && let Some(subj) = analysis.words.iter().find(|dep| {
+                    dep.head == Some(at) && dep.relation.relation == UniversalRelation::Nsubj
                 })
             {
-                agreement.push(uast_core::Feature::new(
-                    FeatureName::PERSON,
-                    FeatureValue::THIRD,
-                ));
+                let subj_person = if matches!(subj.upos, UPos::Noun | UPos::Propn) {
+                    Some(uast_core::Feature::new(
+                        FeatureName::PERSON,
+                        FeatureValue::THIRD,
+                    ))
+                } else {
+                    subj.features
+                        .iter()
+                        .find(|f| f.name == FeatureName::PERSON && f.values.len() == 1)
+                        .cloned()
+                };
+                if let Some(subj_person) = subj_person {
+                    features.retain(|own| own.name != FeatureName::PERSON);
+                    agreement.push(subj_person);
+                }
             }
             let mut deferred_gender: Vec<uast_core::Feature> = Vec::new();
             for feature in agreement {
@@ -986,7 +1012,23 @@ impl<'a> Realizer<'a> {
                             inflection.features.iter().any(|feature| feature == first)
                         })
                     {
-                        features.push(first.clone());
+                        let verb_accepts = !is_verbal
+                            || lexeme.inflections.is_empty()
+                            || (first.name != FeatureName::CASE
+                                && lexeme.inflections.iter().any(|infl| {
+                                    infl.features.iter().any(|f| f.covers(first))
+                                        && features.iter().all(|known| {
+                                            !lexeme.inflections.iter().any(|i| {
+                                                i.features.iter().any(|f| f.name == known.name)
+                                            }) || infl
+                                                .features
+                                                .iter()
+                                                .any(|listed| listed.covers(known))
+                                        })
+                                }));
+                        if verb_accepts {
+                            features.push(first.clone());
+                        }
                     }
                 }
             }
@@ -1103,14 +1145,15 @@ impl<'a> Realizer<'a> {
                     // (such as `может`/`могут`/`могу`, `kann`/`können`,
                     // `puede`/`pueden`, `peut`/`peuvent`), guarded so
                     // person-less past forms (`был`/`мог`) stay unaffected.
-                    if profile.inflects.contains(&FeatureName::PERSON)
-                        && !features.iter().any(|f| f.name == FeatureName::PERSON)
-                    {
+                    let aux_person_is_exact = features
+                        .iter()
+                        .any(|f| f.name == FeatureName::PERSON && f.values.len() == 1);
+                    if profile.inflects.contains(&FeatureName::PERSON) && !aux_person_is_exact {
                         let subj_word = &analysis.words[subject];
                         let subj_person = subj_word
                             .features
                             .iter()
-                            .find(|f| f.name == FeatureName::PERSON)
+                            .find(|f| f.name == FeatureName::PERSON && f.values.len() == 1)
                             .cloned()
                             .or_else(|| {
                                 matches!(subj_word.upos, UPos::Noun | UPos::Propn).then(|| {
@@ -1121,17 +1164,53 @@ impl<'a> Realizer<'a> {
                                 })
                             });
                         if let Some(subj_person) = subj_person {
+                            let mut narrowed = features.clone();
+                            narrowed.retain(|f| f.name != FeatureName::PERSON);
                             let compatible = lexeme.inflections.iter().any(|infl| {
                                 infl.features.iter().any(|f| f.covers(&subj_person))
-                                    && features.iter().all(|known| {
+                                    && narrowed.iter().all(|known| {
                                         infl.features.iter().any(|listed| listed.covers(known))
                                     })
                             });
                             if compatible {
+                                features.retain(|f| f.name != FeatureName::PERSON);
                                 features.push(subj_person);
                             }
                         }
                     }
+                }
+            }
+
+            // Finnic (`fi`, `et`) connegative verb/copula agreement: under
+            // negative auxiliary `ei`, the copula (`ole`) and main verb
+            // (`näe`, `loe`) take the invariant connegative stem rather than
+            // the affirmative finite form (`on`, `näeb`, `loeb`).
+            if matches!(language.as_str().split('-').next(), Some("fi" | "et"))
+                && is_verbal
+                && !features.iter().any(|own| own.name == FeatureName::POLARITY)
+                && lexeme.inflections.iter().any(|inf| {
+                    inf.features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            && f.values.iter().any(|v| v.as_str() == "Neg")
+                    })
+                })
+            {
+                let clause_head = if word.relation.relation == UniversalRelation::Cop {
+                    word.head.unwrap_or(at)
+                } else {
+                    at
+                };
+                let clause_has_neg = analysis.words.iter().any(|dep| {
+                    dep.head == Some(clause_head)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && dep.features.iter().any(|f| {
+                            f.name == FeatureName::POLARITY
+                                && f.values.iter().any(|v| v.as_str() == "Neg")
+                        })
+                });
+                if clause_has_neg {
+                    features.retain(|f| !matches!(f.name.as_str(), "Person" | "Number"));
+                    features.push("Polarity=Neg".parse().expect("Polarity=Neg"));
                 }
             }
 
@@ -2167,6 +2246,7 @@ fn write(
                 | "،"
                 | "।"
                 | "॥"
+                | "۔"
                 | "）"
                 | "」"
                 | "』"
