@@ -424,6 +424,44 @@ fn want_nominal_and_infinitival_complements_cross_translate_across_six_languages
             .expect("es->en darme el libro"),
         "The child wants to give me the book."
     );
+    // An intervening adverb (`también`) does not block `darme` from filling `Iobj`
+    // before the explicit direct object `el libro`.
+    let es_darme_adv = SentenceAnalysis::read("El niño quiere darme también el libro.", &es)
+        .expect("reads es quiere darme también el libro");
+    let dar_adv_idx = es_darme_adv
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.lemma.as_deref() == Some("dar"))
+        .expect("dar node with adv");
+    let me_adv_node = es_darme_adv
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form.eq_ignore_ascii_case("me"))
+        .expect("me node with adv");
+    let libro_adv_node = es_darme_adv
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form.eq_ignore_ascii_case("libro"))
+        .expect("libro node with adv");
+    assert_eq!(me_adv_node.head, Some(dar_adv_idx));
+    assert_eq!(
+        me_adv_node.relation.relation,
+        uast_core::UniversalRelation::Iobj
+    );
+    assert_eq!(libro_adv_node.head, Some(dar_adv_idx));
+    assert_eq!(
+        libro_adv_node.relation.relation,
+        uast_core::UniversalRelation::Obj
+    );
+    assert_eq!(
+        es_darme_adv
+            .realize(&es, &en, &[])
+            .expect("es->en darme también el libro"),
+        "The child wants to give me the book also."
+    );
     // Spanish spurious `se` (`Yo quiero dárselo.`) is non-reflexive dative `Iobj`
     // rather than a 3rd-person reflexive clashing with 1sg `yo`; unknown recipient
     // gender/number is honestly preserved rather than guessed into English.

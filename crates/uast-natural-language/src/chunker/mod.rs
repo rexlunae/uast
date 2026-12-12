@@ -4119,7 +4119,13 @@ impl<'a> Chunker<'a> {
                     let single_clitic_is_iobj = run.len() == 1
                         && indirect_object.is_none()
                         && is_ditransitive_verb(&words[verb])
-                        && self.starts_noun_phrase(words, *at);
+                        && {
+                            let mut look = *at;
+                            while words.get(look).is_some_and(|w| w.upos == UPos::Adv) {
+                                look += 1;
+                            }
+                            self.starts_noun_phrase(words, look)
+                        };
                     for (position, (clitic, clitic_feats)) in run.iter().enumerate() {
                         nodes[*clitic].features = clitic_feats.clone();
                         // Spanish writes the dative first: "me lo da", "dámelo",
