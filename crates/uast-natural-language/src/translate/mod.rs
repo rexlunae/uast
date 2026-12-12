@@ -847,9 +847,30 @@ impl Translator {
                         .unwrap_or_else(|| pres_feature.clone());
                     out.words[idx].features.push(matrix_tense);
                 } else if to_base == "en" {
-                    // Subjectless Japanese `〜てから` (`本を読んでから、子供は家を見る。`)
-                    // lowers to English `after + V-ing` (`after reading book`)
-                    // rather than an ungrammatical subjectless finite verb.
+                    // Subjectless Japanese `〜てから` lowers to English `after + V-ing`
+                    // only when the matrix clause is a verbal predicate with an
+                    // explicit subject (`本を読んでから、子供は家を見る。`,
+                    // `走ってから、子供は本を読む。`). A stative/copular matrix
+                    // clause (`走ってから、家は静かだった。`) does not establish
+                    // that the matrix subject performed the action, so we refuse
+                    // rather than inventing a dangling actor (*House was quiet
+                    // after running.*).
+                    let matrix_licenses_gerund = out.words[idx].head.is_some_and(|h| {
+                        out.words[h].upos == UPos::Verb
+                            && out.words.iter().any(|dep| {
+                                dep.head == Some(h)
+                                    && matches!(
+                                        dep.relation.relation,
+                                        UniversalRelation::Nsubj | UniversalRelation::Csubj
+                                    )
+                            })
+                    });
+                    if !matrix_licenses_gerund {
+                        return Err(LanguageError::new(format!(
+                            "cannot lower subjectless temporal verb {:?} to English gerund without a verbal matrix clause establishing the actor",
+                            out.words[idx].form
+                        )));
+                    }
                     out.words[idx].features.retain(|f| {
                         f.name != FeatureName::VERB_FORM && f.name != FeatureName::TENSE
                     });
@@ -873,6 +894,16 @@ impl Translator {
                 if let Some(m) = mark_idx {
                     to_ja_after_marks.insert(m);
                 }
+            } else if !has_sub_subject
+                && mark_is_after
+                && to_base != "en"
+                && to_base != "ja"
+                && !target.null_subject.allows(&out.words[idx].features)
+            {
+                return Err(LanguageError::new(format!(
+                    "target language {to} requires an explicit subject for temporal subordinate verb {:?}",
+                    out.words[idx].form
+                )));
             } else if from_base == "ja"
                 && to_base == "en"
                 && out.words[idx].features.contains(&conv_feature)

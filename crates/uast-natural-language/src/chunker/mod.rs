@@ -2942,24 +2942,32 @@ impl<'a> Chunker<'a> {
             if self.profile.agreement.agrees(&nodes[noun].relation) {
                 continue;
             }
-            let Some((_, case)) = self
+            let case = self
                 .profile
                 .case
                 .iter()
                 .find(|(relation, _)| *relation == nodes[noun].relation.relation)
-            else {
+                .map(|(_, case)| case);
+            if case.is_none() && !matches!(nodes[noun].upos, UPos::Noun | UPos::Propn | UPos::Pron)
+            {
                 continue;
-            };
-            let (marked, candidates) =
-                self.nominal_readings(words, nodes, noun, language, Some(case))?;
+            }
+            let (marked, candidates) = self.nominal_readings(words, nodes, noun, language, case)?;
             let reading = match NominalReading::resolve(&candidates, &self.profile.agreement.marked)
             {
                 Ok(Some(reading)) => reading,
                 Ok(None) => {
-                    return Err(LanguageError::new(format!(
-                        "no jointly agreeing {case} reading of {:?}",
-                        nodes[noun].form
-                    )));
+                    return Err(LanguageError::new(match case {
+                        Some(case) => {
+                            format!(
+                                "no jointly agreeing {case} reading of {:?}",
+                                nodes[noun].form
+                            )
+                        }
+                        None => {
+                            format!("no jointly agreeing reading of {:?}", nodes[noun].form)
+                        }
+                    }));
                 }
                 Err(_) if !marked => continue,
                 Err(error) => return Err(error),

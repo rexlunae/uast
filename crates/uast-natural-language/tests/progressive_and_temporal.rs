@@ -366,9 +366,31 @@ fn temporal_after_comitative_with_and_negative_converb_without() {
             .expect("de nachdem -> ja"),
         "犬が男を見てから家が静かだ。"
     );
+    // Subjectless English `after V-ing` cannot lower to a subject-requiring
+    // finite German `nachdem` clause without fabricating an omitted subject.
+    assert!(
+        store
+            .translate_sentence(
+                "The man sees the house after seeing the dog.",
+                &en,
+                &de,
+                &[],
+            )
+            .is_err(),
+        "subjectless English `after seeing` must not emit a subjectless German `nachdem` clause"
+    );
+    // Subjectless Japanese `〜てから` with a stative/copular matrix clause
+    // (`家は静かだった`) does not establish that the matrix subject performed
+    // the action, so we refuse rather than fabricating `House was quiet after running.`
+    assert!(
+        store
+            .translate_sentence("走ってから、家は静かだった。", &ja, &en, &[])
+            .is_err(),
+        "subjectless `〜てから` with a stative matrix clause must not assign an inanimate actor"
+    );
 
     // 2. Comitative `と` <-> `with` / German `mit` with target adposition case
-    // (`with me` Acc in English, `mit dem Hund` Dat in German).
+    // (`with me` Acc in English, `mit dem Hund` / `mit den Hunden` Dat in German).
     assert_eq!(
         store
             .translate_sentence("子供は犬と走る。", &ja, &en, &[])
@@ -387,6 +409,22 @@ fn temporal_after_comitative_with_and_negative_converb_without() {
             .realize(&en, &de, &[])
             .expect("en with -> de dative `mit dem Hund`"),
         "Der Mann sieht das Haus mit dem Hund."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("The man sees the house with the dogs.", &en)
+            .expect("reads en with plural NP")
+            .realize(&en, &de, &[])
+            .expect("en with plural -> de dative plural `mit den Hunden`"),
+        "Der Mann sieht das Haus mit den Hunden."
+    );
+    // A German noun without an explicit dative plural inflection (`Buch` in
+    // `milestone8_store`) must be refused rather than falling back to the
+    // generic nominative `+e` suffix rule (`*mit den Buche`).
+    assert!(
+        store
+            .translate_sentence("The man sees the house with the books.", &en, &de, &[])
+            .is_err(),
+        "German plural noun without dative plural form must not emit uninflected `*mit den Buche`"
     );
     assert_eq!(
         store

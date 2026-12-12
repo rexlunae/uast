@@ -1048,8 +1048,21 @@ impl<'a> Realizer<'a> {
                         inflection.features.iter().any(|listed| listed.covers(case))
                     })
                 });
+        // German plural nouns obligatorily inflect for dative plural (`-n`:
+        // `Hunden`, `Büchern`, `Häusern`), so dropping `Case=Dat` on a German
+        // plural noun to fall back to a generic nominative plural rule (`+e`)
+        // would write an ungrammatical form (`*mit den Hunde` / `*mit den Buche`).
+        let requires_german_dative_plural = word.upos == UPos::Noun
+            && language.as_str().split('-').next() == Some("de")
+            && features.iter().any(|f| {
+                f.name == FeatureName::NUMBER && f.values.iter().any(|v| v.as_str() == "Plur")
+            })
+            && features.iter().any(|f| {
+                f.name == FeatureName::CASE && f.values.iter().any(|v| v.as_str() == "Dat")
+            });
         if caseless.len() != features.len()
             && (!marks_case || syncretises)
+            && !requires_german_dative_plural
             && let Some(form) = self.write(lexeme, lemma, &caseless, word.upos, profile)
         {
             return Ok(form);
@@ -1331,8 +1344,24 @@ pub(crate) fn select_form(
     // and its endings match the lemma, as `applies` requires. The word's class
     // is asked of the rule first, for the same reason: a part answered by the
     // wrong class's rule is still the wrong word.
+    let requests_oblique_noun_case = upos.or(lexeme.upos) == Some(UPos::Noun)
+        && lexeme.language.as_str().split('-').next() == Some("de")
+        && features.iter().any(|f| {
+            f.name == FeatureName::CASE
+                && f.values.iter().any(|v| matches!(v.as_str(), "Dat" | "Gen"))
+        });
     for rule in &profile.suffixes {
         if !rule.inflects(upos) {
+            continue;
+        }
+        // A case-unmarked German plural suffix rule (e.g. `+e` -> `Hunde`)
+        // cannot prove an oblique plural case such as dative plural (`Hunden`).
+        if requests_oblique_noun_case
+            && !rule
+                .features
+                .iter()
+                .any(|req| req.name == FeatureName::CASE)
+        {
             continue;
         }
         // Never let a regular suffix rule override an explicit (possibly

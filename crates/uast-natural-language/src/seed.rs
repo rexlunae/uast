@@ -1339,7 +1339,6 @@ impl Catalog {
     /// ```
     pub fn seed_german() -> Self {
         let de = "de";
-        let masculine = &["Gender=Masc", "Number=Sing"];
         Self {
             languages: vec![language_record(de).expect("a recorded language")],
             lexicon: vec![
@@ -1352,21 +1351,44 @@ impl Catalog {
                             ("der", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
                             ("das", &["Gender=Neut", "Number=Sing", "Case=Nom"]),
                             ("das", &["Gender=Neut", "Number=Sing", "Case=Acc"]),
+                            ("die", &["Gender=Fem", "Number=Sing", "Case=Acc,Nom"]),
                             ("den", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
                             ("dem", &["Gender=Masc", "Number=Sing", "Case=Dat"]),
                             ("dem", &["Gender=Neut", "Number=Sing", "Case=Dat"]),
                             ("der", &["Gender=Fem", "Number=Sing", "Case=Dat"]),
-                            ("den", &["Number=Plur", "Case=Dat"]),
+                            (
+                                "die",
+                                &["Gender=Fem,Masc,Neut", "Number=Plur", "Case=Acc,Nom"],
+                            ),
+                            ("den", &["Gender=Fem,Masc,Neut", "Number=Plur", "Case=Dat"]),
                         ],
                     ),
                     ConceptId::DEFINITE_ARTICLE,
                 ),
                 concept(
-                    entry_in(de, UPos::Noun, "Hund", &[("Hund", masculine)]),
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Hund",
+                        &[
+                            ("Hund", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Hunde", &["Gender=Masc", "Number=Plur", "Case=Acc,Nom"]),
+                            ("Hunden", &["Gender=Masc", "Number=Plur", "Case=Dat"]),
+                        ],
+                    ),
                     seed_concept("dog"),
                 ),
                 concept(
-                    entry_in(de, UPos::Noun, "Mann", &[("Mann", masculine)]),
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Mann",
+                        &[
+                            ("Mann", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Männer", &["Gender=Masc", "Number=Plur", "Case=Acc,Nom"]),
+                            ("Männern", &["Gender=Masc", "Number=Plur", "Case=Dat"]),
+                        ],
+                    ),
                     seed_concept("man"),
                 ),
                 concept(
@@ -1387,8 +1409,9 @@ impl Catalog {
                         UPos::Noun,
                         "Haus",
                         &[
-                            ("Haus", &["Gender=Neut", "Number=Sing"]),
-                            ("Häuser", &["Gender=Neut", "Number=Plur"]),
+                            ("Haus", &["Gender=Neut", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Häuser", &["Gender=Neut", "Number=Plur", "Case=Acc,Nom"]),
+                            ("Häusern", &["Gender=Neut", "Number=Plur", "Case=Dat"]),
                         ],
                     ),
                     seed_concept("house"),
