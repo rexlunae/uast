@@ -655,7 +655,12 @@ impl<'a> Realizer<'a> {
                         )
                         && analysis.words.iter().any(|dep| {
                             dep.head == Some(idx)
-                                && dep.relation.relation == UniversalRelation::Mark
+                                && (dep.relation.relation == UniversalRelation::Mark
+                                    || (word.relation.relation == UniversalRelation::Ccomp
+                                        && dep.features.iter().any(|f| {
+                                            f.name == FeatureName::PRON_TYPE
+                                                && f.values.iter().any(|v| v.as_str() == "Int")
+                                        })))
                         });
                     let is_comma_rel = word.relation.relation == UniversalRelation::Acl
                         && (separates

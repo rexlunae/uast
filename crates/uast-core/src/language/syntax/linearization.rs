@@ -661,7 +661,9 @@ impl Linearization {
         let is_v2_subordinate = !is_v2_clause
             && !is_v2_aux_clause
             && self.verb_second
-            && (has_mark || word.relation.relation == UniversalRelation::Acl);
+            && (has_mark
+                || word.relation.relation == UniversalRelation::Acl
+                || (has_wh_opener && word.relation.relation == UniversalRelation::Ccomp));
         let verb_final_subordinate = is_v2_subordinate && finite_verb(word);
         let aux_final_subordinate = is_v2_subordinate && finite_aux_kid.is_some();
         let cop_final_subordinate = is_v2_subordinate

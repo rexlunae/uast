@@ -416,7 +416,14 @@ impl Translator {
                             .filter(|feature| {
                                 let nominal_gender = (feature.name == FeatureName::GENDER
                                     || feature.name == FeatureName::NOUN_CLASS)
-                                    && matches!(source_upos, UPos::Noun | UPos::Adj | UPos::Det);
+                                    && (matches!(source_upos, UPos::Noun | UPos::Adj | UPos::Det)
+                                        || (source_upos == UPos::Pron
+                                            && features.iter().any(|f| {
+                                                f.name == FeatureName::PRON_TYPE
+                                                    && f.values.iter().any(|v| {
+                                                        matches!(v.as_str(), "Rel" | "Int")
+                                                    })
+                                            })));
                                 !nominal_gender
                                     && (profile.inflects.contains(&feature.name)
                                         || order_uses(profile, feature)
@@ -1418,15 +1425,17 @@ impl Translator {
         }
         if to_base == "fr"
             && out.words.iter().any(|word| {
-                word.relation.relation == UniversalRelation::Nsubj
-                    && word
-                        .concept
-                        .as_ref()
-                        .is_some_and(|c| c.as_str() == "uast:what")
+                word.concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:what")
+                    && (word.relation.relation == UniversalRelation::Nsubj
+                        || word.head.is_some_and(|h| {
+                            out.words[h].relation.relation == UniversalRelation::Ccomp
+                        }))
             })
         {
             return Err(LanguageError::new(
-                "French subject interrogative `what` (`qu'est-ce qui`) is not yet supported",
+                "French subject or indirect interrogative `what` (`qu'est-ce qui` / `ce qui` / `ce que`) is not yet supported",
             ));
         }
         if to_base != "es" {
@@ -2992,7 +3001,7 @@ impl Translator {
                 || (out.words[at].upos == UPos::Pron
                     && out.words[at].features.iter().any(|f| {
                         f.name == FeatureName::PRON_TYPE
-                            && f.values.iter().any(|v| v.as_str() == "Rel")
+                            && f.values.iter().any(|v| matches!(v.as_str(), "Rel" | "Int"))
                     }));
             if inherits_noun_gender {
                 carried.retain(|feature| feature.name != FeatureName::GENDER);

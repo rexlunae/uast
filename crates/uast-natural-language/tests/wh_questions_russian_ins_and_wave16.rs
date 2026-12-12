@@ -352,7 +352,11 @@ fn russian_instrumental_governing_verb_manage_cross_translates_honestly() {
 fn wave16_world_languages_bring_builtin_profiles_to_160() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 160, "expected 160 built-in languages");
+    assert!(
+        languages.len() >= 160,
+        "expected at least 160 built-in languages, got {}",
+        languages.len()
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Venetian (vec) — Venetan Romance SVO with `el`/`la`, `xe`, `no`.

@@ -666,7 +666,22 @@ impl<'a> Chunker<'a> {
                                     .is_some_and(|t| t.0.eq_ignore_ascii_case("ли"))));
                     let starts_cconj = self.is_cconj_token(&tokens[i + 1].0, language);
                     let starts_rel = self.is_relative_marker_token(&tokens[i + 1].0, language);
-                    if starts_sconj || starts_ru_li_ccomp || starts_cconj {
+                    let starts_int_pron = self
+                        .profile
+                        .orthography
+                        .separates_subordinate_clauses_with_comma
+                        && !starts_rel
+                        && self.catalog.lexicon.iter().any(|entry| {
+                            entry.language.is_compatible_with(language)
+                                && entry.upos == Some(UPos::Pron)
+                                && entry.matching_inflections(&tokens[i + 1].0).any(|inf| {
+                                    inf.features.iter().any(|f| {
+                                        f.name == FeatureName::PRON_TYPE
+                                            && f.values.iter().any(|v| v.as_str() == "Int")
+                                    })
+                                })
+                        });
+                    if starts_sconj || starts_ru_li_ccomp || starts_cconj || starts_int_pron {
                         i += 1;
                         continue;
                     }
@@ -2795,10 +2810,78 @@ impl<'a> Chunker<'a> {
                 UPos::Verb => {
                     let verb = *at;
                     *at += 1;
+                    let finite_carrier = if words.get(*at).is_some_and(|next| {
+                        next.upos == UPos::Aux
+                            || (next.upos == UPos::Verb && is_xcomp_inf_verb(next))
+                    }) {
+                        *at
+                    } else {
+                        verb
+                    };
+                    let mut actual_subject = subject;
+                    let mut actual_object = object;
+                    if let Some(obj) = object
+                        && words[subject].upos == UPos::Pron
+                        && words[subject].features.iter().any(|f| {
+                            f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| v.as_str() == "Int")
+                        })
+                    {
+                        let wh_cannot_be_subj = self
+                            .nominal_case(words, nodes, subject, UniversalRelation::Nsubj, language)
+                            .ok()
+                            .flatten()
+                            == Some(false);
+                        let obj_is_nom_only = self
+                            .nominal_case(words, nodes, obj, UniversalRelation::Nsubj, language)
+                            .ok()
+                            .flatten()
+                            != Some(false)
+                            && self
+                                .nominal_case(words, nodes, obj, UniversalRelation::Obj, language)
+                                .ok()
+                                .flatten()
+                                == Some(false);
+                        let carrier_requires_plur = self
+                            .catalog
+                            .lexicon
+                            .get(words[finite_carrier].lexeme_index)
+                            .is_some_and(|entry| {
+                                let matching: Vec<_> = entry
+                                    .matching_inflections(&words[finite_carrier].form)
+                                    .filter(|inf| {
+                                        !inf.features.iter().any(|f| {
+                                            f.name == FeatureName::VERB_FORM
+                                                && f.values.iter().any(|v| v.as_str() == "Inf")
+                                        })
+                                    })
+                                    .collect();
+                                !matching.is_empty()
+                                    && matching.iter().all(|inf| {
+                                        inf.features.iter().any(|f| {
+                                            f.name == FeatureName::NUMBER
+                                                && f.values.contains(&FeatureValue::PLUR)
+                                                && !f.values.contains(&FeatureValue::SING)
+                                        })
+                                    })
+                            });
+                        let wh_is_sing_only = words[subject].features.iter().any(|f| {
+                            f.name == FeatureName::NUMBER
+                                && f.values.contains(&FeatureValue::SING)
+                                && !f.values.contains(&FeatureValue::PLUR)
+                        });
+                        if wh_cannot_be_subj
+                            || obj_is_nom_only
+                            || (carrier_requires_plur && wh_is_sing_only)
+                        {
+                            actual_subject = obj;
+                            actual_object = Some(subject);
+                        }
+                    }
                     nodes[verb].head = None;
                     nodes[verb].relation = "root".parse().expect("a relation");
-                    self.attach(nodes, subject, verb, UniversalRelation::Nsubj);
-                    if let Some(obj) = object {
+                    self.attach(nodes, actual_subject, verb, UniversalRelation::Nsubj);
+                    if let Some(obj) = actual_object {
                         let rel = if is_become_verb(&words[verb]) {
                             UniversalRelation::Xcomp
                         } else {
@@ -2830,7 +2913,7 @@ impl<'a> Chunker<'a> {
                         self.require_infinitive_form(words, nodes, verb)?;
                         nodes[want_verb].head = None;
                         nodes[want_verb].relation = "root".parse().expect("a relation");
-                        self.attach(nodes, subject, want_verb, UniversalRelation::Nsubj);
+                        self.attach(nodes, actual_subject, want_verb, UniversalRelation::Nsubj);
                         for modifier in &pre_modifiers {
                             self.attach(nodes, *modifier, want_verb, UniversalRelation::Advmod);
                         }
@@ -4594,6 +4677,68 @@ impl<'a> Chunker<'a> {
                     nodes.clone_from_slice(&saved_nodes);
                 }
             }
+            // Indirect `wh`-complement clauses (`The child knows who sees the
+            // house.`, `The child knows what the dog sees.`, `Das Kind weiß,
+            // wer das Haus sieht.`, `Das Kind weiß, was der Hund sieht.`,
+            // `Ребёнок знает, кто видит дом.`, `El niño sabe a quién ve el
+            // perro.`, `La infano scias kion la hundo vidas.`).
+            if object.is_none() {
+                let is_wh_pron_tok = |w: &Word| {
+                    w.upos == UPos::Pron
+                        && w.features.iter().any(|f| {
+                            f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| v.as_str() == "Int")
+                        })
+                };
+                let es_a_wh_ccomp = language.as_str().split('-').next() == Some("es")
+                    && words
+                        .get(*at)
+                        .is_some_and(|w| w.upos == UPos::Adp && w.lemma.eq_ignore_ascii_case("a"))
+                    && words.get(*at + 1).is_some_and(is_wh_pron_tok)
+                    && *at + 2 < words.len();
+                let bare_wh_ccomp = !es_a_wh_ccomp
+                    && words.get(*at).is_some_and(is_wh_pron_tok)
+                    && *at + 1 < words.len();
+                if es_a_wh_ccomp || bare_wh_ccomp {
+                    let saved_at = *at;
+                    let saved_nodes = nodes.to_vec();
+                    let parsed = if self.profile.order.verb_second {
+                        self.v2_subordinate_clause(words, nodes, at, language)
+                    } else {
+                        self.clause(words, nodes, at, true, language)
+                    };
+                    if let Ok(reported) = parsed
+                        && (nodes[reported].upos == UPos::Verb
+                            || nodes.iter().any(|dep| {
+                                dep.head == Some(reported)
+                                    && matches!(
+                                        dep.relation.relation,
+                                        UniversalRelation::Cop | UniversalRelation::Nsubj
+                                    )
+                            }))
+                    {
+                        // Embedded indirect `wh`-clauses are declarative
+                        // complements (`Ccomp`), not matrix questions, so
+                        // strip clause-level `Mood=Int` before agreement.
+                        for feature in &mut nodes[reported].features {
+                            if feature.name == FeatureName::MOOD {
+                                feature.values.retain(|v| v.as_str() != "Int");
+                            }
+                        }
+                        nodes[reported].features.retain(|f| !f.values.is_empty());
+                        if self
+                            .predicate_agreement(words, nodes, reported, language)
+                            .is_ok()
+                        {
+                            self.attach(nodes, reported, verb, UniversalRelation::Ccomp);
+                            object = Some(reported);
+                            continue;
+                        }
+                    }
+                    *at = saved_at;
+                    nodes.clone_from_slice(&saved_nodes);
+                }
+            }
             match words.get(*at).map(|word| word.upos) {
                 Some(UPos::Adp) => {
                     let adp_idx = *at;
@@ -4675,6 +4820,47 @@ impl<'a> Chunker<'a> {
                         self.clause(words, nodes, at, true, language)?
                     };
                     self.predicate_agreement(words, nodes, reported, language)?;
+                    // When a complementizer (`Sconj`) is homographic with an
+                    // interrogative pronoun (`PronType=Int`, e.g., Russian `что`
+                    // = `"that"` vs `"what"`), and the embedded clause is an
+                    // active strictly transitive verb with no object
+                    // (`Ребёнок знает, что собака видит.`), reject the `Sconj`
+                    // reading so `try_word_readings` takes the `PronType=Int`
+                    // indirect `wh`-object reading instead.
+                    let marker_lower = words[marker].form.to_lowercase();
+                    let lang_base = language.as_str().split('-').next();
+                    let marker_has_wh_reading = self.catalog.lexicon.iter().any(|entry| {
+                        entry.language.as_str().split('-').next() == lang_base
+                            && entry.upos == Some(UPos::Pron)
+                            && entry.inflections.iter().any(|inf| {
+                                inf.form.to_lowercase() == marker_lower
+                                    && inf.features.iter().any(|f| {
+                                        f.name == FeatureName::PRON_TYPE
+                                            && f.values.iter().any(|v| v.as_str() == "Int")
+                                    })
+                            })
+                    });
+                    if marker_has_wh_reading
+                        && nodes[reported].upos == UPos::Verb
+                        && self.valency_of(&words[reported], language) == Some(true)
+                        && !nodes[reported].features.iter().any(|f| {
+                            f.name == FeatureName::VOICE
+                                && f.values.iter().any(|v| v.as_str() == "Pass")
+                        })
+                        && !nodes.iter().any(|dep| {
+                            dep.head == Some(reported)
+                                && matches!(
+                                    dep.relation.relation,
+                                    UniversalRelation::Obj
+                                        | UniversalRelation::Ccomp
+                                        | UniversalRelation::Xcomp
+                                )
+                        })
+                    {
+                        return Err(LanguageError::new(
+                            "complementizer homograph leaves transitive embedded verb without an object",
+                        ));
+                    }
                     self.attach(nodes, marker, reported, UniversalRelation::Mark);
                     self.attach(nodes, reported, verb, UniversalRelation::Ccomp);
                 }
