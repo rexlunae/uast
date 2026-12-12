@@ -3205,11 +3205,13 @@ impl Translator {
                                 f.name == FeatureName::VERB_FORM
                                     && f.values.iter().any(|v| v.as_str() == "Inf")
                             });
-                        h.concept
-                            .as_ref()
-                            .is_some_and(|c| matches!(c.as_str(), "uast:fear" | "uast:like"))
-                            || is_ru_exist_have
-                            || matches!(h.lemma.as_deref(), Some("бояться" | "есть" | "нравиться"))
+                        h.concept.as_ref().is_some_and(|c| {
+                            matches!(c.as_str(), "uast:fear" | "uast:like" | "uast:need")
+                        }) || is_ru_exist_have
+                            || matches!(
+                                h.lemma.as_deref(),
+                                Some("бояться" | "есть" | "нравиться" | "нужен")
+                            )
                     }))
                     || ((to_base == "es" || from_base == "es")
                         && to_base != from_base
@@ -3248,14 +3250,19 @@ impl Translator {
                     && out.words[role_node].head.is_some_and(|head| {
                         let h = &out.words[head];
                         ((to_base == "ru" || from_base == "ru")
-                            && h.concept
+                            && ((h
+                                .concept
                                 .as_ref()
                                 .is_some_and(|c| c.as_str() == "uast:have")
-                            && h.lemma.as_deref() != Some("иметь")
-                            && !h.features.iter().any(|f| {
-                                f.name == FeatureName::VERB_FORM
-                                    && f.values.iter().any(|v| v.as_str() == "Inf")
-                            }))
+                                && h.lemma.as_deref() != Some("иметь")
+                                && !h.features.iter().any(|f| {
+                                    f.name == FeatureName::VERB_FORM
+                                        && f.values.iter().any(|v| v.as_str() == "Inf")
+                                }))
+                                || h.concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:need")
+                                || h.lemma.as_deref() == Some("нужен")))
                             || h.concept
                                 .as_ref()
                                 .is_some_and(|c| c.as_str() == "uast:like")
@@ -3345,15 +3352,20 @@ impl Translator {
                 && to_base != from_base
                 && out.words[at].upos == UPos::Verb
                 && (((to_base == "ru" || from_base == "ru")
-                    && out.words[at]
+                    && ((out.words[at]
                         .concept
                         .as_ref()
                         .is_some_and(|c| c.as_str() == "uast:have")
-                    && out.words[at].lemma.as_deref() != Some("иметь")
-                    && !out.words[at].features.iter().any(|f| {
-                        f.name == FeatureName::VERB_FORM
-                            && f.values.iter().any(|v| v.as_str() == "Inf")
-                    }))
+                        && out.words[at].lemma.as_deref() != Some("иметь")
+                        && !out.words[at].features.iter().any(|f| {
+                            f.name == FeatureName::VERB_FORM
+                                && f.values.iter().any(|v| v.as_str() == "Inf")
+                        }))
+                        || out.words[at]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:need")
+                        || out.words[at].lemma.as_deref() == Some("нужен")))
                     || out.words[at]
                         .concept
                         .as_ref()
@@ -7532,7 +7544,13 @@ impl Translator {
                             || matches!(
                                 out.words[idx].lemma.as_deref(),
                                 Some("нравиться" | "gustar")
-                            ))
+                            )
+                            || (to_base == "ru"
+                                && (out.words[idx]
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:need")
+                                    || out.words[idx].lemma.as_deref() == Some("нужен"))))
                 })
                 .collect()
         } else {
