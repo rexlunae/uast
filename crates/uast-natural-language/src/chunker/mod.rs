@@ -673,7 +673,7 @@ impl<'a> Chunker<'a> {
                         && !starts_rel
                         && self.catalog.lexicon.iter().any(|entry| {
                             entry.language.is_compatible_with(language)
-                                && entry.upos == Some(UPos::Pron)
+                                && matches!(entry.upos, Some(UPos::Pron | UPos::Adv))
                                 && entry.matching_inflections(&tokens[i + 1].0).any(|inf| {
                                     inf.features.iter().any(|f| {
                                         f.name == FeatureName::PRON_TYPE
@@ -2801,8 +2801,19 @@ impl<'a> Chunker<'a> {
     ) -> Result<usize, LanguageError> {
         let start = *at;
         let saved_nodes = nodes.to_vec();
-        let subject = self.noun_phrase_inner(words, nodes, at, language, true, false)?;
         let mut pre_modifiers = Vec::new();
+        let mut leading_wh_adv = None;
+        if words.get(*at).is_some_and(|w| {
+            w.upos == UPos::Adv
+                && w.features.iter().any(|f| {
+                    f.name == FeatureName::PRON_TYPE && f.values.iter().any(|v| v.as_str() == "Int")
+                })
+        }) {
+            leading_wh_adv = Some(*at);
+            pre_modifiers.push(*at);
+            *at += 1;
+        }
+        let subject = self.noun_phrase_inner(words, nodes, at, language, true, false)?;
         let mut object = None;
         let mut obliques = Vec::new();
         while let Some(word) = words.get(*at) {
@@ -2951,7 +2962,7 @@ impl<'a> Chunker<'a> {
                             self.attach(nodes, marker, reported, UniversalRelation::Mark);
                             self.attach(nodes, reported, verb, UniversalRelation::Ccomp);
                         } else if words.get(*at).is_some_and(|next| {
-                            next.upos == UPos::Pron
+                            matches!(next.upos, UPos::Pron | UPos::Adv)
                                 && next.features.iter().any(|f| {
                                     f.name == FeatureName::PRON_TYPE
                                         && f.values.iter().any(|v| v.as_str() == "Int")
@@ -3015,6 +3026,30 @@ impl<'a> Chunker<'a> {
                     self.attach(nodes, cop, pred, UniversalRelation::Cop);
                     for modifier in pre_modifiers {
                         self.attach(nodes, modifier, pred, UniversalRelation::Advmod);
+                    }
+                    return Ok(pred);
+                }
+                UPos::Aux
+                    if object.is_none()
+                        && !is_non_copula_aux(word)
+                        && leading_wh_adv.is_some_and(|adv| {
+                            words[adv]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:where")
+                        }) =>
+                {
+                    let pred = leading_wh_adv.expect("checked");
+                    let cop = *at;
+                    *at += 1;
+                    nodes[pred].head = None;
+                    nodes[pred].relation = "root".parse().expect("a relation");
+                    self.attach(nodes, subject, pred, UniversalRelation::Nsubj);
+                    self.attach(nodes, cop, pred, UniversalRelation::Cop);
+                    for modifier in pre_modifiers {
+                        if modifier != pred {
+                            self.attach(nodes, modifier, pred, UniversalRelation::Advmod);
+                        }
                     }
                     return Ok(pred);
                 }
@@ -3224,6 +3259,82 @@ impl<'a> Chunker<'a> {
             }) {
                 leading_int_advs.push(*at);
                 *at += 1;
+            }
+        }
+        // Locative copular `where`-clauses (`Where is the house?`, `Where was
+        // the house?`, `Wo ist das Haus?`, `Où est la maison?`, `¿Dónde está la
+        // casa?`, `Kie estas la domo?`, `Где дом?`, `Где был дом?`, and embedded
+        // `where the house is` / `где дом` / `kie la domo estas`).
+        if with_subject
+            && leading_int_advs.len() == 1
+            && words[leading_int_advs[0]]
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:where")
+        {
+            let where_idx = leading_int_advs[0];
+            let is_loc_or_cop_aux = |w: &Word| {
+                w.upos == UPos::Aux
+                    && (!is_non_copula_aux(w)
+                        || w.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:loc_copula"))
+            };
+            let ends_clause = |words: &[Word], pos: usize| {
+                words
+                    .get(pos)
+                    .is_none_or(|w| matches!(w.upos, UPos::Punct | UPos::Cconj | UPos::Sconj))
+            };
+            // Shape 1: `where + Cop + Nsubj` (`Where is the house?`, `Wo ist
+            // das Haus?`, `Où est la maison?`, `¿Dónde está la casa?`, `Где
+            // был дом?`, `Kie estas la domo?`).
+            if words.get(*at).is_some_and(is_loc_or_cop_aux)
+                && self.starts_noun_phrase(words, *at + 1)
+            {
+                let saved_at = *at;
+                let saved_nodes = nodes.to_vec();
+                let cop = *at;
+                *at += 1;
+                if let Ok(subject) = self.noun_phrase_inner(words, nodes, at, language, true, false)
+                    && ends_clause(words, *at)
+                {
+                    nodes[where_idx].head = None;
+                    nodes[where_idx].relation = "root".parse().expect("a relation");
+                    self.attach(nodes, subject, where_idx, UniversalRelation::Nsubj);
+                    self.attach(nodes, cop, where_idx, UniversalRelation::Cop);
+                    add_mood_int(&mut nodes[where_idx].features);
+                    return Ok(where_idx);
+                }
+                *at = saved_at;
+                nodes.clone_from_slice(&saved_nodes);
+            }
+            // Shape 2: `where + Nsubj + [Cop]` (`The child knows where the
+            // house is.`, `Где дом?`, `Ребёнок знает, где дом.`, `Ребёнок знает,
+            // где дом был.`, `La infano scias kie la domo estas.`).
+            if self.starts_noun_phrase(words, *at) {
+                let saved_at = *at;
+                let saved_nodes = nodes.to_vec();
+                if let Ok(subject) = self.noun_phrase(words, nodes, at, language) {
+                    if words.get(*at).is_some_and(is_loc_or_cop_aux) && ends_clause(words, *at + 1)
+                    {
+                        let cop = *at;
+                        *at += 1;
+                        nodes[where_idx].head = None;
+                        nodes[where_idx].relation = "root".parse().expect("a relation");
+                        self.attach(nodes, subject, where_idx, UniversalRelation::Nsubj);
+                        self.attach(nodes, cop, where_idx, UniversalRelation::Cop);
+                        add_mood_int(&mut nodes[where_idx].features);
+                        return Ok(where_idx);
+                    } else if !self.profile.predicate.needs_a_verb() && ends_clause(words, *at) {
+                        nodes[where_idx].head = None;
+                        nodes[where_idx].relation = "root".parse().expect("a relation");
+                        self.attach(nodes, subject, where_idx, UniversalRelation::Nsubj);
+                        add_mood_int(&mut nodes[where_idx].features);
+                        return Ok(where_idx);
+                    }
+                }
+                *at = saved_at;
+                nodes.clone_from_slice(&saved_nodes);
             }
         }
         // Fronted interrogative object pronouns (`What does the dog see?`,
@@ -4746,8 +4857,8 @@ impl<'a> Chunker<'a> {
             // `Ребёнок знает, кто видит дом.`, `El niño sabe a quién ve el
             // perro.`, `La infano scias kion la hundo vidas.`).
             if object.is_none() {
-                let is_wh_pron_tok = |w: &Word| {
-                    w.upos == UPos::Pron
+                let is_wh_opener_tok = |w: &Word| {
+                    matches!(w.upos, UPos::Pron | UPos::Adv)
                         && w.features.iter().any(|f| {
                             f.name == FeatureName::PRON_TYPE
                                 && f.values.iter().any(|v| v.as_str() == "Int")
@@ -4757,7 +4868,7 @@ impl<'a> Chunker<'a> {
                     && words
                         .get(*at)
                         .is_some_and(|w| w.upos == UPos::Adp && w.lemma.eq_ignore_ascii_case("a"))
-                    && words.get(*at + 1).is_some_and(is_wh_pron_tok)
+                    && words.get(*at + 1).is_some_and(is_wh_opener_tok)
                     && *at + 2 < words.len();
                 let is_fr_bare_what = language.as_str().split('-').next() == Some("fr")
                     && words
@@ -4766,7 +4877,7 @@ impl<'a> Chunker<'a> {
                         .is_some_and(|c| c.as_str() == "uast:what");
                 let bare_wh_ccomp = !es_a_wh_ccomp
                     && !is_fr_bare_what
-                    && words.get(*at).is_some_and(is_wh_pron_tok)
+                    && words.get(*at).is_some_and(is_wh_opener_tok)
                     && *at + 1 < words.len();
                 if es_a_wh_ccomp || bare_wh_ccomp {
                     let saved_at = *at;
@@ -6846,6 +6957,50 @@ impl<'a> Chunker<'a> {
                 }
                 self.attach(&mut nodes, cnd_idx, sub, UniversalRelation::Aux);
             }
+            // When `when` (`uast:when_sconj`, e.g. EN `when`, RU `когда`, FR
+            // `quand`, EO `kiam`) immediately follows an objectless `ask`/`know`
+            // matrix verb (`The child asks when the dog reads the book.`,
+            // `Ребёнок знает, когда собака читает книгу.`), reject the temporal
+            // `Advcl` reading when the token also has an interrogative `Adv`
+            // reading so `try_word_readings` parses it as an indirect `wh` `Ccomp`.
+            if words[mark]
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:when_sconj")
+                && nodes[root].upos == UPos::Verb
+                && words[root]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| matches!(c.as_str(), "uast:ask" | "uast:know"))
+                && !nodes.iter().any(|dep| {
+                    dep.head == Some(root)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Obj
+                                | UniversalRelation::Ccomp
+                                | UniversalRelation::Xcomp
+                        )
+                })
+            {
+                let mark_lower = words[mark].form.to_lowercase();
+                let lang_base = language.as_str().split('-').next();
+                let has_int_adv = self.catalog.lexicon.iter().any(|entry| {
+                    entry.language.as_str().split('-').next() == lang_base
+                        && entry.upos == Some(UPos::Adv)
+                        && entry.inflections.iter().any(|inf| {
+                            inf.form.to_lowercase() == mark_lower
+                                && inf.features.iter().any(|f| {
+                                    f.name == FeatureName::PRON_TYPE
+                                        && f.values.iter().any(|v| v.as_str() == "Int")
+                                })
+                        })
+                });
+                if has_int_adv {
+                    return Err(LanguageError::new(
+                        "temporal `when` after objectless `ask`/`know` parses as indirect interrogative `Ccomp`",
+                    ));
+                }
+            }
             self.attach(&mut nodes, mark, sub, UniversalRelation::Mark);
             self.attach(&mut nodes, sub, root, UniversalRelation::Advcl);
         }
@@ -6929,7 +7084,7 @@ impl<'a> Chunker<'a> {
                 && nodes[noun]
                     .head
                     .is_some_and(|head| nodes[head].upos == UPos::Verb))
-                || (base_lang == Some("kl")
+                || (matches!(base_lang, Some("kl" | "bo"))
                     && nodes[noun].head.is_some_and(|head| {
                         nodes[head].upos == UPos::Verb
                             && (nodes.iter().any(|dep| {
@@ -8086,7 +8241,7 @@ impl<'a> Chunker<'a> {
                 });
         let is_ergative_verb = (language.as_str().split('-').next() == Some("eu")
             && nodes[predicate].upos == UPos::Verb)
-            || (language.as_str().split('-').next() == Some("kl")
+            || (matches!(language.as_str().split('-').next(), Some("kl" | "bo"))
                 && nodes[predicate].upos == UPos::Verb
                 && nodes.iter().any(|dep| {
                     dep.head == Some(predicate) && dep.relation.relation == UniversalRelation::Obj
@@ -8473,6 +8628,15 @@ impl<'a> Chunker<'a> {
                 }
                 continue;
             }
+            if words[at].upos == UPos::Aux
+                && !self.follows_its_head(UniversalRelation::Cop)
+                && words[root].upos != UPos::Verb
+            {
+                let cop = at;
+                at += 1;
+                self.attach(&mut nodes, cop, root, UniversalRelation::Cop);
+                continue;
+            }
             return Err(LanguageError::new(format!(
                 "unexpected {:?} in SOV clause before predicate {:?}",
                 words[at].form, words[root].form
@@ -8497,32 +8661,33 @@ impl<'a> Chunker<'a> {
                         f.name == FeatureName::TENSE
                             && f.values.iter().any(|v| v.as_str() == "Past")
                     });
-                let is_obj_only =
-                    if matches!(base_lang, Some("eu" | "kl")) && words[root].upos == UPos::Verb {
-                        nodes[*only].features.iter().any(|f| {
-                            f.name == FeatureName::CASE
-                                && f.values.iter().any(|v| v.as_str() == "Abs")
-                                && !f.values.iter().any(|v| v.as_str() == "Erg")
-                        })
-                    } else if is_ka_past {
-                        nodes[*only].features.iter().any(|f| {
-                            f.name == FeatureName::CASE
-                                && f.values.iter().any(|v| v.as_str() == "Nom")
-                                && !f.values.iter().any(|v| v.as_str() == "Erg")
-                        })
-                    } else if base_lang == Some("ka") && words[root].upos == UPos::Verb {
-                        nodes[*only].features.iter().any(|f| {
-                            f.name == FeatureName::CASE
-                                && f.values.iter().any(|v| v.as_str() == "Dat")
-                                && !f.values.iter().any(|v| v.as_str() == "Nom")
-                        })
-                    } else {
-                        nodes[*only].features.iter().any(|f| {
-                            f.name == FeatureName::CASE
-                                && f.values.iter().any(|v| v.as_str() == "Acc")
-                                && !f.values.iter().any(|v| v.as_str() == "Nom")
-                        })
-                    };
+                let is_obj_only = if matches!(base_lang, Some("eu" | "kl" | "bo"))
+                    && words[root].upos == UPos::Verb
+                {
+                    nodes[*only].features.iter().any(|f| {
+                        f.name == FeatureName::CASE
+                            && f.values.iter().any(|v| v.as_str() == "Abs")
+                            && !f.values.iter().any(|v| v.as_str() == "Erg")
+                    })
+                } else if is_ka_past {
+                    nodes[*only].features.iter().any(|f| {
+                        f.name == FeatureName::CASE
+                            && f.values.iter().any(|v| v.as_str() == "Nom")
+                            && !f.values.iter().any(|v| v.as_str() == "Erg")
+                    })
+                } else if base_lang == Some("ka") && words[root].upos == UPos::Verb {
+                    nodes[*only].features.iter().any(|f| {
+                        f.name == FeatureName::CASE
+                            && f.values.iter().any(|v| v.as_str() == "Dat")
+                            && !f.values.iter().any(|v| v.as_str() == "Nom")
+                    })
+                } else {
+                    nodes[*only].features.iter().any(|f| {
+                        f.name == FeatureName::CASE
+                            && f.values.iter().any(|v| v.as_str() == "Acc")
+                            && !f.values.iter().any(|v| v.as_str() == "Nom")
+                    })
+                };
                 if is_obj_only
                     && words[root].upos == UPos::Verb
                     && self.profile.null_subject.allows(&nodes[root].features)
@@ -9071,7 +9236,7 @@ impl<'a> Chunker<'a> {
 
         if matches!(
             language.as_str().split('-').next(),
-            Some("ka" | "ne" | "eu" | "kl")
+            Some("ka" | "ne" | "eu" | "kl" | "bo")
         ) {
             self.case_from_relation(&words, &mut nodes, language)?;
         }
@@ -9232,6 +9397,7 @@ impl<'a> Chunker<'a> {
             .any(|(symbol, _)| matches!(symbol.as_str(), "?" | "？" | "؟"))
             || nodes.iter().any(|node| {
                 node.head == Some(root)
+                    && node.relation.relation != UniversalRelation::Ccomp
                     && node.features.iter().any(|feature| {
                         feature.name == FeatureName::PRON_TYPE
                             && feature.values.iter().any(|value| value.as_str() == "Int")

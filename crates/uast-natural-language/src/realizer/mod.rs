@@ -442,6 +442,64 @@ impl<'a> Realizer<'a> {
                     }
                 }
             }
+            // In French and Spanish embedded `where` copular clauses (`L'enfant
+            // sait où est la maison.`, `El niño sabe dónde está la casa.`),
+            // invert the copula before the subject after `où` / `dónde`.
+            let wh_adv_cops: Vec<(usize, usize)> = analysis
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(head_idx, w)| {
+                    if w.upos != UPos::Adv
+                        || !w.features.iter().any(|f| {
+                            f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| v.as_str() == "Int")
+                        })
+                    {
+                        return None;
+                    }
+                    let cop_idx = analysis.words.iter().position(|dep| {
+                        dep.head == Some(head_idx)
+                            && dep.relation.relation == UniversalRelation::Cop
+                    })?;
+                    let subj_idx = analysis.words.iter().position(|dep| {
+                        dep.head == Some(head_idx)
+                            && dep.relation.relation == UniversalRelation::Nsubj
+                    })?;
+                    Some((cop_idx, subj_idx))
+                })
+                .collect();
+            for (cop_idx, subj_idx) in wh_adv_cops {
+                let in_subj = |idx: usize| -> bool {
+                    let mut curr = idx;
+                    let mut steps = 0;
+                    while steps < analysis.words.len() {
+                        if curr == subj_idx {
+                            return true;
+                        }
+                        let Some(h) = analysis.words[curr].head else {
+                            return false;
+                        };
+                        curr = h;
+                        steps += 1;
+                    }
+                    false
+                };
+                if let (Some(subj_start), Some(cop_pos)) = (
+                    order.iter().position(|&idx| in_subj(idx)),
+                    order.iter().position(|&idx| idx == cop_idx),
+                ) && subj_start < cop_pos
+                {
+                    let subj_tokens: Vec<usize> =
+                        order.iter().copied().filter(|&idx| in_subj(idx)).collect();
+                    order.retain(|&idx| !in_subj(idx));
+                    if let Some(new_cop_pos) = order.iter().position(|&idx| idx == cop_idx) {
+                        for (offset, tok) in subj_tokens.into_iter().enumerate() {
+                            order.insert(new_cop_pos + 1 + offset, tok);
+                        }
+                    }
+                }
+            }
         }
 
         // In German V2 clauses with an infinitival `Xcomp` (`Der Hund will das
@@ -675,21 +733,26 @@ impl<'a> Realizer<'a> {
                             word.relation.relation,
                             UniversalRelation::Advcl | UniversalRelation::Ccomp
                         )
-                        && analysis.words.iter().any(|dep| {
-                            let is_direct = dep.head == Some(idx);
-                            let is_xcomp_child = dep.head.is_some_and(|h| {
-                                analysis.words[h].head == Some(idx)
-                                    && analysis.words[h].relation.relation
-                                        == UniversalRelation::Xcomp
-                            });
-                            (is_direct && dep.relation.relation == UniversalRelation::Mark)
-                                || (word.relation.relation == UniversalRelation::Ccomp
-                                    && (is_direct || is_xcomp_child)
-                                    && dep.features.iter().any(|f| {
-                                        f.name == FeatureName::PRON_TYPE
-                                            && f.values.iter().any(|v| v.as_str() == "Int")
-                                    }))
-                        });
+                        && ((word.relation.relation == UniversalRelation::Ccomp
+                            && word.features.iter().any(|f| {
+                                f.name == FeatureName::PRON_TYPE
+                                    && f.values.iter().any(|v| v.as_str() == "Int")
+                            }))
+                            || analysis.words.iter().any(|dep| {
+                                let is_direct = dep.head == Some(idx);
+                                let is_xcomp_child = dep.head.is_some_and(|h| {
+                                    analysis.words[h].head == Some(idx)
+                                        && analysis.words[h].relation.relation
+                                            == UniversalRelation::Xcomp
+                                });
+                                (is_direct && dep.relation.relation == UniversalRelation::Mark)
+                                    || (word.relation.relation == UniversalRelation::Ccomp
+                                        && (is_direct || is_xcomp_child)
+                                        && dep.features.iter().any(|f| {
+                                            f.name == FeatureName::PRON_TYPE
+                                                && f.values.iter().any(|v| v.as_str() == "Int")
+                                        }))
+                            }));
                     let is_comma_rel = word.relation.relation == UniversalRelation::Acl
                         && (separates
                             || word
@@ -2656,7 +2719,7 @@ impl<'a> Realizer<'a> {
                 && word
                     .head
                     .is_some_and(|head| analysis.words[head].upos == UPos::Verb))
-                || (lang_base == Some("kl")
+                || (matches!(lang_base, Some("kl" | "bo"))
                     && word.head.is_some_and(|head| {
                         analysis.words[head].upos == UPos::Verb
                             && analysis.words.iter().any(|dep| {
@@ -3734,7 +3797,7 @@ fn assign_case(
                 && word
                     .head
                     .is_some_and(|h| analysis.words[h].upos == UPos::Verb))
-                || (lang_base == "kl"
+                || (matches!(lang_base, "kl" | "bo")
                     && word.relation.relation == UniversalRelation::Nsubj
                     && word.head.is_some_and(|h| {
                         analysis.words[h].upos == UPos::Verb
@@ -4162,6 +4225,7 @@ fn write(
                 | "።"
                 | "။"
                 | "។"
+                | "།"
                 | "）"
                 | "」"
                 | "』"
