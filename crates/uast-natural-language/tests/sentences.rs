@@ -977,11 +977,21 @@ fn a_missing_target_tense_is_not_replaced_by_the_present() {
     let german = tag("de");
     let words = vec![("see".to_string(), "sehen".to_string())];
     let sentence = SentenceAnalysis::read("saw", &english).expect("a seeded past form");
+    let mut present_only_german = Catalog::seed_german();
+    for entry in &mut present_only_german.lexicon {
+        if entry.headword == "sehen" {
+            entry.inflections.retain(|inf| {
+                !inf.features.iter().any(|f| {
+                    f.name.as_str() == "Tense" && f.values.iter().any(|v| v.as_str() == "Past")
+                })
+            });
+        }
+    }
     let error = sentence
-        .realize(&english, &german, &words)
-        .expect_err("the German seed has no past form");
+        .realize_with_catalog(&present_only_german, &english, &german, &words)
+        .expect_err("a German lexicon without a past form must refuse Tense=Past");
     assert!(error.to_string().contains("Tense=Past"), "{error}");
-    assert!(translation::translate_sentence("saw", &english, &german, &words).is_none());
+    assert!(translation::translate_sentence("seeing", &english, &german, &words).is_none());
     assert_eq!(
         translation::translate_sentence(
             "is",
@@ -996,7 +1006,7 @@ fn a_missing_target_tense_is_not_replaced_by_the_present() {
     let recorded = Translator::new()
         .in_profile(&english, LanguageProfile::english())
         .in_profile(&german, LanguageProfile::german())
-        .with_lexicon(&Catalog::seed_german())
+        .with_lexicon(&present_only_german)
         .say(&english, &german, "see", "sehen")
         .translate_recorded(&sentence.analysis, &english, &german)
         .expect("low-level callers can still inspect deliberate losses");

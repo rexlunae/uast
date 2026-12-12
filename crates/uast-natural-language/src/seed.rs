@@ -510,9 +510,99 @@ impl Catalog {
                         &[
                             ("est", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("sont", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("était", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("étaient", &["Number=Plur", "Person=3", "Tense=Past"]),
                         ],
                     ),
                     ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adv,
+                        "ne",
+                        &[("ne", &["Polarity=Neg", "Clitic=Yes"])],
+                    ),
+                    seed_concept("not_pre"),
+                ),
+                concept(
+                    entry_in(fr, UPos::Part, "pas", &[("pas", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Aux,
+                        "pouvoir",
+                        &[
+                            ("peut", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("peuvent", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("pouvait", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("pouvaient", &["Number=Plur", "Person=3", "Tense=Past"]),
+                        ],
+                    ),
+                    seed_concept("can_modal"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "chien",
+                        &[
+                            ("chien", &["Gender=Masc", "Number=Sing"]),
+                            ("chiens", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "homme",
+                        &[
+                            ("homme", &["Gender=Masc", "Number=Sing"]),
+                            ("hommes", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        fr,
+                        UPos::Verb,
+                        "voir",
+                        &[
+                            ("voit", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("voient", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("voyait", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("voyaient", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("voir", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Verb,
+                        "devenir",
+                        &[
+                            ("devient", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("deviennent", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("devenait", &["Number=Sing", "Person=3", "Tense=Past"]),
+                        ],
+                    ),
+                    seed_concept("become"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adv,
+                        "pourquoi",
+                        &[("pourquoi", &["PronType=Int"])],
+                    ),
+                    seed_concept("why"),
                 ),
                 concept(
                     entry_in(fr, UPos::Sconj, "car", &[("car", &[])]),
@@ -851,9 +941,40 @@ impl Catalog {
                         &[
                             ("es", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("son", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("era", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("eran", &["Number=Plur", "Person=3", "Tense=Past"]),
                         ],
                     ),
                     ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Aux,
+                        "poder",
+                        &[
+                            ("puede", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("pueden", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("podía", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("podían", &["Number=Plur", "Person=3", "Tense=Past"]),
+                        ],
+                    ),
+                    seed_concept("can_modal"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        es,
+                        UPos::Verb,
+                        "ver",
+                        &[
+                            ("ve", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("ven", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("vio", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("vieron", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("ver", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("see"),
                 ),
                 concept(
                     entry_in(es, UPos::Adp, "de", &[("de", &[])]),
@@ -1396,9 +1517,29 @@ impl Catalog {
                         de,
                         UPos::Verb,
                         "sehen",
-                        &[("sieht", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                        &[
+                            ("sieht", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("sehen", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("sah", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("sahen", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("sehen", &["VerbForm=Inf"]),
+                        ],
                     )),
                     seed_concept("see"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Aux,
+                        "können",
+                        &[
+                            ("kann", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("können", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("konnte", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("konnten", &["Number=Plur", "Person=3", "Tense=Past"]),
+                        ],
+                    ),
+                    seed_concept("can_modal"),
                 ),
                 // The words a hop into German needs for the sentence these
                 // tests translate, so that a translation has somewhere to be
@@ -1425,7 +1566,12 @@ impl Catalog {
                         de,
                         UPos::Aux,
                         "sein",
-                        &[("ist", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                        &[
+                            ("ist", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("sind", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("war", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("waren", &["Number=Plur", "Person=3", "Tense=Past"]),
+                        ],
                     ),
                     ConceptId::COPULA,
                 ),
@@ -1735,6 +1881,7 @@ impl Catalog {
                             // The accusative changes the stem as well as the
                             // ending: книга → книгу. Listed, not derived.
                             ("книгу", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("книгой", &["Gender=Fem", "Number=Sing", "Case=Ins"]),
                             ("книги", &["Gender=Fem", "Number=Plur", "Case=Nom"]),
                         ],
                     ),
@@ -1750,6 +1897,10 @@ impl Catalog {
                             ("большая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
                             ("большое", &["Gender=Neut", "Number=Sing", "Case=Nom"]),
                             ("большие", &["Number=Plur", "Case=Nom"]),
+                            ("большим", &["Gender=Masc", "Number=Sing", "Case=Ins"]),
+                            ("большой", &["Gender=Fem", "Number=Sing", "Case=Ins"]),
+                            ("большим", &["Gender=Neut", "Number=Sing", "Case=Ins"]),
+                            ("большими", &["Number=Plur", "Case=Ins"]),
                         ],
                     ),
                     seed_concept("big"),
@@ -1760,8 +1911,53 @@ impl Catalog {
                 ),
                 // The copula. Russian's present tense is the bare predicate,
                 // with no word for *is*: a clause with a nominal predicate
-                // needs no verb, which is how the language is written.
-                //
+                // needs no verb in the present tense, while past tense uses
+                // gendered/plural `быть` (`был`/`была`/`было`/`были`).
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Aux,
+                        "быть",
+                        &[
+                            ("был", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
+                            ("была", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("было", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
+                            ("были", &["Number=Plur", "Tense=Past"]),
+                        ],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Aux,
+                        "мочь",
+                        &[
+                            ("могу", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("может", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("могут", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("мог", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
+                            ("могла", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("могло", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
+                            ("могли", &["Number=Plur", "Tense=Past"]),
+                        ],
+                    ),
+                    seed_concept("can_modal"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Verb,
+                        "стать",
+                        &[
+                            ("стал", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
+                            ("стала", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("стало", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
+                            ("стали", &["Number=Plur", "Tense=Past"]),
+                        ],
+                    ),
+                    seed_concept("become"),
+                ),
                 // The words a hop into Russian needs, so that a translation
                 // has somewhere to be written: *dog*, *house* and the verb
                 // *to see*.
@@ -1773,6 +1969,7 @@ impl Catalog {
                         &[
                             ("собака", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
                             ("собаку", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("собакой", &["Gender=Fem", "Number=Sing", "Case=Ins"]),
                         ],
                     ),
                     seed_concept("dog"),
@@ -1788,6 +1985,7 @@ impl Catalog {
                             // so the role the tree gives decides which is meant.
                             ("дом", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
                             ("дом", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                            ("домом", &["Gender=Masc", "Number=Sing", "Case=Ins"]),
                             ("дома", &["Gender=Masc", "Number=Plur", "Case=Nom"]),
                         ],
                     ),
@@ -1799,8 +1997,13 @@ impl Catalog {
                         UPos::Verb,
                         "видеть",
                         &[
+                            ("вижу", &["Number=Sing", "Person=1", "Tense=Pres"]),
                             ("видит", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("видят", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("видел", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
+                            ("видела", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("видели", &["Number=Plur", "Tense=Past"]),
+                            ("видеть", &["VerbForm=Inf"]),
                         ],
                     )),
                     seed_concept("see"),
@@ -1813,6 +2016,7 @@ impl Catalog {
                         &[
                             ("человек", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
                             ("человека", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                            ("человеком", &["Gender=Masc", "Number=Sing", "Case=Ins"]),
                         ],
                     ),
                     seed_concept("man"),
@@ -1825,6 +2029,7 @@ impl Catalog {
                         &[
                             ("кот", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
                             ("кота", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                            ("котом", &["Gender=Masc", "Number=Sing", "Case=Ins"]),
                         ],
                     ),
                     seed_concept("cat"),
@@ -1835,11 +2040,29 @@ impl Catalog {
                         UPos::Verb,
                         "читать",
                         &[
+                            ("читаю", &["Number=Sing", "Person=1", "Tense=Pres"]),
                             ("читает", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("читают", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("читал", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
+                            ("читала", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("читали", &["Number=Plur", "Tense=Past"]),
+                            ("читать", &["VerbForm=Inf"]),
                         ],
                     )),
                     seed_concept("read"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Pron,
+                        "я",
+                        &[
+                            ("я", &["Case=Nom", "Number=Sing", "Person=1"]),
+                            ("меня", &["Case=Acc", "Number=Sing", "Person=1"]),
+                            ("мной", &["Case=Ins", "Number=Sing", "Person=1"]),
+                        ],
+                    ),
+                    seed_concept("i"),
                 ),
                 concept(
                     entry_in(ru, UPos::Adv, "почему", &[("почему", &["PronType=Int"])]),
