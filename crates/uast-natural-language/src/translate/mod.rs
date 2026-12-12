@@ -1139,7 +1139,9 @@ impl Translator {
                 }
             }
         }
+        let mut rewritten_pass_aux_indices = std::collections::HashSet::new();
         for (aux_idx, new_concept) in rewrite_pass_aux_to {
+            rewritten_pass_aux_indices.insert(aux_idx);
             out.words[aux_idx].concept = Some(new_concept);
             if to_base == "de" {
                 if !out.words[aux_idx].features.contains(&voice_pass_feature) {
@@ -1544,8 +1546,9 @@ impl Translator {
             if word_features.contains(&past_feature) {
                 source_past_origins.insert(at);
             }
-            let entry = self
-                .choose(from, to, &lemma, &word_features, lexicon)
+            let entry = (!rewritten_pass_aux_indices.contains(&at))
+                .then(|| self.choose(from, to, &lemma, &word_features, lexicon))
+                .flatten()
                 .filter(|(_, _, phrase)| {
                     // Do not let an untyped phrase override (such as `de->en`
                     // `("der", "the")` or `fr->en` `("le", "the")`) clobber a

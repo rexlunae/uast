@@ -210,6 +210,17 @@ fn passive_voice_bridges_analytic_and_synthetic_languages_bidirectionally() {
         de_pass.realize(&de, &ru, &[]).expect("de->ru past pass"),
         "Дом виделся собакой."
     );
+    // Built-in phrase table `("be", "sein")` must not override passive `werden`.
+    assert_eq!(
+        uast_natural_language::translation::translate_sentence(
+            "The house was seen by the dog.",
+            &en,
+            &de,
+            &[],
+        )
+        .as_deref(),
+        Some("Das Haus wurde von dem Hund gesehen.")
+    );
 }
 
 #[test]
