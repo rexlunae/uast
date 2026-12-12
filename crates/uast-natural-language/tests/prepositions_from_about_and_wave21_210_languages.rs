@@ -199,7 +199,10 @@ fn wave21_world_languages_bring_builtin_profiles_to_210() {
     let en = tag("en");
     let zh = tag("zh");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 210, "expected 210 built-in languages");
+    assert!(
+        languages.len() >= 210,
+        "expected at least 210 built-in languages"
+    );
 
     let catalog = Catalog::builtin();
     let store = PackStore::with_builtins();

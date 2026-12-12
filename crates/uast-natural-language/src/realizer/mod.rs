@@ -1450,10 +1450,10 @@ impl<'a> Realizer<'a> {
                                     && v.concept
                                         .as_ref()
                                         .is_some_and(|c| c.as_str() == "uast:have"))
-                                    || v.concept
-                                        .as_ref()
-                                        .is_some_and(|c| c.as_str() == "uast:like")
-                                    || v.lemma.as_deref() == Some("нравиться"))
+                                    || v.concept.as_ref().is_some_and(|c| {
+                                        matches!(c.as_str(), "uast:like" | "uast:need")
+                                    })
+                                    || matches!(v.lemma.as_deref(), Some("нравиться" | "нужен")))
                         });
                     let head_governed_by_ru_dat_verb =
                         analysis.words[role_head].head.is_some_and(|v_idx| {
@@ -1776,13 +1776,21 @@ impl<'a> Realizer<'a> {
             }
         }
         let lang_base_like = language.as_str().split('-').next().unwrap_or("");
-        let is_dative_experiencer_like_verb = matches!(lang_base_like, "ru" | "es")
+        let is_ru_short_need = lang_base_like == "ru"
             && word.upos == UPos::Verb
             && (word
                 .concept
                 .as_ref()
-                .is_some_and(|c| c.as_str() == "uast:like")
-                || matches!(word.lemma.as_deref(), Some("нравиться" | "gustar")));
+                .is_some_and(|c| c.as_str() == "uast:need")
+                || word.lemma.as_deref() == Some("нужен"));
+        let is_dative_experiencer_like_verb = is_ru_short_need
+            || (matches!(lang_base_like, "ru" | "es")
+                && word.upos == UPos::Verb
+                && (word
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:like")
+                    || matches!(word.lemma.as_deref(), Some("нравиться" | "gustar"))));
         if is_dative_experiencer_like_verb {
             features.retain(|f| !matches!(f.name.as_str(), "Person" | "Number" | "Gender"));
             let is_past = features.iter().any(|f| {
@@ -1806,7 +1814,7 @@ impl<'a> Realizer<'a> {
                 } else {
                     features.push("Number=Sing".parse().expect("Number=Sing"));
                 }
-                if lang_base_like == "ru" && is_past && !is_plur {
+                if lang_base_like == "ru" && (is_past || is_ru_short_need) && !is_plur {
                     let obj_gender = analysis.words[obj_at]
                         .features
                         .iter()
@@ -1838,7 +1846,7 @@ impl<'a> Realizer<'a> {
                         features.push(g);
                     }
                 }
-                if lang_base_like == "es" || !is_past {
+                if !is_ru_short_need && (lang_base_like == "es" || !is_past) {
                     let obj_person = analysis.words[obj_at]
                         .features
                         .iter()
@@ -2923,8 +2931,8 @@ impl<'a> Realizer<'a> {
                                 .is_some_and(|c| c.as_str() == "uast:have"))
                             || v.concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:like")
-                            || v.lemma.as_deref() == Some("нравиться"))
+                                .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
+                            || matches!(v.lemma.as_deref(), Some("нравиться" | "нужен")))
                 });
             let num_is_gen_obj = analysis.words[role_node].relation.relation
                 == UniversalRelation::Obj
@@ -3998,19 +4006,21 @@ fn assign_case(
                                 .is_some_and(|c| c.as_str() == "uast:have"))
                             || v.concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:like")
-                            || v.lemma.as_deref() == Some("нравиться")
+                                .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
+                            || matches!(v.lemma.as_deref(), Some("нравиться" | "нужен"))
                     })
                 {
                     return Some("Case=Nom".parse().expect("Case=Nom"));
                 }
                 if analysis.words[role_node].relation.relation == UniversalRelation::Nsubj
                     && analysis.words[role_node].head.is_some_and(|h| {
-                        analysis.words[h].lemma.as_deref() == Some("нравиться")
-                            || analysis.words[h]
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:like")
+                        matches!(
+                            analysis.words[h].lemma.as_deref(),
+                            Some("нравиться" | "нужен")
+                        ) || analysis.words[h]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
                     })
                 {
                     return Some("Case=Dat".parse().expect("Case=Dat"));
