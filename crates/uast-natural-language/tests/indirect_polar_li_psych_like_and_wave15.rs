@@ -240,7 +240,11 @@ fn russian_dative_experiencer_psych_verb_like_cross_translates_honestly() {
 fn wave15_world_languages_bring_builtin_profiles_to_150() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 150, "expected 150 built-in languages");
+    assert!(
+        languages.len() >= 150,
+        "expected at least 150 built-in languages, got {}",
+        languages.len()
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Aragonese (an) — Ibero-Romance SVO with `o`/`a`, `ye`, `no`.

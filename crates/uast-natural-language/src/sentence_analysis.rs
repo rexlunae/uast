@@ -789,9 +789,24 @@ impl SentenceAnalysis {
                                     Some("помогать" | "helfen")
                                 )
                         });
+                let is_ru_ins_obj = (to_base == "ru" || from_base == "ru")
+                    && to_base != from_base
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Obj
+                    && translated.analysis.words[role_node]
+                        .head
+                        .is_some_and(|clause_head| {
+                            translated.analysis.words[clause_head]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:manage")
+                                || translated.analysis.words[clause_head].lemma.as_deref()
+                                    == Some("управлять")
+                        });
                 is_ru_gen_fear_obj
                     || is_ru_have_subj
                     || is_dat_help_obj
+                    || is_ru_ins_obj
                     || (translated.analysis.words[role_node].relation.relation
                         == UniversalRelation::Nsubj
                         && translated.analysis.words[role_node]
