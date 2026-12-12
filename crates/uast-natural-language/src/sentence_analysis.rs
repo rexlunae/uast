@@ -464,7 +464,12 @@ impl SentenceAnalysis {
                         )
                 });
                 let has_copula = translated.analysis.words.iter().any(|word| {
-                    word.head == Some(root) && word.relation.relation == UniversalRelation::Cop
+                    word.head == Some(root)
+                        && (word.relation.relation == UniversalRelation::Cop
+                            || (matches!(
+                                target_language.as_str().split('-').next(),
+                                Some("id" | "ms")
+                            ) && word.relation.relation == UniversalRelation::Aux))
                 });
                 if has_subject && !has_copula && !japanese_i_adj_root && !korean_adj_root {
                     return Err(LanguageError::new(
@@ -472,9 +477,10 @@ impl SentenceAnalysis {
                     ));
                 }
             }
-            // Finite modal/auxiliary clauses (e.g. Spanish `Puede ver la casa.`
-            // lowered to English `can see`) require an explicit subject in
-            // non-null-subject targets rather than emitting `*Can see the house.`.
+            // Finite verbal clauses (whether auxiliary-headed like `Puede ver la casa.`
+            // or bare finite root verbs like Spanish `No lee el libro!`) require an
+            // explicit subject in non-null-subject targets unless licensed by
+            // `null_subject` (e.g. `Mood=Imp`).
             for (head_idx, head) in translated.analysis.words.iter().enumerate() {
                 if head.upos != UPos::Verb {
                     continue;
@@ -489,9 +495,22 @@ impl SentenceAnalysis {
                                     .any(|v| matches!(v.as_str(), "Inf" | "Ger" | "Part" | "Conv"))
                         })
                 });
-                let Some(aux) = finite_aux else {
+                let head_is_nonfinite = head.features.iter().any(|f| {
+                    f.name == FeatureName::VERB_FORM
+                        && f.values
+                            .iter()
+                            .any(|v| matches!(v.as_str(), "Inf" | "Ger" | "Part" | "Conv"))
+                });
+                let has_clause_dependents = translated
+                    .analysis
+                    .words
+                    .iter()
+                    .any(|dep| dep.head == Some(head_idx) && dep.upos != UPos::Punct);
+                let is_finite_root =
+                    head.head.is_none() && !head_is_nonfinite && has_clause_dependents;
+                if finite_aux.is_none() && !is_finite_root {
                     continue;
-                };
+                }
                 let has_subject = translated.analysis.words.iter().any(|dep| {
                     dep.head == Some(head_idx)
                         && matches!(
@@ -499,12 +518,14 @@ impl SentenceAnalysis {
                             UniversalRelation::Nsubj | UniversalRelation::Csubj
                         )
                 });
+                let aux_allows =
+                    finite_aux.is_some_and(|aux| target_profile.null_subject.allows(&aux.features));
                 if !has_subject
                     && !target_profile.null_subject.allows(&head.features)
-                    && !target_profile.null_subject.allows(&aux.features)
+                    && !aux_allows
                 {
                     return Err(LanguageError::new(format!(
-                        "the target language requires an explicit subject for auxiliary clause {:?}, but the source does not identify one",
+                        "the target language requires an explicit subject for verb clause {:?}, but the source does not identify one",
                         head.form
                     )));
                 }
