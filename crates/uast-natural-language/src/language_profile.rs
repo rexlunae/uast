@@ -8750,8 +8750,8 @@ impl LanguageProfile {
     }
 
     /// Gothic (𐌲𐌿𐍄𐌹𐍃𐌺): East Germanic SVO in Gothic script (uncased),
-    /// gender-agreeing definite articles `𐍃𐌰`/`𐍃𐍉`/`𐌸𐌰𐍄𐌰`, `𐌹𐍃𐍄`/`𐍅𐌰𐍃` copula,
-    /// and pre-verbal `𐌽𐌹` negation.
+    /// gender- and case-agreeing definite articles `𐍃𐌰`/`𐌸𐌰𐌽𐌰`/`𐍃𐍉`/`𐌸𐍉`/`𐌸𐌰𐍄𐌰`,
+    /// `𐌹𐍃𐍄`/`𐍅𐌰𐍃` copula, and pre-verbal `𐌽𐌹` negation.
     pub fn gothic() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
@@ -8761,11 +8761,17 @@ impl LanguageProfile {
         rules.extend(shared());
         Self {
             order: Linearization::new(rules, Side::After),
-            agreement: Agreement::new(&[FeatureName::GENDER], &[UniversalRelation::Det]),
+            agreement: Agreement::new(
+                &[FeatureName::GENDER, FeatureName::CASE],
+                &[UniversalRelation::Det],
+            ),
             suffixes: Vec::new(),
             fusions: Vec::new(),
             relatives: Vec::new(),
-            case: Vec::new(),
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Nom")),
+                (UniversalRelation::Obj, feature("Case=Acc")),
+            ],
             null_subject: NullSubject::Never,
             clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
@@ -8774,7 +8780,7 @@ impl LanguageProfile {
                 ..Orthography::spaced()
             },
             numbers: NumberFormat::english(),
-            inflects: vec![FeatureName::GENDER, FeatureName::TENSE],
+            inflects: vec![FeatureName::CASE, FeatureName::GENDER, FeatureName::TENSE],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::Definite,
         }
@@ -8788,6 +8794,9 @@ impl LanguageProfile {
             Rule::after(UniversalRelation::Amod, 1),
             Rule::before(UniversalRelation::Nsubj, 0),
             Rule::before(UniversalRelation::Obj, 2),
+            Rule::before(UniversalRelation::Advmod, 5)
+                .only(&["Polarity=Neg"])
+                .when_head_upos(&[UPos::Verb]),
             Rule::after(UniversalRelation::Advmod, 7).only(&["Polarity=Neg"]),
             Rule::after(UniversalRelation::Cop, 8),
         ];

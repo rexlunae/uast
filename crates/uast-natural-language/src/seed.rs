@@ -25056,9 +25056,11 @@ impl Catalog {
                         UPos::Det,
                         "𐍃𐌰",
                         &[
-                            ("𐍃𐌰", &["Definite=Def", "Gender=Masc"]),
-                            ("𐍃𐍉", &["Definite=Def", "Gender=Fem"]),
-                            ("𐌸𐌰𐍄𐌰", &["Definite=Def", "Gender=Neut"]),
+                            ("𐍃𐌰", &["Case=Nom", "Definite=Def", "Gender=Masc"]),
+                            ("𐌸𐌰𐌽𐌰", &["Case=Acc", "Definite=Def", "Gender=Masc"]),
+                            ("𐍃𐍉", &["Case=Nom", "Definite=Def", "Gender=Fem"]),
+                            ("𐌸𐍉", &["Case=Acc", "Definite=Def", "Gender=Fem"]),
+                            ("𐌸𐌰𐍄𐌰", &["Case=Acc,Nom", "Definite=Def", "Gender=Neut"]),
                         ],
                     ),
                     ConceptId::DEFINITE_ARTICLE,
@@ -25077,7 +25079,12 @@ impl Catalog {
                     ConceptId::COPULA,
                 ),
                 concept(
-                    entry_in(got, UPos::Noun, "𐍂𐌰𐌶𐌽", &[("𐍂𐌰𐌶𐌽", &["Gender=Neut"])]),
+                    entry_in(
+                        got,
+                        UPos::Noun,
+                        "𐍂𐌰𐌶𐌽",
+                        &[("𐍂𐌰𐌶𐌽", &["Case=Acc,Nom", "Gender=Neut"])],
+                    ),
                     seed_concept("house"),
                 ),
                 concept(
@@ -25089,19 +25096,45 @@ impl Catalog {
                     seed_concept("small"),
                 ),
                 concept(
-                    entry_in(got, UPos::Noun, "𐌷𐌿𐌽𐌳𐍃", &[("𐌷𐌿𐌽𐌳𐍃", &["Gender=Masc"])]),
+                    entry_in(
+                        got,
+                        UPos::Noun,
+                        "𐌷𐌿𐌽𐌳𐍃",
+                        &[
+                            ("𐌷𐌿𐌽𐌳𐍃", &["Case=Nom", "Gender=Masc"]),
+                            ("𐌷𐌿𐌽𐌳", &["Case=Acc", "Gender=Masc"]),
+                        ],
+                    ),
                     seed_concept("dog"),
                 ),
                 concept(
-                    entry_in(got, UPos::Noun, "𐌱𐍉𐌺𐌰", &[("𐌱𐍉𐌺𐌰", &["Gender=Fem"])]),
+                    entry_in(
+                        got,
+                        UPos::Noun,
+                        "𐌱𐍉𐌺𐌰",
+                        &[("𐌱𐍉𐌺𐌰", &["Case=Acc,Nom", "Gender=Fem"])],
+                    ),
                     seed_concept("book"),
                 ),
                 concept(
-                    entry_in(got, UPos::Noun, "𐌱𐌰𐍂𐌽", &[("𐌱𐌰𐍂𐌽", &["Gender=Neut"])]),
+                    entry_in(
+                        got,
+                        UPos::Noun,
+                        "𐌱𐌰𐍂𐌽",
+                        &[("𐌱𐌰𐍂𐌽", &["Case=Acc,Nom", "Gender=Neut"])],
+                    ),
                     seed_concept("child"),
                 ),
                 concept(
-                    entry_in(got, UPos::Noun, "𐌼𐌰𐌽𐌽𐌰", &[("𐌼𐌰𐌽𐌽𐌰", &["Gender=Masc"])]),
+                    entry_in(
+                        got,
+                        UPos::Noun,
+                        "𐌼𐌰𐌽𐌽𐌰",
+                        &[
+                            ("𐌼𐌰𐌽𐌽𐌰", &["Case=Nom", "Gender=Masc"]),
+                            ("𐌼𐌰𐌽𐌽𐌰𐌽", &["Case=Acc", "Gender=Masc"]),
+                        ],
+                    ),
                     seed_concept("man"),
                 ),
                 concept(

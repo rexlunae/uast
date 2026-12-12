@@ -253,6 +253,23 @@ fn ditransitive_give_unifies_six_languages_through_shared_iobj_semantics() {
         ),
         "La viro donas la libron al la infano kaj al la hundo."
     );
+
+    // 9. Pre-verbal dative clitics (`me`/`te`/`nous`) alongside a direct object
+    //    parse cleanly as `Iobj` in both French and Spanish, and Spanish
+    //    recipient-first `dio al niño el libro` distinguishes recipient `a`
+    //    from personal `a`.
+    assert_eq!(
+        translate_one("fr", "en", "L'homme me donne le livre."),
+        "The man gives me the book."
+    );
+    assert_eq!(
+        translate_one("es", "en", "El hombre me dio el libro."),
+        "The man gave me the book."
+    );
+    assert_eq!(
+        translate_one("es", "en", "El hombre dio al niño el libro."),
+        "The man gave the child the book."
+    );
 }
 
 #[test]
@@ -275,6 +292,13 @@ fn honest_refusals_for_spanish_undoubled_pronominal_dar_and_russian_genderless_n
     assert!(
         en_need_you.realize(&en, &ru, &[]).is_err(),
         "Russian `нужен` must refuse genderless singular pronoun `you` rather than inventing masculine"
+    );
+
+    // Esperanto requires `al` for recipients of `doni`; two bare accusatives must be rejected.
+    let eo = tag("eo");
+    assert!(
+        SentenceAnalysis::read("La viro donas la infanon la libron.", &eo).is_err(),
+        "Esperanto `doni` must refuse two bare accusatives without `al`"
     );
 }
 
@@ -299,7 +323,7 @@ fn wave23_ten_languages_reach_230_builtins_and_34_world_scripts() {
             "𐌸𐌰𐍄𐌰 𐍂𐌰𐌶𐌽 𐌹𐍃𐍄 𐌼𐌹𐌺𐌹𐌻.",
             "𐌸𐌰𐍄𐌰 𐍂𐌰𐌶𐌽 𐌽𐌹 𐌹𐍃𐍄 𐌼𐌹𐌺𐌹𐌻.",
             "𐍃𐌰 𐌷𐌿𐌽𐌳𐍃 𐍃𐌰𐌹𐍈𐌹𐌸 𐌸𐌰𐍄𐌰 𐍂𐌰𐌶𐌽.",
-            "𐌸𐌰𐍄𐌰 𐌱𐌰𐍂𐌽 𐌿𐍃𐍃𐌹𐌲𐌲𐍅𐌹𐌸 𐍃𐍉 𐌱𐍉𐌺𐌰.",
+            "𐌸𐌰𐍄𐌰 𐌱𐌰𐍂𐌽 𐌿𐍃𐍃𐌹𐌲𐌲𐍅𐌹𐌸 𐌸𐍉 𐌱𐍉𐌺𐌰.",
             WritingSystem::Gothic,
         ),
         (
@@ -458,4 +482,29 @@ fn wave23_ten_languages_reach_230_builtins_and_34_world_scripts() {
             "unexpected script for {code}"
         );
     }
+
+    // Extra Wave-23 grammar checks:
+    // - Gothic masculine accusative (`𐌸𐌰𐌽𐌰 𐌷𐌿𐌽𐌳`) vs nominative (`𐍃𐌰 𐌷𐌿𐌽𐌳𐍃`).
+    assert_eq!(
+        translate_one("en", "got", "The child sees the dog."),
+        "𐌸𐌰𐍄𐌰 𐌱𐌰𐍂𐌽 𐍃𐌰𐌹𐍈𐌹𐌸 𐌸𐌰𐌽𐌰 𐌷𐌿𐌽𐌳."
+    );
+    assert_eq!(
+        translate_one("got", "en", "𐌸𐌰𐍄𐌰 𐌱𐌰𐍂𐌽 𐍃𐌰𐌹𐍈𐌹𐌸 𐌸𐌰𐌽𐌰 𐌷𐌿𐌽𐌳."),
+        "The child sees the dog."
+    );
+    // - Lepcha pre-verbal negation on lexical verbs (`ᰕᰦ ᰡᰧ`).
+    assert_eq!(
+        translate_one("en", "lep", "The dog does not see the house."),
+        "ᰀᰈᰪ ᰜᰧ ᰕᰦ ᰡᰧ."
+    );
+    assert_eq!(
+        translate_one("lep", "en", "ᰀᰈᰪ ᰜᰧ ᰕᰦ ᰡᰧ."),
+        "Dog does not see house."
+    );
+    // - Mizo post-copular negation round-trips cleanly (`In lian ni lo.`).
+    assert_eq!(
+        translate_one("lus", "en", "In lian ni lo."),
+        "House is not big."
+    );
 }
