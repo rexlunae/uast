@@ -49,6 +49,26 @@ fn is_become_verb(word: &Word) -> bool {
         || matches!(word.lemma.as_str(), "become" | "なる" | "werden")
 }
 
+/// Whether `word` is a ditransitive verb that takes a double-object
+/// (`Iobj` + `Obj`) frame such as *give the child the book* / *даёт ребёнку книгу*.
+fn is_ditransitive_verb(word: &Word) -> bool {
+    word.concept
+        .as_ref()
+        .is_some_and(|c| c.as_str() == "uast:give")
+        || matches!(
+            word.lemma.as_str(),
+            "give"
+                | "geben"
+                | "давать"
+                | "дать"
+                | "dawać"
+                | "давати"
+                | "dávat"
+                | "dar"
+                | "donner"
+        )
+}
+
 /// Whether `word` is a modal, future, or dummy-do auxiliary that cannot serve
 /// as a bare copula (`UniversalRelation::Cop`) in verbal-predicate languages.
 fn is_non_copula_aux(word: &Word) -> bool {
@@ -2628,6 +2648,7 @@ impl<'a> Chunker<'a> {
         // finds after it fills this slot and the phrase after that is the
         // object; every other shape starts with the object slot empty too.
         let mut subject = subject;
+        let mut indirect_object = None;
         let mut object = None;
         loop {
             match words.get(*at).map(|word| word.upos) {
@@ -2800,6 +2821,26 @@ impl<'a> Chunker<'a> {
                     } else if is_become_verb(&words[verb]) {
                         self.attach(nodes, nominal, verb, UniversalRelation::Xcomp);
                         object = Some(nominal);
+                    } else if more_follows
+                        && indirect_object.is_none()
+                        && (is_ditransitive_verb(&words[verb])
+                            || self.nominal_case(
+                                words,
+                                nodes,
+                                nominal,
+                                UniversalRelation::Iobj,
+                                language,
+                            )? == Some(true))
+                        && self.nominal_case(
+                            words,
+                            nodes,
+                            nominal,
+                            UniversalRelation::Iobj,
+                            language,
+                        )? != Some(false)
+                    {
+                        self.attach(nodes, nominal, verb, UniversalRelation::Iobj);
+                        indirect_object = Some(nominal);
                     } else {
                         if self.profile.order.verb_second
                             && self.nominal_case(

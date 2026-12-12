@@ -161,15 +161,20 @@ impl<'a> Realizer<'a> {
 
         // Every word's form first: whether two of them fuse is decided on the
         // forms written, not on their lemmas ("de el" is "del", "de la" is not).
-        let is_arabic = language.as_str().split('-').next() == Some("ar");
+        let lang_base = language.as_str().split('-').next().unwrap_or("");
+        let proclitic_def = match lang_base {
+            "ar" => Some("ال"),
+            "he" => Some("ה"),
+            _ => None,
+        };
         let mut forms: Vec<String> = Vec::with_capacity(order.len());
         for &at in &order {
             let mut form = self.form(analysis, language, profile, at, trust_surface_evidence)?;
-            // In Arabic, morphological definiteness (`Definite=Def` on a bare
-            // noun/adjective without a separate `Det` node, e.g. from same-language
-            // round trips of `AffixMorphology` output) writes the bound `ال-`
-            // proclitic directly onto the form unless it already starts with `ال`.
-            if is_arabic
+            // In Semitic languages with bound definite proclitics (Arabic `ال-`,
+            // Hebrew `ה-`), morphological definiteness (`Definite=Def` on a bare
+            // noun/adjective without a separate `Det` node) attaches the proclitic
+            // directly onto the form unless it already starts with it.
+            if let Some(prefix) = proclitic_def
                 && matches!(
                     analysis.words[at].upos,
                     UPos::Noun | UPos::Adj | UPos::Propn
@@ -180,9 +185,9 @@ impl<'a> Realizer<'a> {
                 && !analysis.words.iter().any(|dep| {
                     dep.head == Some(at) && dep.relation.relation == UniversalRelation::Det
                 })
-                && !form.starts_with("ال")
+                && !form.starts_with(prefix)
             {
-                form = format!("ال{form}");
+                form = format!("{prefix}{form}");
             }
             forms.push(form);
         }
@@ -299,19 +304,60 @@ impl<'a> Realizer<'a> {
                     } else {
                         forms[at].clone()
                     }
-                } else if language.as_str().split('-').next() == Some("ar")
+                } else if let Some(prefix) = proclitic_def
                     && at + 1 < emit_len
-                    && forms[at] == "ال"
+                    && forms[at] == prefix
                     && analysis.words[order[at]].upos == UPos::Det
                     && analysis.words[order[at]].head == Some(order[at + 1])
                     && matches!(
                         analysis.words[order[at + 1]].upos,
                         UPos::Noun | UPos::Adj | UPos::Propn
                     )
-                    && !forms[at + 1].starts_with("ال")
+                    && !forms[at + 1].starts_with(prefix)
                 {
                     width = 2;
-                    format!("ال{}", forms[at + 1])
+                    format!("{prefix}{}", forms[at + 1])
+                } else if lang_base == "en"
+                    && at + 1 < emit_len
+                    && forms[at].eq_ignore_ascii_case("a")
+                    && analysis.words[order[at]].upos == UPos::Det
+                    && analysis.words[order[at]]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:indefinite_article")
+                    && forms[at + 1].chars().next().is_some_and(|ch| {
+                        matches!(ch.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u')
+                    })
+                {
+                    "an".to_string()
+                } else if lang_base == "hu"
+                    && at + 1 < emit_len
+                    && forms[at].eq_ignore_ascii_case("a")
+                    && analysis.words[order[at]].upos == UPos::Det
+                    && analysis.words[order[at]].concept.as_ref()
+                        == Some(&uast_core::ConceptId::DEFINITE_ARTICLE)
+                    && forms[at + 1].chars().next().is_some_and(|ch| {
+                        matches!(
+                            ch.to_lowercase().next(),
+                            Some(
+                                'a' | 'á'
+                                    | 'e'
+                                    | 'é'
+                                    | 'i'
+                                    | 'í'
+                                    | 'o'
+                                    | 'ó'
+                                    | 'ö'
+                                    | 'ő'
+                                    | 'u'
+                                    | 'ú'
+                                    | 'ü'
+                                    | 'ű'
+                            )
+                        )
+                    })
+                {
+                    "az".to_string()
                 } else {
                     forms[at].clone()
                 }
@@ -451,10 +497,11 @@ impl<'a> Realizer<'a> {
         if !profile.inflects.contains(&FeatureName::ASPECT) && !lexeme_marks_aspect {
             own_features.retain(|feature| feature.name != FeatureName::ASPECT);
         }
-        // In Arabic, `Definite=Def` on a bare noun/adjective is realized by
-        // attaching the bound `ال-` proclitic onto the stem rather than as an
-        // internal inflection row when the lexeme itself does not list `Definite`.
-        if language.as_str().split('-').next() == Some("ar")
+        // In Semitic languages with bound definite proclitics (Arabic `ال-`,
+        // Hebrew `ה-`), `Definite=Def` on a bare noun/adjective is realized by
+        // attaching the proclitic onto the stem rather than as an internal
+        // inflection row when the lexeme itself does not list `Definite`.
+        if matches!(language.as_str().split('-').next(), Some("ar" | "he"))
             && matches!(word.upos, UPos::Noun | UPos::Adj | UPos::Propn)
             && !lexeme
                 .inflections
@@ -714,9 +761,48 @@ impl<'a> Realizer<'a> {
                     }
                 }
             }
+            let is_verbal = matches!(word.upos, UPos::Verb | UPos::Aux);
+            let mut deferred_gender: Vec<uast_core::Feature> = Vec::new();
             for feature in agreement {
-                if !features.iter().any(|own| own.name == feature.name) {
-                    features.push(feature);
+                if features.iter().any(|own| own.name == feature.name) {
+                    continue;
+                }
+                if is_verbal && !lexeme.inflections.is_empty() {
+                    if feature.name == FeatureName::CASE {
+                        continue;
+                    }
+                    if feature.name == FeatureName::GENDER {
+                        deferred_gender.push(feature);
+                        continue;
+                    }
+                    let compatible = lexeme.inflections.iter().any(|infl| {
+                        infl.features.iter().any(|f| f.covers(&feature))
+                            && features.iter().all(|known| {
+                                !lexeme
+                                    .inflections
+                                    .iter()
+                                    .any(|i| i.features.iter().any(|f| f.name == known.name))
+                                    || infl.features.iter().any(|listed| listed.covers(known))
+                            })
+                    });
+                    if !compatible {
+                        continue;
+                    }
+                }
+                features.push(feature);
+            }
+            for gender in deferred_gender {
+                if features.iter().any(|own| own.name == gender.name) {
+                    continue;
+                }
+                let compatible = lexeme.inflections.iter().any(|infl| {
+                    infl.features.iter().any(|f| f.covers(&gender))
+                        && features
+                            .iter()
+                            .all(|known| infl.features.iter().any(|listed| listed.covers(known)))
+                });
+                if compatible {
+                    features.push(gender);
                 }
             }
             // Inherent lexical features of an agreeing dependent (such as a
@@ -1767,10 +1853,13 @@ fn assign_case(
                 "en" => Some("Case=Acc".parse().expect("Case=Acc")),
                 "de" if matches!(
                     adp_lemma.as_str(),
-                    "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu"
+                    "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu" | "in" | "auf"
                 ) =>
                 {
                     Some("Case=Dat".parse().expect("Case=Dat"))
+                }
+                "de" if matches!(adp_lemma.as_str(), "ohne" | "für" | "durch") => {
+                    Some("Case=Acc".parse().expect("Case=Acc"))
                 }
                 "ru" if matches!(adp_lemma.as_str(), "с" | "со") => {
                     Some("Case=Ins".parse().expect("Case=Ins"))
@@ -1784,6 +1873,9 @@ fn assign_case(
                 }
                 "ru" if matches!(adp_lemma.as_str(), "к" | "ко") => {
                     Some("Case=Dat".parse().expect("Case=Dat"))
+                }
+                "ru" if matches!(adp_lemma.as_str(), "в" | "во" | "на" | "о" | "об") => {
+                    Some("Case=Loc".parse().expect("Case=Loc"))
                 }
                 "uk" if matches!(adp_lemma.as_str(), "з" | "із" | "зі") => {
                     Some("Case=Ins".parse().expect("Case=Ins"))
