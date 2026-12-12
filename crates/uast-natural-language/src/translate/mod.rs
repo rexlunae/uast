@@ -2834,7 +2834,11 @@ impl Translator {
                     dep.head == Some(root_idx)
                         && dep.relation.relation == UniversalRelation::Aux
                         && (dep.concept.as_ref() == Some(&will_aux_concept)
-                            || dep.concept.as_ref() == Some(&can_modal_concept))
+                            || dep.concept.as_ref() == Some(&can_modal_concept)
+                            || dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:must_modal"))
                 });
                 let Some(subject_idx) = subject_idx else {
                     let is_interrogative = origins[root_idx]

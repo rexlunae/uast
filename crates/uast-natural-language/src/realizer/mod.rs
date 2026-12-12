@@ -690,10 +690,11 @@ impl<'a> Realizer<'a> {
         if let Some(head) = word.head.filter(|&head| {
             profile.agreement.agrees(&word.relation)
                 || (word.relation.relation == UniversalRelation::Nummod
-                    && lexeme
-                        .inflections
-                        .iter()
-                        .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::GENDER)))
+                    && lexeme.inflections.iter().any(|inf| {
+                        inf.features
+                            .iter()
+                            .any(|f| matches!(f.name.as_str(), "Gender" | "Case"))
+                    }))
                 || (word.relation.relation == UniversalRelation::Advmod
                     && analysis.words[head].upos == UPos::Adj
                     && word.features.iter().any(|f| {
@@ -772,6 +773,64 @@ impl<'a> Realizer<'a> {
                 }
                 if !features.iter().any(|own| own.name == feature.name) {
                     features.push(feature);
+                }
+            }
+            // Russian oblique numerals (`двух`/`двум`/`двумя`/`трёх`/`пяти`)
+            // and animate accusative paucals (`двух детей`, `трёх собак`) do
+            // not inflect for Gender; drop Gender on non-Nom/non-Inan-Acc
+            // numerals, and drop Animacy on non-Acc numerals or `пять`.
+            if language.as_str().split('-').next() == Some("ru")
+                && word.relation.relation == UniversalRelation::Nummod
+            {
+                let head_case_str = head_features
+                    .iter()
+                    .find(|f| f.name == FeatureName::CASE)
+                    .map(|f| f.to_string());
+                let head_is_oblique = matches!(
+                    head_case_str.as_deref(),
+                    Some("Case=Dat" | "Case=Gen" | "Case=Ins" | "Case=Loc")
+                );
+                let head_is_acc = head_case_str.as_deref() == Some("Case=Acc");
+                let head_is_anim = head_features.iter().any(|f| {
+                    f.name == FeatureName::ANIMACY && f.values.iter().any(|v| v.as_str() == "Anim")
+                }) || analysis.words[effective_head]
+                    .lemma
+                    .as_ref()
+                    .and_then(|hl| {
+                        lexicon_entry_for_word(
+                            &self.catalog.lexicon,
+                            language,
+                            hl,
+                            Some(analysis.words[effective_head].upos),
+                            analysis.words[effective_head].concept.as_ref(),
+                        )
+                    })
+                    .is_some_and(|hl| {
+                        hl.inflections.iter().any(|inf| {
+                            inf.features.iter().any(|f| {
+                                f.name == FeatureName::ANIMACY
+                                    && f.values.iter().any(|v| v.as_str() == "Anim")
+                            })
+                        })
+                    });
+                let head_rel = analysis.words[effective_head].relation.relation;
+                let is_paucal_num = word
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| matches!(c.as_str(), "uast:two" | "uast:three" | "uast:four"));
+                let is_anim_obj_roundtrip = head_case_str.as_deref() == Some("Case=Gen")
+                    && head_rel == UniversalRelation::Obj
+                    && head_is_anim
+                    && is_paucal_num;
+                if head_is_oblique || ((head_is_acc || is_anim_obj_roundtrip) && head_is_anim) {
+                    features.retain(|f| f.name != FeatureName::GENDER);
+                }
+                if is_anim_obj_roundtrip {
+                    features.retain(|f| f.name != FeatureName::CASE);
+                    features.push("Case=Acc".parse().expect("Case=Acc"));
+                }
+                if !is_paucal_num || !(head_is_acc || is_anim_obj_roundtrip) {
+                    features.retain(|f| f.name != FeatureName::ANIMACY);
                 }
             }
             // Slavic accusative animacy agreement: adjectives/determiners whose
@@ -1872,15 +1931,10 @@ impl<'a> Realizer<'a> {
                     f.name == FeatureName::ANIMACY && f.values.iter().any(|v| v.as_str() == "Anim")
                 })
             });
-            if is_paucal
+            let is_animate_paucal_obj = is_paucal
                 && is_animate
                 && (is_acc
-                    || (is_gen_roundtrip && word.relation.relation == UniversalRelation::Obj))
-            {
-                return Err(LanguageError::new(format!(
-                    "Russian animate accusative with paucal numeral for {lemma:?} requires genitive numeral forms"
-                )));
-            }
+                    || (is_gen_roundtrip && word.relation.relation == UniversalRelation::Obj));
             if is_nom || is_acc || is_gen_roundtrip {
                 features.retain(|f| {
                     f.name != FeatureName::CASE
@@ -1889,7 +1943,7 @@ impl<'a> Realizer<'a> {
                 });
                 features.push("Case=Gen".parse().expect("Case=Gen"));
                 features.push(
-                    if is_paucal {
+                    if is_paucal && !is_animate_paucal_obj {
                         "Number=Sing"
                     } else {
                         "Number=Plur"

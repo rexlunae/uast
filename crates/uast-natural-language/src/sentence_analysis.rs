@@ -624,10 +624,9 @@ impl SentenceAnalysis {
                 translated.analysis.words.iter().any(|dep| {
                     dep.head == Some(idx)
                         && dep.relation.relation == UniversalRelation::Aux
-                        && dep
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:can_modal")
+                        && dep.concept.as_ref().is_some_and(|c| {
+                            matches!(c.as_str(), "uast:can_modal" | "uast:must_modal")
+                        })
                 })
             })
             .collect();

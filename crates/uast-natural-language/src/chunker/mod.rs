@@ -75,7 +75,11 @@ fn is_non_copula_aux(word: &Word) -> bool {
     word.concept.as_ref().is_some_and(|c| {
         matches!(
             c.as_str(),
-            "uast:will_aux" | "uast:can_modal" | "uast:do_aux" | "uast:have_aux"
+            "uast:will_aux"
+                | "uast:can_modal"
+                | "uast:must_modal"
+                | "uast:do_aux"
+                | "uast:have_aux"
         )
     })
 }
@@ -3347,12 +3351,14 @@ impl<'a> Chunker<'a> {
                 // that distinct scope honestly until complement-scope negation
                 // is represented separately.
                 let is_modal_aux = words[copula].concept.as_ref().is_some_and(|c| {
-                    matches!(c.as_str(), "uast:can_modal" | "uast:will_aux")
-                        || (*c == uast_core::ConceptId::COPULA
-                            && words[copula].features.iter().any(|f| {
-                                f.name == FeatureName::TENSE
-                                    && f.values.iter().any(|v| v.as_str() == "Fut")
-                            }))
+                    matches!(
+                        c.as_str(),
+                        "uast:can_modal" | "uast:must_modal" | "uast:will_aux"
+                    ) || (*c == uast_core::ConceptId::COPULA
+                        && words[copula].features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() == "Fut")
+                        }))
                 });
                 let has_post_modal_neg = post_copula_modifiers.iter().any(|&m| {
                     words[m].features.iter().any(|f| {
@@ -5364,12 +5370,6 @@ impl<'a> Chunker<'a> {
                     })
                 });
                 if is_paucal {
-                    if !noun_has_gen_sing {
-                        return Err(LanguageError::new(format!(
-                            "Russian paucal numeral {:?} requires genitive singular, not {:?}",
-                            nodes[num_idx].form, nodes[noun].form
-                        )));
-                    }
                     let noun_is_animate = nodes[noun].features.iter().any(|f| {
                         f.name == FeatureName::ANIMACY
                             && f.values.iter().any(|v| v.as_str() == "Anim")
@@ -5382,9 +5382,37 @@ impl<'a> Chunker<'a> {
                         })
                     });
                     if nodes[noun].relation.relation == UniversalRelation::Obj && noun_is_animate {
+                        // Russian animate accusative paucal (`двух детей`, `трёх собак`)
+                        // requires the animate-accusative numeral (`двух`/`трёх`/`четырёх`)
+                        // + genitive plural noun (`детей`/`собак`), rejecting inanimate
+                        // `*два ребёнка`.
+                        let num_is_anim_acc = self
+                            .catalog
+                            .lexicon
+                            .get(words[num_idx].lexeme_index)
+                            .is_some_and(|num_lex| {
+                                num_lex
+                                    .matching_inflections(&nodes[num_idx].form)
+                                    .any(|inf| {
+                                        inf.features.iter().any(|f| {
+                                            f.name == FeatureName::ANIMACY
+                                                && f.values.iter().any(|v| v.as_str() == "Anim")
+                                        }) && inf.features.iter().any(|f| {
+                                            f.name == FeatureName::CASE
+                                                && f.values.iter().any(|v| v.as_str() == "Acc")
+                                        })
+                                    })
+                            });
+                        if !num_is_anim_acc || !noun_has_gen_plur {
+                            return Err(LanguageError::new(format!(
+                                "Russian animate accusative with paucal numeral {:?} requires genitive numeral and genitive plural noun, not {:?}",
+                                nodes[num_idx].form, nodes[noun].form
+                            )));
+                        }
+                    } else if !noun_has_gen_sing {
                         return Err(LanguageError::new(format!(
-                            "Russian animate accusative {:?} with paucal numeral {:?} requires genitive numeral forms",
-                            nodes[noun].form, nodes[num_idx].form
+                            "Russian paucal numeral {:?} requires genitive singular, not {:?}",
+                            nodes[num_idx].form, nodes[noun].form
                         )));
                     }
                     // Validate attributive adjectives modifying a Russian paucal
@@ -5437,11 +5465,10 @@ impl<'a> Chunker<'a> {
                             .iter()
                             .find(|f| f.name == FeatureName::GENDER)
                     {
-                        let num_marks_gender = num_lex
-                            .inflections
-                            .iter()
+                        let form_marks_gender = num_lex
+                            .matching_inflections(&nodes[num_idx].form)
                             .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::GENDER));
-                        if num_marks_gender
+                        if form_marks_gender
                             && !num_lex
                                 .matching_inflections(&nodes[num_idx].form)
                                 .any(|inf| inf.features.iter().any(|f| f.covers(noun_gender)))
@@ -5464,6 +5491,42 @@ impl<'a> Chunker<'a> {
                     return Err(LanguageError::new(format!(
                         "Russian numeral {:?} requires genitive plural, not {:?}",
                         nodes[num_idx].form, nodes[noun].form
+                    )));
+                }
+            } else if base_lang == Some("ru")
+                && let Some(oblique_num_idx) =
+                    nodes.iter().enumerate().find_map(|(dep_idx, dep)| {
+                        (dep.head == Some(noun)
+                            && dep.relation.relation == UniversalRelation::Nummod
+                            && dep.concept.as_ref().is_some_and(|c| {
+                                matches!(
+                                    c.as_str(),
+                                    "uast:two" | "uast:three" | "uast:four" | "uast:five"
+                                )
+                            }))
+                        .then_some(dep_idx)
+                    })
+                && let Some(noun_case) = nodes[noun]
+                    .features
+                    .iter()
+                    .find(|f| f.name == FeatureName::CASE)
+            {
+                let num_agrees = self
+                    .catalog
+                    .lexicon
+                    .get(words[oblique_num_idx].lexeme_index)
+                    .is_some_and(|num_lex| {
+                        num_lex
+                            .matching_inflections(&nodes[oblique_num_idx].form)
+                            .any(|inf| inf.features.iter().any(|f| f.covers(noun_case)))
+                    });
+                let noun_is_plur = nodes[noun].features.iter().any(|f| {
+                    f.name == FeatureName::NUMBER && f.values.contains(&FeatureValue::PLUR)
+                });
+                if !num_agrees || !noun_is_plur {
+                    return Err(LanguageError::new(format!(
+                        "Russian oblique numeral {:?} must agree in {noun_case} with plural noun {:?}",
+                        nodes[oblique_num_idx].form, nodes[noun].form
                     )));
                 }
             }
