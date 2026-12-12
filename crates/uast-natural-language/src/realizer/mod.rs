@@ -2715,11 +2715,11 @@ impl<'a> Realizer<'a> {
                                 && f.values.iter().any(|v| v.as_str() == "Past")
                         })
                 });
-            let is_ergative_verb = (lang_base == Some("eu")
+            let is_ergative_verb = (matches!(lang_base, Some("eu" | "bo"))
                 && word
                     .head
                     .is_some_and(|head| analysis.words[head].upos == UPos::Verb))
-                || (matches!(lang_base, Some("kl" | "bo"))
+                || (lang_base == Some("kl")
                     && word.head.is_some_and(|head| {
                         analysis.words[head].upos == UPos::Verb
                             && analysis.words.iter().any(|dep| {
@@ -3792,12 +3792,12 @@ fn assign_case(
                     .expect("negated object case"),
                 );
             }
-            if (lang_base == "eu"
+            if (matches!(lang_base, "eu" | "bo")
                 && word.relation.relation == UniversalRelation::Nsubj
                 && word
                     .head
                     .is_some_and(|h| analysis.words[h].upos == UPos::Verb))
-                || (matches!(lang_base, "kl" | "bo")
+                || (lang_base == "kl"
                     && word.relation.relation == UniversalRelation::Nsubj
                     && word.head.is_some_and(|h| {
                         analysis.words[h].upos == UPos::Verb

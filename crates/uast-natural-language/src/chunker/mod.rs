@@ -4875,8 +4875,23 @@ impl<'a> Chunker<'a> {
                         .get(*at)
                         .and_then(|w| w.concept.as_ref())
                         .is_some_and(|c| c.as_str() == "uast:what");
+                let is_ccomp_taking_verb = words[verb].concept.as_ref().is_some_and(|c| {
+                    matches!(
+                        c.as_str(),
+                        "uast:know"
+                            | "uast:ask"
+                            | "uast:think"
+                            | "uast:say"
+                            | "uast:tell"
+                            | "uast:see"
+                            | "uast:hear"
+                    )
+                });
+                let is_wh_adv_on_non_ccomp_verb =
+                    words.get(*at).is_some_and(|w| w.upos == UPos::Adv) && !is_ccomp_taking_verb;
                 let bare_wh_ccomp = !es_a_wh_ccomp
                     && !is_fr_bare_what
+                    && !is_wh_adv_on_non_ccomp_verb
                     && words.get(*at).is_some_and(is_wh_opener_tok)
                     && *at + 1 < words.len();
                 if es_a_wh_ccomp || bare_wh_ccomp {
@@ -7080,11 +7095,11 @@ impl<'a> Chunker<'a> {
             if self.profile.agreement.agrees(&nodes[noun].relation) {
                 continue;
             }
-            let is_ergative_verb = (base_lang == Some("eu")
+            let is_ergative_verb = (matches!(base_lang, Some("eu" | "bo"))
                 && nodes[noun]
                     .head
                     .is_some_and(|head| nodes[head].upos == UPos::Verb))
-                || (matches!(base_lang, Some("kl" | "bo"))
+                || (base_lang == Some("kl")
                     && nodes[noun].head.is_some_and(|head| {
                         nodes[head].upos == UPos::Verb
                             && (nodes.iter().any(|dep| {
@@ -8239,9 +8254,9 @@ impl<'a> Chunker<'a> {
                 && nodes[predicate].features.iter().any(|f| {
                     f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")
                 });
-        let is_ergative_verb = (language.as_str().split('-').next() == Some("eu")
+        let is_ergative_verb = (matches!(language.as_str().split('-').next(), Some("eu" | "bo"))
             && nodes[predicate].upos == UPos::Verb)
-            || (matches!(language.as_str().split('-').next(), Some("kl" | "bo"))
+            || (language.as_str().split('-').next() == Some("kl")
                 && nodes[predicate].upos == UPos::Verb
                 && nodes.iter().any(|dep| {
                     dep.head == Some(predicate) && dep.relation.relation == UniversalRelation::Obj

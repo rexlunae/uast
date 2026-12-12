@@ -7095,11 +7095,11 @@ impl Translator {
             } else {
                 std::collections::HashSet::new()
             };
-        let ergative_verbs: std::collections::HashSet<usize> = if to_base == "eu" {
+        let ergative_verbs: std::collections::HashSet<usize> = if matches!(to_base, "eu" | "bo") {
             (0..out.words.len())
                 .filter(|&idx| out.words[idx].upos == UPos::Verb)
                 .collect()
-        } else if matches!(to_base, "kl" | "bo") {
+        } else if to_base == "kl" {
             (0..out.words.len())
                 .filter(|&idx| {
                     out.words[idx].upos == UPos::Verb

@@ -575,4 +575,43 @@ fn wave18_world_languages_bring_builtin_profiles_to_180() {
             detected
         );
     }
+
+    // Regression: intransitive `run` + `when` parses as temporal `Advcl` (`uast:when_sconj`),
+    // NOT an indirect interrogative `Ccomp` (`uast:when`).
+    let ran_when = SentenceAnalysis::read("The child ran when the dog saw the house.", &en)
+        .expect("reads temporal when after intransitive ran");
+    let saw_word = ran_when
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form == "saw")
+        .expect("saw token");
+    assert_eq!(
+        saw_word.relation.relation,
+        uast_core::UniversalRelation::Advcl,
+        "`saw` after `ran when` must attach as Advcl, not Ccomp"
+    );
+    let when_word = ran_when
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.form == "when")
+        .expect("when token");
+    assert_eq!(
+        when_word.concept.as_ref().map(|c| c.as_str()),
+        Some("uast:when_sconj"),
+        "`when` after `ran` must carry temporal `uast:when_sconj`"
+    );
+
+    // Regression: Tibetan subject-only transitive `The dog saw.` keeps ergative
+    // `ཁྱིས་` so round-tripping preserves `dog` as subject (never swapping to object).
+    let bo = tag("bo");
+    let dog_saw = SentenceAnalysis::read("The dog saw.", &en).expect("reads en The dog saw.");
+    let bo_dog_saw = dog_saw.realize(&en, &bo, &[]).expect("en->bo The dog saw.");
+    assert_eq!(bo_dog_saw, "ཁྱིས་མཐོང་སོང།");
+    let back = SentenceAnalysis::read(&bo_dog_saw, &bo)
+        .expect("reads bo ཁྱིས་མཐོང་སོང།")
+        .realize(&bo, &en, &[])
+        .expect("bo->en ཁྱིས་མཐོང་སོང།");
+    assert_eq!(back, "Dog saw.");
 }
