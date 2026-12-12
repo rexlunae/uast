@@ -836,13 +836,27 @@ impl<'a> Realizer<'a> {
                 previous = Edge::Attached;
             }
             // The longest run the language fuses wins; anything else is one word.
+            // In French, `de + le -> du` and `à + le -> au` are blocked when
+            // `le` elides onto the following vowel/mute-h word (`de l'enfant`,
+            // `de l'homme`, `à l'enfant`, `à l'homme`).
             let mut width = (1..=emit_len - at)
                 .rev()
                 .find(|&width| {
-                    profile
-                        .fusions
-                        .iter()
-                        .any(|fusion| fusion.writes(&forms[at..at + width]))
+                    let blocked_fr_contraction = lang_base == "fr"
+                        && width == 2
+                        && at + 2 < emit_len
+                        && matches!(forms[at].to_lowercase().as_str(), "de" | "à")
+                        && forms[at + 1].eq_ignore_ascii_case("le")
+                        && (starts_with_french_vowel(&forms[at + 2])
+                            || profile
+                                .fusions
+                                .iter()
+                                .any(|fusion| fusion.writes(&forms[at + 1..at + 3])));
+                    !blocked_fr_contraction
+                        && profile
+                            .fusions
+                            .iter()
+                            .any(|fusion| fusion.writes(&forms[at..at + width]))
                 })
                 .unwrap_or(1);
             let mut token = if width == 1 {
@@ -3791,7 +3805,7 @@ pub(crate) fn adposition_governed_case(
         {
             Some("Case=Dat".parse().expect("Case=Dat"))
         }
-        "de" if matches!(adp_lemma, "ohne" | "für" | "durch") => {
+        "de" if matches!(adp_lemma, "ohne" | "für" | "durch" | "über") => {
             Some("Case=Acc".parse().expect("Case=Acc"))
         }
         "de" if adp_lemma == "als" => Some("Case=Nom".parse().expect("Case=Nom")),
@@ -3813,7 +3827,9 @@ pub(crate) fn adposition_governed_case(
         "pl" if matches!(adp_lemma, "bez" | "od" | "do") => {
             Some("Case=Gen".parse().expect("Case=Gen"))
         }
-        "eo" if adp_lemma == "en" => Some("Case=Nom".parse().expect("Case=Nom")),
+        "eo" if matches!(adp_lemma, "en" | "el" | "pri" | "kun") => {
+            Some("Case=Nom".parse().expect("Case=Nom"))
+        }
         _ => None,
     }
 }

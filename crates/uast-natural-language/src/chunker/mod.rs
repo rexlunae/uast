@@ -7482,6 +7482,18 @@ impl<'a> Chunker<'a> {
                     && nodes[owner].relation.relation == UniversalRelation::Obl
                 {
                     nodes[idx].concept = Some("uast:to".parse().expect("uast:to"));
+                } else if matches!(lang_base, "fr" | "es") && adp_lemma == "de" {
+                    if nodes[owner].relation.relation == UniversalRelation::Nmod {
+                        nodes[idx].concept = Some("uast:of".parse().expect("uast:of"));
+                    } else if nodes[owner].relation.relation == UniversalRelation::Obl
+                        && nodes[owner].head.is_some_and(|h| {
+                            nodes[h].concept.as_ref().is_some_and(|c| {
+                                matches!(c.as_str(), "uast:go" | "uast:come" | "uast:run")
+                            })
+                        })
+                    {
+                        nodes[idx].concept = Some("uast:from".parse().expect("uast:from"));
+                    }
                 }
             }
         }
