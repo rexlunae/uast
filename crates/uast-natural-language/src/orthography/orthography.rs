@@ -20,6 +20,11 @@ pub struct Orthography {
     /// `Child says "is house big?"` vs Spanish `Ella preguntó: «¿Vienes?».`).
     #[serde(default)]
     pub absorbs_period_after_quoted_terminal: bool,
+    /// Whether an adverbial subordinate clause introduced by a subordinating
+    /// `mark` (`weil`, `wenn`, `falls`) is set off from its matrix clause by a
+    /// comma (required in German: `Das Haus ist groß, weil ...`).
+    #[serde(default)]
+    pub separates_subordinate_clauses_with_comma: bool,
 }
 
 impl Default for Orthography {
@@ -37,6 +42,7 @@ impl Orthography {
             spacing: Spacing::Space,
             cased: true,
             absorbs_period_after_quoted_terminal: false,
+            separates_subordinate_clauses_with_comma: false,
         }
     }
 
@@ -46,6 +52,7 @@ impl Orthography {
             spacing: Spacing::None,
             cased: false,
             absorbs_period_after_quoted_terminal: false,
+            separates_subordinate_clauses_with_comma: false,
         }
     }
 
@@ -53,6 +60,13 @@ impl Orthography {
     /// direct quotation that already ends in `?` or `!`.
     pub fn absorbing_period_after_quoted_terminal(mut self) -> Self {
         self.absorbs_period_after_quoted_terminal = true;
+        self
+    }
+
+    /// Marks this orthography as separating marked adverbial subordinate
+    /// clauses from their matrix clause with a comma.
+    pub fn separating_subordinate_clauses_with_comma(mut self) -> Self {
+        self.separates_subordinate_clauses_with_comma = true;
         self
     }
 

@@ -286,14 +286,25 @@ impl Catalog {
                     seed_concept("i"),
                 ),
                 concept(
-                    intransitive(entry(UPos::Verb, "sit", &[("sat", &["Tense=Past"])])),
+                    intransitive(entry(
+                        UPos::Verb,
+                        "sit",
+                        &[
+                            ("sat", &["Tense=Past"]),
+                            ("sitting", &["Tense=Pres", "VerbForm=Part"]),
+                        ],
+                    )),
                     seed_concept("sit"),
                 ),
                 concept(
                     intransitive(entry(
                         UPos::Verb,
                         "run",
-                        &[("ran", &["Tense=Past"]), ("run", &["Mood=Imp"])],
+                        &[
+                            ("ran", &["Tense=Past"]),
+                            ("run", &["Mood=Imp"]),
+                            ("running", &["Tense=Pres", "VerbForm=Part"]),
+                        ],
                     )),
                     seed_concept("run"),
                 ),
@@ -654,7 +665,12 @@ impl Catalog {
                     seed_concept("book"),
                 ),
                 concept(
-                    entry_in(ja, UPos::Verb, "読む", &[("読む", &["Tense=Pres"])]),
+                    transitive(entry_in(
+                        ja,
+                        UPos::Verb,
+                        "読む",
+                        &[("読む", &["Tense=Pres"])],
+                    )),
                     seed_concept("read"),
                 ),
                 concept(

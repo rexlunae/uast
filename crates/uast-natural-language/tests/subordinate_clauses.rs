@@ -45,6 +45,7 @@ fn quiet_and_say_store() -> PackStore {
     let en = tag("en");
     let de = tag("de");
     let es = tag("es");
+    let ru = tag("ru");
 
     let mut ja_pack = LanguagePack::new(PackMetadata {
         name: "Milestone 7 Ja Pack".to_string(),
@@ -132,11 +133,32 @@ fn quiet_and_say_store() -> PackStore {
         ],
     ));
 
+    let mut ru_pack = LanguagePack::new(PackMetadata {
+        name: "Milestone 7 Ru Pack".to_string(),
+        language: ru.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    ru_pack.catalog.lexicon.push(lexeme(
+        &ru,
+        "тихий",
+        UPos::Adj,
+        "wn:01908923-a",
+        &[
+            ("тихий", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+            ("тихая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+            ("тихое", &["Gender=Neut", "Number=Sing", "Case=Nom"]),
+            ("тихие", &["Number=Plur", "Case=Nom"]),
+        ],
+    ));
+
     let mut store = PackStore::with_builtins();
     store.add(ja_pack);
     store.add(en_pack);
     store.add(de_pack);
     store.add(es_pack);
+    store.add(ru_pack);
     store
 }
 
@@ -146,6 +168,7 @@ fn japanese_na_adjective_predicates_cross_bidirectionally_with_tense_and_polarit
     let en = tag("en");
     let de = tag("de");
     let es = tag("es");
+    let ru = tag("ru");
     let store = quiet_and_say_store();
 
     // 1. One Japanese `na`-adjective analysis lowers to English, German, and
@@ -195,6 +218,21 @@ fn japanese_na_adjective_predicates_cross_bidirectionally_with_tense_and_polarit
             .translate_sentence("家は静かじゃない。", &ja, &en, &[])
             .expect("ja na-adj colloquial neg -> en"),
         "House is not quiet."
+    );
+    // Dropping Japanese present copula `じゃない` into bare-predicate Russian
+    // must still preserve clause negation via `не` (and Russian subject gender
+    // agreement on the predicate adjective).
+    assert_eq!(
+        store
+            .translate_sentence("猫は静かじゃない。", &ja, &ru, &[])
+            .expect("ja na-adj colloquial neg -> ru masc"),
+        "Кот не тихий."
+    );
+    assert_eq!(
+        store
+            .translate_sentence("犬は静かじゃない。", &ja, &ru, &[])
+            .expect("ja na-adj colloquial neg -> ru fem"),
+        "Собака не тихая."
     );
     assert_eq!(
         store
@@ -299,6 +337,53 @@ fn subordinate_adverbial_clauses_transfer_across_verb_last_and_svo_languages() {
             .expect("ja なら advcl -> en"),
         "Child reads book if house is big."
     );
+    // Bare Japanese `na`-adjective before `なら` (`静かなら`) crosses bidirectionally
+    // without emitting ungrammatical `*静かだなら`.
+    assert_eq!(
+        store
+            .translate_sentence("家が静かなら、子供が本を読む。", &ja, &en, &[])
+            .expect("ja bare na-adj なら -> en"),
+        "Child reads book if house is quiet."
+    );
+    assert_eq!(
+        store
+            .translate_sentence(
+                "The child reads the book if the house is quiet.",
+                &en,
+                &ja,
+                &[]
+            )
+            .expect("en if na-adj -> ja"),
+        "家が静かなら子供が本を読む。"
+    );
+    assert_eq!(
+        store
+            .translate_sentence(
+                "The child reads the book if the house was quiet.",
+                &en,
+                &ja,
+                &[]
+            )
+            .expect("en if past na-adj -> ja"),
+        "家が静かだったなら子供が本を読む。"
+    );
+    assert_eq!(
+        store
+            .translate_sentence(
+                "The child reads the book if the house is not quiet.",
+                &en,
+                &ja,
+                &[]
+            )
+            .expect("en if negated na-adj -> ja"),
+        "家が静かではないなら子供が本を読む。"
+    );
+    // `if` after a transitive verb without an object (`I know if ...`) is
+    // ambiguous between an embedded polar question and a conditional adverbial.
+    assert!(
+        SentenceAnalysis::read("I know if the house is big.", &en).is_err(),
+        "ambiguous embedded-question `if` after transitive verb must be refused"
+    );
 
     // 4. English trailing & leading subordinate clauses -> Japanese.
     assert_eq!(
@@ -357,14 +442,26 @@ fn subordinate_adverbial_clauses_transfer_across_verb_last_and_svo_languages() {
             .expect("reads English verbal because")
             .realize(&en, &de, &[])
             .expect("en verbal because -> de"),
-        "Das Haus ist groß weil der Hund den Mann sieht."
+        "Das Haus ist groß, weil der Hund den Mann sieht."
     );
     assert_eq!(
         SentenceAnalysis::read("The dog sees the man because the house is big.", &en)
             .expect("reads English copular because")
             .realize(&en, &de, &[])
             .expect("en copular because -> de"),
-        "Der Hund sieht den Mann weil das Haus groß ist."
+        "Der Hund sieht den Mann, weil das Haus groß ist."
+    );
+    // Fronted German V2 subordinate clause (`Weil ..., sieht ...`).
+    let de_fronted_weil = SentenceAnalysis::read(
+        "Weil der Hund den Mann sieht, sieht der Mann den Hund.",
+        &de,
+    )
+    .expect("reads fronted German V2 weil clause");
+    assert_eq!(
+        de_fronted_weil
+            .realize(&de, &en, &[])
+            .expect("fronted German weil -> en"),
+        "The man sees the dog because the dog sees the man."
     );
     assert!(
         SentenceAnalysis::read("Das Haus ist groß, weil der Hund der Mann sieht.", &de).is_err(),
@@ -397,10 +494,13 @@ fn subordinate_adverbial_clauses_transfer_across_verb_last_and_svo_languages() {
 fn additive_focus_bidirectional_quotes_and_japanese_progressive_aspect() {
     let ja = tag("ja");
     let en = tag("en");
+    let de = tag("de");
     let store = quiet_and_say_store();
 
-    // 1. Additive focus `も` <-> `also` preserves which constituent is focused
-    // and never inserts duplicate `が` alongside `も`.
+    // 1. Additive focus `も` <-> `also` preserves which constituent is focused,
+    // assigns `Obj` (not `Obl`) to a second `も`-marked argument of a transitive
+    // verb, refuses ambiguous lone `も`-arguments before transitive verbs, and
+    // never inserts duplicate `が` alongside `も`.
     assert_eq!(
         SentenceAnalysis::read("私も本を読む。", &ja)
             .expect("reads ja 私も")
@@ -408,12 +508,31 @@ fn additive_focus_bidirectional_quotes_and_japanese_progressive_aspect() {
             .expect("ja 私も -> en"),
         "I also read book."
     );
+    let obj_also = SentenceAnalysis::read("私は本も読む。", &ja).expect("reads ja 本も");
+    assert!(
+        obj_also
+            .analysis
+            .words
+            .iter()
+            .any(|w| w.lemma.as_deref() == Some("本")
+                && w.relation.relation == UniversalRelation::Obj),
+        "本も after a subject before transitive 読む must attach as Obj, not Obl: {:?}",
+        obj_also.analysis.words
+    );
     assert_eq!(
-        SentenceAnalysis::read("私は本も読む。", &ja)
-            .expect("reads ja 本も")
-            .realize(&ja, &en, &[])
-            .expect("ja 本も -> en"),
+        obj_also.realize(&ja, &en, &[]).expect("ja 本も -> en"),
         "I read book also."
+    );
+    assert!(
+        SentenceAnalysis::read("本も読む。", &ja).is_err(),
+        "lone も-marked argument before transitive verb is ambiguous between subject and object"
+    );
+    assert_eq!(
+        SentenceAnalysis::read("家も大きい。", &ja)
+            .expect("reads ja 家も大きい")
+            .realize(&ja, &en, &[])
+            .expect("ja 家も大きい -> en"),
+        "House also is big."
     );
     assert_eq!(
         SentenceAnalysis::read("I also read the book.", &en)
@@ -453,14 +572,66 @@ fn additive_focus_bidirectional_quotes_and_japanese_progressive_aspect() {
             .expect("en quoted verbal question -> ja"),
         "子供が「犬が家を見るか？」と言う"
     );
+    // Direct quote inside leading AND trailing subordinate clauses attaches to
+    // the clause-local reporting verb (`says`), not the matrix verb (`read`/`sees`).
+    let leading_sub_quote = store
+        .read_sentence(
+            "Because the child says \"the house is quiet\", I read the book.",
+            &en,
+        )
+        .expect("reads quote inside leading subordinate clause");
+    let leading_ccomp = leading_sub_quote
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.relation.relation == UniversalRelation::Ccomp)
+        .expect("quoted ccomp");
+    assert_eq!(
+        leading_ccomp
+            .head
+            .and_then(|h| leading_sub_quote.analysis.words[h].lemma.as_deref()),
+        Some("say"),
+        "quote inside leading subordinate clause must attach to `say`"
+    );
+    assert_eq!(
+        store
+            .realize_analysis(&leading_sub_quote, &en, &ja, &[])
+            .expect("en leading sub quote -> ja"),
+        "子供が「家が静かだ」と言うから私が本を読む。"
+    );
+    let trailing_sub_quote = store
+        .read_sentence(
+            "The dog sees the man because the child says \"the house is quiet\".",
+            &en,
+        )
+        .expect("reads quote inside trailing subordinate clause");
+    let trailing_ccomp = trailing_sub_quote
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.relation.relation == UniversalRelation::Ccomp)
+        .expect("quoted ccomp");
+    assert_eq!(
+        trailing_ccomp
+            .head
+            .and_then(|h| trailing_sub_quote.analysis.words[h].lemma.as_deref()),
+        Some("say"),
+        "quote inside trailing subordinate clause must attach to `say`, not `see`"
+    );
 
     // 3. Japanese standard (`〜ている`/`〜でいる`) and colloquial contracted
-    // (`〜てる`/`〜でる`) progressive aspect de-inflection and transfer.
+    // (`〜てる`/`〜でる`) progressive aspect de-inflection and transfer:
+    // lowers to English progressive (`be` + `-ing` participle) and refuses
+    // targets that cannot express progressive aspect without silent loss.
     for (surface, expected_en) in [
-        ("子供は本を読んでいる。", "Child reads book."),
-        ("子供は本を読んでる。", "Child reads book."),
-        ("子供は本を読んでいなかった。", "Child did not read book."),
-        ("子供は本を読んでなかった。", "Child did not read book."),
+        ("子供は本を読んでいる。", "Child is reading book."),
+        ("子供は本を読んでる。", "Child is reading book."),
+        (
+            "子供は本を読んでいなかった。",
+            "Child was not reading book.",
+        ),
+        ("子供は本を読んでなかった。", "Child was not reading book."),
+        ("子供は本を読んでいるか？", "Is child reading book?"),
     ] {
         let parsed = SentenceAnalysis::read(surface, &ja).expect(surface);
         let root = parsed.analysis.root().expect("root");
@@ -477,4 +648,9 @@ fn additive_focus_bidirectional_quotes_and_japanese_progressive_aspect() {
             "failed on {surface:?}"
         );
     }
+    let ja_prog = SentenceAnalysis::read("子供は本を読んでいる。", &ja).expect("ja prog");
+    assert!(
+        ja_prog.realize(&ja, &de, &[]).is_err(),
+        "progressive aspect must not be silently dropped when lowering into German"
+    );
 }

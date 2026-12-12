@@ -211,6 +211,25 @@ impl LanguageProfile {
                     &[],
                     "s",
                 ),
+                SuffixRule::replacing_within(
+                    &[UPos::Verb],
+                    &["Tense=Pres", "VerbForm=Part"],
+                    &["ie"],
+                    "ying",
+                ),
+                SuffixRule::of(
+                    &[UPos::Verb],
+                    &["Tense=Pres", "VerbForm=Part"],
+                    &["ee"],
+                    "ing",
+                ),
+                SuffixRule::replacing_within(
+                    &[UPos::Verb],
+                    &["Tense=Pres", "VerbForm=Part"],
+                    &["e"],
+                    "ing",
+                ),
+                SuffixRule::of(&[UPos::Verb], &["Tense=Pres", "VerbForm=Part"], &[], "ing"),
             ],
             fusions: Vec::new(),
             relatives: vec![
@@ -450,7 +469,9 @@ impl LanguageProfile {
             null_subject: NullSubject::when(&["Mood=Imp"]),
             clause_order: ClauseOrder::SubjectFirst,
             case_marking: CaseMarking::None,
-            orthography: Orthography::spaced().absorbing_period_after_quoted_terminal(),
+            orthography: Orthography::spaced()
+                .absorbing_period_after_quoted_terminal()
+                .separating_subordinate_clauses_with_comma(),
             numbers: NumberFormat::german(),
             inflects: vec![
                 FeatureName::NUMBER,
@@ -943,6 +964,7 @@ impl LanguageProfile {
                 spacing: Spacing::Space,
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
+                separates_subordinate_clauses_with_comma: false,
             },
             numbers: NumberFormat::english(),
             inflects: Vec::new(),
@@ -1146,6 +1168,7 @@ impl LanguageProfile {
                 spacing: Spacing::Space,
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
+                separates_subordinate_clauses_with_comma: false,
             },
             numbers: NumberFormat::ungrouped(),
             inflects: vec![FeatureName::GENDER, FeatureName::NUMBER],

@@ -41,23 +41,39 @@ struct QuotedComplement {
     mark: Option<(String, Span)>,
 }
 
-/// Appends extracted direct-quoted complements as `ccomp` children of `analysis`'s
-/// verbal matrix root, with `PunctSide=Ini`/`Fin` quotes and any quotative `mark`.
+/// Returns the index of the first `,` token outside any balanced quotation.
+fn find_comma_outside_quotes(tokens: &[(String, TokenKind, Span)]) -> Option<usize> {
+    let mut double_ascii = false;
+    let mut curly = 0usize;
+    let mut guillemet = 0usize;
+    for (idx, (tok, kind, _)) in tokens.iter().enumerate() {
+        match tok.as_str() {
+            "\"" => double_ascii = !double_ascii,
+            "“" => curly += 1,
+            "”" => curly = curly.saturating_sub(1),
+            "«" => guillemet += 1,
+            "»" => guillemet = guillemet.saturating_sub(1),
+            "," if *kind == TokenKind::Symbol && !double_ascii && curly == 0 && guillemet == 0 => {
+                return Some(idx);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Appends extracted direct-quoted complements as `ccomp` children of the
+/// governing verbal predicate closest to each quotation in source order, with
+/// `PunctSide=Ini`/`Fin` quotes and any quotative `mark`.
 fn attach_quoted_ccomps(
     analysis: &mut DependencyAnalysis,
     quoted_ccomps: Vec<QuotedComplement>,
+    verb_last: bool,
 ) -> Result<(), LanguageError> {
     if quoted_ccomps.is_empty() {
         return Ok(());
     }
-    let outer_root = analysis
-        .root()
-        .ok_or_else(|| LanguageError::new("quoted complement requires a matrix clause root"))?;
-    if analysis.words[outer_root].upos != UPos::Verb {
-        return Err(LanguageError::new(
-            "quoted complement requires a verbal matrix predicate",
-        ));
-    }
+    let outer_count = analysis.words.len();
     let ini_feat: Feature = "PunctSide=Ini".parse().expect("PunctSide=Ini");
     let fin_feat: Feature = "PunctSide=Fin".parse().expect("PunctSide=Fin");
     for QuotedComplement {
@@ -67,6 +83,40 @@ fn attach_quoted_ccomps(
         mark,
     } in quoted_ccomps
     {
+        // Locate the governing reporting verb by source position:
+        // - In verb-last languages (Japanese `「...」と言う`), the verb follows
+        //   the closing quote (`span.start >= close_span.end`).
+        // - In SVO/V2 languages (English `... says "..."`), the verb precedes
+        //   the opening quote (`span.end <= open_span.start`).
+        let governor = if verb_last {
+            (0..outer_count)
+                .filter(|&i| {
+                    analysis.words[i].upos == UPos::Verb
+                        && analysis.words[i]
+                            .span
+                            .is_some_and(|s| s.start >= close_span.end)
+                })
+                .min_by_key(|&i| analysis.words[i].span.map(|s| s.start).unwrap_or(u64::MAX))
+                .or_else(|| {
+                    analysis
+                        .root()
+                        .filter(|&r| analysis.words[r].upos == UPos::Verb)
+                })
+        } else {
+            (0..outer_count)
+                .filter(|&i| {
+                    analysis.words[i].upos == UPos::Verb
+                        && analysis.words[i]
+                            .span
+                            .is_some_and(|s| s.end <= open_span.start)
+                })
+                .max_by_key(|&i| analysis.words[i].span.map(|s| s.end).unwrap_or(0))
+        };
+        let Some(governor) = governor else {
+            return Err(LanguageError::new(
+                "quoted complement requires a governing verbal predicate",
+            ));
+        };
         let Some(inner_root_rel) = inner.root() else {
             return Err(LanguageError::new("quoted clause has no root"));
         };
@@ -75,7 +125,7 @@ fn attach_quoted_ccomps(
         for mut word in inner.words {
             word.head = match word.head {
                 Some(head) => Some(offset + head),
-                None => Some(outer_root),
+                None => Some(governor),
             };
             if word.relation.relation == UniversalRelation::Root {
                 word.relation = DependencyRelation {
@@ -244,6 +294,37 @@ impl<'a> Chunker<'a> {
         mut tokens: Vec<(String, TokenKind, Span)>,
         language: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
+        // Check for a leading adverbial subordinate clause (`Because ..., ...`
+        // or German `Weil ..., sieht ...`) BEFORE extracting direct quotations,
+        // ignoring commas inside quotes, so each clause keeps and attaches its
+        // own quotations to its own reporting verb.
+        if ClauseOrder::of(self.profile) != ClauseOrder::VerbLast
+            && tokens.len() >= 4
+            && let Some(sconj_word) = self.sconj_candidate(&tokens[0].0, tokens[0].2, language)
+            && let Some(comma_idx) = find_comma_outside_quotes(&tokens)
+            && comma_idx >= 2
+            && comma_idx + 1 < tokens.len()
+        {
+            let sub_tokens = tokens[1..comma_idx].to_vec();
+            let main_tokens = tokens[comma_idx + 1..].to_vec();
+            let parsed_pair = if self.profile.order.verb_second {
+                self.analyse_v2_subordinate_tokens(sub_tokens, language)
+                    .and_then(|sub| {
+                        self.analyse_v2_after_fronted_clause(main_tokens, language)
+                            .map(|main| (sub, main))
+                    })
+            } else {
+                self.analyse_tokens(sub_tokens, language).and_then(|sub| {
+                    self.analyse_tokens(main_tokens, language)
+                        .map(|main| (sub, main))
+                })
+            };
+            if let Ok((sub_analysis, mut main_analysis)) = parsed_pair {
+                attach_advcl(&mut main_analysis, sub_analysis, Some(&sconj_word))?;
+                return Ok(main_analysis);
+            }
+        }
+
         // Extract balanced direct quotes (`"..."`, `“...”`, `«...»`) in
         // non-VerbLast clauses before stripping trailing punctuation, so
         // `The child says "is the house big?"` keeps `?` inside the quote and
@@ -311,33 +392,6 @@ impl<'a> Chunker<'a> {
             tokens.pop();
         }
         punctuation.reverse();
-
-        // Leading adverbial subordinate clause (`Because the house is big, the
-        // child reads the book.`): an opening `Sconj` followed by a clause, a
-        // clause-boundary comma, and the matrix clause.
-        if ClauseOrder::of(self.profile) != ClauseOrder::VerbLast
-            && tokens.len() >= 4
-            && let Some(comma_idx) = tokens
-                .iter()
-                .position(|(tok, kind, _)| *kind == TokenKind::Symbol && tok == ",")
-            && comma_idx >= 2
-            && comma_idx + 1 < tokens.len()
-            && let Some(sconj_word) = self.sconj_candidate(&tokens[0].0, tokens[0].2, language)
-        {
-            let sub_tokens = tokens[1..comma_idx].to_vec();
-            let mut main_tokens = tokens[comma_idx + 1..].to_vec();
-            for (sym, span) in &punctuation {
-                main_tokens.push((sym.clone(), TokenKind::Symbol, *span));
-            }
-            if let (Ok(sub_analysis), Ok(mut main_analysis)) = (
-                self.analyse_tokens(sub_tokens, language),
-                self.analyse_tokens(main_tokens, language),
-            ) {
-                attach_advcl(&mut main_analysis, sub_analysis, Some(&sconj_word))?;
-                attach_quoted_ccomps(&mut main_analysis, quoted_ccomps)?;
-                return Ok(main_analysis);
-            }
-        }
 
         // Strip an optional clause-boundary comma immediately before a trailing
         // subordinating conjunction (e.g. German *Das Haus ist groß, weil ...*).
@@ -415,8 +469,151 @@ impl<'a> Chunker<'a> {
                 ),
             }
         })?;
-        attach_quoted_ccomps(&mut analysis, quoted_ccomps)?;
+        attach_quoted_ccomps(&mut analysis, quoted_ccomps, false)?;
         Ok(analysis)
+    }
+
+    /// Parses the body of a fronted verb-final subordinate clause in a V2
+    /// language (e.g. German `der Hund den Mann sieht` from `Weil der Hund den
+    /// Mann sieht, sieht der Mann den Hund.`).
+    fn analyse_v2_subordinate_tokens(
+        &self,
+        tokens: Vec<(String, TokenKind, Span)>,
+        language: &LanguageTag,
+    ) -> Result<DependencyAnalysis, LanguageError> {
+        let (word_candidates, multiword_tokens) = self.words_candidates(&tokens, language)?;
+        try_word_readings(&word_candidates, |words| {
+            let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
+            let mut nodes: Vec<SyntacticWord> = words
+                .iter()
+                .map(|word| SyntacticWord {
+                    form: word.form.clone(),
+                    lemma: Some(word.lemma.clone()),
+                    upos: word.upos,
+                    xpos: None,
+                    features: word.features.clone(),
+                    head: None,
+                    relation: "dep".parse().expect("a relation"),
+                    span: word.span,
+                    misc: None,
+                    concept: word.concept.clone(),
+                    morphemes: word.morphemes.clone(),
+                })
+                .collect();
+            let mut at = 0;
+            let root = self.v2_subordinate_clause(&words, &mut nodes, &mut at, language)?;
+            self.predicate_agreement(&words, &mut nodes, root, language)?;
+            self.case_from_relation(&words, &mut nodes, language)?;
+            self.finish(
+                &forms,
+                words.len(),
+                nodes,
+                at,
+                root,
+                Vec::new(),
+                multiword_tokens.clone(),
+            )
+        })
+    }
+
+    /// Parses the matrix clause of a V2 sentence whose first constituent slot
+    /// is already filled by a fronted subordinate clause (e.g. German
+    /// `sieht der Mann den Hund.` or `ist das Haus groß.` after `Weil ...,`).
+    fn analyse_v2_after_fronted_clause(
+        &self,
+        mut tokens: Vec<(String, TokenKind, Span)>,
+        language: &LanguageTag,
+    ) -> Result<DependencyAnalysis, LanguageError> {
+        let mut punctuation = Vec::new();
+        while let Some((text, kind, span)) = tokens.last() {
+            if *kind != TokenKind::Symbol {
+                break;
+            }
+            punctuation.push((text.clone(), *span));
+            tokens.pop();
+        }
+        punctuation.reverse();
+        let (word_candidates, multiword_tokens) = self.words_candidates(&tokens, language)?;
+        try_word_readings(&word_candidates, |words| {
+            let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
+            let mut nodes: Vec<SyntacticWord> = words
+                .iter()
+                .map(|word| SyntacticWord {
+                    form: word.form.clone(),
+                    lemma: Some(word.lemma.clone()),
+                    upos: word.upos,
+                    xpos: None,
+                    features: word.features.clone(),
+                    head: None,
+                    relation: "dep".parse().expect("a relation"),
+                    span: word.span,
+                    misc: None,
+                    concept: word.concept.clone(),
+                    morphemes: word.morphemes.clone(),
+                })
+                .collect();
+            let mut at = 0;
+            let root = match words.get(at).map(|w| w.upos) {
+                Some(UPos::Verb) => self.verbal(&words, &mut nodes, &mut at, None, language)?,
+                Some(UPos::Aux) => {
+                    let cop = at;
+                    at += 1;
+                    let subject =
+                        self.noun_phrase_inner(&words, &mut nodes, &mut at, language, true)?;
+                    let mut post_modifiers = Vec::new();
+                    while words.get(at).is_some_and(|word| {
+                        word.upos == UPos::Adv
+                            || (word.upos == UPos::Part
+                                && word
+                                    .features
+                                    .iter()
+                                    .any(|f| f.name == FeatureName::POLARITY))
+                    }) {
+                        post_modifiers.push(at);
+                        at += 1;
+                    }
+                    let pred = match words.get(at).map(|w| w.upos) {
+                        Some(UPos::Adj) => {
+                            let adj = at;
+                            at += 1;
+                            adj
+                        }
+                        Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
+                            self.noun_phrase(&words, &mut nodes, &mut at, language)?
+                        }
+                        _ => {
+                            return Err(LanguageError::new(
+                                "expected a predicate after fronted-clause V2 copula",
+                            ));
+                        }
+                    };
+                    nodes[pred].head = None;
+                    nodes[pred].relation = "root".parse().expect("a relation");
+                    self.attach(&mut nodes, subject, pred, UniversalRelation::Nsubj);
+                    self.attach(&mut nodes, cop, pred, UniversalRelation::Cop);
+                    for modifier in post_modifiers {
+                        self.attach(&mut nodes, modifier, pred, UniversalRelation::Advmod);
+                    }
+                    pred
+                }
+                _ => {
+                    return Err(LanguageError::new(
+                        "a V2 matrix clause after a fronted subordinate clause must open with the finite verb or copula",
+                    ));
+                }
+            };
+            self.predicate_agreement(&words, &mut nodes, root, language)?;
+            self.case_from_relation(&words, &mut nodes, language)?;
+            self.finish(
+                &forms,
+                words.len(),
+                nodes,
+                at,
+                root,
+                punctuation.clone(),
+                multiword_tokens.clone(),
+            )
+        })
     }
 
     fn sconj_candidate(&self, surface: &str, span: Span, language: &LanguageTag) -> Option<Word> {
@@ -662,7 +859,7 @@ impl<'a> Chunker<'a> {
             }
         };
 
-        attach_quoted_ccomps(&mut analysis, quoted_ccomps)?;
+        attach_quoted_ccomps(&mut analysis, quoted_ccomps, true)?;
         Ok(analysis)
     }
 
@@ -1636,6 +1833,25 @@ impl<'a> Chunker<'a> {
                     self.attach(nodes, phrase, verb, UniversalRelation::Obl);
                 }
                 Some(UPos::Sconj) => {
+                    // `if` immediately after a transitive verb with no direct
+                    // object (`I know if the house is big`) is ambiguous
+                    // between an embedded polar question (`whether`) and a
+                    // conditional adverbial; refuse rather than misreading it
+                    // as a condition.
+                    let is_if = words[*at]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:if")
+                        || words[*at].lemma.eq_ignore_ascii_case("if");
+                    if is_if
+                        && object.is_none()
+                        && self.valency_of(&words[verb], language) == Some(true)
+                    {
+                        return Err(LanguageError::new(format!(
+                            "{:?} after {:?} without an object is ambiguous between an embedded question and a conditional clause",
+                            words[*at].form, words[verb].form
+                        )));
+                    }
                     // Adverbial subordinators (`because`, `when`, `if`, `after`)
                     // attach as `advcl` at clause level rather than as a verb's
                     // reported `ccomp` complement (`that`).
@@ -2386,6 +2602,16 @@ impl<'a> Chunker<'a> {
         punctuation: Vec<(String, Span)>,
         language: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
+        self.particle_clause_inner(words, punctuation, language, false)
+    }
+
+    fn particle_clause_inner(
+        &self,
+        words: Vec<Word>,
+        punctuation: Vec<(String, Span)>,
+        language: &LanguageTag,
+        allow_bare_na_adj: bool,
+    ) -> Result<DependencyAnalysis, LanguageError> {
         let CaseMarking::Particles(markers) = &self.profile.case_marking else {
             return Err(LanguageError::new(
                 "the profile marks no phrase with a particle, so a verb-final clause has no roles to read",
@@ -2419,8 +2645,11 @@ impl<'a> Chunker<'a> {
                 };
                 let sub_words = words[..split_idx].to_vec();
                 let main_words = words[split_idx + 1..].to_vec();
-                let sub_analysis = self.particle_clause(sub_words, Vec::new(), language)?;
-                let mut main_analysis = self.particle_clause(main_words, punctuation, language)?;
+                let allow_bare_na = is_ja && mark_word.lemma == "なら";
+                let sub_analysis =
+                    self.particle_clause_inner(sub_words, Vec::new(), language, allow_bare_na)?;
+                let mut main_analysis =
+                    self.particle_clause_inner(main_words, punctuation, language, false)?;
                 attach_advcl(&mut main_analysis, sub_analysis, Some(&mark_word))?;
                 return Ok(main_analysis);
             }
@@ -2486,8 +2715,9 @@ impl<'a> Chunker<'a> {
                 }
                 if end > 0
                     && words[end - 1].upos == UPos::Adj
-                    && (language.as_str().split('-').next() == Some("ja")
-                        && crate::translate::is_japanese_i_adjective(&words[end - 1].lemma))
+                    && is_ja
+                    && (crate::translate::is_japanese_i_adjective(&words[end - 1].lemma)
+                        || allow_bare_na_adj)
                 {
                     Some(end - 1)
                 } else {
@@ -2613,7 +2843,11 @@ impl<'a> Chunker<'a> {
                 )));
             }
             let noun = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
-            let mut phrase = Phrase { noun, marker: None };
+            let mut phrase = Phrase {
+                noun,
+                marker: None,
+                focus_also: false,
+            };
             // A の glues its phrase to the noun that follows it: 日本の活火山 is
             // one phrase, the possessor 日本 said as a `case` of 活火山. Only の
             // glues: が, を and に name a role, so they end a phrase -- 富士山が
@@ -2641,6 +2875,7 @@ impl<'a> Chunker<'a> {
                 phrase = Phrase {
                     noun: head,
                     marker: None,
+                    focus_also: false,
                 };
             }
             if glued {
@@ -2660,14 +2895,21 @@ impl<'a> Chunker<'a> {
                 let second = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
                 self.attach(&mut nodes, particle, second, UniversalRelation::Cc);
                 self.attach(&mut nodes, second, noun, UniversalRelation::Conj);
-                phrases.push(Phrase { noun, marker: None });
+                phrases.push(Phrase {
+                    noun,
+                    marker: None,
+                    focus_also: false,
+                });
                 continue;
             }
             if at < content_end && is_ja && words[at].form == "も" && words[at].upos == UPos::Adv {
                 // Additive focus `も` (`私も`, `本も`) attaches to the focused
                 // nominal as `advmod` (`uast:also`) while leaving its syntactic
-                // role to positional assignment, just like topic `は`.
+                // role to positional assignment, except that `assign_phrases`
+                // refuses ambiguous `も`-only arguments where `も` could have
+                // replaced either `が` or `を`.
                 self.attach(&mut nodes, at, phrase.noun, UniversalRelation::Advmod);
+                phrase.focus_also = true;
                 at += 1;
                 phrases.push(phrase);
                 continue;
@@ -2683,7 +2925,7 @@ impl<'a> Chunker<'a> {
             phrases.push(phrase);
         }
 
-        self.assign_phrases(&mut nodes, &phrases, clause_root, &words, language);
+        self.assign_phrases(&mut nodes, &phrases, clause_root, &words, language)?;
         // Trailing words after the predicate: sentence-final particles (`よ`,
         // `ね`, `か`, `の`) attach as `discourse`, while auxiliaries attach as `aux`.
         for node in &mut nodes[predicate + 1..] {
@@ -2768,7 +3010,7 @@ impl<'a> Chunker<'a> {
         predicate: usize,
         words: &[Word],
         language: &LanguageTag,
-    ) {
+    ) -> Result<(), LanguageError> {
         let named: Vec<Option<UniversalRelation>> = phrases
             .iter()
             .map(|phrase| {
@@ -2778,6 +3020,10 @@ impl<'a> Chunker<'a> {
                     .and_then(|(_, marker)| phrase_role(marker))
             })
             .collect();
+        let unnamed_count = named.iter().filter(|role| role.is_none()).count();
+        let predicate_valency = self.valency_of(&words[predicate], language);
+        let is_non_copula_verb =
+            words[predicate].upos == UPos::Verb && words[predicate].lemma != "だ";
         // A phrase a particle names keeps that name, and it claims it before
         // any phrase is placed by position: in 富士山は…静岡県が… the が gives
         // 静岡県 the subject, and the topic falls back to a role still free.
@@ -2809,6 +3055,32 @@ impl<'a> Chunker<'a> {
         for (index, phrase) in phrases.iter().enumerate() {
             let mut role = by_place[index];
             let mut steps = 0;
+            // Additive `も` replaces case particles `が` and `を`, so a single
+            // `も`-marked argument before a transitive or unknown-valency verb
+            // (`本も読む。`) is genuinely ambiguous between subject and object,
+            // and a second `も`-marked argument after a subject with unknown
+            // verb valency is ambiguous between object and oblique.
+            if phrase.focus_also && named[index].is_none() && is_non_copula_verb {
+                if !taken.contains(&UniversalRelation::Nsubj)
+                    && !taken.contains(&UniversalRelation::Obj)
+                    && unnamed_count == 1
+                    && predicate_valency != Some(false)
+                {
+                    return Err(LanguageError::new(format!(
+                        "{:?} with `も` before {:?} is ambiguous between subject and object",
+                        words[phrase.noun].form, words[predicate].form
+                    )));
+                }
+                if taken.contains(&UniversalRelation::Nsubj)
+                    && !taken.contains(&UniversalRelation::Obj)
+                    && predicate_valency.is_none()
+                {
+                    return Err(LanguageError::new(format!(
+                        "{:?} with `も` after a subject before {:?} has ambiguous grammatical role because verb valency is unknown",
+                        words[phrase.noun].form, words[predicate].form
+                    )));
+                }
+            }
             // The subject a phrase takes by position is already spoken for:
             // where the verb is one that takes an object, and no object is
             // spoken for yet, the next bare noun is what the verb acts on and
@@ -2818,7 +3090,7 @@ impl<'a> Chunker<'a> {
                 && matches!(role, UniversalRelation::Nsubj | UniversalRelation::Obl)
                 && taken.contains(&UniversalRelation::Nsubj)
                 && !taken.contains(&UniversalRelation::Obj)
-                && self.valency_of(&words[predicate], language) == Some(true)
+                && predicate_valency == Some(true)
             {
                 role = UniversalRelation::Obj;
             }
@@ -2840,6 +3112,7 @@ impl<'a> Chunker<'a> {
                 self.attach(nodes, *particle, phrase.noun, marker.own);
             }
         }
+        Ok(())
     }
 
     /// Everything after the clause: punctuation, and nothing else.

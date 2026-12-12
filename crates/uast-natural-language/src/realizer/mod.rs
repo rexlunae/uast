@@ -140,7 +140,49 @@ impl<'a> Realizer<'a> {
         } else {
             forms.len()
         };
+        // Identify marked `advcl` boundaries when the target orthography sets
+        // subordinate clauses off with commas (e.g. German `..., weil ...`).
+        let marked_advcl_owner: Vec<Option<usize>> =
+            if profile.orthography.separates_subordinate_clauses_with_comma {
+                let marked_advcls: std::collections::HashSet<usize> = analysis
+                    .words
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, word)| {
+                        (word.relation.relation == UniversalRelation::Advcl
+                            && analysis.words.iter().any(|dep| {
+                                dep.head == Some(idx)
+                                    && dep.relation.relation == UniversalRelation::Mark
+                            }))
+                        .then_some(idx)
+                    })
+                    .collect();
+                (0..analysis.words.len())
+                    .map(|idx| {
+                        let mut curr = Some(idx);
+                        while let Some(node) = curr {
+                            if marked_advcls.contains(&node) {
+                                return Some(node);
+                            }
+                            curr = analysis.words[node].head;
+                        }
+                        None
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
         while at < emit_len {
+            if profile.orthography.separates_subordinate_clauses_with_comma
+                && at > 0
+                && !marked_advcl_owner.is_empty()
+                && marked_advcl_owner[order[at]] != marked_advcl_owner[order[at - 1]]
+                && !matches!(forms[at - 1].as_str(), "," | ";" | ":" | "." | "!" | "?")
+                && !matches!(forms[at].as_str(), "," | ";" | ":" | "." | "!" | "?")
+            {
+                text.push(',');
+                previous = Edge::Attached;
+            }
             // The longest run the language fuses wins; anything else is one word.
             let width = (1..=emit_len - at)
                 .rev()

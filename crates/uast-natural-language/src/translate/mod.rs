@@ -567,6 +567,7 @@ impl Translator {
         let do_aux_concept: ConceptId = "uast:do_aux".parse().expect("uast:do_aux");
         let can_modal_concept: ConceptId = "uast:can_modal".parse().expect("uast:can_modal");
         let q_particle_concept: ConceptId = "uast:q_particle".parse().expect("uast:q_particle");
+        let if_concept: ConceptId = "uast:if".parse().expect("uast:if");
         let neg_feature: Feature = "Polarity=Neg".parse().expect("Polarity=Neg");
         let int_feature: Feature = "Mood=Int".parse().expect("Mood=Int");
         let past_feature: Feature = "Tense=Past".parse().expect("Tense=Past");
@@ -699,6 +700,7 @@ impl Translator {
         let mut explicit_origins = std::collections::HashSet::new();
         let mut source_negated_origins = std::collections::HashSet::new();
         let mut source_potential_origins = std::collections::HashSet::new();
+        let mut source_progressive_origins = std::collections::HashSet::new();
         let mut source_interrogative_origins = std::collections::HashSet::new();
         let mut source_past_origins = std::collections::HashSet::new();
         for (idx, word) in source.words.iter().enumerate() {
@@ -736,6 +738,7 @@ impl Translator {
             }
             let entry = self.choose(from, to, &lemma, &word_features, lexicon);
             let mut resolved_lexically = false;
+            let mut drop_nara_copula = false;
             if let Some((_, _, phrase)) = entry {
                 resolved_lexically = true;
                 explicit_origins.insert(at);
@@ -813,7 +816,49 @@ impl Translator {
                                     })
                                     .is_some_and(|expr| is_japanese_i_adjective(&expr.lemma))
                             });
+                    // In Japanese conditional `なら` clauses, a plain present
+                    // affirmative `na`-adjective omits `だ` (`家が静かなら…`,
+                    // not `*家が静かだなら…`), while past/negative keep `だった`
+                    // / `ではない`.
+                    let head_is_japanese_nara_na_adj = to_base == "ja"
+                        && concept == ConceptId::COPULA
+                        && out.words[at].relation.relation == UniversalRelation::Cop
+                        && !word_features.contains(&neg_feature)
+                        && !word_features.iter().any(|f| {
+                            (f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() != "Pres"))
+                                || f.name.as_str() == "Polite"
+                        })
+                        && out.words[at].head.is_some_and(|head_idx| {
+                            out.words.get(head_idx).is_some_and(|head| {
+                                head.upos == UPos::Adj
+                                    && head.relation.relation == UniversalRelation::Advcl
+                                    && !head.features.contains(&neg_feature)
+                            }) && out.words.iter().any(|dep| {
+                                if dep.head != Some(head_idx)
+                                    || dep.relation.relation != UniversalRelation::Mark
+                                {
+                                    return false;
+                                }
+                                let dep_lemma = dep.lemma.as_deref().unwrap_or(&dep.form);
+                                dep.concept.as_ref() == Some(&if_concept)
+                                    || dep_lemma == "なら"
+                                    || self
+                                        .source_concept(
+                                            from,
+                                            dep_lemma,
+                                            dep.upos,
+                                            dep.relation.relation,
+                                        )
+                                        .as_ref()
+                                        == Some(&if_concept)
+                            })
+                        });
+                    if head_is_japanese_nara_na_adj {
+                        drop_nara_copula = true;
+                    }
                     if !head_is_japanese_i_adj
+                        && !head_is_japanese_nara_na_adj
                         && let Some(target_expr) = self.choose_concept(
                             to,
                             &concept,
@@ -928,11 +973,22 @@ impl Translator {
                         .is_some_and(|head| head.relation.relation == UniversalRelation::Advmod);
                 if drop_article
                     || drop_present_copula
+                    || drop_nara_copula
                     || drop_case_particle
                     || drop_question_particle
                     || drop_quotative_mark
                     || drop_adverbial_particle
                 {
+                    // Dropping a negated present-tense copula (e.g. Japanese
+                    // `じゃない` -> Russian bare predicate) must still preserve
+                    // clause polarity on the predicate head so Structural
+                    // insertion 2 inserts `не`.
+                    if drop_present_copula
+                        && word_features.contains(&neg_feature)
+                        && let Some(head) = out.words[at].head
+                    {
+                        source_negated_origins.insert(head);
+                    }
                     *dropped = true;
                     continue;
                 }
@@ -1057,6 +1113,15 @@ impl Translator {
             if carried_pot && !kept_pot {
                 source_potential_origins.insert(at);
             }
+            let carried_prog = carried.iter().any(|f| {
+                f.name == FeatureName::ASPECT && f.values.iter().any(|v| v.as_str() == "Prog")
+            });
+            let kept_prog = kept.iter().any(|f| {
+                f.name == FeatureName::ASPECT && f.values.iter().any(|v| v.as_str() == "Prog")
+            });
+            if carried_prog && !kept_prog {
+                source_progressive_origins.insert(at);
+            }
             out.words[at].features = kept.clone();
             // One loss per feature per hop, counting the words that carried it.
             lost.sort();
@@ -1164,6 +1229,12 @@ impl Translator {
                                 let src = &source.words[orig];
                                 let src_lemma = src.lemma.as_deref().unwrap_or(&src.form);
                                 is_japanese_i_adjective(src_lemma)
+                                    || (src.relation.relation == UniversalRelation::Advcl
+                                        && source.words.iter().any(|dep| {
+                                            dep.head == Some(orig)
+                                                && dep.relation.relation == UniversalRelation::Mark
+                                                && dep.lemma.as_deref() == Some("なら")
+                                        }))
                             }));
                     let target_is_ja_i_adj = to_base == "ja"
                         && word.upos == UPos::Adj
@@ -1440,11 +1511,15 @@ impl Translator {
             decrement_loss(&mut losses, &FeatureName::POLARITY);
         }
 
-        // Structural insertion 3: English modal `can` (for source `Mood=Pot`,
-        // e.g. Japanese *読める* / *読めない* / *言えない*) and English `do`-support
-        // (`do`/`does`/`did`) for negated finite lexical verbs without an `Aux`.
+        // Structural insertion 3: English progressive `be` + `-ing` participle
+        // (for source `Aspect=Prog`, e.g. Japanese *読んでいる* / *読んでいなかった*),
+        // English modal `can` (for source `Mood=Pot`, e.g. Japanese *読める* /
+        // *読めない* / *言えない*), and English `do`-support (`do`/`does`/`did`)
+        // for negated or interrogative finite lexical verbs without an `Aux`.
+        let mut lowered_progressive_origins = std::collections::HashSet::new();
         if to_base == "en" {
             let inf_feature: Feature = "VerbForm=Inf".parse().expect("VerbForm=Inf");
+            let part_feature: Feature = "VerbForm=Part".parse().expect("VerbForm=Part");
             let verb_indices: Vec<usize> = (0..out.words.len())
                 .filter(|&idx| out.words[idx].upos == UPos::Verb)
                 .collect();
@@ -1469,6 +1544,8 @@ impl Translator {
                 };
                 let is_potential =
                     origins[verb_idx].is_some_and(|orig| source_potential_origins.contains(&orig));
+                let is_progressive = origins[verb_idx]
+                    .is_some_and(|orig| source_progressive_origins.contains(&orig));
                 let is_interrogative = origins[verb_idx]
                     .is_some_and(|orig| source_interrogative_origins.contains(&orig));
                 let is_negated = out.words.iter().any(|dep| {
@@ -1485,13 +1562,85 @@ impl Translator {
                         )
                 });
                 let is_imperative = target.null_subject.allows(&out.words[verb_idx].features);
-                if (is_potential || is_interrogative || (is_negated && !is_imperative))
+                if (is_potential
+                    || is_progressive
+                    || is_interrogative
+                    || (is_negated && !is_imperative))
                     && subject_idx.is_none()
                 {
                     return Err(LanguageError::new(format!(
                         "target language {to} requires an explicit subject for {:?}, but the source does not identify one",
                         out.words[verb_idx].form
                     )));
+                }
+                if is_potential && is_progressive {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot yet combine potential mood and progressive aspect on {:?}",
+                        out.words[verb_idx].form
+                    )));
+                }
+                if is_progressive {
+                    let subj_idx = subject_idx.expect("progressive subject checked above");
+                    let subj = &out.words[subj_idx];
+                    let (subject_person, subject_number) =
+                        subject_agreement(&out.words, subj_idx, to, lexicon);
+                    let Some(subject_person) = subject_person else {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} cannot choose progressive auxiliary agreement for subject {:?} whose person is unknown",
+                            subj.form
+                        )));
+                    };
+                    let mut be_features = vec![tense.clone(), subject_person.clone()];
+                    if let Some(subject_number) = subject_number {
+                        be_features.push(subject_number);
+                    } else if !subject_person.values.iter().any(|v| v.as_str() == "2") {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} cannot choose progressive auxiliary agreement for subject {:?} whose number is unknown",
+                            subj.form
+                        )));
+                    }
+                    if let Some(be_expr) = self.choose_concept(
+                        to,
+                        &ConceptId::COPULA,
+                        UPos::Aux,
+                        UniversalRelation::Aux,
+                        &be_features,
+                        lexicon,
+                    ) {
+                        let mut features = be_expr.features;
+                        for f in be_features {
+                            if !features.iter().any(|own| own.name == f.name) {
+                                features.push(f);
+                            }
+                        }
+                        let mut verb_features = vec![pres_feature.clone(), part_feature.clone()];
+                        if is_interrogative {
+                            verb_features.push(int_feature.clone());
+                        }
+                        out.words[verb_idx].features = verb_features;
+                        out.words.push(SyntacticWord {
+                            form: be_expr.lemma.clone(),
+                            lemma: Some(be_expr.lemma),
+                            upos: be_expr.upos.unwrap_or(UPos::Aux),
+                            xpos: None,
+                            features,
+                            head: Some(verb_idx),
+                            relation: DependencyRelation {
+                                relation: UniversalRelation::Aux,
+                                subtype: None,
+                            },
+                            span: None,
+                            misc: None,
+                            concept: Some(ConceptId::COPULA),
+                            morphemes: Vec::new(),
+                        });
+                        origins.push(None);
+                        if let Some(orig) = origins[verb_idx] {
+                            lowered_progressive_origins.insert(orig);
+                        }
+                        decrement_loss(&mut losses, &FeatureName::ASPECT);
+                        continue;
+                    }
                 }
                 if is_potential
                     && let Some(can_expr) = self.choose_concept(
@@ -1604,6 +1753,21 @@ impl Translator {
                         ));
                     }
                 }
+            }
+        }
+
+        // Refuse silent aspect loss when progressive aspect (`Aspect=Prog`) was
+        // dropped by the target and not lowered structurally (e.g. English
+        // `be` + present participle).
+        for (idx, origin) in origins.iter().enumerate().take(out.words.len()) {
+            if let Some(orig) = origin
+                && source_progressive_origins.contains(orig)
+                && !lowered_progressive_origins.contains(orig)
+            {
+                return Err(LanguageError::new(format!(
+                    "target language {to} cannot express progressive aspect (`Aspect=Prog`) on {:?}",
+                    out.words[idx].form
+                )));
             }
         }
 
