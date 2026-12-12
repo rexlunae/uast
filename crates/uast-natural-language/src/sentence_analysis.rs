@@ -732,14 +732,59 @@ impl SentenceAnalysis {
                     && translated.analysis.words[role_node]
                         .head
                         .is_some_and(|clause_head| {
+                            let h = &translated.analysis.words[clause_head];
+                            let is_ru_exist_have = h
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:have")
+                                && h.lemma.as_deref() != Some("иметь")
+                                && !h.features.iter().any(|f| {
+                                    f.name == FeatureName::VERB_FORM
+                                        && f.values.iter().any(|v| v.as_str() == "Inf")
+                                });
+                            h.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:fear")
+                                || is_ru_exist_have
+                                || matches!(h.lemma.as_deref(), Some("бояться" | "есть"))
+                        });
+                let is_ru_have_subj = (to_base == "ru" || from_base == "ru")
+                    && to_base != from_base
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Nsubj
+                    && translated.analysis.words[role_node]
+                        .head
+                        .is_some_and(|clause_head| {
+                            let h = &translated.analysis.words[clause_head];
+                            h.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:have")
+                                && h.lemma.as_deref() != Some("иметь")
+                                && !h.features.iter().any(|f| {
+                                    f.name == FeatureName::VERB_FORM
+                                        && f.values.iter().any(|v| v.as_str() == "Inf")
+                                })
+                        });
+                let is_dat_help_obj = (matches!(to_base, "ru" | "de")
+                    || matches!(from_base, "ru" | "de"))
+                    && to_base != from_base
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Obj
+                    && translated.analysis.words[role_node]
+                        .head
+                        .is_some_and(|clause_head| {
                             translated.analysis.words[clause_head]
                                 .concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:fear")
-                                || translated.analysis.words[clause_head].lemma.as_deref()
-                                    == Some("бояться")
+                                .is_some_and(|c| c.as_str() == "uast:help")
+                                || matches!(
+                                    translated.analysis.words[clause_head].lemma.as_deref(),
+                                    Some("помогать" | "helfen")
+                                )
                         });
                 is_ru_gen_fear_obj
+                    || is_ru_have_subj
+                    || is_dat_help_obj
                     || (translated.analysis.words[role_node].relation.relation
                         == UniversalRelation::Nsubj
                         && translated.analysis.words[role_node]
@@ -828,12 +873,15 @@ impl SentenceAnalysis {
                 {
                     continue;
                 }
-                // Agreement gender belongs to the target noun and its
-                // grammatical agreement, not to the referent: masculine `дом`
-                // becomes feminine `casa`, and Russian past-verb gender
-                // (`видела`/`была`) agrees with the target subject. Semantic
-                // gender on pronouns (`UPos::Pron`) is still preserved.
-                let agreement_gender = feature.name == FeatureName::GENDER
+                // Agreement gender and Bantu noun class belong to the target
+                // noun and its grammatical agreement, not to the referent:
+                // masculine `дом` becomes feminine `casa`, Bemba class-7
+                // `icitabo` becomes Tumbuka class-5 `buku`, and Russian
+                // past-verb gender (`видела`/`была`) agrees with the target
+                // subject. Semantic gender on pronouns (`UPos::Pron`) is still
+                // preserved.
+                let agreement_gender = (feature.name == FeatureName::GENDER
+                    || (feature.name == FeatureName::NOUN_CLASS && source_tag != target_tag))
                     && (matches!(
                         source.upos,
                         UPos::Noun | UPos::Adj | UPos::Det | UPos::Verb | UPos::Aux

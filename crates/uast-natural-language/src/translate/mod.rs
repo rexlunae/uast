@@ -414,7 +414,8 @@ impl Translator {
                         let mut required: Vec<Feature> = features
                             .iter()
                             .filter(|feature| {
-                                let nominal_gender = feature.name == FeatureName::GENDER
+                                let nominal_gender = (feature.name == FeatureName::GENDER
+                                    || feature.name == FeatureName::NOUN_CLASS)
                                     && matches!(source_upos, UPos::Noun | UPos::Adj | UPos::Det);
                                 !nominal_gender
                                     && (profile.inflects.contains(&feature.name)
@@ -967,6 +968,11 @@ impl Translator {
                         .is_some_and(lexeme_has_synth_fut)
                     });
                 let target_verb_has_synth_fut = override_has_synth_fut
+                    || (to_base == "ru"
+                        && head_word
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:have"))
                     || head_word.concept.as_ref().is_some_and(|c| {
                         lexicon.iter().any(|lex| {
                             lex.language.is_compatible_with(to)
@@ -1407,6 +1413,28 @@ impl Translator {
                     && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
                 {
                     drop_inf_to.insert(idx);
+                }
+            }
+        }
+        let mut drop_poss_adp = std::collections::HashSet::new();
+        let poss_adp_concept: ConceptId = "uast:poss_adp".parse().expect("uast:poss_adp");
+        if to_base != "ru" {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation == UniversalRelation::Case
+                    && word.concept.as_ref() == Some(&poss_adp_concept)
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
+                    && word.head.is_some_and(|subj_idx| {
+                        out.words[subj_idx].relation.relation == UniversalRelation::Nsubj
+                            && out.words[subj_idx].head.is_some_and(|v_idx| {
+                                out.words[v_idx]
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:have")
+                                    && out.words[v_idx].lemma.as_deref() != Some("иметь")
+                            })
+                    })
+                {
+                    drop_poss_adp.insert(idx);
                 }
             }
         }
@@ -1855,11 +1883,12 @@ impl Translator {
                     fold_neg_heads.insert(neg_target);
                 }
             }
-        } else if matches!(to_base, "tr" | "sah") {
-            // Turkish and Yakut (Sakha) inflect negation directly on finite
-            // verbs (`görüyor` -> `görmüyor`, `көрөр` -> `көрбөт`) while
-            // keeping analytic `değil` / `буолбатах` on adjectival and nominal
-            // predicates (`Ev büyük değil.`, `Дьиэ улахан буолбатах.`).
+        } else if matches!(to_base, "tr" | "sah" | "ug" | "tyv") {
+            // Turkish, Yakut (Sakha), Uyghur, and Tuvan inflect negation
+            // directly on finite verbs (`görüyor` -> `görmüyor`, `көрөр` ->
+            // `көрбөт`, `كۆرىدۇ` -> `كۆرمەيدۇ`, `көөр` -> `көрбес`) while
+            // keeping analytic negation (`değil`/`буолбатах`/`ئەمەس`/`эвес`)
+            // on adjectival and nominal predicates.
             for (idx, word) in out.words.iter().enumerate() {
                 let is_neg = word.relation.relation == UniversalRelation::Advmod
                     && (word.concept.as_ref() == Some(&not_concept)
@@ -1974,6 +2003,45 @@ impl Translator {
                 {
                     fold_neg_words.insert(idx);
                     fold_neg_heads.insert(head);
+                }
+            }
+        }
+        // Russian present-tense negated possession (`uast:have`) fuses `не` +
+        // `есть` into `нет` (`У собаки нет дома.`), while past (`не было`) and
+        // future (`не будет`) keep analytic `не`.
+        if to_base == "ru" {
+            for (idx, word) in out.words.iter().enumerate() {
+                let is_neg = word.relation.relation == UniversalRelation::Advmod
+                    && (word.concept.as_ref() == Some(&not_concept)
+                        || word.features.contains(&neg_feature));
+                if !is_neg || (0..out.words.len()).any(|j| out.words[j].head == Some(idx)) {
+                    continue;
+                }
+                if let Some(head) = word.head
+                    && let Some(head_word) = out.words.get(head)
+                    && head_word.upos == UPos::Verb
+                    && head_word
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:have")
+                {
+                    let head_is_past_or_fut = source_future_origins.contains(&head)
+                        || head_word.features.contains(&past_feature)
+                        || head_word.features.contains(&fut_feature)
+                        || out.words.iter().any(|dep| {
+                            dep.head == Some(head)
+                                && dep.relation.relation == UniversalRelation::Aux
+                                && (dep.features.contains(&past_feature)
+                                    || dep.features.contains(&fut_feature))
+                        })
+                        || carried_from_do.get(&head).is_some_and(|feats| {
+                            feats.contains(&past_feature) || feats.contains(&fut_feature)
+                        })
+                        || carried_from_future_aux.contains_key(&head);
+                    if !head_is_past_or_fut {
+                        fold_neg_words.insert(idx);
+                        fold_neg_heads.insert(head);
+                    }
                 }
             }
         }
@@ -2203,6 +2271,7 @@ impl Translator {
                 || drop_cmp_more.contains(&at)
                 || drop_than_adp.contains(&at)
                 || drop_inf_to.contains(&at)
+                || drop_poss_adp.contains(&at)
                 || drop_sup_most.contains(&at)
                 || drop_sup_det.contains(&at)
                 || drop_perf_aux.contains(&at)
@@ -2905,6 +2974,9 @@ impl Translator {
             if inherits_noun_gender {
                 carried.retain(|feature| feature.name != FeatureName::GENDER);
             }
+            if to_base != from_base {
+                carried.retain(|feature| feature.name != FeatureName::NOUN_CLASS);
+            }
             // Adposition-governed nominal case (both obliques like `mit mir` and
             // locative predicates like `im Haus` / `в доме`) is governed by the
             // target adposition, not the source adposition — unless the oblique
@@ -3011,15 +3083,118 @@ impl Translator {
                     && to_base != from_base
                     && out.words[role_node].relation.relation == UniversalRelation::Obj
                     && out.words[role_node].head.is_some_and(|head| {
+                        let h = &out.words[head];
+                        let is_ru_exist_have = h
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:have")
+                            && h.lemma.as_deref() != Some("иметь")
+                            && !h.features.iter().any(|f| {
+                                f.name == FeatureName::VERB_FORM
+                                    && f.values.iter().any(|v| v.as_str() == "Inf")
+                            });
+                        h.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:fear")
+                            || is_ru_exist_have
+                            || matches!(h.lemma.as_deref(), Some("бояться" | "есть"))
+                    })
+            };
+            let crosses_ru_have_subj = {
+                let mut np_node = at;
+                if matches!(
+                    out.words[at].relation.relation,
+                    UniversalRelation::Det | UniversalRelation::Amod | UniversalRelation::Nummod
+                ) && let Some(h) = out.words[at].head
+                {
+                    np_node = h;
+                }
+                let mut role_node = np_node;
+                let mut steps = 0;
+                while steps < out.words.len()
+                    && out.words[role_node].relation.relation == UniversalRelation::Conj
+                    && let Some(h) = out.words[role_node].head
+                    && h < out.words.len()
+                    && matches!(out.words[h].upos, UPos::Noun | UPos::Propn | UPos::Pron)
+                {
+                    role_node = h;
+                    steps += 1;
+                }
+                (to_base == "ru" || from_base == "ru")
+                    && to_base != from_base
+                    && out.words[role_node].relation.relation == UniversalRelation::Nsubj
+                    && out.words[role_node].head.is_some_and(|head| {
+                        let h = &out.words[head];
+                        h.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:have")
+                            && h.lemma.as_deref() != Some("иметь")
+                            && !h.features.iter().any(|f| {
+                                f.name == FeatureName::VERB_FORM
+                                    && f.values.iter().any(|v| v.as_str() == "Inf")
+                            })
+                    })
+            };
+            let crosses_dat_help_obj = {
+                let mut np_node = at;
+                if matches!(
+                    out.words[at].relation.relation,
+                    UniversalRelation::Det | UniversalRelation::Amod | UniversalRelation::Nummod
+                ) && let Some(h) = out.words[at].head
+                {
+                    np_node = h;
+                }
+                let mut role_node = np_node;
+                let mut steps = 0;
+                while steps < out.words.len()
+                    && out.words[role_node].relation.relation == UniversalRelation::Conj
+                    && let Some(h) = out.words[role_node].head
+                    && h < out.words.len()
+                    && matches!(out.words[h].upos, UPos::Noun | UPos::Propn | UPos::Pron)
+                {
+                    role_node = h;
+                    steps += 1;
+                }
+                (matches!(to_base, "ru" | "de") || matches!(from_base, "ru" | "de"))
+                    && to_base != from_base
+                    && out.words[role_node].relation.relation == UniversalRelation::Obj
+                    && out.words[role_node].head.is_some_and(|head| {
                         out.words[head]
                             .concept
                             .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:fear")
-                            || out.words[head].lemma.as_deref() == Some("бояться")
+                            .is_some_and(|c| c.as_str() == "uast:help")
+                            || matches!(
+                                out.words[head].lemma.as_deref(),
+                                Some("помогать" | "helfen")
+                            )
                     })
             };
-            if crosses_ru_dative_modal_subj || crosses_ru_gen_fear_obj {
+            if crosses_ru_dative_modal_subj
+                || crosses_ru_gen_fear_obj
+                || crosses_ru_have_subj
+                || crosses_dat_help_obj
+            {
                 carried.retain(|feature| feature.name != FeatureName::CASE);
+            }
+            // Russian `uast:have` (`был`/`была`/`были`/`будет`/`будут`) carries
+            // Gender/Number/Person of the possessee (`Obj`) or impersonal 3sg/Neut,
+            // never the possessor (`Nsubj`), so strip agreement features when
+            // crossing between Russian and any other language.
+            if (to_base == "ru" || from_base == "ru")
+                && to_base != from_base
+                && out.words[at].upos == UPos::Verb
+                && out.words[at].lemma.as_deref() != Some("иметь")
+                && !out.words[at].features.iter().any(|f| {
+                    f.name == FeatureName::VERB_FORM && f.values.iter().any(|v| v.as_str() == "Inf")
+                })
+                && out.words[at]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:have")
+            {
+                carried.retain(|feature| {
+                    !matches!(feature.name.as_str(), "Person" | "Number" | "Gender")
+                });
             }
             // Evaluate clause-level `Mood=Int` separately from inflectional
             // moods (`Mood=Cnd`, `Mood=Pot`) so a combined `Mood=Cnd,Int`
@@ -6666,6 +6841,61 @@ impl Translator {
             }
         }
 
+        // Structural insertion: Russian possessive preposition `у` (`uast:poss_adp`)
+        // on the possessor subject (`Nsubj`) of `uast:have` (`У собаки есть дом.`,
+        // `У меня есть книга.`).
+        if to_base == "ru" {
+            let need_poss_adp: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].relation.relation == UniversalRelation::Nsubj
+                        && out.words[idx].head.is_some_and(|h| {
+                            out.words[h]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:have")
+                                && out.words[h].lemma.as_deref() != Some("иметь")
+                                && !out.words[h].features.iter().any(|f| {
+                                    f.name == FeatureName::VERB_FORM
+                                        && f.values.iter().any(|v| v.as_str() == "Inf")
+                                })
+                        })
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                                && dep.concept.as_ref() == Some(&poss_adp_concept)
+                        })
+                })
+                .collect();
+            for subj_idx in need_poss_adp {
+                if let Some(u_expr) = self.choose_concept(
+                    to,
+                    &poss_adp_concept,
+                    UPos::Adp,
+                    UniversalRelation::Case,
+                    &[],
+                    lexicon,
+                ) {
+                    out.words.push(SyntacticWord {
+                        form: u_expr.lemma.clone(),
+                        lemma: Some(u_expr.lemma.clone()),
+                        upos: UPos::Adp,
+                        xpos: None,
+                        features: Vec::new(),
+                        head: Some(subj_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Case,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(poss_adp_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
+        }
+
         // Assign target structural case (replacing any source structural case
         // such as Polish genitive of negation -> Russian accusative, and
         // handling Polish negated `Obj` -> `Case=Gen` and Turkish differential
@@ -6749,6 +6979,24 @@ impl Translator {
             .iter()
             .map(|&h| (out.words[h].relation.relation, out.words[h].head))
             .collect();
+        let ru_have_verbs: std::collections::HashSet<usize> = if to_base == "ru" {
+            (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Verb
+                        && out.words[idx].lemma.as_deref() != Some("иметь")
+                        && !out.words[idx].features.iter().any(|f| {
+                            f.name == FeatureName::VERB_FORM
+                                && f.values.iter().any(|v| v.as_str() == "Inf")
+                        })
+                        && out.words[idx]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:have")
+                })
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
         let ru_gen_obj_verbs: std::collections::HashSet<usize> = if to_base == "ru" {
             (0..out.words.len())
                 .filter(|&idx| {
@@ -6757,7 +7005,48 @@ impl Translator {
                             .concept
                             .as_ref()
                             .is_some_and(|c| c.as_str() == "uast:fear")
-                            || out.words[idx].lemma.as_deref() == Some("бояться"))
+                            || out.words[idx].lemma.as_deref() == Some("бояться")
+                            || (ru_have_verbs.contains(&idx) && negated_heads.contains(&idx)))
+                })
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+        let dat_obj_verbs: std::collections::HashSet<usize> = if matches!(to_base, "ru" | "de") {
+            (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Verb
+                        && (out.words[idx]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:help")
+                            || matches!(
+                                out.words[idx].lemma.as_deref(),
+                                Some("помогать" | "helfen")
+                            ))
+                })
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+        let ce_dat_subj_verbs: std::collections::HashSet<usize> = if to_base == "ce" {
+            (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Verb
+                        && (out.words[idx]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:see")
+                            || out.words[idx].lemma.as_deref() == Some("га"))
+                })
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+        let ce_erg_subj_verbs: std::collections::HashSet<usize> = if to_base == "ce" {
+            (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Verb && !ce_dat_subj_verbs.contains(&idx)
                 })
                 .collect()
         } else {
@@ -6769,19 +7058,44 @@ impl Translator {
                     && out.words[idx].relation.relation == UniversalRelation::Nummod
                     && out.words[idx].head.is_some_and(|h| {
                         let (h_rel, h_head) = effective_roles[h];
+                        (h_rel == UniversalRelation::Obj
+                            && h_head.is_some_and(|v| ru_gen_obj_verbs.contains(&v)))
+                            || (h_rel == UniversalRelation::Nsubj
+                                && h_head.is_some_and(|v| ru_have_verbs.contains(&v)))
+                    })
+            })
+            .collect();
+        let is_dat_obj_nummod: Vec<bool> = (0..out.words.len())
+            .map(|idx| {
+                matches!(to_base, "ru" | "de")
+                    && out.words[idx].relation.relation == UniversalRelation::Nummod
+                    && out.words[idx].head.is_some_and(|h| {
+                        let (h_rel, h_head) = effective_roles[h];
                         h_rel == UniversalRelation::Obj
-                            && h_head.is_some_and(|v| ru_gen_obj_verbs.contains(&v))
+                            && h_head.is_some_and(|v| dat_obj_verbs.contains(&v))
                     })
             })
             .collect();
         for (idx, word) in out.words.iter_mut().enumerate() {
             let (eff_rel, eff_head) = effective_roles[idx];
-            let assigned_case: Option<Feature> = if to_base == "ru"
+            let assigned_case: Option<Feature> = if (to_base == "ru"
                 && eff_rel == UniversalRelation::Nsubj
-                && eff_head.is_some_and(|head| ru_dative_modal_heads.contains(&head))
+                && eff_head.is_some_and(|head| ru_dative_modal_heads.contains(&head)))
+                || is_dat_obj_nummod[idx]
+                || (matches!(to_base, "ru" | "de")
+                    && eff_rel == UniversalRelation::Obj
+                    && eff_head.is_some_and(|head| dat_obj_verbs.contains(&head)))
+                || (to_base == "ce"
+                    && word.relation.relation == UniversalRelation::Nsubj
+                    && word
+                        .head
+                        .is_some_and(|head| ce_dat_subj_verbs.contains(&head)))
             {
                 Some(dat_case.clone())
             } else if is_ru_gen_obj_nummod[idx]
+                || (to_base == "ru"
+                    && eff_rel == UniversalRelation::Nsubj
+                    && eff_head.is_some_and(|head| ru_have_verbs.contains(&head)))
                 || (to_base == "ru"
                     && eff_rel == UniversalRelation::Obj
                     && eff_head.is_some_and(|head| ru_gen_obj_verbs.contains(&head)))
@@ -6790,17 +7104,29 @@ impl Translator {
                     && word.head.is_some_and(|head| negated_heads.contains(&head)))
             {
                 Some(gen_case.clone())
+            } else if to_base == "ru"
+                && eff_rel == UniversalRelation::Obj
+                && eff_head.is_some_and(|head| {
+                    ru_have_verbs.contains(&head) && !negated_heads.contains(&head)
+                })
+            {
+                Some(nom_case.clone())
             } else if to_base == "fi"
                 && word.relation.relation == UniversalRelation::Obj
                 && word.head.is_some_and(|head| negated_heads.contains(&head))
             {
                 Some(par_case.clone())
-            } else if matches!(to_base, "eu" | "kl")
+            } else if (matches!(to_base, "eu" | "kl")
                 && word.head.is_some_and(|head| ergative_verbs.contains(&head))
-                && word.relation.relation == UniversalRelation::Nsubj
+                && word.relation.relation == UniversalRelation::Nsubj)
+                || (to_base == "ce"
+                    && word
+                        .head
+                        .is_some_and(|head| ce_erg_subj_verbs.contains(&head))
+                    && word.relation.relation == UniversalRelation::Nsubj)
             {
                 Some(erg_case.clone())
-            } else if matches!(to_base, "eu" | "kl")
+            } else if matches!(to_base, "eu" | "kl" | "ce")
                 && matches!(
                     word.relation.relation,
                     UniversalRelation::Nsubj | UniversalRelation::Obj
