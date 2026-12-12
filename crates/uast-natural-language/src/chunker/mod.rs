@@ -3342,10 +3342,9 @@ impl<'a> Chunker<'a> {
                 return Ok(verb);
             }
             Some(UPos::Aux)
-                if words[*at]
-                    .concept
-                    .as_ref()
-                    .is_some_and(|c| *c == uast_core::ConceptId::COPULA) =>
+                if words[*at].concept.as_ref().is_some_and(|c| {
+                    *c == uast_core::ConceptId::COPULA || c.as_str() == "uast:loc_copula"
+                }) =>
             {
                 // Modal/future auxiliary + infinitive copula + predicate
                 // (e.g. English *will be big*, *will not be big*, *can be big*).
@@ -4299,9 +4298,21 @@ impl<'a> Chunker<'a> {
     ) -> Result<(bool, NominalCandidates), LanguageError> {
         let mut marked = false;
         let mut candidates = Vec::new();
+        let is_ru_paucal_gen = _language.as_str().split('-').next() == Some("ru")
+            && case.is_some_and(|c| {
+                c.name == FeatureName::CASE && c.values.iter().any(|v| v.as_str() == "Gen")
+            })
+            && nodes.iter().any(|dep| {
+                dep.head == Some(noun)
+                    && dep.relation.relation == UniversalRelation::Nummod
+                    && dep.concept.as_ref().is_some_and(|c| {
+                        matches!(c.as_str(), "uast:two" | "uast:three" | "uast:four")
+                    })
+            });
         for index in std::iter::once(noun).chain((0..nodes.len()).filter(|index| {
             nodes[*index].head == Some(noun)
                 && self.profile.agreement.agrees(&nodes[*index].relation)
+                && !(is_ru_paucal_gen && nodes[*index].relation.relation == UniversalRelation::Amod)
         })) {
             let word = &nodes[index];
             let entry = self
@@ -5200,6 +5211,67 @@ impl<'a> Chunker<'a> {
                             "Russian paucal numeral {:?} requires genitive singular, not {:?}",
                             nodes[num_idx].form, nodes[noun].form
                         )));
+                    }
+                    let noun_is_animate = nodes[noun].features.iter().any(|f| {
+                        f.name == FeatureName::ANIMACY
+                            && f.values.iter().any(|v| v.as_str() == "Anim")
+                    }) || noun_entry.is_some_and(|entry| {
+                        entry.inflections.iter().any(|inf| {
+                            inf.features.iter().any(|f| {
+                                f.name == FeatureName::ANIMACY
+                                    && f.values.iter().any(|v| v.as_str() == "Anim")
+                            })
+                        })
+                    });
+                    if nodes[noun].relation.relation == UniversalRelation::Obj && noun_is_animate {
+                        return Err(LanguageError::new(format!(
+                            "Russian animate accusative {:?} with paucal numeral {:?} requires genitive numeral forms",
+                            nodes[noun].form, nodes[num_idx].form
+                        )));
+                    }
+                    // Validate attributive adjectives modifying a Russian paucal
+                    // counted noun (`два больших дома`, `две большие/больших книги`):
+                    // they take plural genitive (or plural nominative for feminine).
+                    let noun_is_fem = nodes[noun].features.iter().any(|f| {
+                        f.name == FeatureName::GENDER
+                            && f.values.iter().any(|v| v.as_str() == "Fem")
+                    });
+                    for amod_idx in 0..nodes.len() {
+                        if nodes[amod_idx].head == Some(noun)
+                            && nodes[amod_idx].relation.relation == UniversalRelation::Amod
+                        {
+                            let amod_valid = self
+                                .catalog
+                                .lexicon
+                                .get(words[amod_idx].lexeme_index)
+                                .is_some_and(|entry| {
+                                    entry
+                                        .matching_inflections(&nodes[amod_idx].form)
+                                        .any(|inf| {
+                                            let is_plur = inf.features.iter().any(|f| {
+                                                f.name == FeatureName::NUMBER
+                                                    && f.values.contains(&FeatureValue::PLUR)
+                                            });
+                                            let ok_case = inf.features.iter().any(|f| {
+                                                f.covers(&gen_case)
+                                                    || (noun_is_fem && f.covers(&nom_case))
+                                            });
+                                            is_plur && ok_case
+                                        })
+                                });
+                            if !amod_valid {
+                                return Err(LanguageError::new(format!(
+                                    "Russian paucal modifier {:?} must be plural genitive for {:?}",
+                                    nodes[amod_idx].form, nodes[noun].form
+                                )));
+                            }
+                            nodes[amod_idx]
+                                .features
+                                .retain(|f| f.name != FeatureName::NUMBER);
+                            nodes[amod_idx]
+                                .features
+                                .push(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR));
+                        }
                     }
                     if let Some(num_lex) = self.catalog.lexicon.get(words[num_idx].lexeme_index)
                         && let Some(noun_gender) = nodes[noun]

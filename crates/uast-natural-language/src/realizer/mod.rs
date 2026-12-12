@@ -1813,17 +1813,26 @@ impl<'a> Realizer<'a> {
                 .map(|f| f.to_string());
             let is_nom = current_case.as_deref() == Some("Case=Nom");
             let is_acc = current_case.as_deref() == Some("Case=Acc");
+            let is_gen_roundtrip = current_case.as_deref() == Some("Case=Gen")
+                && matches!(
+                    word.relation.relation,
+                    UniversalRelation::Nsubj | UniversalRelation::Obj
+                );
             let is_animate = lexeme.inflections.iter().any(|inf| {
                 inf.features.iter().any(|f| {
                     f.name == FeatureName::ANIMACY && f.values.iter().any(|v| v.as_str() == "Anim")
                 })
             });
-            if is_paucal && is_acc && is_animate {
+            if is_paucal
+                && is_animate
+                && (is_acc
+                    || (is_gen_roundtrip && word.relation.relation == UniversalRelation::Obj))
+            {
                 return Err(LanguageError::new(format!(
                     "Russian animate accusative with paucal numeral for {lemma:?} requires genitive numeral forms"
                 )));
             }
-            if is_nom || is_acc {
+            if is_nom || is_acc || is_gen_roundtrip {
                 features.retain(|f| {
                     f.name != FeatureName::CASE
                         && f.name != FeatureName::NUMBER
@@ -1840,6 +1849,37 @@ impl<'a> Realizer<'a> {
                     .expect("Number"),
                 );
             }
+        }
+        // Attributive adjectives modifying a Russian numeral-counted noun in
+        // Nominative/Accusative position (`два больших дома`, `пять больших
+        // домов`) take genitive plural rather than the noun's surface singular
+        // or clause-level accusative.
+        if language.as_str().split('-').next() == Some("ru")
+            && word.upos == UPos::Adj
+            && word.relation.relation == UniversalRelation::Amod
+            && let Some(head_idx) = word.head
+            && matches!(
+                analysis.words[head_idx].relation.relation,
+                UniversalRelation::Nsubj | UniversalRelation::Obj
+            )
+            && analysis.dependents(head_idx).any(|dep| {
+                analysis.words[dep].relation.relation == UniversalRelation::Nummod
+                    && analysis.words[dep].concept.as_ref().is_some_and(|c| {
+                        matches!(
+                            c.as_str(),
+                            "uast:two" | "uast:three" | "uast:four" | "uast:five"
+                        )
+                    })
+            })
+        {
+            features.retain(|f| {
+                f.name != FeatureName::CASE
+                    && f.name != FeatureName::NUMBER
+                    && f.name != FeatureName::GENDER
+                    && f.name != FeatureName::ANIMACY
+            });
+            features.push("Case=Gen".parse().expect("Case=Gen"));
+            features.push("Number=Plur".parse().expect("Number=Plur"));
         }
 
         // Attributive adjective definiteness (e.g. Dutch `de grote hond` /

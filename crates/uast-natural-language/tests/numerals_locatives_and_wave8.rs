@@ -162,11 +162,33 @@ fn cardinal_numerals_and_russian_paucal_genitive_cross_translate_honestly() {
         "Five houses are big."
     );
     assert_eq!(
-        SentenceAnalysis::read("Два человека видят дом.", &ru)
-            .expect("reads ru Два человека видят дом")
+        SentenceAnalysis::read("Два ребёнка видят дом.", &ru)
+            .expect("reads ru Два ребёнка видят дом")
             .realize(&ru, &en, &[])
-            .expect("ru->en Два человека видят дом"),
-        "Two men see house."
+            .expect("ru->en Два ребёнка видят дом"),
+        "Two children see house."
+    );
+    // Same-language Russian paucal round-trip preserves genitive singular `дома`
+    // (must NOT drift to genitive plural `*два домов`).
+    assert_eq!(
+        ru_two.realize(&ru, &ru, &[]).expect("ru->ru два дома"),
+        "Собака видит два дома."
+    );
+    // Counted Russian noun phrases with attributive adjectives (`два больших дома`):
+    // both realization and parsing handle plural genitive `больших` + singular genitive `дома`.
+    assert_eq!(
+        SentenceAnalysis::read("The dog sees two big houses.", &en)
+            .expect("reads en two big houses")
+            .realize(&en, &ru, &[])
+            .expect("en->ru два больших дома"),
+        "Собака видит два больших дома."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собака видит два больших дома.", &ru)
+            .expect("reads ru два больших дома")
+            .realize(&ru, &en, &[])
+            .expect("ru->en два больших дома"),
+        "Dog sees two big houses."
     );
 
     // 5. Linguistic honesty: reject Russian numeral gender/case mismatches and
@@ -182,6 +204,10 @@ fn cardinal_numerals_and_russian_paucal_genitive_cross_translate_honestly() {
     assert!(
         SentenceAnalysis::read("Собака видит пять дом.", &ru).is_err(),
         "`пять` must reject nominative/accusative `дом`"
+    );
+    assert!(
+        SentenceAnalysis::read("Собака видит два ребёнка.", &ru).is_err(),
+        "Russian animate accusative `два ребёнка` must be rejected by the parser as well as the realizer"
     );
     assert!(
         SentenceAnalysis::read("The dog sees two children.", &en)
@@ -243,6 +269,31 @@ fn locative_prepositions_german_im_fusion_and_spanish_estar_cross_translate() {
             .realize(&de, &en, &[])
             .expect("de->en loc"),
         "The dog is in the house."
+    );
+    // German dative (`im Haus`) must NOT leak into Russian locative (`в доме`, not `*в дому`).
+    assert_eq!(
+        SentenceAnalysis::read("Der Hund ist im Haus.", &de)
+            .expect("reads de im fusion")
+            .realize(&de, &ru, &[])
+            .expect("de->ru loc"),
+        "Собака в доме."
+    );
+    // Modal + infinitive `estar` (`puede estar en la casa`) parses cleanly.
+    assert_eq!(
+        SentenceAnalysis::read("El perro puede estar en la casa.", &es)
+            .expect("reads es modal estar")
+            .realize(&es, &en, &[])
+            .expect("es->en modal estar"),
+        "The dog can be in the house."
+    );
+    // Possessive `de` predicates keep Spanish `ser` (`es`), never `estar` (`*está`).
+    let pt = tag("pt");
+    assert_eq!(
+        SentenceAnalysis::read("O livro é de um homem.", &pt)
+            .expect("reads pt possessive de predicate")
+            .realize(&pt, &es, &[])
+            .expect("pt->es possessive ser de"),
+        "El libro es de un hombre."
     );
     assert_eq!(
         SentenceAnalysis::read("El perro está en la casa.", &es)
@@ -454,8 +505,14 @@ fn wave8_world_languages_bring_builtin_profiles_to_80() {
         (
             "ceb",
             "The dog sees the house.",
-            "Nakakita ang iro sa balay.",
+            "Nagakita ang iro sa balay.",
             "The dog sees the house.",
+        ),
+        (
+            "ceb",
+            "The dog saw the house.",
+            "Nakakita ang iro sa balay.",
+            "The dog saw the house.",
         ),
     ];
 

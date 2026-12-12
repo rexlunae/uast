@@ -1464,6 +1464,10 @@ impl Translator {
                         dep.head == Some(head)
                             && dep.relation.relation == UniversalRelation::Case
                             && dep.upos == UPos::Adp
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:in")
                     })
                 })
             {
@@ -2491,28 +2495,27 @@ impl Translator {
             if inherits_noun_gender {
                 carried.retain(|feature| feature.name != FeatureName::GENDER);
             }
-            // Oblique nominal case is governed by the target adposition
-            // (`with me` Acc in English vs `mit mir` Dat in German), not the
-            // source adposition — unless the oblique is a bare instrumental
-            // passive agent (`Дом видится собакой.`).
-            let is_adp_governed_obl = out.words[at].relation.relation == UniversalRelation::Obl
-                && out.words.iter().any(|dep| {
-                    dep.head == Some(at)
-                        && dep.relation.relation == UniversalRelation::Case
-                        && dep.upos == UPos::Adp
-                        && !drop_by_agent.contains(
-                            &out.words
-                                .iter()
-                                .position(|w| std::ptr::eq(w, dep))
-                                .unwrap_or(usize::MAX),
-                        )
-                        && !drop_than_adp.contains(
-                            &out.words
-                                .iter()
-                                .position(|w| std::ptr::eq(w, dep))
-                                .unwrap_or(usize::MAX),
-                        )
-                });
+            // Adposition-governed nominal case (both obliques like `mit mir` and
+            // locative predicates like `im Haus` / `в доме`) is governed by the
+            // target adposition, not the source adposition — unless the oblique
+            // is a bare instrumental passive agent (`Дом видится собакой.`).
+            let is_adp_governed_obl = out.words.iter().any(|dep| {
+                dep.head == Some(at)
+                    && dep.relation.relation == UniversalRelation::Case
+                    && dep.upos == UPos::Adp
+                    && !drop_by_agent.contains(
+                        &out.words
+                            .iter()
+                            .position(|w| std::ptr::eq(w, dep))
+                            .unwrap_or(usize::MAX),
+                    )
+                    && !drop_than_adp.contains(
+                        &out.words
+                            .iter()
+                            .position(|w| std::ptr::eq(w, dep))
+                            .unwrap_or(usize::MAX),
+                    )
+            });
             if is_adp_governed_obl {
                 carried.retain(|feature| feature.name != FeatureName::CASE);
             }
@@ -2898,6 +2901,10 @@ impl Translator {
                         dep.head == Some(root_idx)
                             && dep.relation.relation == UniversalRelation::Case
                             && dep.upos == UPos::Adp
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:in")
                     });
                 let cop_concept = if is_locative_pred {
                     &loc_copula_concept

@@ -12780,8 +12780,8 @@ impl Catalog {
                         UPos::Verb,
                         "kita",
                         &[
-                            ("nakakita", &["Tense=Pres"]),
-                            ("nakita", &["Tense=Past"]),
+                            ("nagakita", &["Tense=Pres"]),
+                            ("nakakita", &["Tense=Past"]),
                             ("makakita", &["Tense=Fut"]),
                         ],
                     )),
