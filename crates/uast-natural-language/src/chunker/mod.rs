@@ -2431,19 +2431,24 @@ impl<'a> Chunker<'a> {
             }) {
                 lookahead += 1;
             }
-            let allowed = words.get(lookahead).is_some_and(|word| {
-                matches!(word.upos, UPos::Verb | UPos::Aux)
-                    && (self.profile.null_subject.allows(&word.features)
-                        || self
-                            .catalog
-                            .lexicon
-                            .get(word.lexeme_index)
-                            .is_some_and(|entry| {
-                                entry
-                                    .matching_inflections(&word.form)
-                                    .any(|inf| self.profile.null_subject.allows(&inf.features))
-                            }))
-            });
+            let allowed =
+                words.get(lookahead).is_some_and(|word| {
+                    let starts_like_command = !self.profile.orthography.cased
+                        || word.form.chars().next().is_some_and(char::is_uppercase)
+                        || words.iter().any(|w| {
+                            w.upos == UPos::Punct && matches!(w.form.as_str(), "!" | "！")
+                        });
+                    matches!(word.upos, UPos::Verb | UPos::Aux)
+                        && (self.profile.null_subject.allows(&word.features)
+                            || (starts_like_command
+                                && self.catalog.lexicon.get(word.lexeme_index).is_some_and(
+                                    |entry| {
+                                        entry.matching_inflections(&word.form).any(|inf| {
+                                            self.profile.null_subject.allows(&inf.features)
+                                        })
+                                    },
+                                )))
+                });
             if !allowed {
                 let found = words
                     .get(*at)
