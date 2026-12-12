@@ -2503,6 +2503,21 @@ impl<'a> Chunker<'a> {
                     }
                     *at += run.len();
                 }
+                // Sentence-final question particle (e.g. Chinese `吗`) closes
+                // the clause at clause level as `discourse`, not as a verbal
+                // `compound`.
+                Some(UPos::Part)
+                    if words[*at]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:q_particle")
+                        || words[*at].features.iter().any(|f| {
+                            f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| v.as_str() == "Int")
+                        }) =>
+                {
+                    break;
+                }
                 // Post-verbal negation particle (`pas` in French `ne voit pas`).
                 Some(UPos::Part)
                     if words[*at]
@@ -2752,7 +2767,7 @@ impl<'a> Chunker<'a> {
                 .concept
                 .as_ref()
                 .is_some_and(|c| c.as_str() == "uast:can_modal");
-            if !is_modal {
+            if !is_modal || !self.profile.inflects.contains(&FeatureName::VERB_FORM) {
                 return Ok(());
             }
             let entry = self.catalog.lexicon.get(words[verb].lexeme_index);
@@ -3190,6 +3205,24 @@ impl<'a> Chunker<'a> {
             self.predicate_agreement(&words, &mut nodes, sub, language)?;
             self.attach(&mut nodes, mark, sub, UniversalRelation::Mark);
             self.attach(&mut nodes, sub, root, UniversalRelation::Advcl);
+        }
+        // Sentence-final question particles in SVO languages (e.g. Chinese `吗`)
+        // attach to the clause root as `discourse` and mark `Mood=Int`.
+        if words.get(at).is_some_and(|word| {
+            word.upos == UPos::Part
+                && (word
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:q_particle")
+                    || word.features.iter().any(|f| {
+                        f.name == FeatureName::PRON_TYPE
+                            && f.values.iter().any(|v| v.as_str() == "Int")
+                    }))
+        }) {
+            let particle = at;
+            at += 1;
+            self.attach(&mut nodes, particle, root, UniversalRelation::Discourse);
+            add_mood_int(&mut nodes[root].features);
         }
         self.case_from_relation(&words, &mut nodes, language)?;
         self.finish(
@@ -4074,7 +4107,7 @@ impl<'a> Chunker<'a> {
         }
         let is_interrogative = punctuation
             .iter()
-            .any(|(symbol, _)| matches!(symbol.as_str(), "?" | "？"))
+            .any(|(symbol, _)| matches!(symbol.as_str(), "?" | "？" | "؟"))
             || nodes.iter().any(|node| {
                 node.head == Some(root)
                     && node.features.iter().any(|feature| {

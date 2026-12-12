@@ -322,6 +322,22 @@ impl Catalog {
                 concept(
                     transitive(entry(
                         UPos::Verb,
+                        "like",
+                        &[
+                            ("like", &["Tense=Pres"]),
+                            ("like", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("like", &["Number=Plur", "Tense=Pres"]),
+                            ("like", &["Person=2", "Tense=Pres"]),
+                            ("likes", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("liked", &["Tense=Past"]),
+                            ("like", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("like"),
+                ),
+                concept(
+                    transitive(entry(
+                        UPos::Verb,
                         "buy",
                         &[
                             ("bought", &["Tense=Past"]),
@@ -792,6 +808,19 @@ impl Catalog {
                 concept(
                     entry_in(ja, UPos::Noun, "猫", &[("猫", &[])]),
                     seed_concept("cat"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "犬", &[("犬", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ja,
+                        UPos::Verb,
+                        "見る",
+                        &[("見る", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
                 ),
                 // The words a hop from Korean into Japanese needs.
                 concept(
@@ -1270,6 +1299,50 @@ impl Catalog {
                     entry_in(zh, UPos::Adv, "也", &[("也", &[])]),
                     seed_concept("also"),
                 ),
+                concept(
+                    entry_in(zh, UPos::Part, "不", &[("不", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Aux, "能", &[("能", &[])]),
+                    seed_concept("can_modal"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Part, "吗", &[("吗", &["PronType=Int"])]),
+                    seed_concept("q_particle"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Adv, "为什么", &[("为什么", &["PronType=Int"])]),
+                    seed_concept("why"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Adp, "和", &[("和", &[])]),
+                    seed_concept("with"),
+                ),
+                concept(
+                    transitive(entry_in(zh, UPos::Verb, "读", &[("读", &[])])),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Noun, "书", &[("书", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Noun, "狗", &[("狗", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(zh, UPos::Verb, "看", &[("看", &[])])),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Noun, "孩子", &[("孩子", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Noun, "人", &[("人", &[])]),
+                    seed_concept("man"),
+                ),
             ],
         }
     }
@@ -1359,6 +1432,67 @@ impl Catalog {
                         &[("dua", &[]), ("kedua", &["NumType=Ord"])],
                     ),
                     seed_concept("two"),
+                ),
+                concept(
+                    entry_in(id, UPos::Part, "tidak", &[("tidak", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(id, UPos::Aux, "bisa", &[("bisa", &[])]),
+                    seed_concept("can_modal"),
+                ),
+                concept(
+                    entry_in(id, UPos::Adv, "mengapa", &[("mengapa", &["PronType=Int"])]),
+                    seed_concept("why"),
+                ),
+                concept(
+                    entry_in(id, UPos::Sconj, "karena", &[("karena", &[])]),
+                    seed_concept("because"),
+                ),
+                concept(
+                    entry_in(id, UPos::Sconj, "jika", &[("jika", &[])]),
+                    seed_concept("if"),
+                ),
+                concept(
+                    entry_in(id, UPos::Adp, "dengan", &[("dengan", &[])]),
+                    seed_concept("with"),
+                ),
+                concept(
+                    entry_in(id, UPos::Adv, "juga", &[("juga", &[])]),
+                    seed_concept("also"),
+                ),
+                concept(
+                    entry_in(id, UPos::Noun, "anjing", &[("anjing", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(id, UPos::Verb, "melihat", &[("melihat", &[])])),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(id, UPos::Verb, "membaca", &[("membaca", &[])])),
+                    seed_concept("read"),
+                ),
+                concept(
+                    transitive(entry_in(id, UPos::Verb, "suka", &[("suka", &[])])),
+                    seed_concept("like"),
+                ),
+                concept(
+                    entry_in(id, UPos::Noun, "buku", &[("buku", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(id, UPos::Noun, "anak", &[("anak", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(
+                        id,
+                        UPos::Pron,
+                        "saya",
+                        &[("saya", &["Number=Sing", "Person=1"])],
+                    ),
+                    seed_concept("i"),
                 ),
             ],
         }
@@ -1838,11 +1972,54 @@ impl Catalog {
                 // The article as a word of its own, which Arabic's prose writes
                 // against its noun: it is listed so that a hop that carries the
                 // source's article word for word has somewhere to put it.
-                entry_in(
-                    ar,
-                    UPos::Det,
-                    "ال",
-                    &[("ال", &["Definite=Def", "Number=Sing"])],
+                concept(
+                    entry_in(
+                        ar,
+                        UPos::Det,
+                        "ال",
+                        &[
+                            ("ال", &["Definite=Def", "Number=Sing"]),
+                            ("ال", &["Definite=Def", "Number=Plur"]),
+                        ],
+                    ),
+                    ConceptId::DEFINITE_ARTICLE,
+                ),
+                concept(
+                    entry_in(ar, UPos::Part, "لا", &[("لا", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+                concept(
+                    entry_in(ar, UPos::Adv, "لماذا", &[("لماذا", &["PronType=Int"])]),
+                    seed_concept("why"),
+                ),
+                concept(
+                    entry_in(ar, UPos::Sconj, "لأن", &[("لأن", &[])]),
+                    seed_concept("because"),
+                ),
+                concept(
+                    entry_in(ar, UPos::Sconj, "إذا", &[("إذا", &[])]),
+                    seed_concept("if"),
+                ),
+                concept(
+                    entry_in(ar, UPos::Adp, "مع", &[("مع", &[])]),
+                    seed_concept("with"),
+                ),
+                concept(
+                    entry_in(ar, UPos::Noun, "كلب", &[("كلب", &["Number=Sing"])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ar,
+                        UPos::Verb,
+                        "يرى",
+                        &[("يرى", &["Number=Sing", "Person=3", "Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(ar, UPos::Noun, "رجل", &[("رجل", &["Number=Sing"])]),
+                    seed_concept("man"),
                 ),
             ],
         }

@@ -756,14 +756,17 @@ impl LanguageProfile {
         // modifiers are named here: the default would put a whole clause after
         // the noun it narrows, and Chinese writes it before.
         let mut rules = vec![
-            Rule::before(UniversalRelation::Amod, 3),
-            Rule::before(UniversalRelation::Nmod, 5),
-            Rule::before(UniversalRelation::Compound, 5),
+            Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Nsubj, 2),
             Rule::before(UniversalRelation::Nummod, 2),
+            Rule::before(UniversalRelation::Amod, 3),
+            Rule::before(UniversalRelation::Advmod, 4).only(&["Polarity=Neg"]),
             Rule::before(UniversalRelation::Advmod, 3),
             Rule::before(UniversalRelation::Acl, 4),
-            Rule::before(UniversalRelation::Nsubj, 4),
+            Rule::before(UniversalRelation::Nmod, 5),
+            Rule::before(UniversalRelation::Compound, 5),
             Rule::after(UniversalRelation::Obj, 1),
+            Rule::after(UniversalRelation::Discourse, 9),
         ];
         rules.extend(shared());
         Self {
@@ -853,6 +856,7 @@ impl LanguageProfile {
         // Indonesian has no articles.
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
             Rule::after(UniversalRelation::Nummod, 1).only(&["NumType=Ord"]),
             Rule::after(UniversalRelation::Amod, 1),
             Rule::after(UniversalRelation::Det, 2),
@@ -1165,6 +1169,8 @@ impl LanguageProfile {
         // noun. A relation the table does not name goes before its head, which
         // is where a word that is not a verb's complement stands.
         let mut rules = vec![
+            Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Advmod, 2).only(&["Polarity=Neg"]),
             Rule::after(UniversalRelation::Nsubj, 0),
             Rule::after(UniversalRelation::Obj, 1),
             Rule::after(UniversalRelation::Amod, 1),

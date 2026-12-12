@@ -278,6 +278,19 @@ impl<'a> Realizer<'a> {
                     } else {
                         forms[at].clone()
                     }
+                } else if language.as_str().split('-').next() == Some("ar")
+                    && at + 1 < emit_len
+                    && forms[at] == "ال"
+                    && analysis.words[order[at]].upos == UPos::Det
+                    && analysis.words[order[at]].head == Some(order[at + 1])
+                    && matches!(
+                        analysis.words[order[at + 1]].upos,
+                        UPos::Noun | UPos::Adj | UPos::Propn
+                    )
+                    && !forms[at + 1].starts_with("ال")
+                {
+                    width = 2;
+                    format!("ال{}", forms[at + 1])
                 } else {
                     forms[at].clone()
                 }
@@ -1769,6 +1782,9 @@ fn write(
                 | "、"
                 | "！"
                 | "？"
+                | "؟"
+                | "؛"
+                | "،"
                 | "）"
                 | "」"
                 | "』"

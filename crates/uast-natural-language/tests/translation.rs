@@ -748,30 +748,19 @@ fn a_hop_that_loses_nothing_records_nothing() {
 }
 
 #[test]
-fn the_hops_that_cannot_be_written_yet() {
-    // One direction still reads and translates without being writable yet:
-    // Chinese seed lemmas are not yet mapped into English here. Korean core
-    // case particles (`가`/`을`) and Japanese topic/discourse particles (`は`)
-    // are now omitted when lowering into a non-particle target, so `ko -> en`
-    // and `ja -> en` have left this list.
-    //
-    // The test fails the moment one of them becomes writable, so the list
-    // cannot quietly go stale.
-    let (from, to) = ("zh", "en");
-    let source = language(from);
-    let target = language(to);
+fn zh_into_en_hop_now_writes_through_shared_concepts() {
+    // Previously the last hop that could not be written in `translation.rs`,
+    // `zh -> en` now lowers `我喜欢猫。` through the shared ConceptId layer
+    // with proper first-person agreement.
+    let source = language("zh");
+    let target = language("en");
     let translation = hop(&source, &target);
-    // The reading and the hop are right: a tree, every word carried.
     translation
         .keeps(&tree(&source))
-        .unwrap_or_else(|error| panic!("{from} into {to}: {error}"));
+        .unwrap_or_else(|error| panic!("zh into en: {error}"));
     let written =
         Realizer::new(&target.catalog).realize(&translation.analysis, &target.tag, &target.profile);
-    assert!(
-        written.is_err(),
-        "{from} into {to} can now be written as {:?}; drop it from this list",
-        written.map(|realized| realized.text)
-    );
+    assert_eq!(written.expect("zh into en writes").text, "I like cat.");
 }
 
 #[test]
