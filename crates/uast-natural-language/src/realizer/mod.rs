@@ -970,16 +970,22 @@ impl<'a> Realizer<'a> {
             )));
         }
 
-        // Predicative short-form adjectives (e.g. Dutch predicative `groot` in
-        // `Het huis is groot.` / `De hond is groot.`) do not agree in gender or
-        // number with the subject; resolve them to `Variant=Short` before
-        // inherent agreement features are consulted.
+        // Invariant predicative short-form adjectives (e.g. Dutch predicative
+        // `groot` in `Het huis is groot.` / `De hond is groot.`) carry
+        // `Variant=Short` without gender/number inflection. Agreeing short
+        // adjectives (e.g. Russian `велик`/`велика`) still mark `Gender` and
+        // `Number` on their `Variant=Short` inflections and keep agreement.
         let uses_short_predicative_adj = word.upos == UPos::Adj
             && word.relation.relation != UniversalRelation::Amod
             && lexeme.inflections.iter().any(|infl| {
-                infl.features.iter().any(|f| {
+                let is_short = infl.features.iter().any(|f| {
                     f.name.as_str() == "Variant" && f.values.iter().any(|v| v.as_str() == "Short")
-                })
+                });
+                let is_invariant = !infl
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::GENDER || f.name == FeatureName::NUMBER);
+                is_short && is_invariant
             });
         if uses_short_predicative_adj {
             features.retain(|f| {

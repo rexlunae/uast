@@ -1874,6 +1874,10 @@ impl Catalog {
                     seed_concept("big"),
                 ),
                 concept(
+                    entry_in(ko, UPos::Adj, "조용하다", &[("조용하다", &[])]),
+                    seed_concept("quiet"),
+                ),
+                concept(
                     entry_in(ko, UPos::Verb, "이다", &[("이다", &[])]),
                     ConceptId::COPULA,
                 ),

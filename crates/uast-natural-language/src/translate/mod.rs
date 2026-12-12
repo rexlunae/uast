@@ -1357,10 +1357,8 @@ impl Translator {
                             {
                                 out.words[head_idx].features.push(int_feature.clone());
                             }
-                            if word_features.contains(&neg_feature)
-                                && !out.words[head_idx].features.contains(&neg_feature)
-                            {
-                                out.words[head_idx].features.push(neg_feature.clone());
+                            if word_features.contains(&neg_feature) {
+                                source_negated_origins.insert(head_idx);
                             }
                         }
                         drop_ko_adj_copula = true;

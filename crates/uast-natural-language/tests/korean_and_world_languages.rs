@@ -477,4 +477,92 @@ fn milestone11_review_regressions_across_sov_korean_dutch_portuguese_and_polish(
         pl_neg.realize(&pl, &ru, &[]).expect("pl neg->ru"),
         "Собака не видит дом."
     );
+
+    // 10. Japanese copular negation (`じゃなかった`) preserves negation in Korean (`안`).
+    let mut ja_quiet_pack =
+        uast_natural_language::LanguagePack::new(uast_natural_language::PackMetadata {
+            name: "Japanese Quiet".to_string(),
+            language: ja.clone(),
+            version: "0.1.0".to_string(),
+            license: "MIT".to_string(),
+            source: None,
+        });
+    ja_quiet_pack.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "静か".to_string(),
+        language: ja.clone(),
+        upos: Some(uast_core::UPos::Adj),
+        concepts: vec!["uast:quiet".parse().unwrap()],
+        ..uast_core::Lexeme::default()
+    });
+    let mut ja_ko_store = uast_natural_language::PackStore::with_builtins();
+    ja_ko_store.add(ja_quiet_pack);
+    assert_eq!(
+        ja_ko_store
+            .translate_sentence("家が静かじゃなかった。", &ja, &ko, &[])
+            .expect("ja neg cop->ko"),
+        "집 이 안 조용했다."
+    );
+
+    // 11. Portuguese feminine `a + a -> à` contraction parses and realizes cleanly.
+    let pt_a_fem = SentenceAnalysis::read("O cão vê o livro à criança.", &pt)
+        .expect("reads Portuguese feminine contraction `à`");
+    assert_eq!(
+        pt_a_fem.realize(&pt, &en, &[]).expect("pt à->en"),
+        "The dog sees the book to the child."
+    );
+    assert_eq!(
+        translate_seed("The dog sees the book to the child.", "en", "pt"),
+        "O cão vê o livro à criança."
+    );
+
+    // 12. Russian agreeing short adjectives (`Variant=Short` + `Gender`/`Number`)
+    // preserve feminine/masculine agreement in language packs.
+    let mut ru_short_pack =
+        uast_natural_language::LanguagePack::new(uast_natural_language::PackMetadata {
+            name: "Russian Short Adj".to_string(),
+            language: ru.clone(),
+            version: "0.1.0".to_string(),
+            license: "MIT".to_string(),
+            source: None,
+        });
+    ru_short_pack.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "великий".to_string(),
+        language: ru.clone(),
+        upos: Some(uast_core::UPos::Adj),
+        inflections: vec![
+            uast_core::Inflection {
+                form: "велик".to_string(),
+                features: vec![
+                    "Gender=Masc".parse().unwrap(),
+                    "Number=Sing".parse().unwrap(),
+                    "Variant=Short".parse().unwrap(),
+                ],
+                dialect: None,
+            },
+            uast_core::Inflection {
+                form: "велика".to_string(),
+                features: vec![
+                    "Gender=Fem".parse().unwrap(),
+                    "Number=Sing".parse().unwrap(),
+                    "Variant=Short".parse().unwrap(),
+                ],
+                dialect: None,
+            },
+        ],
+        ..uast_core::Lexeme::default()
+    });
+    let mut store = uast_natural_language::PackStore::with_builtins();
+    store.add(ru_short_pack);
+    assert_eq!(
+        store
+            .translate_sentence("Книга велика.", &ru, &ru, &[])
+            .expect("round-trips Russian feminine short adjective"),
+        "Книга велика."
+    );
+    assert_eq!(
+        store
+            .translate_sentence("Дом велик.", &ru, &ru, &[])
+            .expect("round-trips Russian masculine short adjective"),
+        "Дом велик."
+    );
 }
