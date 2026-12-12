@@ -452,6 +452,52 @@ fn subordinate_adverbial_clauses_transfer_across_verb_last_and_svo_languages() {
             .is_err(),
         "pack-defined transitive verb `confirm` + bare `if` must be refused as ambiguous"
     );
+    // Forms-only UniMorph verb (`leave`) without polar-complement licensing
+    // succeeds as a valid conditional, while CoNLL-U `wonder` learned with
+    // `ccomp` complements is never misclassified as intransitive and is refused.
+    let mut en_leave_wonder = LanguagePack::new(PackMetadata {
+        name: "LeaveWonder En".to_string(),
+        language: en.clone(),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_leave_wonder
+        .import_unimorph("leave\tleave\tV;PRS\n")
+        .expect("imports forms-only leave");
+    en_leave_wonder
+        .import_conllu(
+            "1\tI\tI\tPRON\t_\tCase=Nom|Number=Sing|Person=1\t2\tnsubj\t_\t_\n\
+             2\twonder\twonder\tVERB\t_\tTense=Pres\t0\troot\t_\t_\n\
+             3\tif\tif\tSCONJ\t_\t_\t5\tmark\t_\t_\n\
+             4\tit\tit\tPRON\t_\tCase=Nom|Number=Sing|Person=3\t5\tnsubj\t_\t_\n\
+             5\truns\trun\tVERB\t_\tNumber=Sing|Person=3|Tense=Pres\t2\tccomp\t_\t_\n\n\
+             1\tI\tI\tPRON\t_\tCase=Nom|Number=Sing|Person=1\t2\tnsubj\t_\t_\n\
+             2\twonder\twonder\tVERB\t_\tTense=Pres\t0\troot\t_\t_\n\
+             3\tif\tif\tSCONJ\t_\t_\t5\tmark\t_\t_\n\
+             4\tit\tit\tPRON\t_\tCase=Nom|Number=Sing|Person=3\t5\tnsubj\t_\t_\n\
+             5\truns\trun\tVERB\t_\tNumber=Sing|Person=3|Tense=Pres\t2\tccomp\t_\t_\n\n\
+             1\tI\tI\tPRON\t_\tCase=Nom|Number=Sing|Person=1\t2\tnsubj\t_\t_\n\
+             2\twonder\twonder\tVERB\t_\tTense=Pres\t0\troot\t_\t_\n\
+             3\tif\tif\tSCONJ\t_\t_\t5\tmark\t_\t_\n\
+             4\tit\tit\tPRON\t_\tCase=Nom|Number=Sing|Person=3\t5\tnsubj\t_\t_\n\
+             5\truns\trun\tVERB\t_\tNumber=Sing|Person=3|Tense=Pres\t2\tccomp\t_\t_\n",
+        )
+        .expect("imports wonder with ccomp");
+    let mut lw_store = PackStore::with_builtins();
+    lw_store.add(en_leave_wonder);
+    assert!(
+        lw_store
+            .read_sentence("I leave if the house is big.", &en)
+            .is_ok(),
+        "forms-only `leave` + conditional `if` must succeed"
+    );
+    assert!(
+        lw_store
+            .read_sentence("I wonder if the house is big.", &en)
+            .is_err(),
+        "CoNLL-U `wonder` with ccomp complements must be refused as ambiguous"
+    );
 
     // 4. English trailing & leading subordinate clauses -> Japanese.
     assert_eq!(
@@ -757,6 +803,27 @@ fn additive_focus_bidirectional_quotes_and_japanese_progressive_aspect() {
             .and_then(|h| rel_speaker_quote.analysis.words[h].lemma.as_deref()),
         Some("say"),
         "quote introduced by relative-clause `says` must attach to `say`"
+    );
+    // An intransitive relative-clause verb (`ran`) immediately before a quote
+    // must NOT steal the quotation from the matrix reporting verb (`says`).
+    let rel_intrans_quote = store
+        .read_sentence(
+            "The child says on the dog which ran \"the house is big\".",
+            &en,
+        )
+        .expect("reads matrix quote after intransitive relative clause");
+    let rel_intrans_ccomp = rel_intrans_quote
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.relation.relation == UniversalRelation::Ccomp)
+        .expect("quoted ccomp");
+    assert_eq!(
+        rel_intrans_ccomp
+            .head
+            .and_then(|h| rel_intrans_quote.analysis.words[h].lemma.as_deref()),
+        Some("say"),
+        "intransitive relative verb `ran` must not capture quote from matrix `say`"
     );
     // Bare participles cannot head an independent finite sentence without an auxiliary.
     assert!(

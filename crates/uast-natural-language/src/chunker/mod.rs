@@ -69,6 +69,8 @@ fn attach_quoted_ccomps(
     analysis: &mut DependencyAnalysis,
     quoted_ccomps: Vec<QuotedComplement>,
     verb_last: bool,
+    catalog: &Catalog,
+    language: &LanguageTag,
 ) -> Result<(), LanguageError> {
     if quoted_ccomps.is_empty() {
         return Ok(());
@@ -108,9 +110,30 @@ fn attach_quoted_ccomps(
                 .any(|w| w.head == Some(i) && w.relation.relation == UniversalRelation::Obj)
         };
         let is_open_acl_verb = |i: usize| {
-            analysis.words[i].upos == UPos::Verb
-                && analysis.words[i].relation.relation == UniversalRelation::Acl
-                && !has_nominal_obj(i)
+            if analysis.words[i].upos != UPos::Verb
+                || analysis.words[i].relation.relation != UniversalRelation::Acl
+                || has_nominal_obj(i)
+            {
+                return false;
+            }
+            // An explicitly intransitive relative-clause verb (e.g. `ran` in
+            // `The child says on the dog which ran "the house is big".`)
+            // cannot govern a direct quotation; prefer the matrix reporting verb.
+            let lemma = analysis.words[i]
+                .lemma
+                .as_deref()
+                .unwrap_or(&analysis.words[i].form);
+            let is_intransitive = catalog
+                .lexicon
+                .iter()
+                .find(|entry| {
+                    entry.language.is_compatible_with(language)
+                        && entry.upos == Some(UPos::Verb)
+                        && entry.headword.eq_ignore_ascii_case(lemma)
+                })
+                .and_then(|entry| entry.valency.takes_an_object())
+                == Some(false);
+            !is_intransitive
         };
         let following_verb = (0..outer_count)
             .filter(|&i| {
@@ -458,7 +481,7 @@ impl<'a> Chunker<'a> {
                 ),
             }
         })?;
-        attach_quoted_ccomps(&mut analysis, quoted_ccomps, false)?;
+        attach_quoted_ccomps(&mut analysis, quoted_ccomps, false, self.catalog, language)?;
         self.reject_ambiguous_polar_if(&analysis, language)?;
         Ok(analysis)
     }
@@ -466,8 +489,14 @@ impl<'a> Chunker<'a> {
     /// Rejects a trailing polar-question-ambiguous subordinator (`en` `if`,
     /// `es`/`fr` `si`, `de` `ob` — NOT German `falls`) immediately after a
     /// verb that has neither a direct object (`Obj`) nor a clausal complement
-    /// (`Ccomp`, including attached direct quotes), unless the verb is known
-    /// intransitive or non-complement-taking (`read`, `eat`, `buy`, etc.).
+    /// (`Ccomp`, including attached direct quotes), whenever:
+    /// 1. the verb is a known polar-complement predicate (`know`, `wonder`,
+    ///    `ask`, `confirm`, `see`, `say`, etc., regardless of nominal valency), or
+    /// 2. the verb is explicitly marked `Transitive` and not in the
+    ///    non-clausal-complement allowlist (`read`, `eat`, `buy`, `leave`, etc.).
+    ///
+    /// Forms-only imported verbs with unknown nominal valency (`leave`) that
+    /// are not polar-complement predicates remain valid conditionals.
     fn reject_ambiguous_polar_if(
         &self,
         analysis: &DependencyAnalysis,
@@ -497,9 +526,6 @@ impl<'a> Chunker<'a> {
             if !is_polar_ccomp_marker {
                 continue;
             }
-            // Only trailing `if` (after the governing verb) is ambiguous with
-            // an embedded polar question; fronted `If ..., I know.` is always
-            // conditional.
             let trails_verb = match (verb.span, mark.span) {
                 (Some(vs), Some(ms)) => ms.start >= vs.end,
                 _ => true,
@@ -507,9 +533,6 @@ impl<'a> Chunker<'a> {
             if !trails_verb {
                 continue;
             }
-            // A verb that already governs an `Obj` or `Ccomp` (including an
-            // attached direct quote such as `says "the house is quiet" if ...`)
-            // is unambiguous.
             let has_complement = analysis.words.iter().any(|dep| {
                 dep.head == Some(verb_idx)
                     && matches!(
@@ -531,32 +554,94 @@ impl<'a> Chunker<'a> {
                         && entry.headword.eq_ignore_ascii_case(&verb_lemma)
                 })
                 .and_then(|entry| entry.valency.takes_an_object());
-            let never_polar_ccomp = lex_valency == Some(false)
-                || matches!(
-                    verb_lemma.as_str(),
-                    "read"
-                        | "eat"
-                        | "write"
-                        | "buy"
-                        | "sleep"
-                        | "run"
-                        | "sit"
-                        | "walk"
-                        | "swim"
-                        | "lesen"
-                        | "essen"
-                        | "kaufen"
-                        | "schlafen"
-                        | "laufen"
-                        | "leer"
-                        | "comer"
-                        | "comprar"
-                        | "dormir"
-                        | "lire"
-                        | "manger"
-                        | "acheter"
-                );
-            if !never_polar_ccomp {
+            let is_known_polar_verb = verb.concept.as_ref().is_some_and(|c| {
+                matches!(
+                    c.as_str(),
+                    "uast:know"
+                        | "uast:see"
+                        | "uast:say"
+                        | "uast:ask"
+                        | "uast:wonder"
+                        | "uast:tell"
+                )
+            }) || matches!(
+                verb_lemma.as_str(),
+                "know"
+                    | "wonder"
+                    | "ask"
+                    | "see"
+                    | "say"
+                    | "tell"
+                    | "confirm"
+                    | "verify"
+                    | "check"
+                    | "doubt"
+                    | "forget"
+                    | "remember"
+                    | "decide"
+                    | "care"
+                    | "matter"
+                    | "hear"
+                    | "discover"
+                    | "learn"
+                    | "explain"
+                    | "show"
+                    | "prove"
+                    | "determine"
+                    | "test"
+                    | "guess"
+                    | "realize"
+                    | "notice"
+                    | "understand"
+                    | "saber"
+                    | "preguntar"
+                    | "ver"
+                    | "decir"
+                    | "confirmar"
+                    | "dudar"
+                    | "savoir"
+                    | "demander"
+                    | "voir"
+                    | "dire"
+                    | "confirmer"
+                    | "douter"
+                    | "wissen"
+                    | "fragen"
+                    | "sehen"
+                    | "sagen"
+                    | "bestätigen"
+                    | "zweifeln"
+            );
+            let non_clausal_transitive = matches!(
+                verb_lemma.as_str(),
+                "read"
+                    | "eat"
+                    | "write"
+                    | "buy"
+                    | "drink"
+                    | "cook"
+                    | "play"
+                    | "sing"
+                    | "drive"
+                    | "paint"
+                    | "clean"
+                    | "open"
+                    | "close"
+                    | "enter"
+                    | "leave"
+                    | "lesen"
+                    | "essen"
+                    | "kaufen"
+                    | "leer"
+                    | "comer"
+                    | "comprar"
+                    | "lire"
+                    | "manger"
+                    | "acheter"
+            );
+            let ambiguous =
+                is_known_polar_verb || (lex_valency == Some(true) && !non_clausal_transitive);
+            if ambiguous {
                 return Err(LanguageError::new(format!(
                     "{:?} after {:?} without a complement is ambiguous between an embedded question and a conditional clause",
                     mark.form, verb.form
@@ -669,7 +754,7 @@ impl<'a> Chunker<'a> {
                 multiword_tokens.clone(),
             )
         })?;
-        attach_quoted_ccomps(&mut analysis, quoted_ccomps, true)?;
+        attach_quoted_ccomps(&mut analysis, quoted_ccomps, true, self.catalog, language)?;
         Ok(analysis)
     }
 
@@ -772,7 +857,7 @@ impl<'a> Chunker<'a> {
                 multiword_tokens.clone(),
             )
         })?;
-        attach_quoted_ccomps(&mut analysis, quoted_ccomps, false)?;
+        attach_quoted_ccomps(&mut analysis, quoted_ccomps, false, self.catalog, language)?;
         self.reject_ambiguous_polar_if(&analysis, language)?;
         Ok(analysis)
     }
@@ -1020,7 +1105,7 @@ impl<'a> Chunker<'a> {
             }
         };
 
-        attach_quoted_ccomps(&mut analysis, quoted_ccomps, true)?;
+        attach_quoted_ccomps(&mut analysis, quoted_ccomps, true, self.catalog, language)?;
         Ok(analysis)
     }
 

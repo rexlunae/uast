@@ -73,10 +73,12 @@ impl Catalog {
                 }
             }
         }
-        // What each verb governs, where the treebank shows it: an object
-        // settles transitivity, and a verb seen several times without one is
-        // taken to be intransitive. One sentence is never enough to say.
-        let mut governs: std::collections::BTreeMap<String, (usize, usize)> =
+        // What each verb governs, where the treebank shows it: a nominal object
+        // settles transitivity, and a verb seen several times without any
+        // nominal or clausal complement is taken to be intransitive. A verb
+        // that takes `ccomp` (such as *wonder* or *say*) is never marked
+        // intransitive from nominal-object counts alone.
+        let mut governs: std::collections::BTreeMap<String, (usize, usize, usize)> =
             std::collections::BTreeMap::new();
         for analysis in analyses {
             for word in &analysis.words {
@@ -85,16 +87,21 @@ impl Catalog {
                 {
                     governs.entry(lemma.clone()).or_default().0 += 1;
                 }
-                // An object belongs to the verb that governs it, not to its
-                // own lemma: "saw him" says *see* is transitive.
-                if word.relation.relation == uast_core::UniversalRelation::Obj
-                    && let Some(head) = word.head
+                if matches!(
+                    word.relation.relation,
+                    uast_core::UniversalRelation::Obj | uast_core::UniversalRelation::Ccomp
+                ) && let Some(head) = word.head
                     && let Some(lemma) = analysis
                         .words
                         .get(head)
                         .and_then(|head| head.lemma.as_ref())
                 {
-                    governs.entry(lemma.clone()).or_default().1 += 1;
+                    let slot = governs.entry(lemma.clone()).or_default();
+                    if word.relation.relation == uast_core::UniversalRelation::Obj {
+                        slot.1 += 1;
+                    } else {
+                        slot.2 += 1;
+                    }
                 }
             }
         }
@@ -102,10 +109,11 @@ impl Catalog {
             if entry.upos != Some(uast_core::UPos::Verb) {
                 continue;
             }
-            let (uses, objects) = governs.get(&entry.headword).copied().unwrap_or((0, 0));
+            let (uses, objects, ccomps) =
+                governs.get(&entry.headword).copied().unwrap_or((0, 0, 0));
             entry.valency = if objects > 0 {
                 Valency::Transitive
-            } else if uses >= 3 {
+            } else if uses >= 3 && ccomps == 0 {
                 Valency::Intransitive
             } else {
                 Valency::Unknown
