@@ -66,6 +66,7 @@ fn is_ditransitive_verb(word: &Word) -> bool {
                 | "dávat"
                 | "dar"
                 | "donner"
+                | "doni"
         )
 }
 
@@ -7587,6 +7588,44 @@ impl<'a> Chunker<'a> {
                         nodes[idx].concept = Some("uast:from".parse().expect("uast:from"));
                     }
                 }
+            }
+        }
+        // Normalize prepositional recipients (`to the child`, `à l'enfant`,
+        // `al niño`, `al la infano`) on ditransitive verbs (`uast:give`) from
+        // `Obl` to `Iobj` so double-object (`gives the child the book`,
+        // `даёт ребёнку книгу`, `gibt dem Kind das Buch`) and prepositional
+        // ditransitives share a single canonical semantic frame.
+        {
+            let recipient_promotes: Vec<usize> = (0..nodes.len())
+                .filter(|&owner| {
+                    if nodes[owner].relation.relation != UniversalRelation::Obl {
+                        return false;
+                    }
+                    let Some(verb_idx) = nodes[owner].head else {
+                        return false;
+                    };
+                    if !is_ditransitive_verb(&words[verb_idx]) {
+                        return false;
+                    }
+                    let already_has_iobj = nodes.iter().any(|dep| {
+                        dep.head == Some(verb_idx)
+                            && dep.relation.relation == UniversalRelation::Iobj
+                    });
+                    if already_has_iobj {
+                        return false;
+                    }
+                    nodes.iter().any(|dep| {
+                        dep.head == Some(owner)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:to")
+                    })
+                })
+                .collect();
+            for owner in recipient_promotes {
+                nodes[owner].relation.relation = UniversalRelation::Iobj;
             }
         }
         self.resolve_reflexive_binding(&mut nodes)?;

@@ -139,17 +139,25 @@ impl<'a> Realizer<'a> {
             })
             .flatten()
             .collect();
+        let case_marked_nodes: std::collections::HashSet<usize> = analysis
+            .words
+            .iter()
+            .filter_map(|dep| {
+                (dep.relation.relation == UniversalRelation::Case).then_some(dep.head)
+            })
+            .flatten()
+            .collect();
         for (idx, word) in analysis.words.iter_mut().enumerate() {
             let is_es_like_subj = lang_base_pre == "es"
                 && word.relation.relation == UniversalRelation::Nsubj
                 && !coordinated_nodes.contains(&idx)
                 && word.head.is_some_and(|h| es_like_heads.contains(&h));
-            if word.upos == UPos::Pron
-                && (matches!(
-                    word.relation.relation,
-                    UniversalRelation::Obj | UniversalRelation::Iobj
-                ) || is_es_like_subj)
-            {
+            let is_plain_obj_or_iobj = matches!(
+                word.relation.relation,
+                UniversalRelation::Obj | UniversalRelation::Iobj
+            ) && !coordinated_nodes.contains(&idx)
+                && !case_marked_nodes.contains(&idx);
+            if word.upos == UPos::Pron && (is_plain_obj_or_iobj || is_es_like_subj) {
                 if is_fr && word.head.is_some_and(|h| fr_affirm_imp_heads.contains(&h)) {
                     word.features.retain(|f| f.name != FeatureName::CLITIC);
                     continue;
@@ -176,7 +184,26 @@ impl<'a> Realizer<'a> {
         }
         let analysis = &analysis;
 
-        let mut order = profile.order.order(analysis)?;
+        // English and Spanish prepositional recipients (`gives the book to the
+        // child`, `quiere dar el libro al niño`) carry a `Case` child (`to`/`a`)
+        // on `Iobj` and linearize after `Obj` (like `Obl`), whereas bare or
+        // enclitic recipients (`gives the child the book`, `dámelo`, `darme el
+        // libro`) follow the bare/clitic `Iobj` ordering rules.
+        let mut order = if matches!(lang_base_pre, "en" | "es")
+            && analysis.words.iter().enumerate().any(|(i, w)| {
+                w.relation.relation == UniversalRelation::Iobj && case_marked_nodes.contains(&i)
+            }) {
+            let mut order_analysis = analysis.clone();
+            for (i, w) in order_analysis.words.iter_mut().enumerate() {
+                if w.relation.relation == UniversalRelation::Iobj && case_marked_nodes.contains(&i)
+                {
+                    w.relation.relation = UniversalRelation::Obl;
+                }
+            }
+            profile.order.order(&order_analysis)?
+        } else {
+            profile.order.order(analysis)?
+        };
 
         // In English, a trailing `if`-marked conditional `Advcl` immediately
         // after an objectless verb that can take an embedded polar `if`
@@ -3838,7 +3865,7 @@ pub(crate) fn adposition_governed_case(
         "pl" if matches!(adp_lemma, "bez" | "od" | "do") => {
             Some("Case=Gen".parse().expect("Case=Gen"))
         }
-        "eo" if matches!(adp_lemma, "en" | "el" | "pri" | "kun") => {
+        "eo" if matches!(adp_lemma, "en" | "el" | "pri" | "kun" | "al") => {
             Some("Case=Nom".parse().expect("Case=Nom"))
         }
         _ => None,
