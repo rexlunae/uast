@@ -585,19 +585,45 @@ fn russian_counted_numerals_roundtrip_feminine_genitive_and_reject_oblique_direc
             .expect("ru->en без двух больших собак"),
         "Child reads book without two big dogs."
     );
+    let ru_neg_five = SentenceAnalysis::read("Собака не видит пяти домов.", &ru)
+        .expect("reads ru negated genitive five");
     assert_eq!(
-        SentenceAnalysis::read("Собака не видит пяти домов.", &ru)
-            .expect("reads ru negated genitive five")
+        ru_neg_five
             .realize(&ru, &en, &[])
             .expect("ru->en negated genitive five"),
         "Dog does not see five houses."
     );
     assert_eq!(
-        SentenceAnalysis::read("Собака не видит двух домов.", &ru)
-            .expect("reads ru negated genitive two")
+        ru_neg_five
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru negated genitive five round-trip"),
+        "Собака не видит пяти домов."
+    );
+    let ru_neg_two = SentenceAnalysis::read("Собака не видит двух домов.", &ru)
+        .expect("reads ru negated genitive two");
+    assert_eq!(
+        ru_neg_two
             .realize(&ru, &en, &[])
             .expect("ru->en negated genitive two"),
         "Dog does not see two houses."
+    );
+    assert_eq!(
+        ru_neg_two
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru negated genitive two round-trip"),
+        "Собака не видит двух домов."
+    );
+    let ru_neg_two_adj = SentenceAnalysis::read("Собака не видит двух больших домов.", &ru)
+        .expect("reads ru negated genitive two big houses");
+    assert_eq!(
+        ru_neg_two_adj
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru negated genitive two big houses round-trip"),
+        "Собака не видит двух больших домов."
+    );
+    assert!(
+        SentenceAnalysis::read("Собака не видит двух большим домов.", &ru).is_err(),
+        "malformed instrumental/dative adjective in Russian negated count must be rejected"
     );
 
     // Shared preposition on coordinated bare predicate keeps instrumental `двумя`.

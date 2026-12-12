@@ -5410,8 +5410,39 @@ impl<'a> Chunker<'a> {
                     });
                 if is_gen_of_neg_count {
                     // Russian genitive of negation (`Собака не видит пяти домов.`,
-                    // `Собака не видит двух домов.`): both the numeral and noun
-                    // stand in genitive plural.
+                    // `Собака не видит двух домов.`, `Собака не видит двух больших домов.`):
+                    // numeral, noun, and any attributive adjectives stand in genitive plural.
+                    let plur_feat = Feature::new(FeatureName::NUMBER, FeatureValue::PLUR);
+                    let amods: Vec<usize> = (0..nodes.len())
+                        .filter(|&i| {
+                            nodes[i].head == Some(noun)
+                                && nodes[i].relation.relation == UniversalRelation::Amod
+                                && nodes[i].upos == UPos::Adj
+                        })
+                        .collect();
+                    for amod_idx in amods {
+                        if let Some(amod_lex) =
+                            self.catalog.lexicon.get(words[amod_idx].lexeme_index)
+                        {
+                            let has_gen_plur = amod_lex
+                                .matching_inflections(&nodes[amod_idx].form)
+                                .any(|inf| {
+                                    inf.features.iter().any(|f| f.covers(&gen_case))
+                                        && inf.features.iter().any(|f| f.covers(&plur_feat))
+                                });
+                            if !has_gen_plur {
+                                return Err(LanguageError::new(format!(
+                                    "Russian genitive-of-negation adjective {:?} must be genitive plural",
+                                    nodes[amod_idx].form
+                                )));
+                            }
+                            nodes[amod_idx].features.retain(|f| {
+                                f.name != FeatureName::CASE && f.name != FeatureName::NUMBER
+                            });
+                            nodes[amod_idx].features.push(gen_case.clone());
+                            nodes[amod_idx].features.push(plur_feat.clone());
+                        }
+                    }
                     nodes[num_idx]
                         .features
                         .retain(|f| f.name != FeatureName::CASE);
@@ -5419,9 +5450,7 @@ impl<'a> Chunker<'a> {
                     nodes[noun]
                         .features
                         .retain(|f| f.name != FeatureName::NUMBER);
-                    nodes[noun]
-                        .features
-                        .push(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR));
+                    nodes[noun].features.push(plur_feat);
                 } else if is_paucal {
                     let noun_is_animate = nodes[noun].features.iter().any(|f| {
                         f.name == FeatureName::ANIMACY

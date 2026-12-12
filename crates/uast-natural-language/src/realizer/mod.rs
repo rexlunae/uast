@@ -839,12 +839,26 @@ impl<'a> Realizer<'a> {
                         .retain(|f| f.name != FeatureName::CASE && f.name != FeatureName::ANIMACY);
                     features.push("Case=Nom".parse().expect("Case=Nom"));
                 } else if !head_has_adp && head_rel == UniversalRelation::Obj {
-                    features.retain(|f| f.name != FeatureName::CASE);
-                    features.push("Case=Acc".parse().expect("Case=Acc"));
-                    if is_paucal_num && head_is_anim {
-                        features.retain(|f| f.name != FeatureName::GENDER);
+                    let is_explicit_gen_obj = word.features.iter().any(|f| {
+                        f.name == FeatureName::CASE && f.values.iter().any(|v| v.as_str() == "Gen")
+                    });
+                    if is_explicit_gen_obj {
+                        // Preserve parsed Russian genitive-of-negation numerals
+                        // (`Собака не видит двух домов.`, `Собака не видит пяти домов.`).
+                        features.retain(|f| {
+                            f.name != FeatureName::CASE
+                                && f.name != FeatureName::GENDER
+                                && f.name != FeatureName::ANIMACY
+                        });
+                        features.push("Case=Gen".parse().expect("Case=Gen"));
                     } else {
-                        features.retain(|f| f.name != FeatureName::ANIMACY);
+                        features.retain(|f| f.name != FeatureName::CASE);
+                        features.push("Case=Acc".parse().expect("Case=Acc"));
+                        if is_paucal_num && head_is_anim {
+                            features.retain(|f| f.name != FeatureName::GENDER);
+                        } else {
+                            features.retain(|f| f.name != FeatureName::ANIMACY);
+                        }
                     }
                 } else {
                     features.retain(|f| {
@@ -1950,6 +1964,10 @@ impl<'a> Realizer<'a> {
                     f.name == FeatureName::ANIMACY && f.values.iter().any(|v| v.as_str() == "Anim")
                 })
             });
+            let num_is_gen_obj = word.relation.relation == UniversalRelation::Obj
+                && analysis.words[num_dep].features.iter().any(|f| {
+                    f.name == FeatureName::CASE && f.values.iter().any(|v| v.as_str() == "Gen")
+                });
             let is_animate_paucal_obj = is_paucal
                 && is_animate
                 && (is_acc
@@ -1962,7 +1980,7 @@ impl<'a> Realizer<'a> {
                 });
                 features.push("Case=Gen".parse().expect("Case=Gen"));
                 features.push(
-                    if is_paucal && !is_animate_paucal_obj {
+                    if is_paucal && !is_animate_paucal_obj && !num_is_gen_obj {
                         "Number=Sing"
                     } else {
                         "Number=Plur"
