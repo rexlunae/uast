@@ -677,6 +677,9 @@ impl LanguageProfile {
             Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 4).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Aux, 7)
+                .only(&["Mood=Cnd"])
+                .when_head(&["VerbForm=Inf"]),
             Rule::after(UniversalRelation::Aux, 0)
                 .only(&["Mood=Cnd"])
                 .when_head_upos(&[UPos::Verb]),
@@ -5128,7 +5131,7 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::spanish(),
-            inflects: vec![FeatureName::TENSE],
+            inflects: vec![FeatureName::TENSE, FeatureName::POLARITY],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::None,
         }
@@ -5200,7 +5203,8 @@ impl LanguageProfile {
 
     /// Luganda (Ganda): Bantu SVO in Latin script with bare adjectival
     /// predicates (`Ennyumba nnene.`), postnominal adjectives, pre-predicate
-    /// negation (`si`), and synthetic tense prefixes (`alaba`/`yalaba`/`aliraba`).
+    /// negation (`si`), and subject noun-class agreement on verbs
+    /// (`Embwa eraba ennyumba.`, `Omwana alaba ennyumba.`).
     pub fn luganda() -> Self {
         let mut rules = vec![
             Rule::after(UniversalRelation::Amod, 1),
@@ -5209,7 +5213,8 @@ impl LanguageProfile {
         rules.extend(shared());
         Self {
             order: Linearization::new(rules, Side::After),
-            agreement: Agreement::new(&[], &[]),
+            agreement: Agreement::new(&[FeatureName::NOUN_CLASS], &[])
+                .taking_from(&[(UniversalRelation::Nsubj, UPos::Verb)]),
             suffixes: Vec::new(),
             fusions: Vec::new(),
             relatives: Vec::new(),
@@ -5219,15 +5224,16 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
-            inflects: vec![FeatureName::TENSE],
+            inflects: vec![FeatureName::TENSE, FeatureName::NOUN_CLASS],
             predicate: Predicate::Bare,
             articles: ArticleSystem::None,
         }
     }
 
-    /// Kalaallisut (Greenlandic): Eskimo-Aleut SOV in Latin script with bare
-    /// stative predicates (`Illu angivoq.`) and polysynthetic suffixal negation
-    /// (`anginngilaq`, `takunngilaa`).
+    /// Kalaallisut (Greenlandic): Eskimo-Aleut SOV in Latin script with
+    /// ergative/relative subjects on transitive verbs (`Qimmip illu takuaa.`),
+    /// absolutive subjects on bare stative predicates (`Illu angivoq.`), and
+    /// polysynthetic suffixal negation (`anginngilaq`, `takunngilaa`).
     pub fn kalaallisut() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Nsubj, 0),
@@ -5241,13 +5247,16 @@ impl LanguageProfile {
             suffixes: Vec::new(),
             fusions: Vec::new(),
             relatives: Vec::new(),
-            case: Vec::new(),
+            case: vec![
+                (UniversalRelation::Nsubj, feature("Case=Abs")),
+                (UniversalRelation::Obj, feature("Case=Abs")),
+            ],
             null_subject: NullSubject::Always,
             clause_order: ClauseOrder::VerbLast,
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::german(),
-            inflects: vec![FeatureName::TENSE, FeatureName::POLARITY],
+            inflects: vec![FeatureName::CASE, FeatureName::TENSE, FeatureName::POLARITY],
             predicate: Predicate::Bare,
             articles: ArticleSystem::None,
         }

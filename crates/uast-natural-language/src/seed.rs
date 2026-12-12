@@ -14903,7 +14903,9 @@ impl Catalog {
                         "bezañ",
                         &[
                             ("zo", &["Tense=Pres"]),
+                            ("n'eo", &["Polarity=Neg", "Tense=Pres"]),
                             ("oa", &["Tense=Past"]),
+                            ("n'oa", &["Polarity=Neg", "Tense=Past"]),
                             ("vo", &["Tense=Fut"]),
                         ],
                     ),
@@ -15123,7 +15125,7 @@ impl Catalog {
         }
     }
 
-    /// The Luganda seed catalog (Bantu SVO with bare predicates, `si` negation, and synthetic tenses).
+    /// The Luganda seed catalog (Bantu SVO with bare predicates, `si` negation, and noun-class verb agreement).
     pub fn seed_luganda() -> Self {
         let lg = "lg";
         Self {
@@ -15134,7 +15136,12 @@ impl Catalog {
                     seed_concept("not"),
                 ),
                 concept(
-                    entry_in(lg, UPos::Noun, "ennyumba", &[("ennyumba", &[])]),
+                    entry_in(
+                        lg,
+                        UPos::Noun,
+                        "ennyumba",
+                        &[("ennyumba", &["NounClass=Bantu9"])],
+                    ),
                     seed_concept("house"),
                 ),
                 concept(
@@ -15142,15 +15149,25 @@ impl Catalog {
                     seed_concept("big"),
                 ),
                 concept(
-                    entry_in(lg, UPos::Noun, "embwa", &[("embwa", &[])]),
+                    entry_in(lg, UPos::Noun, "embwa", &[("embwa", &["NounClass=Bantu9"])]),
                     seed_concept("dog"),
                 ),
                 concept(
-                    entry_in(lg, UPos::Noun, "ekitabo", &[("ekitabo", &[])]),
+                    entry_in(
+                        lg,
+                        UPos::Noun,
+                        "ekitabo",
+                        &[("ekitabo", &["NounClass=Bantu7"])],
+                    ),
                     seed_concept("book"),
                 ),
                 concept(
-                    entry_in(lg, UPos::Noun, "omwana", &[("omwana", &[])]),
+                    entry_in(
+                        lg,
+                        UPos::Noun,
+                        "omwana",
+                        &[("omwana", &["NounClass=Bantu1"])],
+                    ),
                     seed_concept("child"),
                 ),
                 concept(
@@ -15159,9 +15176,12 @@ impl Catalog {
                         UPos::Verb,
                         "okulaba",
                         &[
-                            ("alaba", &["Tense=Pres"]),
-                            ("yalaba", &["Tense=Past"]),
-                            ("aliraba", &["Tense=Fut"]),
+                            ("alaba", &["NounClass=Bantu1", "Tense=Pres"]),
+                            ("yalaba", &["NounClass=Bantu1", "Tense=Past"]),
+                            ("aliraba", &["NounClass=Bantu1", "Tense=Fut"]),
+                            ("eraba", &["NounClass=Bantu9", "Tense=Pres"]),
+                            ("yalaba", &["NounClass=Bantu9", "Tense=Past"]),
+                            ("eriraba", &["NounClass=Bantu9", "Tense=Fut"]),
                         ],
                     )),
                     seed_concept("see"),
@@ -15172,9 +15192,9 @@ impl Catalog {
                         UPos::Verb,
                         "okusoma",
                         &[
-                            ("asoma", &["Tense=Pres"]),
-                            ("yasoma", &["Tense=Past"]),
-                            ("alisoma", &["Tense=Fut"]),
+                            ("asoma", &["NounClass=Bantu1", "Tense=Pres"]),
+                            ("yasoma", &["NounClass=Bantu1", "Tense=Past"]),
+                            ("alisoma", &["NounClass=Bantu1", "Tense=Fut"]),
                         ],
                     )),
                     seed_concept("read"),
@@ -15183,14 +15203,19 @@ impl Catalog {
         }
     }
 
-    /// The Kalaallisut (Greenlandic) seed catalog (Eskimo-Aleut SOV with polysynthetic suffixal negation).
+    /// The Kalaallisut (Greenlandic) seed catalog (Eskimo-Aleut SOV with ergative/relative transitive subjects and polysynthetic suffixal negation).
     pub fn seed_kalaallisut() -> Self {
         let kl = "kl";
         Self {
             languages: vec![language_record(kl).expect("a recorded language")],
             lexicon: vec![
                 concept(
-                    entry_in(kl, UPos::Noun, "illu", &[("illu", &[])]),
+                    entry_in(
+                        kl,
+                        UPos::Noun,
+                        "illu",
+                        &[("illu", &["Case=Abs"]), ("illup", &["Case=Erg"])],
+                    ),
                     seed_concept("house"),
                 ),
                 concept(
@@ -15203,15 +15228,30 @@ impl Catalog {
                     seed_concept("big"),
                 ),
                 concept(
-                    entry_in(kl, UPos::Noun, "qimmeq", &[("qimmeq", &[])]),
+                    entry_in(
+                        kl,
+                        UPos::Noun,
+                        "qimmeq",
+                        &[("qimmeq", &["Case=Abs"]), ("qimmip", &["Case=Erg"])],
+                    ),
                     seed_concept("dog"),
                 ),
                 concept(
-                    entry_in(kl, UPos::Noun, "atuagaq", &[("atuagaq", &[])]),
+                    entry_in(
+                        kl,
+                        UPos::Noun,
+                        "atuagaq",
+                        &[("atuagaq", &["Case=Abs"]), ("atuakkap", &["Case=Erg"])],
+                    ),
                     seed_concept("book"),
                 ),
                 concept(
-                    entry_in(kl, UPos::Noun, "meeraq", &[("meeraq", &[])]),
+                    entry_in(
+                        kl,
+                        UPos::Noun,
+                        "meeraq",
+                        &[("meeraq", &["Case=Abs"]), ("meerap", &["Case=Erg"])],
+                    ),
                     seed_concept("child"),
                 ),
                 concept(

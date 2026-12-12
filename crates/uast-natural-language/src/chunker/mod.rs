@@ -3477,6 +3477,9 @@ impl<'a> Chunker<'a> {
                 }
                 self.license_aux_complement(words, nodes, copula, verb, language)?;
                 self.attach(nodes, copula, verb, UniversalRelation::Aux);
+                if let Some(cnd_idx) = post_copula_cnd {
+                    self.attach(nodes, cnd_idx, verb, UniversalRelation::Aux);
+                }
                 for modifier in post_copula_modifiers {
                     self.attach(nodes, modifier, verb, UniversalRelation::Advmod);
                 }
@@ -3493,6 +3496,9 @@ impl<'a> Chunker<'a> {
                 let pred = self.copular(words, nodes, at, subject, language)?;
                 self.license_aux_complement(words, nodes, copula, inner_cop, language)?;
                 self.attach(nodes, copula, pred, UniversalRelation::Aux);
+                if let Some(cnd_idx) = post_copula_cnd {
+                    self.attach(nodes, cnd_idx, pred, UniversalRelation::Aux);
+                }
                 for modifier in post_copula_modifiers {
                     self.attach(nodes, modifier, pred, UniversalRelation::Advmod);
                 }
@@ -5297,10 +5303,18 @@ impl<'a> Chunker<'a> {
             if self.profile.agreement.agrees(&nodes[noun].relation) {
                 continue;
             }
-            let is_basque_verb = base_lang == Some("eu")
+            let is_ergative_verb = (base_lang == Some("eu")
                 && nodes[noun]
                     .head
-                    .is_some_and(|head| nodes[head].upos == UPos::Verb);
+                    .is_some_and(|head| nodes[head].upos == UPos::Verb))
+                || (base_lang == Some("kl")
+                    && nodes[noun].head.is_some_and(|head| {
+                        nodes[head].upos == UPos::Verb
+                            && nodes.iter().any(|dep| {
+                                dep.head == Some(head)
+                                    && dep.relation.relation == UniversalRelation::Obj
+                            })
+                    }));
             let is_georgian_past_verb = matches!(base_lang, Some("ka" | "ne"))
                 && nodes[noun].head.is_some_and(|head| {
                     nodes[head].upos == UPos::Verb
@@ -5411,7 +5425,7 @@ impl<'a> Chunker<'a> {
                 Some(&gen_case)
             } else if is_par_negated_obj {
                 Some(&par_case)
-            } else if (is_georgian_past_verb || is_basque_verb)
+            } else if (is_georgian_past_verb || is_ergative_verb)
                 && nodes[noun].relation.relation == UniversalRelation::Nsubj
             {
                 Some(&erg_case)
@@ -6252,11 +6266,16 @@ impl<'a> Chunker<'a> {
                 && nodes[predicate].features.iter().any(|f| {
                     f.name == FeatureName::TENSE && f.values.iter().any(|v| v.as_str() == "Past")
                 });
-        let is_basque_verb = language.as_str().split('-').next() == Some("eu")
-            && nodes[predicate].upos == UPos::Verb;
+        let is_ergative_verb = (language.as_str().split('-').next() == Some("eu")
+            && nodes[predicate].upos == UPos::Verb)
+            || (language.as_str().split('-').next() == Some("kl")
+                && nodes[predicate].upos == UPos::Verb
+                && nodes.iter().any(|dep| {
+                    dep.head == Some(predicate) && dep.relation.relation == UniversalRelation::Obj
+                }));
         let subject_case = if is_ru_num_subject {
             Some(&gen_case)
-        } else if is_georgian_past_verb || is_basque_verb {
+        } else if is_georgian_past_verb || is_ergative_verb {
             Some(&erg_case)
         } else {
             self.profile
@@ -6639,31 +6658,32 @@ impl<'a> Chunker<'a> {
                         f.name == FeatureName::TENSE
                             && f.values.iter().any(|v| v.as_str() == "Past")
                     });
-                let is_obj_only = if base_lang == Some("eu") && words[root].upos == UPos::Verb {
-                    nodes[*only].features.iter().any(|f| {
-                        f.name == FeatureName::CASE
-                            && f.values.iter().any(|v| v.as_str() == "Abs")
-                            && !f.values.iter().any(|v| v.as_str() == "Erg")
-                    })
-                } else if is_ka_past {
-                    nodes[*only].features.iter().any(|f| {
-                        f.name == FeatureName::CASE
-                            && f.values.iter().any(|v| v.as_str() == "Nom")
-                            && !f.values.iter().any(|v| v.as_str() == "Erg")
-                    })
-                } else if base_lang == Some("ka") && words[root].upos == UPos::Verb {
-                    nodes[*only].features.iter().any(|f| {
-                        f.name == FeatureName::CASE
-                            && f.values.iter().any(|v| v.as_str() == "Dat")
-                            && !f.values.iter().any(|v| v.as_str() == "Nom")
-                    })
-                } else {
-                    nodes[*only].features.iter().any(|f| {
-                        f.name == FeatureName::CASE
-                            && f.values.iter().any(|v| v.as_str() == "Acc")
-                            && !f.values.iter().any(|v| v.as_str() == "Nom")
-                    })
-                };
+                let is_obj_only =
+                    if matches!(base_lang, Some("eu" | "kl")) && words[root].upos == UPos::Verb {
+                        nodes[*only].features.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Abs")
+                                && !f.values.iter().any(|v| v.as_str() == "Erg")
+                        })
+                    } else if is_ka_past {
+                        nodes[*only].features.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Nom")
+                                && !f.values.iter().any(|v| v.as_str() == "Erg")
+                        })
+                    } else if base_lang == Some("ka") && words[root].upos == UPos::Verb {
+                        nodes[*only].features.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Dat")
+                                && !f.values.iter().any(|v| v.as_str() == "Nom")
+                        })
+                    } else {
+                        nodes[*only].features.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Acc")
+                                && !f.values.iter().any(|v| v.as_str() == "Nom")
+                        })
+                    };
                 if is_obj_only
                     && words[root].upos == UPos::Verb
                     && self.profile.null_subject.allows(&nodes[root].features)
@@ -7212,7 +7232,7 @@ impl<'a> Chunker<'a> {
 
         if matches!(
             language.as_str().split('-').next(),
-            Some("ka" | "ne" | "eu")
+            Some("ka" | "ne" | "eu" | "kl")
         ) {
             self.case_from_relation(&words, &mut nodes, language)?;
         }

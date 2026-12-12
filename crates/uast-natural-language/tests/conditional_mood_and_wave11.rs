@@ -328,6 +328,90 @@ fn conditional_mood_cross_translates_across_en_ru_de_fr_es_and_eo() {
             .is_err(),
         "synthetic French conditional must be honestly refused for Swahili"
     );
+
+    // 7. Synthetic conditional questions (`Mood=Cnd,Int`), conditional passive
+    //    (`Le livre serait lu.` -> `The book would be read.`), Russian modal
+    //    conditional (`Собака могла бы видеть дом.`), and Irish `ní fheiceann`.
+    let fr_cnd_q = SentenceAnalysis::read("Le chien verrait la maison ?", &fr)
+        .expect("reads fr conditional question");
+    assert_eq!(
+        fr_cnd_q.realize(&fr, &en, &[]).expect("fr->en cnd q"),
+        "Would the dog see the house?"
+    );
+    assert_eq!(
+        fr_cnd_q.realize(&fr, &es, &[]).expect("fr->es cnd q"),
+        "El perro vería la casa?"
+    );
+
+    let fr_cnd_pass =
+        SentenceAnalysis::read("Le livre serait lu.", &fr).expect("reads fr conditional passive");
+    assert_eq!(
+        fr_cnd_pass.realize(&fr, &en, &[]).expect("fr->en cnd pass"),
+        "The book would be read."
+    );
+    let fr_cat = uast_natural_language::Catalog::seed_french();
+    let en_cat = uast_natural_language::Catalog::seed_english();
+    let hop_pass = uast_natural_language::Translator::new()
+        .with_source_lexicon(&fr_cat)
+        .with_lexicon(&en_cat)
+        .in_profile(&fr, LanguageProfile::french())
+        .in_profile(&en, LanguageProfile::english())
+        .translate_recorded(&fr_cnd_pass.analysis, &fr, &en)
+        .expect("fr->en cnd pass hop");
+    let be_word = hop_pass
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.lemma.as_deref() == Some("be"))
+        .expect("be aux in passive conditional");
+    assert!(
+        be_word
+            .features
+            .iter()
+            .any(|f| f.to_string() == "VerbForm=Inf"),
+        "passive `be` under `would` should carry VerbForm=Inf, got {:?}",
+        be_word.features
+    );
+    let read_word = hop_pass
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.lemma.as_deref() == Some("read"))
+        .expect("read verb in passive conditional");
+    assert!(
+        read_word
+            .features
+            .iter()
+            .any(|f| f.to_string() == "VerbForm=Part")
+            && read_word
+                .features
+                .iter()
+                .any(|f| f.to_string() == "Voice=Pass"),
+        "passive `read` under `would be` should keep VerbForm=Part and Voice=Pass, got {:?}",
+        read_word.features
+    );
+
+    let ru_modal_cnd = SentenceAnalysis::read("Собака могла бы видеть дом.", &ru)
+        .expect("reads ru modal conditional могла бы");
+    assert_eq!(
+        ru_modal_cnd
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru могла бы round-trip"),
+        "Собака могла бы видеть дом."
+    );
+    assert!(
+        ru_modal_cnd.realize(&ru, &fr, &[]).is_err(),
+        "unsupported cross-target modal conditional should fail explicitly instead of producing an invalid tree"
+    );
+
+    let ga = tag("ga");
+    assert_eq!(
+        SentenceAnalysis::read("The dog does not see the house.", &en)
+            .expect("reads en neg for ga")
+            .realize(&en, &ga, &[])
+            .expect("en->ga ní fheiceann"),
+        "Ní fheiceann an madra an teach."
+    );
 }
 
 #[test]
@@ -420,12 +504,12 @@ fn wave11_world_languages_bring_builtin_profiles_to_110() {
             "L'enfant legís lo libre.",
             "The child reads the book.",
         ),
-        // Breton (br) — Brythonic Celtic SVO with `zo`/`ket` and postnominal adjectives.
+        // Breton (br) — Brythonic Celtic SVO with `zo` affirmative vs `n'eo ket` negative copula.
         ("br", "The house is big.", "Ti zo bras.", "House is big."),
         (
             "br",
             "The house is not big.",
-            "Ti zo ket bras.",
+            "Ti n'eo ket bras.",
             "House is not big.",
         ),
         (
@@ -462,7 +546,7 @@ fn wave11_world_languages_bring_builtin_profiles_to_110() {
             "Йытӑ пӳрте курать.",
             "Dog sees house.",
         ),
-        // Luganda (lg) — Bantu SVO with bare predicates, postnominal adj, and `si` neg.
+        // Luganda (lg) — Bantu SVO with noun-class agreement (`eraba` cl.9 vs `alaba` cl.1).
         (
             "lg",
             "The house is big.",
@@ -478,17 +562,24 @@ fn wave11_world_languages_bring_builtin_profiles_to_110() {
         (
             "lg",
             "The dog sees the house.",
-            "Embwa alaba ennyumba.",
+            "Embwa eraba ennyumba.",
             "Dog sees house.",
         ),
         (
             "lg",
+            "The child sees the house.",
+            "Omwana alaba ennyumba.",
+            "Child sees house.",
+        ),
+        (
+            "lg",
             "The dog sees the big house.",
-            "Embwa alaba ennyumba nnene.",
+            "Embwa eraba ennyumba nnene.",
             "Dog sees big house.",
         ),
-        // Kalaallisut (kl) — Eskimo-Aleut SOV with polysynthetic suffixal negation.
+        // Kalaallisut (kl) — Eskimo-Aleut SOV with ergative transitive subjects & polysynthetic negation.
         ("kl", "The house is big.", "Illu angivoq.", "House is big."),
+        ("kl", "The dog is big.", "Qimmeq angivoq.", "Dog is big."),
         (
             "kl",
             "The house is not big.",
@@ -498,13 +589,13 @@ fn wave11_world_languages_bring_builtin_profiles_to_110() {
         (
             "kl",
             "The dog sees the house.",
-            "Qimmeq illu takuaa.",
+            "Qimmip illu takuaa.",
             "Dog sees house.",
         ),
         (
             "kl",
             "The dog does not see the house.",
-            "Qimmeq illu takunngilaa.",
+            "Qimmip illu takunngilaa.",
             "Dog does not see house.",
         ),
         // Aymara (ay) — Aymaran SOV with bare predicates & `janiw` negation.
@@ -545,11 +636,11 @@ fn wave11_world_languages_bring_builtin_profiles_to_110() {
         ("De hûn sjocht it hûs.", "fy"),
         ("Hús er ikki stórt.", "fo"),
         ("Lo can vei l'ostal.", "oc"),
-        ("Ti zo ket bras.", "br"),
+        ("Ti n'eo ket bras.", "br"),
         ("Эт өйҙө күрә.", "ba"),
         ("Пӳрт пысӑк мар.", "cv"),
-        ("Embwa alaba ennyumba.", "lg"),
-        ("Qimmeq illu takuaa.", "kl"),
+        ("Embwa eraba ennyumba.", "lg"),
+        ("Qimmip illu takuaa.", "kl"),
         ("Anu uta uñji.", "ay"),
     ] {
         let detected = store
@@ -561,4 +652,29 @@ fn wave11_world_languages_bring_builtin_profiles_to_110() {
             "wrong detection for {sample:?}"
         );
     }
+
+    // Luganda rejects wrong noun-class verb agreement and refuses missing class forms.
+    let lg = tag("lg");
+    assert!(
+        SentenceAnalysis::read("Embwa alaba ennyumba.", &lg).is_err(),
+        "Luganda class-9 `embwa` must reject class-1 verb `alaba`"
+    );
+    assert!(
+        SentenceAnalysis::read("The dog reads the book.", &en)
+            .unwrap()
+            .realize(&en, &lg, &[])
+            .is_err(),
+        "Luganda should refuse missing class-9 form of `okusoma`"
+    );
+
+    // Kalaallisut rejects absolutive subject on transitive verb and ergative on intransitive.
+    let kl = tag("kl");
+    assert!(
+        SentenceAnalysis::read("Qimmeq illu takuaa.", &kl).is_err(),
+        "Kalaallisut transitive verb must require ergative `qimmip`, not absolutive `qimmeq`"
+    );
+    assert!(
+        SentenceAnalysis::read("Qimmip angivoq.", &kl).is_err(),
+        "Kalaallisut intransitive predicate must require absolutive `qimmeq`, not ergative `qimmip`"
+    );
 }
