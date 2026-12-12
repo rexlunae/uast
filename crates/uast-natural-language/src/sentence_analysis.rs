@@ -910,7 +910,7 @@ impl SentenceAnalysis {
                     ) || (source.upos == UPos::Pron
                         && source.features.iter().any(|f| {
                             f.name == FeatureName::PRON_TYPE
-                                && f.values.iter().any(|v| v.as_str() == "Rel")
+                                && f.values.iter().any(|v| matches!(v.as_str(), "Rel" | "Int"))
                         })));
                 // Verbs and auxiliaries in languages where a given tense does
                 // not inflect `Person` or `Number` (such as English modal `can`
