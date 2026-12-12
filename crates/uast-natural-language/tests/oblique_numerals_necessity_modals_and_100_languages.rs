@@ -625,6 +625,26 @@ fn russian_counted_numerals_roundtrip_feminine_genitive_and_reject_oblique_direc
         SentenceAnalysis::read("Собака не видит двух большим домов.", &ru).is_err(),
         "malformed instrumental/dative adjective in Russian negated count must be rejected"
     );
+    // Indeclinable adjectives (e.g. a pack-supplied invariant Russian adjective
+    // without Case/Number inflections) remain readable in a negated count phrase.
+    let mut ru_inv_cat = uast_natural_language::Catalog::seed_russian();
+    ru_inv_cat.lexicon.push(uast_core::Lexeme {
+        language: ru.clone(),
+        headword: "беж".to_string(),
+        upos: Some(uast_core::UPos::Adj),
+        inflections: vec![uast_core::Inflection {
+            form: "беж".to_string(),
+            features: vec![],
+            dialect: None,
+        }],
+        spellings: vec![],
+        concepts: vec!["uast:beige".parse().unwrap()],
+        frequency: 0,
+        valency: uast_core::Valency::default(),
+    });
+    uast_natural_language::Chunker::new(&ru_inv_cat, &LanguageProfile::russian())
+        .analyse("Собака не видит пяти беж домов.", &ru)
+        .expect("indeclinable Russian adjective should parse inside negated five-count object");
 
     // Shared preposition on coordinated bare predicate keeps instrumental `двумя`.
     assert_eq!(

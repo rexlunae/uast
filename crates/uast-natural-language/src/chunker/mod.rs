@@ -5424,11 +5424,24 @@ impl<'a> Chunker<'a> {
                         if let Some(amod_lex) =
                             self.catalog.lexicon.get(words[amod_idx].lexeme_index)
                         {
+                            let marks_case = amod_lex.inflections.iter().any(|inf| {
+                                inf.features.iter().any(|f| f.name == FeatureName::CASE)
+                            });
+                            let marks_number = amod_lex.inflections.iter().any(|inf| {
+                                inf.features.iter().any(|f| f.name == FeatureName::NUMBER)
+                            });
+                            if !marks_case && !marks_number {
+                                // Indeclinable/invariant adjective (e.g. `побольше`, `беж`):
+                                // retain its unmarked reading without demanding Case/Number.
+                                continue;
+                            }
                             let has_gen_plur = amod_lex
                                 .matching_inflections(&nodes[amod_idx].form)
                                 .any(|inf| {
-                                    inf.features.iter().any(|f| f.covers(&gen_case))
-                                        && inf.features.iter().any(|f| f.covers(&plur_feat))
+                                    (!marks_case
+                                        || inf.features.iter().any(|f| f.covers(&gen_case)))
+                                        && (!marks_number
+                                            || inf.features.iter().any(|f| f.covers(&plur_feat)))
                                 });
                             if !has_gen_plur {
                                 return Err(LanguageError::new(format!(
@@ -5436,11 +5449,18 @@ impl<'a> Chunker<'a> {
                                     nodes[amod_idx].form
                                 )));
                             }
-                            nodes[amod_idx].features.retain(|f| {
-                                f.name != FeatureName::CASE && f.name != FeatureName::NUMBER
-                            });
-                            nodes[amod_idx].features.push(gen_case.clone());
-                            nodes[amod_idx].features.push(plur_feat.clone());
+                            if marks_case {
+                                nodes[amod_idx]
+                                    .features
+                                    .retain(|f| f.name != FeatureName::CASE);
+                                nodes[amod_idx].features.push(gen_case.clone());
+                            }
+                            if marks_number {
+                                nodes[amod_idx]
+                                    .features
+                                    .retain(|f| f.name != FeatureName::NUMBER);
+                                nodes[amod_idx].features.push(plur_feat.clone());
+                            }
                         }
                     }
                     nodes[num_idx]
