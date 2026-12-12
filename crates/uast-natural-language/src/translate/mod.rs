@@ -568,10 +568,14 @@ impl Translator {
         let can_modal_concept: ConceptId = "uast:can_modal".parse().expect("uast:can_modal");
         let q_particle_concept: ConceptId = "uast:q_particle".parse().expect("uast:q_particle");
         let if_concept: ConceptId = "uast:if".parse().expect("uast:if");
+        let after_concept: ConceptId = "uast:after".parse().expect("uast:after");
+        let without_concept: ConceptId = "uast:without".parse().expect("uast:without");
         let neg_feature: Feature = "Polarity=Neg".parse().expect("Polarity=Neg");
         let int_feature: Feature = "Mood=Int".parse().expect("Mood=Int");
         let past_feature: Feature = "Tense=Past".parse().expect("Tense=Past");
         let pres_feature: Feature = "Tense=Pres".parse().expect("Tense=Pres");
+        let part_feature: Feature = "VerbForm=Part".parse().expect("VerbForm=Part");
+        let conv_feature: Feature = "VerbForm=Conv".parse().expect("VerbForm=Conv");
 
         // Pre-pass: detect structural cross-lingual auxiliaries/negation:
         // 1. English dummy `do`-support (`do`/`does`/`did`) heading a lexical
@@ -640,6 +644,57 @@ impl Translator {
                 }
             }
         }
+        let mut drop_progressive_be = std::collections::HashSet::new();
+        let mut carried_from_be: std::collections::HashMap<usize, Vec<Feature>> =
+            std::collections::HashMap::new();
+        if from_base == "en" && to_base != "en" {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation != UniversalRelation::Aux {
+                    continue;
+                }
+                let lemma = word.lemma.as_deref().unwrap_or(&word.form);
+                let is_be = word.concept.as_ref() == Some(&ConceptId::COPULA)
+                    || (word.upos == UPos::Aux && lemma == "be");
+                if is_be
+                    && let Some(head) = word.head
+                    && out.words.get(head).is_some_and(|h| {
+                        h.upos == UPos::Verb
+                            && h.features.iter().any(|f| {
+                                f.name == FeatureName::ASPECT
+                                    && f.values.iter().any(|v| v.as_str() == "Prog")
+                            })
+                    })
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
+                {
+                    drop_progressive_be.insert(idx);
+                    let mut carried: Vec<Feature> = word
+                        .features
+                        .iter()
+                        .filter(|f| f.name == FeatureName::TENSE)
+                        .cloned()
+                        .collect();
+                    let subject_idx = out.words.iter().position(|dep| {
+                        dep.head == Some(head)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Nsubj | UniversalRelation::Csubj
+                            )
+                    });
+                    let (subj_person, subj_number) = subject_idx
+                        .map(|s| subject_agreement(&out.words, s, from, &self.source_lexicon))
+                        .unwrap_or((None, None));
+                    if let Some(person) = subj_person {
+                        carried.push(person);
+                    }
+                    if let Some(number) = subj_number {
+                        carried.push(number);
+                    }
+                    if !carried.is_empty() {
+                        carried_from_be.insert(head, carried);
+                    }
+                }
+            }
+        }
         let mut drop_quotative_marks = std::collections::HashSet::new();
         if from_base == "ja" && target.case_marking == CaseMarking::None {
             for (idx, word) in out.words.iter().enumerate() {
@@ -693,6 +748,198 @@ impl Translator {
             }
         }
 
+        // Pre-pass for cross-lingual converb / adverbial clause alignment:
+        // 1. Japanese `Vてから` (`VerbForm=Conv` + `Mark` `uast:after`) ->
+        //    finite verb in non-Japanese targets (inheriting matrix tense).
+        // 2. Non-Japanese `after` / `nachdem` (`Mark` `uast:after`) ->
+        //    Japanese `Vて` (`VerbForm=Conv`) + `から`.
+        // 3. Japanese `Vずに` (`VerbForm=Conv` + `Polarity=Neg`, subjectless
+        //    `Advcl`) -> English `without` + verified `-ing` participle.
+        // 4. Non-Japanese `without V-ing` (`Mark` `uast:without`) ->
+        //    Japanese `Vず` (`Polarity=Neg`, `VerbForm=Conv`) + `に`.
+        let mut ja_gerund_en_verbs = std::collections::HashSet::new();
+        let mut ja_without_en_marks = std::collections::HashSet::new();
+        let mut to_ja_after_marks = std::collections::HashSet::new();
+        let mut to_ja_without_marks = std::collections::HashSet::new();
+        let inf_feature: Feature = "VerbForm=Inf".parse().expect("VerbForm=Inf");
+        for idx in 0..out.words.len() {
+            // Strip Japanese adverbial `VerbForm=Inf` (`大きく` -> `big`) when
+            // lowering an i-adjective `Xcomp` out of Japanese.
+            if from_base == "ja"
+                && to_base != "ja"
+                && out.words[idx].upos == UPos::Adj
+                && out.words[idx].relation.relation == UniversalRelation::Xcomp
+            {
+                out.words[idx]
+                    .features
+                    .retain(|f| f.name != FeatureName::VERB_FORM);
+            }
+            if out.words[idx].relation.relation != UniversalRelation::Advcl
+                || out.words[idx].upos != UPos::Verb
+            {
+                continue;
+            }
+            let mark_idx = out.words.iter().position(|dep| {
+                dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Mark
+            });
+            let mark_is_after = mark_idx.is_some_and(|m| {
+                let mword = &out.words[m];
+                let mlemma = mword.lemma.as_deref().unwrap_or(&mword.form);
+                mword.concept.as_ref() == Some(&after_concept)
+                    || self
+                        .source_concept(from, mlemma, mword.upos, mword.relation.relation)
+                        .as_ref()
+                        == Some(&after_concept)
+            });
+            let mark_is_without = mark_idx.is_some_and(|m| {
+                let mword = &out.words[m];
+                let mlemma = mword.lemma.as_deref().unwrap_or(&mword.form);
+                mword.concept.as_ref() == Some(&without_concept)
+                    || self
+                        .source_concept(from, mlemma, mword.upos, mword.relation.relation)
+                        .as_ref()
+                        == Some(&without_concept)
+            });
+            let has_sub_subject = out.words.iter().any(|dep| {
+                dep.head == Some(idx)
+                    && matches!(
+                        dep.relation.relation,
+                        UniversalRelation::Nsubj | UniversalRelation::Csubj
+                    )
+            });
+            if from_base == "ja" && to_base != "ja" && mark_is_after {
+                if has_sub_subject {
+                    // A Japanese `-te` converb (`VerbForm=Conv`) is tenseless
+                    // and inherits its tense from the matrix clause (stripping
+                    // any citation-form `Tense=Pres` copied from a single-form
+                    // lexicon entry).
+                    out.words[idx].features.retain(|f| {
+                        f.name != FeatureName::VERB_FORM && f.name != FeatureName::TENSE
+                    });
+                    // Resolve matrix tense from the matrix head OR its
+                    // finite `Cop`/`Aux` dependent (`静かだった` carries
+                    // `Tense=Past` on `だった`, not on `静か`).
+                    let matrix_tense = out.words[idx]
+                        .head
+                        .and_then(|h| {
+                            out.words[h]
+                                .features
+                                .iter()
+                                .find(|f| f.name == FeatureName::TENSE)
+                                .cloned()
+                                .or_else(|| {
+                                    out.words.iter().find_map(|dep| {
+                                        (dep.head == Some(h)
+                                            && matches!(
+                                                dep.relation.relation,
+                                                UniversalRelation::Cop | UniversalRelation::Aux
+                                            ))
+                                        .then(|| {
+                                            dep.features
+                                                .iter()
+                                                .find(|f| f.name == FeatureName::TENSE)
+                                                .cloned()
+                                        })
+                                        .flatten()
+                                    })
+                                })
+                        })
+                        .unwrap_or_else(|| pres_feature.clone());
+                    out.words[idx].features.push(matrix_tense);
+                } else if to_base == "en" {
+                    // Subjectless Japanese `〜てから` lowers to English `after + V-ing`
+                    // only when the matrix clause is a verbal predicate with an
+                    // explicit subject (`本を読んでから、子供は家を見る。`,
+                    // `走ってから、子供は本を読む。`). A stative/copular matrix
+                    // clause (`走ってから、家は静かだった。`) does not establish
+                    // that the matrix subject performed the action, so we refuse
+                    // rather than inventing a dangling actor (*House was quiet
+                    // after running.*).
+                    let matrix_licenses_gerund = out.words[idx].head.is_some_and(|h| {
+                        out.words[h].upos == UPos::Verb
+                            && out.words.iter().any(|dep| {
+                                dep.head == Some(h)
+                                    && matches!(
+                                        dep.relation.relation,
+                                        UniversalRelation::Nsubj | UniversalRelation::Csubj
+                                    )
+                            })
+                    });
+                    if !matrix_licenses_gerund {
+                        return Err(LanguageError::new(format!(
+                            "cannot lower subjectless temporal verb {:?} to English gerund without a verbal matrix clause establishing the actor",
+                            out.words[idx].form
+                        )));
+                    }
+                    out.words[idx].features.retain(|f| {
+                        f.name != FeatureName::VERB_FORM && f.name != FeatureName::TENSE
+                    });
+                    out.words[idx].features.push(pres_feature.clone());
+                    out.words[idx].features.push(part_feature.clone());
+                    ja_gerund_en_verbs.insert(idx);
+                } else if !target.null_subject.allows(&out.words[idx].features) {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} requires an explicit subject for temporal subordinate verb {:?}",
+                        out.words[idx].form
+                    )));
+                }
+            } else if from_base != "ja" && to_base == "ja" && mark_is_after {
+                out.words[idx].features.retain(|f| {
+                    !matches!(
+                        f.name.as_str(),
+                        "Tense" | "Person" | "Number" | "VerbForm" | "Mood"
+                    )
+                });
+                out.words[idx].features.push(conv_feature.clone());
+                if let Some(m) = mark_idx {
+                    to_ja_after_marks.insert(m);
+                }
+            } else if !has_sub_subject
+                && mark_is_after
+                && to_base != "en"
+                && to_base != "ja"
+                && !target.null_subject.allows(&out.words[idx].features)
+            {
+                return Err(LanguageError::new(format!(
+                    "target language {to} requires an explicit subject for temporal subordinate verb {:?}",
+                    out.words[idx].form
+                )));
+            } else if from_base == "ja"
+                && to_base == "en"
+                && out.words[idx].features.contains(&conv_feature)
+                && out.words[idx].features.contains(&neg_feature)
+                && !has_sub_subject
+            {
+                out.words[idx].features.retain(|f| {
+                    f.name != FeatureName::POLARITY
+                        && f.name != FeatureName::VERB_FORM
+                        && f.name != FeatureName::TENSE
+                });
+                out.words[idx].features.push(pres_feature.clone());
+                out.words[idx].features.push(part_feature.clone());
+                ja_gerund_en_verbs.insert(idx);
+                if let Some(m) = mark_idx
+                    && out.words[m].lemma.as_deref().unwrap_or(&out.words[m].form) == "に"
+                {
+                    ja_without_en_marks.insert(m);
+                }
+            } else if from_base != "ja" && to_base == "ja" && mark_is_without {
+                out.words[idx].features.retain(|f| {
+                    !matches!(
+                        f.name.as_str(),
+                        "Tense" | "Person" | "Number" | "VerbForm" | "Mood"
+                    )
+                });
+                if !out.words[idx].features.contains(&neg_feature) {
+                    out.words[idx].features.push(neg_feature.clone());
+                }
+                out.words[idx].features.push(conv_feature.clone());
+                if let Some(m) = mark_idx {
+                    to_ja_without_marks.insert(m);
+                }
+            }
+        }
+
         // What a chain through this language cannot carry out of it. A caller
         // asks for it when it wants the loss, and a later hop would otherwise
         // believe the feature survived.
@@ -713,6 +960,7 @@ impl Translator {
         let mut drop_mask = vec![false; out.words.len()];
         for (at, dropped) in drop_mask.iter_mut().enumerate() {
             if drop_dummy_do.contains(&at)
+                || drop_progressive_be.contains(&at)
                 || drop_quotative_marks.contains(&at)
                 || fold_neg_words.contains(&at)
             {
@@ -720,6 +968,12 @@ impl Translator {
                 continue;
             }
             if let Some(carried) = carried_from_do.get(&at) {
+                out.words[at].features.retain(|f| {
+                    f.name != FeatureName::VERB_FORM && !carried.iter().any(|c| c.name == f.name)
+                });
+                out.words[at].features.extend(carried.iter().cloned());
+            }
+            if let Some(carried) = carried_from_be.get(&at) {
                 out.words[at].features.retain(|f| {
                     f.name != FeatureName::VERB_FORM && !carried.iter().any(|c| c.name == f.name)
                 });
@@ -739,7 +993,28 @@ impl Translator {
             let entry = self.choose(from, to, &lemma, &word_features, lexicon);
             let mut resolved_lexically = false;
             let mut drop_nara_copula = false;
-            if let Some((_, _, phrase)) = entry {
+            if to_ja_after_marks.contains(&at) {
+                resolved_lexically = true;
+                explicit_origins.insert(at);
+                out.words[at].upos = UPos::Sconj;
+                out.words[at].lemma = Some("から".to_string());
+                out.words[at].form = "から".to_string();
+                out.words[at].concept = Some(after_concept.clone());
+            } else if to_ja_without_marks.contains(&at) {
+                resolved_lexically = true;
+                explicit_origins.insert(at);
+                out.words[at].upos = UPos::Adp;
+                out.words[at].lemma = Some("に".to_string());
+                out.words[at].form = "に".to_string();
+                out.words[at].concept = None;
+            } else if ja_without_en_marks.contains(&at) {
+                resolved_lexically = true;
+                explicit_origins.insert(at);
+                out.words[at].upos = UPos::Sconj;
+                out.words[at].lemma = Some("without".to_string());
+                out.words[at].form = "without".to_string();
+                out.words[at].concept = Some(without_concept.clone());
+            } else if let Some((_, _, phrase)) = entry {
                 resolved_lexically = true;
                 explicit_origins.insert(at);
                 if let Some(upos) = phrase.upos {
@@ -970,7 +1245,12 @@ impl Translator {
                     && out.words[at]
                         .head
                         .and_then(|head| out.words.get(head))
-                        .is_some_and(|head| head.relation.relation == UniversalRelation::Advmod);
+                        .is_some_and(|head| {
+                            matches!(
+                                head.relation.relation,
+                                UniversalRelation::Advmod | UniversalRelation::Xcomp
+                            )
+                        });
                 if drop_article
                     || drop_present_copula
                     || drop_nara_copula
@@ -1048,6 +1328,18 @@ impl Translator {
                     }));
             if inherits_noun_gender {
                 carried.retain(|feature| feature.name != FeatureName::GENDER);
+            }
+            // Oblique nominal case is governed by the target adposition
+            // (`with me` Acc in English vs `mit mir` Dat in German), not the
+            // source adposition.
+            let is_adp_governed_obl = out.words[at].relation.relation == UniversalRelation::Obl
+                && out.words.iter().any(|dep| {
+                    dep.head == Some(at)
+                        && dep.relation.relation == UniversalRelation::Case
+                        && dep.upos == UPos::Adp
+                });
+            if is_adp_governed_obl {
+                carried.retain(|feature| feature.name != FeatureName::CASE);
             }
             let writeable = says.writeable(&carried);
             let mut kept: Vec<uast_core::Feature> = Vec::new();
@@ -1442,7 +1734,15 @@ impl Translator {
                         .collect();
                     writeable = says.writeable(&without_number);
                 }
-                if !writeable.is_empty() {
+                // Never let subject-agreement enrichment drop an existing
+                // `Tense` (e.g. English past `saw`, which carries only
+                // `Tense=Past` without `Person`/`Number`).
+                let existing_tense = out.words[idx]
+                    .features
+                    .iter()
+                    .find(|f| f.name == FeatureName::TENSE);
+                let kept_tense = existing_tense.is_none_or(|t| writeable.contains(t));
+                if !writeable.is_empty() && kept_tense {
                     out.words[idx].features = writeable;
                 }
             }
@@ -1790,9 +2090,77 @@ impl Translator {
             }
         }
 
+        // Verify every Japanese converb (`〜ずに` / subjectless `〜てから`) verb
+        // lowered into English `without`/`after + V-ing` actually has a verified
+        // present participle form, and insert `without` if bare `〜ず` lacked `に`.
+        let initial_len = out.words.len();
+        for idx in 0..initial_len {
+            if !origins[idx].is_some_and(|orig| ja_gerund_en_verbs.contains(&orig)) {
+                continue;
+            }
+            let verb_lemma = out.words[idx]
+                .lemma
+                .clone()
+                .unwrap_or_else(|| out.words[idx].form.clone());
+            let part_request = [pres_feature.clone(), part_feature.clone()];
+            let verb_says = Says {
+                lexicon,
+                profile: target,
+                language: to,
+                lemma: &verb_lemma,
+                upos: Some(out.words[idx].upos),
+                concept: out.words[idx].concept.as_ref(),
+                entry: None,
+            };
+            if !verb_says.states(&part_request) {
+                return Err(LanguageError::new(format!(
+                    "target language {to} has no verified present participle form for {verb_lemma:?}"
+                )));
+            }
+            let has_mark = out.words.iter().any(|dep| {
+                dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Mark
+            });
+            if !has_mark {
+                out.words.push(SyntacticWord {
+                    form: "without".to_string(),
+                    lemma: Some("without".to_string()),
+                    upos: UPos::Sconj,
+                    xpos: None,
+                    features: Vec::new(),
+                    head: Some(idx),
+                    relation: DependencyRelation {
+                        relation: UniversalRelation::Mark,
+                        subtype: None,
+                    },
+                    span: None,
+                    misc: None,
+                    concept: Some(without_concept.clone()),
+                    morphemes: Vec::new(),
+                });
+                origins.push(None);
+            }
+        }
+
+        // In Japanese, a resultative i-adjective `Xcomp` before `なる`
+        // (`The house becomes big.` -> `家が大きくなる。`) takes the adverbial
+        // `〜く` form (`VerbForm=Inf`), while `na`-adjectives and nominals take
+        // the particle `に` below.
+        if to_base == "ja" {
+            for word in &mut out.words {
+                if word.upos == UPos::Adj
+                    && word.relation.relation == UniversalRelation::Xcomp
+                    && word.lemma.as_deref().is_some_and(is_japanese_i_adjective)
+                    && !word.features.contains(&inf_feature)
+                {
+                    word.features.push(inf_feature.clone());
+                }
+            }
+        }
+
         // Structural insertion 4: when lowering a non-particle source clause
         // into Japanese (`CaseMarking::Particles`), attach `が` to unmarked
-        // `Nsubj` and `を` to unmarked `Obj` when the target lexicon lists them
+        // `Nsubj`, `を` to unmarked `Obj`, and `に` to unmarked `Xcomp`
+        // nominals / `na`-adjectives when the target lexicon lists them
         // (skipping nominals already marked by additive focus `も` / `uast:also`).
         if to_base == "ja" && source_profile.case_marking == CaseMarking::None {
             let also_concept: ConceptId = "uast:also".parse().expect("uast:also");
@@ -1801,7 +2169,15 @@ impl Translator {
                 .iter()
                 .enumerate()
                 .filter_map(|(idx, word)| {
-                    if !matches!(word.upos, UPos::Noun | UPos::Propn | UPos::Pron) {
+                    let eligible_nominal =
+                        matches!(word.upos, UPos::Noun | UPos::Propn | UPos::Pron);
+                    let eligible_na_adj_xcomp = word.upos == UPos::Adj
+                        && word.relation.relation == UniversalRelation::Xcomp
+                        && word
+                            .lemma
+                            .as_deref()
+                            .is_some_and(|l| !is_japanese_i_adjective(l));
+                    if !eligible_nominal && !eligible_na_adj_xcomp {
                         return None;
                     }
                     let has_marker = out.words.iter().any(|dep| {
@@ -1822,6 +2198,9 @@ impl Translator {
                         }
                         UniversalRelation::Obj => {
                             Some((idx, "を", "Case=Acc".parse().expect("Case=Acc")))
+                        }
+                        UniversalRelation::Xcomp => {
+                            Some((idx, "に", "Case=Dat".parse().expect("Case=Dat")))
                         }
                         _ => None,
                     }

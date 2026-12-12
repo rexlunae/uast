@@ -417,6 +417,34 @@ impl Catalog {
                 ),
                 concept(entry(UPos::Sconj, "if", &[("if", &[])]), seed_concept("if")),
                 concept(
+                    entry(UPos::Sconj, "after", &[("after", &[])]),
+                    seed_concept("after"),
+                ),
+                concept(
+                    entry(UPos::Sconj, "without", &[("without", &[])]),
+                    seed_concept("without"),
+                ),
+                concept(
+                    entry(UPos::Adp, "with", &[("with", &[])]),
+                    seed_concept("with"),
+                ),
+                concept(
+                    entry(
+                        UPos::Verb,
+                        "become",
+                        &[
+                            ("become", &["Tense=Pres"]),
+                            ("become", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("become", &["Number=Plur", "Tense=Pres"]),
+                            ("become", &["Person=2", "Tense=Pres"]),
+                            ("becomes", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("became", &["Tense=Past"]),
+                            ("becoming", &["Tense=Pres", "VerbForm=Part"]),
+                        ],
+                    ),
+                    seed_concept("become"),
+                ),
+                concept(
                     entry(UPos::Adv, "also", &[("also", &[])]),
                     seed_concept("also"),
                 ),
@@ -501,6 +529,10 @@ impl Catalog {
                 concept(
                     entry_in(fr, UPos::Adv, "aussi", &[("aussi", &[])]),
                     seed_concept("also"),
+                ),
+                concept(
+                    entry_in(fr, UPos::Adp, "avec", &[("avec", &[])]),
+                    seed_concept("with"),
                 ),
             ],
         }
@@ -714,8 +746,11 @@ impl Catalog {
                     seed_concept("q_particle"),
                 ),
                 concept(
-                    entry_in(ja, UPos::Sconj, "から", &[("から", &[])]),
-                    seed_concept("because"),
+                    concept(
+                        entry_in(ja, UPos::Sconj, "から", &[("から", &[])]),
+                        seed_concept("because"),
+                    ),
+                    seed_concept("after"),
                 ),
                 concept(
                     entry_in(ja, UPos::Sconj, "と", &[("と", &[])]),
@@ -728,6 +763,14 @@ impl Catalog {
                 concept(
                     entry_in(ja, UPos::Adv, "も", &[("も", &[])]),
                     seed_concept("also"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adp, "と", &[("と", &["Case=Com"])]),
+                    seed_concept("with"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Verb, "なる", &[("なる", &["Tense=Pres"])]),
+                    seed_concept("become"),
                 ),
             ],
         }
@@ -1021,6 +1064,10 @@ impl Catalog {
                     entry_in(es, UPos::Adv, "también", &[("también", &[])]),
                     seed_concept("also"),
                 ),
+                concept(
+                    entry_in(es, UPos::Adp, "con", &[("con", &[])]),
+                    seed_concept("with"),
+                ),
             ],
         }
     }
@@ -1292,7 +1339,6 @@ impl Catalog {
     /// ```
     pub fn seed_german() -> Self {
         let de = "de";
-        let masculine = &["Gender=Masc", "Number=Sing"];
         Self {
             languages: vec![language_record(de).expect("a recorded language")],
             lexicon: vec![
@@ -1305,17 +1351,44 @@ impl Catalog {
                             ("der", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
                             ("das", &["Gender=Neut", "Number=Sing", "Case=Nom"]),
                             ("das", &["Gender=Neut", "Number=Sing", "Case=Acc"]),
+                            ("die", &["Gender=Fem", "Number=Sing", "Case=Acc,Nom"]),
                             ("den", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
+                            ("dem", &["Gender=Masc", "Number=Sing", "Case=Dat"]),
+                            ("dem", &["Gender=Neut", "Number=Sing", "Case=Dat"]),
+                            ("der", &["Gender=Fem", "Number=Sing", "Case=Dat"]),
+                            (
+                                "die",
+                                &["Gender=Fem,Masc,Neut", "Number=Plur", "Case=Acc,Nom"],
+                            ),
+                            ("den", &["Gender=Fem,Masc,Neut", "Number=Plur", "Case=Dat"]),
                         ],
                     ),
                     ConceptId::DEFINITE_ARTICLE,
                 ),
                 concept(
-                    entry_in(de, UPos::Noun, "Hund", &[("Hund", masculine)]),
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Hund",
+                        &[
+                            ("Hund", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Hunde", &["Gender=Masc", "Number=Plur", "Case=Acc,Nom"]),
+                            ("Hunden", &["Gender=Masc", "Number=Plur", "Case=Dat"]),
+                        ],
+                    ),
                     seed_concept("dog"),
                 ),
                 concept(
-                    entry_in(de, UPos::Noun, "Mann", &[("Mann", masculine)]),
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Mann",
+                        &[
+                            ("Mann", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Männer", &["Gender=Masc", "Number=Plur", "Case=Acc,Nom"]),
+                            ("Männern", &["Gender=Masc", "Number=Plur", "Case=Dat"]),
+                        ],
+                    ),
                     seed_concept("man"),
                 ),
                 concept(
@@ -1336,8 +1409,9 @@ impl Catalog {
                         UPos::Noun,
                         "Haus",
                         &[
-                            ("Haus", &["Gender=Neut", "Number=Sing"]),
-                            ("Häuser", &["Gender=Neut", "Number=Plur"]),
+                            ("Haus", &["Gender=Neut", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Häuser", &["Gender=Neut", "Number=Plur", "Case=Acc,Nom"]),
+                            ("Häusern", &["Gender=Neut", "Number=Plur", "Case=Dat"]),
                         ],
                     ),
                     seed_concept("house"),
@@ -1390,6 +1464,29 @@ impl Catalog {
                 concept(
                     entry_in(de, UPos::Sconj, "falls", &[("falls", &[])]),
                     seed_concept("if"),
+                ),
+                concept(
+                    entry_in(de, UPos::Sconj, "nachdem", &[("nachdem", &[])]),
+                    seed_concept("after"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adp, "mit", &[("mit", &[])]),
+                    seed_concept("with"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Verb,
+                        "werden",
+                        &[
+                            ("wird", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("werden", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("werde", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("wurde", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("wurden", &["Number=Plur", "Person=3", "Tense=Past"]),
+                        ],
+                    ),
+                    seed_concept("become"),
                 ),
                 concept(
                     entry_in(de, UPos::Adv, "auch", &[("auch", &[])]),
@@ -1779,6 +1876,10 @@ impl Catalog {
                 concept(
                     entry_in(ru, UPos::Adv, "тоже", &[("тоже", &[])]),
                     seed_concept("also"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adp, "с", &[("с", &[])]),
+                    seed_concept("with"),
                 ),
             ],
         }
