@@ -343,7 +343,8 @@ fn russian_dative_experiencer_modals_cross_translate_honestly() {
         "Russian lack-of-obligation `не нужно` must not become English prohibition `must not`"
     );
 
-    // 4. Copular infinitive under dative-experiencer modal (`Собаке можно быть в доме.`).
+    // 4. Copular infinitives under dative-experiencer modals (both locative
+    //    `Собаке можно быть в доме.` and adjectival `Собаке нужно/можно/нельзя быть большой.`).
     let ru_cop_inf = SentenceAnalysis::read("Собаке можно быть в доме.", &ru)
         .expect("reads ru dative можно быть в доме");
     assert_eq!(
@@ -357,6 +358,38 @@ fn russian_dative_experiencer_modals_cross_translate_honestly() {
             .realize(&ru, &ru, &[])
             .expect("ru->ru можно быть в доме round-trip"),
         "Собаке можно быть в доме."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собаке нужно быть большой.", &ru)
+            .expect("reads ru dative нужно быть большой")
+            .realize(&ru, &en, &[])
+            .expect("ru->en нужно быть большой"),
+        "Dog must be big."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собаке можно быть большой.", &ru)
+            .expect("reads ru dative можно быть большой")
+            .realize(&ru, &en, &[])
+            .expect("ru->en можно быть большой"),
+        "Dog may be big."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собаке нельзя быть большой.", &ru)
+            .expect("reads ru dative нельзя быть большой")
+            .realize(&ru, &en, &[])
+            .expect("ru->en нельзя быть большой"),
+        "Dog must not be big."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Ребёнку нужно быть большим.", &ru)
+            .expect("reads ru dative masc нужно быть большим")
+            .realize(&ru, &en, &[])
+            .expect("ru->en masc нужно быть большим"),
+        "Child must be big."
+    );
+    assert!(
+        SentenceAnalysis::read("Собаке нужно быть большим.", &ru).is_err(),
+        "feminine dative `Собаке` must reject masculine predicate adjective `большим`"
     );
 
     // 5. Case, complement, and double-negation enforcement.

@@ -6451,7 +6451,19 @@ impl<'a> Chunker<'a> {
                 && nodes.iter().any(|dep| {
                     dep.head == Some(predicate) && dep.relation.relation == UniversalRelation::Obj
                 }));
-        let subject_case = if is_ru_num_subject {
+        let dat_case: Feature = "Case=Dat".parse().expect("Case=Dat");
+        let is_ru_dative_modal_subject = language.as_str().split('-').next() == Some("ru")
+            && nodes.iter().any(|dep| {
+                dep.head == Some(predicate)
+                    && dep.relation.relation == UniversalRelation::Aux
+                    && dep
+                        .lemma
+                        .as_deref()
+                        .is_some_and(|l| matches!(l, "можно" | "нельзя" | "нужно"))
+            });
+        let subject_case = if is_ru_dative_modal_subject {
+            Some(&dat_case)
+        } else if is_ru_num_subject {
             Some(&gen_case)
         } else if is_georgian_past_verb || is_ergative_verb {
             Some(&erg_case)
