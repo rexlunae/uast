@@ -2,6 +2,7 @@ mod case_marking;
 mod catalog;
 mod chunker;
 mod company_part;
+mod detection_words;
 mod discourse_parser;
 mod embedder;
 mod fusion;

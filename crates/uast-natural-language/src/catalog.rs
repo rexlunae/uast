@@ -467,6 +467,9 @@ impl Catalog {
                 lexeme("猫", "ja", vec![], vec![]),
             ],
         };
+        catalog
+            .lexicon
+            .extend(crate::detection_words::frequent_words());
         for code in crate::LanguageProfile::languages() {
             if catalog.language(&code).is_none()
                 && let Some(language) = known_language(&code)

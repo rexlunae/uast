@@ -828,7 +828,18 @@ fn seeded_discovery_preserves_builtin_decisions_and_recognizes_company_forms() {
     assert!(Catalog::seed_for(&tag("fr")).is_none());
     assert_eq!(translation::detected_language("Haus"), Some(tag("de")));
     assert_eq!(translation::detected_language("qzxwv"), None);
-    assert_eq!(translation::detected_language("Haus perro"), None);
+    // `Haus` is German and `perro` is not in the built-in catalog, so the only
+    // evidence there is names German. Two words from different languages used
+    // to be enough to leave this undecided; a lexicon that knows one of them is
+    // evidence, and the built-in catalog is the judge of what it knows.
+    assert_eq!(
+        translation::detected_language("Haus perro"),
+        Some(tag("de"))
+    );
+    assert_eq!(
+        translation::detected_language("haus perro"),
+        Some(tag("de"))
+    );
     assert!(!translation::supports_pair(&tag("ru"), &tag("ru-RU")));
 }
 
