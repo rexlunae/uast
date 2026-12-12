@@ -901,16 +901,17 @@ impl Translator {
                         && lex.upos == Some(UPos::Aux)
                         && lex.concepts.contains(&will_aux_concept)
                 });
-                let target_has_slavic_cop_fut = matches!(to_base, "ru" | "uk" | "pl" | "cs" | "sk")
-                    && lexicon.iter().any(|lex| {
-                        lex.language.is_compatible_with(to)
-                            && lex.upos == Some(UPos::Aux)
-                            && lex.concepts.contains(&ConceptId::COPULA)
-                            && lex
-                                .inflections
-                                .iter()
-                                .any(|inf| inf.features.contains(&fut_feature))
-                    });
+                let target_has_slavic_cop_fut =
+                    matches!(to_base, "ru" | "uk" | "be" | "pl" | "cs" | "sk")
+                        && lexicon.iter().any(|lex| {
+                            lex.language.is_compatible_with(to)
+                                && lex.upos == Some(UPos::Aux)
+                                && lex.concepts.contains(&ConceptId::COPULA)
+                                && lex
+                                    .inflections
+                                    .iter()
+                                    .any(|inf| inf.features.contains(&fut_feature))
+                        });
                 let lexeme_has_synth_fut = |lex: &uast_core::Lexeme| {
                     lex.inflections.iter().any(|inf| {
                         inf.features.contains(&fut_feature)
@@ -1079,6 +1080,73 @@ impl Translator {
             std::collections::HashMap::new();
         let mut drop_by_agent = std::collections::HashSet::new();
         let mut passive_ins_agent_origins = std::collections::HashSet::new();
+        let cmp_feature: Feature = "Degree=Cmp".parse().expect("Degree=Cmp");
+        let more_concept: ConceptId = "uast:more".parse().expect("uast:more");
+        let than_concept: ConceptId = "uast:than".parse().expect("uast:than");
+        let mut source_cmp_origins = std::collections::HashSet::new();
+        let mut drop_cmp_more = std::collections::HashSet::new();
+        let mut carried_from_cmp_more: std::collections::HashMap<usize, Vec<Feature>> =
+            std::collections::HashMap::new();
+        let mut drop_than_adp = std::collections::HashSet::new();
+        let mut cmp_gen_obl_origins = std::collections::HashSet::new();
+        for (idx, word) in out.words.iter().enumerate() {
+            if word.upos == UPos::Adj
+                && (word.features.contains(&cmp_feature)
+                    || out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Advmod
+                            && (dep.concept.as_ref() == Some(&more_concept)
+                                || dep.features.contains(&cmp_feature))
+                    }))
+            {
+                source_cmp_origins.insert(idx);
+            }
+        }
+        for &adj_idx in &source_cmp_origins {
+            let adj_concept = out.words[adj_idx].concept.clone();
+            let target_has_synth_cmp = adj_concept.as_ref().is_some_and(|c| {
+                lexicon.iter().any(|lex| {
+                    lex.language.is_compatible_with(to)
+                        && lex.upos == Some(UPos::Adj)
+                        && lex.concepts.contains(c)
+                        && lex
+                            .inflections
+                            .iter()
+                            .any(|inf| inf.features.contains(&cmp_feature))
+                })
+            });
+            if target_has_synth_cmp {
+                for (adv_idx, dep) in out.words.iter().enumerate() {
+                    if dep.head == Some(adj_idx)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && (dep.concept.as_ref() == Some(&more_concept)
+                            || dep.features.contains(&cmp_feature))
+                        && !(0..out.words.len()).any(|j| out.words[j].head == Some(adv_idx))
+                    {
+                        drop_cmp_more.insert(adv_idx);
+                        carried_from_cmp_more.insert(adj_idx, vec![cmp_feature.clone()]);
+                    }
+                }
+            }
+            if to_base == "ru" {
+                for (obl_idx, obl) in out.words.iter().enumerate() {
+                    if obl.head == Some(adj_idx) && obl.relation.relation == UniversalRelation::Obl
+                    {
+                        for (case_idx, dep) in out.words.iter().enumerate() {
+                            if dep.head == Some(obl_idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                                && dep.concept.as_ref() == Some(&than_concept)
+                                && !(0..out.words.len())
+                                    .any(|j| out.words[j].head == Some(case_idx))
+                            {
+                                drop_than_adp.insert(case_idx);
+                                cmp_gen_obl_origins.insert(obl_idx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for (idx, word) in out.words.iter().enumerate() {
             if word.upos == UPos::Verb && word.features.contains(&voice_pass_feature) {
                 source_passive_origins.insert(idx);
@@ -1497,6 +1565,8 @@ impl Translator {
                 || drop_hebrew_et.contains(&at)
                 || drop_passive_aux.contains(&at)
                 || drop_by_agent.contains(&at)
+                || drop_cmp_more.contains(&at)
+                || drop_than_adp.contains(&at)
                 || fold_neg_words.contains(&at)
             {
                 *dropped = true;
@@ -1532,6 +1602,28 @@ impl Translator {
                 });
                 out.words[at].features.extend(carried.iter().cloned());
             }
+            if let Some(carried) = carried_from_cmp_more.get(&at) {
+                out.words[at]
+                    .features
+                    .retain(|f| !carried.iter().any(|c| c.name == f.name));
+                out.words[at].features.extend(carried.iter().cloned());
+            }
+            if out.words[at].upos == UPos::Adj
+                && out.words[at].features.contains(&cmp_feature)
+                && matches!(to_base, "ru" | "de")
+            {
+                out.words[at]
+                    .features
+                    .retain(|f| !matches!(f.name.as_str(), "Gender" | "Number" | "Case"));
+            }
+            if cmp_gen_obl_origins.contains(&at) {
+                out.words[at]
+                    .features
+                    .retain(|f| f.name != FeatureName::CASE);
+                out.words[at]
+                    .features
+                    .push("Case=Gen".parse().expect("Case=Gen"));
+            }
             if passive_ins_agent_origins.contains(&at) {
                 out.words[at]
                     .features
@@ -1547,6 +1639,20 @@ impl Translator {
                 out.words[at]
                     .features
                     .retain(|f| f.name != FeatureName::CASE);
+            }
+            // Polite second-person pronouns (`uast:you_formal`: German 3pl
+            // `Sie`, Spanish 3sg `usted`, French 2pl `vous`, English 2nd `you`)
+            // carry language-specific syntactic `Person`/`Number`/`Polite`;
+            // let the target pronoun supply its own grammatical agreement.
+            if out.words[at].upos == UPos::Pron
+                && out.words[at]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:you_formal")
+            {
+                out.words[at]
+                    .features
+                    .retain(|f| !matches!(f.name.as_str(), "Person" | "Number" | "Polite"));
             }
             if fold_neg_heads.contains(&at) && !out.words[at].features.contains(&neg_feature) {
                 out.words[at].features.push(neg_feature.clone());
@@ -2096,6 +2202,12 @@ impl Translator {
                                 .position(|w| std::ptr::eq(w, dep))
                                 .unwrap_or(usize::MAX),
                         )
+                        && !drop_than_adp.contains(
+                            &out.words
+                                .iter()
+                                .position(|w| std::ptr::eq(w, dep))
+                                .unwrap_or(usize::MAX),
+                        )
                 });
             if is_adp_governed_obl {
                 carried.retain(|feature| feature.name != FeatureName::CASE);
@@ -2207,8 +2319,10 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("\"", Some("Ini")) | ("“", _) | ("«", _) => Some("「"),
                         ("\"", Some("Fin")) | ("”", _) | ("»", _) => Some("」"),
-                        ("." | "。" | "।" | "۔" | "։", _) if head_is_question => Some("？"),
-                        ("." | "।" | "۔" | "։", _) => Some("。"),
+                        ("." | "。" | "।" | "۔" | "։" | "።", _) if head_is_question => {
+                            Some("？")
+                        }
+                        ("." | "।" | "۔" | "։" | "።", _) => Some("。"),
                         ("!", _) => Some("！"),
                         ("?" | "؟", _) => Some("？"),
                         _ => None,
@@ -2217,7 +2331,16 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔", _) if !head_is_question => Some("։"),
+                        ("。" | "." | "।" | "۔" | "።", _) if !head_is_question => Some("։"),
+                        ("！", _) => Some("!"),
+                        ("？" | "؟", _) => Some("?"),
+                        _ => None,
+                    }
+                } else if to_base == "am" {
+                    match (out.words[at].form.as_str(), punct_side) {
+                        ("「" | "『", _) => Some("\""),
+                        ("」" | "』", _) => Some("\""),
+                        ("。" | "." | "।" | "۔" | "։", _) if !head_is_question => Some("።"),
                         ("！", _) => Some("!"),
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
@@ -2226,8 +2349,10 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։", _) if head_is_question => Some("؟"),
-                        ("。" | "." | "।" | "։", _) => Some("۔"),
+                        ("。" | "." | "।" | "۔" | "։" | "።", _) if head_is_question => {
+                            Some("؟")
+                        }
+                        ("。" | "." | "।" | "։" | "።", _) => Some("۔"),
                         ("！", _) => Some("!"),
                         ("？" | "?", _) => Some("؟"),
                         _ => None,
@@ -2236,8 +2361,10 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։", _) if head_is_question => Some("؟"),
-                        ("。" | "।" | "۔" | "։", _) => Some("."),
+                        ("。" | "." | "।" | "۔" | "։" | "።", _) if head_is_question => {
+                            Some("؟")
+                        }
+                        ("。" | "।" | "۔" | "։" | "።", _) => Some("."),
                         ("！", _) => Some("!"),
                         ("？" | "?", _) => Some("؟"),
                         _ => None,
@@ -2246,8 +2373,10 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։", _) if head_is_question => Some("?"),
-                        ("。" | "." | "۔" | "։", _) => Some("।"),
+                        ("。" | "." | "।" | "۔" | "։" | "።", _) if head_is_question => {
+                            Some("?")
+                        }
+                        ("。" | "." | "۔" | "։" | "።", _) => Some("।"),
                         ("！", _) => Some("!"),
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
@@ -2256,8 +2385,10 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։", _) if head_is_question => Some("?"),
-                        ("。" | "।" | "۔" | "։", _) => Some("."),
+                        ("。" | "." | "।" | "۔" | "։" | "።", _) if head_is_question => {
+                            Some("?")
+                        }
+                        ("。" | "।" | "۔" | "։" | "።", _) => Some("."),
                         ("！", _) => Some("!"),
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
@@ -3375,7 +3506,7 @@ impl Translator {
                             // Slavic languages (`ru`, `uk`, `pl`, `cs`, `sk`)
                             // form analytic imperfective future with future `be`
                             // (`будет`/`буде`/`będzie`/`bude`) + infinitive.
-                            if matches!(to_base, "ru" | "uk" | "pl" | "cs" | "sk") {
+                            if matches!(to_base, "ru" | "uk" | "be" | "pl" | "cs" | "sk") {
                                 self.choose_concept(
                                     to,
                                     &ConceptId::COPULA,
@@ -3717,6 +3848,124 @@ impl Translator {
                             morphemes: Vec::new(),
                         });
                         origins.push(None);
+                    }
+                }
+            }
+        }
+
+        // Structural insertion 3d: analytic comparative (`uast:more`: French
+        // `plus`, Spanish `más`, Esperanto `pli`) and comparative standard
+        // marker (`uast:than`: `than`/`als`/`que`/`ol` <-> Russian bare
+        // `Case=Gen`).
+        if !source_cmp_origins.is_empty() {
+            let cmp_adjs: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Adj
+                        && origins[idx].is_some_and(|orig| source_cmp_origins.contains(&orig))
+                })
+                .collect();
+            for adj_idx in cmp_adjs {
+                let adj_lemma = out.words[adj_idx]
+                    .lemma
+                    .clone()
+                    .unwrap_or_else(|| out.words[adj_idx].form.clone());
+                let target_has_synth_cmp = lexicon_entry_for_word(
+                    lexicon,
+                    to,
+                    &adj_lemma,
+                    Some(UPos::Adj),
+                    out.words[adj_idx].concept.as_ref(),
+                )
+                .is_some_and(|entry| {
+                    entry
+                        .inflections
+                        .iter()
+                        .any(|inf| inf.features.contains(&cmp_feature))
+                });
+                let has_more_dep = out.words.iter().any(|dep| {
+                    dep.head == Some(adj_idx)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && (dep.concept.as_ref() == Some(&more_concept)
+                            || dep.features.contains(&cmp_feature))
+                });
+                if !target_has_synth_cmp
+                    && !has_more_dep
+                    && let Some(more_expr) = self.choose_concept(
+                        to,
+                        &more_concept,
+                        UPos::Adv,
+                        UniversalRelation::Advmod,
+                        std::slice::from_ref(&cmp_feature),
+                        lexicon,
+                    )
+                {
+                    out.words[adj_idx]
+                        .features
+                        .retain(|f| f.name != FeatureName::DEGREE);
+                    let mut more_feats = more_expr.features;
+                    if !more_feats.contains(&cmp_feature) {
+                        more_feats.push(cmp_feature.clone());
+                    }
+                    out.words.push(SyntacticWord {
+                        form: more_expr.lemma.clone(),
+                        lemma: Some(more_expr.lemma),
+                        upos: more_expr.upos.unwrap_or(UPos::Adv),
+                        xpos: None,
+                        features: more_feats,
+                        head: Some(adj_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Advmod,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(more_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                    decrement_loss(&mut losses, &FeatureName::DEGREE);
+                }
+                if to_base != "ru" {
+                    let bare_standards: Vec<usize> = (0..out.words.len())
+                        .filter(|&obl_idx| {
+                            out.words[obl_idx].head == Some(adj_idx)
+                                && out.words[obl_idx].relation.relation == UniversalRelation::Obl
+                                && !out.words.iter().any(|dep| {
+                                    dep.head == Some(obl_idx)
+                                        && dep.relation.relation == UniversalRelation::Case
+                                })
+                        })
+                        .collect();
+                    for obl_idx in bare_standards {
+                        out.words[obl_idx]
+                            .features
+                            .retain(|f| f.name != FeatureName::CASE);
+                        if let Some(than_expr) = self.choose_concept(
+                            to,
+                            &than_concept,
+                            UPos::Adp,
+                            UniversalRelation::Case,
+                            &[],
+                            lexicon,
+                        ) {
+                            out.words.push(SyntacticWord {
+                                form: than_expr.lemma.clone(),
+                                lemma: Some(than_expr.lemma),
+                                upos: than_expr.upos.unwrap_or(UPos::Adp),
+                                xpos: None,
+                                features: than_expr.features,
+                                head: Some(obl_idx),
+                                relation: DependencyRelation {
+                                    relation: UniversalRelation::Case,
+                                    subtype: None,
+                                },
+                                span: None,
+                                misc: None,
+                                concept: Some(than_concept.clone()),
+                                morphemes: Vec::new(),
+                            });
+                            origins.push(None);
+                        }
                     }
                 }
             }
@@ -4702,8 +4951,10 @@ impl Translator {
         // handling Polish negated `Obj` -> `Case=Gen` and Turkish differential
         // object marking for unmarked indefinite objects -> `Case=Nom`).
         let gen_case: Feature = "Case=Gen".parse().expect("Case=Gen");
+        let par_case: Feature = "Case=Par".parse().expect("Case=Par");
         let nom_case: Feature = "Case=Nom".parse().expect("Case=Nom");
         let erg_case: Feature = "Case=Erg".parse().expect("Case=Erg");
+        let abs_case: Feature = "Case=Abs".parse().expect("Case=Abs");
         let negated_heads: std::collections::HashSet<usize> = (0..out.words.len())
             .filter(|&idx| {
                 out.words[idx].features.contains(&neg_feature)
@@ -4723,12 +4974,36 @@ impl Translator {
         } else {
             std::collections::HashSet::new()
         };
+        let basque_verbs: std::collections::HashSet<usize> = if to_base == "eu" {
+            (0..out.words.len())
+                .filter(|&idx| out.words[idx].upos == UPos::Verb)
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
         for (idx, word) in out.words.iter_mut().enumerate() {
-            let assigned_case: Option<Feature> = if to_base == "pl"
+            let assigned_case: Option<Feature> = if matches!(to_base, "pl" | "lt")
                 && word.relation.relation == UniversalRelation::Obj
                 && word.head.is_some_and(|head| negated_heads.contains(&head))
             {
                 Some(gen_case.clone())
+            } else if to_base == "fi"
+                && word.relation.relation == UniversalRelation::Obj
+                && word.head.is_some_and(|head| negated_heads.contains(&head))
+            {
+                Some(par_case.clone())
+            } else if to_base == "eu"
+                && word.head.is_some_and(|head| basque_verbs.contains(&head))
+                && word.relation.relation == UniversalRelation::Nsubj
+            {
+                Some(erg_case.clone())
+            } else if to_base == "eu"
+                && matches!(
+                    word.relation.relation,
+                    UniversalRelation::Nsubj | UniversalRelation::Obj
+                )
+            {
+                Some(abs_case.clone())
             } else if to_base == "ka"
                 && word
                     .head
@@ -4957,7 +5232,7 @@ fn subject_person_and_number(
                     infl.features
                         .iter()
                         .find(|have| have.name == req.name)
-                        .is_none_or(|have| have == req)
+                        .is_none_or(|have| have.covers(req))
                 })
             })
             .collect();

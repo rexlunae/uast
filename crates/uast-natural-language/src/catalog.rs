@@ -1186,6 +1186,27 @@ fn detection_only_language(code: &LanguageTag) -> Option<Language> {
             ScriptKind::Alphabet,
             "a",
         ),
+        "sq" => (
+            "Albanian",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "ë",
+        ),
+        "ga" => (
+            "Irish",
+            LanguageFamily::IndoEuropean,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "á",
+        ),
+        "eu" => (
+            "Basque",
+            LanguageFamily::Isolate,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
         _ => return None,
     };
     Some(Language {

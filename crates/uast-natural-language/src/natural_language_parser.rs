@@ -1453,7 +1453,13 @@ mod tests {
             .take(2)
             .map(|h| h.confidence_ppm)
             .collect();
-        assert_eq!(leaders[0], leaders[1], "the two leaders tie");
+        // Largest-remainder normalization to 1_000_000 ppm over N equal
+        // candidates yields floor(1e6 / N) or floor(1e6 / N) + 1 (when
+        // 1_000_000 % N == 1, only the first candidate receives the +1 ppm).
+        assert!(
+            leaders[0].abs_diff(leaders[1]) <= 1,
+            "the two leaders tie within 1 ppm rounding: {leaders:?}"
+        );
         assert!(
             analysis.hypotheses.iter().all(|h| !h.is_finding()),
             "no hypothesis claims to be a finding"
