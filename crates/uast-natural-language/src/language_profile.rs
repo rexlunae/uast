@@ -8110,12 +8110,17 @@ impl LanguageProfile {
 
     /// Coptic (Ⲙⲉⲧⲣⲉⲙ̀ⲛⲭⲏⲙⲓ): Afro-Asiatic Egyptian SVO in Coptic script
     /// (`WritingSystem::Coptic`) with gendered definite articles (`ⲡⲓ`/`ϯ`),
-    /// clause-final copula `ⲡⲉ`, and pre-predicate `ⲙⲡⲉ`.
+    /// post-predicate negator `ⲁⲛ`, and clause-final copula `ⲡⲉ`.
     pub fn coptic() -> Self {
         let mut rules = vec![
             Rule::after(UniversalRelation::Amod, 1),
-            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Advmod, 0)
+                .only(&["Polarity=Neg"])
+                .when_head_upos(&[UPos::Adj, UPos::Noun]),
             Rule::after(UniversalRelation::Cop, 1),
+            Rule::after(UniversalRelation::Advmod, 9)
+                .only(&["Polarity=Neg"])
+                .when_head_upos(&[UPos::Verb]),
         ];
         rules.extend(shared());
         Self {

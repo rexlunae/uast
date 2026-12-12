@@ -3759,7 +3759,7 @@ pub(crate) fn adposition_allowed_cases(
     adp_lemma: &str,
 ) -> Option<uast_core::Feature> {
     match lang_base {
-        "de" if matches!(adp_lemma, "in" | "auf") => {
+        "de" if matches!(adp_lemma, "in" | "auf" | "über") => {
             Some("Case=Acc,Dat".parse().expect("Case=Acc,Dat"))
         }
         "ru" if matches!(adp_lemma, "в" | "во" | "на") => {
@@ -3789,6 +3789,9 @@ pub(crate) fn adposition_governed_case_for_concept(
             _ => {}
         }
     }
+    if adp_concept == Some("uast:about") && lang_base == "de" && adp_lemma == "über" {
+        return Some("Case=Acc".parse().expect("Case=Acc"));
+    }
     adposition_governed_case(lang_base, adp_lemma)
 }
 
@@ -3800,12 +3803,12 @@ pub(crate) fn adposition_governed_case(
         "en" => Some("Case=Acc".parse().expect("Case=Acc")),
         "de" if matches!(
             adp_lemma,
-            "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu" | "in" | "auf"
+            "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu" | "in" | "auf" | "über"
         ) =>
         {
             Some("Case=Dat".parse().expect("Case=Dat"))
         }
-        "de" if matches!(adp_lemma, "ohne" | "für" | "durch" | "über") => {
+        "de" if matches!(adp_lemma, "ohne" | "für" | "durch") => {
             Some("Case=Acc".parse().expect("Case=Acc"))
         }
         "de" if adp_lemma == "als" => Some("Case=Nom".parse().expect("Case=Nom")),

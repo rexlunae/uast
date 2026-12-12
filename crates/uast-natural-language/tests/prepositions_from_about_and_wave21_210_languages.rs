@@ -173,6 +173,25 @@ fn ablative_from_and_topic_about_transfer_across_six_languages() {
         translate_one("eo", "de", "La infano parolas pri la libro."),
         "Das Kind spricht über das Buch."
     );
+
+    // Spatial `sobre` (`El gato está sobre el libro.`) and dative spatial `über`
+    // (`Das Kind ist über dem Hund.`) must never be mislabeled as speech topic
+    // `uast:about`.
+    assert_eq!(
+        translate_one("es", "en", "El gato está sobre el libro."),
+        "The cat is on the book."
+    );
+    let de_spatial_over = SentenceAnalysis::read("Das Kind ist über dem Hund.", &de)
+        .expect("German dative spatial über must be admissible");
+    assert!(
+        de_spatial_over.analysis.words.iter().all(|w| {
+            w.concept
+                .as_ref()
+                .is_none_or(|c| c.as_str() != "uast:about")
+        }),
+        "spatial dative über must not carry uast:about: {:?}",
+        de_spatial_over.analysis.words
+    );
 }
 
 #[test]
@@ -188,7 +207,7 @@ fn wave21_world_languages_bring_builtin_profiles_to_210() {
         (
             "cop",
             "Ⲡⲓ ⲏⲓ ⲛⲓϣϯ ⲡⲉ.",
-            "Ⲡⲓ ⲏⲓ ⲙⲡⲉ ⲛⲓϣϯ ⲡⲉ.",
+            "Ⲡⲓ ⲏⲓ ⲛⲓϣϯ ⲁⲛ ⲡⲉ.",
             "Ⲡⲓ ⲟⲩϩⲟⲣ ⲛⲁⲩ ⲡⲓ ⲏⲓ.",
             "Ⲡⲓ ⲁⲗⲟⲩ ⲱϣ ⲡⲓ ϫⲱⲙ.",
             WritingSystem::Coptic,
@@ -362,5 +381,20 @@ fn wave21_world_languages_bring_builtin_profiles_to_210() {
     assert_eq!(
         translate_one("en", "frp", "The dog does not see the house."),
         "Lo chin vêt pas la mêson."
+    );
+    // Coptic nominal negation `Ⲡⲓ ⲏⲓ ⲛⲓϣϯ ⲁⲛ ⲡⲉ.` round-trips cleanly.
+    assert_eq!(
+        translate_one("cop", "en", "Ⲡⲓ ⲏⲓ ⲛⲓϣϯ ⲁⲛ ⲡⲉ."),
+        "The house is not big."
+    );
+    // Case-inflected SOV with omitted subject (`Юйню кёреди.` in Karachay-Balkar):
+    // accusative `юйню` must be assigned `Obj`, never `Nsubj`.
+    let krc_obj_only = SentenceAnalysis::read("Юйню кёреди.", &tag("krc"))
+        .expect("reads subjectless Karachay-Balkar accusative object");
+    assert_eq!(
+        krc_obj_only.analysis.words[0].relation.relation,
+        uast_core::UniversalRelation::Obj,
+        "accusative юйню must be Obj, not Nsubj: {:?}",
+        krc_obj_only.analysis.words
     );
 }

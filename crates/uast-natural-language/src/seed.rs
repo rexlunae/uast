@@ -2538,10 +2538,12 @@ impl Catalog {
                     de_es.concepts.push(seed_concept("from"));
                     de_es
                 },
-                concept(
-                    entry_in(es, UPos::Adp, "sobre", &[("sobre", &[])]),
-                    seed_concept("about"),
-                ),
+                {
+                    let mut sobre = entry_in(es, UPos::Adp, "sobre", &[("sobre", &[])]);
+                    sobre.concepts.push(seed_concept("about"));
+                    sobre.concepts.push(seed_concept("on"));
+                    sobre
+                },
                 {
                     let mut a_adp =
                         entry_in(es, UPos::Adp, "a", &[("a", &["Case=Acc"]), ("a", &[])]);
@@ -3963,10 +3965,12 @@ impl Catalog {
                     entry_in(de, UPos::Adp, "aus", &[("aus", &[])]),
                     seed_concept("from"),
                 ),
-                concept(
-                    entry_in(de, UPos::Adp, "über", &[("über", &[])]),
-                    seed_concept("about"),
-                ),
+                {
+                    let mut ueber = entry_in(de, UPos::Adp, "über", &[("über", &[])]);
+                    ueber.concepts.push(seed_concept("about"));
+                    ueber.concepts.push(seed_concept("over"));
+                    ueber
+                },
                 concept(
                     intransitive(entry_in(
                         de,
@@ -23662,7 +23666,7 @@ impl Catalog {
                     ConceptId::DEFINITE_ARTICLE,
                 ),
                 concept(
-                    entry_in(cop, UPos::Part, "ⲙⲡⲉ", &[("ⲙⲡⲉ", &["Polarity=Neg"])]),
+                    entry_in(cop, UPos::Part, "ⲁⲛ", &[("ⲁⲛ", &["Polarity=Neg"])]),
                     seed_concept("not"),
                 ),
                 concept(
