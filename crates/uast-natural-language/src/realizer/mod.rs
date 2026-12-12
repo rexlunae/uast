@@ -385,6 +385,16 @@ impl<'a> Realizer<'a> {
             }
             own_features.retain(|feature| !feature.values.is_empty());
         }
+        // Analytic aspect markers (`Aspect=Prog` in English `be + V-ing`) are
+        // carried structurally on the lexical verb rather than as a verb
+        // inflection when the target profile does not inflect `Aspect`.
+        let lexeme_marks_aspect = lexeme
+            .inflections
+            .iter()
+            .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::ASPECT));
+        if !profile.inflects.contains(&FeatureName::ASPECT) && !lexeme_marks_aspect {
+            own_features.retain(|feature| feature.name != FeatureName::ASPECT);
+        }
         let mut features = own_features.clone();
         if let Some(head) = word
             .head
@@ -1323,6 +1333,18 @@ pub(crate) fn select_form(
     // wrong class's rule is still the wrong word.
     for rule in &profile.suffixes {
         if !rule.inflects(upos) {
+            continue;
+        }
+        // Never let a regular suffix rule override an explicit (possibly
+        // irregular) inflection already listed by the lexeme for `rule.features`
+        // (e.g. `mouse` -> `mice` for `Number=Plur` when `Case=Nom` is also requested).
+        let overridden_by_lexeme = !rule.features.is_empty()
+            && lexeme.inflections.iter().any(|infl| {
+                rule.features
+                    .iter()
+                    .all(|req| infl.features.iter().any(|own| own.covers(req)))
+            });
+        if overridden_by_lexeme {
             continue;
         }
         let features_match = !rule.features.is_empty()
