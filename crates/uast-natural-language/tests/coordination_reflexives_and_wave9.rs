@@ -648,10 +648,43 @@ fn wave9_world_languages_bring_builtin_profiles_to_90() {
 #[test]
 fn spanish_dative_and_reflexive_me_clitics_both_parse_cleanly() {
     let es = tag("es");
-    for sentence in ["Me lo da.", "Dámelo.", "Yo me veo."] {
-        SentenceAnalysis::read(sentence, &es)
-            .unwrap_or_else(|e| panic!("expected Spanish {sentence:?} to parse cleanly: {e}"));
-    }
+    let me_lo_da = SentenceAnalysis::read("Me lo da.", &es).expect("reads Me lo da.");
+    let da_ind = me_lo_da
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.lemma.as_deref() == Some("dar"))
+        .expect("dar verb in Me lo da.");
+    assert!(
+        da_ind.features.iter().any(|f| f.to_string() == "Mood=Ind"),
+        "Me lo da. should keep Mood=Ind, got {:?}",
+        da_ind.features
+    );
+    assert!(
+        da_ind.features.iter().any(|f| f.to_string() == "Person=3"),
+        "Me lo da. should keep Person=3, got {:?}",
+        da_ind.features
+    );
+
+    let damelo = SentenceAnalysis::read("Dámelo.", &es).expect("reads Dámelo.");
+    let da_imp = damelo
+        .analysis
+        .words
+        .iter()
+        .find(|w| w.lemma.as_deref() == Some("dar"))
+        .expect("dar verb in Dámelo.");
+    assert!(
+        da_imp.features.iter().any(|f| f.to_string() == "Mood=Imp"),
+        "Dámelo. should narrow to Mood=Imp, got {:?}",
+        da_imp.features
+    );
+    assert!(
+        da_imp.features.iter().any(|f| f.to_string() == "Person=2"),
+        "Dámelo. should narrow to Person=2, got {:?}",
+        da_imp.features
+    );
+
+    SentenceAnalysis::read("Yo me veo.", &es).expect("reads Yo me veo.");
 }
 
 #[test]

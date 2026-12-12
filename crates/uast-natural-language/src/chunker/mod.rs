@@ -3609,6 +3609,26 @@ impl<'a> Chunker<'a> {
                         };
                         self.attach(nodes, clitic, verb, relation);
                     }
+                    // Postverbal enclitics on a subjectless finite verb (such as
+                    // Spanish `Dámelo.`) license its imperative reading rather
+                    // than the homographic 3sg indicative.
+                    let is_nonfinite_verb = nodes[verb].features.iter().any(|f| {
+                        f.name == FeatureName::VERB_FORM
+                            && f.values.iter().any(|v| matches!(v.as_str(), "Inf" | "Ger"))
+                    });
+                    if subject.is_none()
+                        && !is_nonfinite_verb
+                        && let Some(entry) = self.catalog.lexicon.get(words[verb].lexeme_index)
+                        && let Some(imp_inf) =
+                            entry.matching_inflections(&words[verb].form).find(|inf| {
+                                inf.features.iter().any(|f| {
+                                    f.name == FeatureName::MOOD
+                                        && f.values.iter().any(|v| v.as_str() == "Imp")
+                                })
+                            })
+                    {
+                        nodes[verb].features = imp_inf.features.clone();
+                    }
                     *at += run.len();
                 }
                 // Sentence-final question particle (e.g. Chinese `吗`) closes
