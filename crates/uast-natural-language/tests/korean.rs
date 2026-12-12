@@ -208,7 +208,8 @@ fn a_korean_clause_is_verb_final_and_spaced() {
     // and no relative pronoun opens a relative clause.
     assert!(profile.agreement.marked.is_empty());
     assert!(profile.agreement.relations.is_empty());
-    assert!(profile.inflects.is_empty());
+    assert!(profile.inflects.contains(&uast_core::FeatureName::TENSE));
+    assert!(profile.inflects.contains(&uast_core::FeatureName::MOOD));
     assert!(profile.case.is_empty());
     assert!(profile.relatives.is_empty());
     assert!(profile.suffixes.is_empty());
