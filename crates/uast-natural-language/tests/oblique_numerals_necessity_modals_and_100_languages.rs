@@ -561,16 +561,102 @@ fn russian_counted_numerals_roundtrip_feminine_genitive_and_reject_oblique_direc
     );
 
     // Oblique numeral forms must be rejected in nominative subject and
-    // inanimate direct-object roles.
+    // affirmative inanimate direct-object roles, while genitive of negation
+    // (`Собака не видит пяти домов.`, `Собака не видит двух домов.`) is accepted.
     for bad in [
         "Собака видит двух дома.",
         "Собака видит пяти домов.",
         "Двух дома большие.",
         "Пяти домов большие.",
+        "Ребёнок читает книгу без двух большим собак.",
     ] {
         assert!(
             SentenceAnalysis::read(bad, &ru).is_err(),
-            "expected Russian parser to reject oblique numeral in direct role: {bad:?}"
+            "expected Russian parser to reject ungrammatical counted phrase: {bad:?}"
         );
     }
+
+    // Valid genitive plural adjective under `без двух` and genitive of negation
+    // counted objects (`Собака не видит пяти домов.`, `Собака не видит двух домов.`).
+    assert_eq!(
+        SentenceAnalysis::read("Ребёнок читает книгу без двух больших собак.", &ru)
+            .expect("reads ru без двух больших собак")
+            .realize(&ru, &en, &[])
+            .expect("ru->en без двух больших собак"),
+        "Child reads book without two big dogs."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собака не видит пяти домов.", &ru)
+            .expect("reads ru negated genitive five")
+            .realize(&ru, &en, &[])
+            .expect("ru->en negated genitive five"),
+        "Dog does not see five houses."
+    );
+    assert_eq!(
+        SentenceAnalysis::read("Собака не видит двух домов.", &ru)
+            .expect("reads ru negated genitive two")
+            .realize(&ru, &en, &[])
+            .expect("ru->en negated genitive two"),
+        "Dog does not see two houses."
+    );
+
+    // Shared preposition on coordinated bare predicate keeps instrumental `двумя`.
+    assert_eq!(
+        SentenceAnalysis::read("Ребёнок с человеком и двумя собаками.", &ru)
+            .expect("reads ru shared prep coord")
+            .realize(&ru, &ru, &[])
+            .expect("ru->ru shared prep coord"),
+        "Ребёнок с человеком и двумя собаками."
+    );
+
+    // German two-way preposition `in` admits directional accusative (`in das Haus`).
+    let de = tag("de");
+    SentenceAnalysis::read("Der Hund sieht in das Haus.", &de)
+        .expect("German directional `in das Haus` should parse cleanly");
+
+    // Ambiguous English `may not` (epistemic vs deontic) round-trips in English
+    // and is honestly refused into German/Russian rather than guessed as a ban.
+    let en_may_not =
+        SentenceAnalysis::read("The dog may not see the house.", &en).expect("reads en may not");
+    assert_eq!(
+        en_may_not
+            .realize(&en, &en, &[])
+            .expect("en->en may not round-trip"),
+        "The dog may not see the house."
+    );
+    assert!(
+        en_may_not.realize(&en, &de, &[]).is_err(),
+        "ambiguous English `may not` must not be forced into German prohibition `darf nicht`"
+    );
+    assert!(
+        en_may_not.realize(&en, &ru, &[]).is_err(),
+        "ambiguous English `may not` must not be forced into Russian prohibition"
+    );
+
+    // Chained hop `de -> en -> de` preserves `uast:prohibit_modal` without
+    // losing prohibition (`darf ... nicht` stays `darf ... nicht`, not `muss ... nicht`).
+    let de_cat = uast_natural_language::Catalog::seed_german();
+    let en_cat = uast_natural_language::Catalog::seed_english();
+    let de_prof = LanguageProfile::german();
+    let en_prof = LanguageProfile::english();
+    let de_parsed = SentenceAnalysis::read("Der Hund darf das Haus nicht sehen.", &de)
+        .expect("reads de prohibition");
+    let hop_en = uast_natural_language::Translator::new()
+        .with_source_lexicon(&de_cat)
+        .with_lexicon(&en_cat)
+        .in_profile(&de, de_prof.clone())
+        .in_profile(&en, en_prof.clone())
+        .translate_recorded(&de_parsed.analysis, &de, &en)
+        .expect("de->en prohibition hop");
+    let hop_back_de = uast_natural_language::Translator::new()
+        .with_source_lexicon(&en_cat)
+        .with_lexicon(&de_cat)
+        .in_profile(&en, en_prof)
+        .in_profile(&de, de_prof.clone())
+        .translate_recorded(&hop_en.analysis, &en, &de)
+        .expect("en->de prohibition second hop");
+    let realized_de = uast_natural_language::Realizer::new(&de_cat)
+        .realize(&hop_back_de.analysis, &de, &de_prof)
+        .expect("realizes chained de prohibition");
+    assert_eq!(realized_de.text, "Der Hund darf das Haus nicht sehen.");
 }

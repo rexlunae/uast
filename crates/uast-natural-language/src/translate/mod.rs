@@ -1475,41 +1475,24 @@ impl Translator {
                 rewritten_cop_indices.insert(idx);
             }
         }
-        // Lower semantic deontic negation scope into target modal lexemes:
-        // - `uast:prohibit_modal` (`□¬P ≡ ¬◊P`) realizes as `dürfen` (`uast:may_modal`)
-        //   + `nicht` in German (`Der Hund darf das Haus nicht sehen.`) and as
-        //   `uast:must_modal` + negation in EN/RU/FR/ES/EO (`must not`,
-        //   `не должен`, `ne doit pas`, `no debe`, `ne devas`).
-        // - `uast:lack_obligation_modal` (`¬□P`, German `muss ... nicht`) only
-        //   maps back to `uast:must_modal` in German; other targets leave the
-        //   concept unmapped so they honestly refuse instead of turning lack
-        //   of obligation into a prohibition.
-        let prohibit_modal_concept: ConceptId =
-            "uast:prohibit_modal".parse().expect("uast:prohibit_modal");
-        let lack_obligation_modal_concept: ConceptId = "uast:lack_obligation_modal"
-            .parse()
-            .expect("uast:lack_obligation_modal");
-        let must_modal_concept: ConceptId = "uast:must_modal".parse().expect("uast:must_modal");
-        let may_modal_concept: ConceptId = "uast:may_modal".parse().expect("uast:may_modal");
-        let mut rewritten_modal_indices = std::collections::HashSet::new();
-        for idx in 0..out.words.len() {
-            if out.words[idx].relation.relation != UniversalRelation::Aux {
-                continue;
-            }
-            if out.words[idx].concept.as_ref() == Some(&prohibit_modal_concept) {
-                out.words[idx].concept = Some(if to_base == "de" {
-                    may_modal_concept.clone()
-                } else {
-                    must_modal_concept.clone()
-                });
-                rewritten_modal_indices.insert(idx);
-            } else if out.words[idx].concept.as_ref() == Some(&lack_obligation_modal_concept)
-                && to_base == "de"
-            {
-                out.words[idx].concept = Some(must_modal_concept.clone());
-                rewritten_modal_indices.insert(idx);
-            }
-        }
+        // Preserve semantic deontic negation scope concepts (`uast:prohibit_modal`,
+        // `uast:lack_obligation_modal`, `uast:may_not_ambiguous`) on the
+        // transferred words across chained hops, bypassing untyped phrase
+        // overrides on these modal auxiliaries so target lexical choice always
+        // flows through `modal_lookup_concept`.
+        let rewritten_modal_indices: std::collections::HashSet<usize> = (0..out.words.len())
+            .filter(|&idx| {
+                out.words[idx].relation.relation == UniversalRelation::Aux
+                    && out.words[idx].concept.as_ref().is_some_and(|c| {
+                        matches!(
+                            c.as_str(),
+                            "uast:prohibit_modal"
+                                | "uast:lack_obligation_modal"
+                                | "uast:may_not_ambiguous"
+                        )
+                    })
+            })
+            .collect();
         let mut rewritten_pass_aux_indices = std::collections::HashSet::new();
         for (aux_idx, new_concept) in rewrite_pass_aux_to {
             rewritten_pass_aux_indices.insert(aux_idx);
@@ -2279,6 +2262,7 @@ impl Translator {
                     if head_is_japanese_nara_na_adj {
                         drop_nara_copula = true;
                     }
+                    let lookup_concept = modal_lookup_concept(Some(to_base), &concept);
                     if !head_is_japanese_i_adj
                         && !head_is_korean_adj
                         && !head_is_japanese_nara_na_adj
@@ -2287,7 +2271,7 @@ impl Translator {
                         && !drop_chinese_wh_q_particle
                         && let Some(target_expr) = self.choose_concept(
                             to,
-                            &concept,
+                            &lookup_concept,
                             out.words[at].upos,
                             out.words[at].relation.relation,
                             &word_features,
@@ -2878,6 +2862,7 @@ impl Translator {
                                         | "uast:may_modal"
                                         | "uast:prohibit_modal"
                                         | "uast:lack_obligation_modal"
+                                        | "uast:may_not_ambiguous"
                                 )
                             }))
                 });
@@ -6418,6 +6403,21 @@ pub(crate) fn lexicon_entry_for_upos<'a>(
 /// with the resolved sense's inflections and agreement. Falls back only to
 /// legacy entries with no concept annotation, never to an entry explicitly
 /// tagged with a different concept.
+pub(crate) fn modal_lookup_concept<'a>(
+    lang_base: Option<&str>,
+    concept: &'a ConceptId,
+) -> std::borrow::Cow<'a, ConceptId> {
+    match (lang_base, concept.as_str()) {
+        (Some("de"), "uast:prohibit_modal") | (Some("en"), "uast:may_not_ambiguous") => {
+            std::borrow::Cow::Owned("uast:may_modal".parse().expect("uast:may_modal"))
+        }
+        (_, "uast:prohibit_modal") | (Some("de"), "uast:lack_obligation_modal") => {
+            std::borrow::Cow::Owned("uast:must_modal".parse().expect("uast:must_modal"))
+        }
+        _ => std::borrow::Cow::Borrowed(concept),
+    }
+}
+
 pub(crate) fn lexicon_entry_for_word<'a>(
     lexicon: &'a [uast_core::Lexeme],
     language: &LanguageTag,
@@ -6446,16 +6446,7 @@ pub(crate) fn lexicon_entry_for_word<'a>(
         })
         .or_else(|| lexicon.iter().find(base))
     };
-    let effective_concept: std::borrow::Cow<'_, ConceptId> =
-        match (language.as_str().split('-').next(), concept.as_str()) {
-            (Some("de"), "uast:prohibit_modal") => {
-                std::borrow::Cow::Owned("uast:may_modal".parse().expect("uast:may_modal"))
-            }
-            (_, "uast:prohibit_modal") | (Some("de"), "uast:lack_obligation_modal") => {
-                std::borrow::Cow::Owned("uast:must_modal".parse().expect("uast:must_modal"))
-            }
-            _ => std::borrow::Cow::Borrowed(concept),
-        };
+    let effective_concept = modal_lookup_concept(language.as_str().split('-').next(), concept);
     find_matching(&|entry| entry.expresses(&effective_concept))
         .or_else(|| find_matching(&|entry| entry.concepts.is_empty()))
 }

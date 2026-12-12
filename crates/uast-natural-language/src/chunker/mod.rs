@@ -4412,6 +4412,15 @@ impl<'a> Chunker<'a> {
         let mut marked = false;
         let mut candidates = Vec::new();
         let is_ru_paucal_gen = _language.as_str().split('-').next() == Some("ru")
+            && matches!(
+                nodes[noun].relation.relation,
+                UniversalRelation::Nsubj | UniversalRelation::Obj
+            )
+            && !nodes.iter().any(|dep| {
+                dep.head == Some(noun)
+                    && dep.relation.relation == UniversalRelation::Case
+                    && dep.upos == UPos::Adp
+            })
             && case.is_some_and(|c| {
                 c.name == FeatureName::CASE && c.values.iter().any(|v| v.as_str() == "Gen")
             })
@@ -5291,7 +5300,7 @@ impl<'a> Chunker<'a> {
                         .then(|| {
                             let adp_lemma =
                                 dep.lemma.as_deref().unwrap_or(&dep.form).to_lowercase();
-                            crate::realizer::adposition_governed_case(lb, &adp_lemma)
+                            crate::realizer::adposition_allowed_cases(lb, &adp_lemma)
                         })
                         .flatten()
                 })
@@ -5391,7 +5400,29 @@ impl<'a> Chunker<'a> {
                 });
                 let is_direct_obj = nodes[noun].relation.relation == UniversalRelation::Obj;
                 let required_num_case = if is_direct_obj { &acc_case } else { &nom_case };
-                if is_paucal {
+                let is_gen_of_neg_count = is_direct_obj
+                    && head_is_negated
+                    && noun_has_gen_plur
+                    && num_entry.is_some_and(|num_lex| {
+                        num_lex
+                            .matching_inflections(&nodes[num_idx].form)
+                            .any(|inf| inf.features.iter().any(|f| f.covers(&gen_case)))
+                    });
+                if is_gen_of_neg_count {
+                    // Russian genitive of negation (`Собака не видит пяти домов.`,
+                    // `Собака не видит двух домов.`): both the numeral and noun
+                    // stand in genitive plural.
+                    nodes[num_idx]
+                        .features
+                        .retain(|f| f.name != FeatureName::CASE);
+                    nodes[num_idx].features.push(gen_case.clone());
+                    nodes[noun]
+                        .features
+                        .retain(|f| f.name != FeatureName::NUMBER);
+                    nodes[noun]
+                        .features
+                        .push(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR));
+                } else if is_paucal {
                     let noun_is_animate = nodes[noun].features.iter().any(|f| {
                         f.name == FeatureName::ANIMACY
                             && f.values.iter().any(|v| v.as_str() == "Anim")
@@ -5615,6 +5646,9 @@ impl<'a> Chunker<'a> {
         let lack_obligation: uast_core::ConceptId = "uast:lack_obligation_modal"
             .parse()
             .expect("uast:lack_obligation_modal");
+        let may_not_ambiguous: uast_core::ConceptId = "uast:may_not_ambiguous"
+            .parse()
+            .expect("uast:may_not_ambiguous");
         for idx in 0..nodes.len() {
             if nodes[idx].relation.relation != UniversalRelation::Aux {
                 continue;
@@ -5641,7 +5675,11 @@ impl<'a> Chunker<'a> {
                     });
                 }
                 Some("uast:may_modal") => {
-                    nodes[idx].concept = Some(prohibit.clone());
+                    nodes[idx].concept = Some(if lang_base == "de" {
+                        prohibit.clone()
+                    } else {
+                        may_not_ambiguous.clone()
+                    });
                 }
                 _ => {}
             }

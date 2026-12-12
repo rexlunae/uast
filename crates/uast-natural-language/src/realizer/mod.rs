@@ -802,7 +802,7 @@ impl<'a> Realizer<'a> {
                 }
                 let head_rel = analysis.words[role_head].relation.relation;
                 let head_has_adp = analysis.words.iter().any(|dep| {
-                    dep.head == Some(effective_head)
+                    (dep.head == Some(effective_head) || dep.head == Some(role_head))
                         && dep.relation.relation == UniversalRelation::Case
                         && dep.upos == UPos::Adp
                 });
@@ -2738,6 +2738,25 @@ pub(crate) fn select_form(
 
 /// Gives each word the case its relation or governing adposition asks for,
 /// unless it already has one.
+/// Cases permitted by an adposition during source analysis. Unlike
+/// [`adposition_governed_case`] (which returns the default stative realization
+/// case), two-way prepositions (German `in`/`auf`, Russian `в`/`на`) admit
+/// both directional accusative and stative dative/locative in source text.
+pub(crate) fn adposition_allowed_cases(
+    lang_base: &str,
+    adp_lemma: &str,
+) -> Option<uast_core::Feature> {
+    match lang_base {
+        "de" if matches!(adp_lemma, "in" | "auf") => {
+            Some("Case=Acc,Dat".parse().expect("Case=Acc,Dat"))
+        }
+        "ru" if matches!(adp_lemma, "в" | "во" | "на") => {
+            Some("Case=Acc,Loc".parse().expect("Case=Acc,Loc"))
+        }
+        _ => adposition_governed_case(lang_base, adp_lemma),
+    }
+}
+
 pub(crate) fn adposition_governed_case(
     lang_base: &str,
     adp_lemma: &str,
