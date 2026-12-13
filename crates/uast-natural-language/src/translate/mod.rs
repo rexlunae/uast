@@ -1486,10 +1486,19 @@ impl Translator {
         let mut drop_than_adp = std::collections::HashSet::new();
         let mut drop_inf_to = std::collections::HashSet::new();
         let inf_to_concept: ConceptId = "uast:inf_to".parse().expect("uast:inf_to");
-        if to_base != "en" {
+        if to_base != from_base {
             for (idx, word) in out.words.iter().enumerate() {
+                let is_adj_xcomp_mark = word.relation.relation == UniversalRelation::Mark
+                    && word.head.is_some_and(|x_idx| {
+                        out.words[x_idx].relation.relation == UniversalRelation::Xcomp
+                            && out.words[x_idx].head.is_some_and(|adj_idx| {
+                                out.words[adj_idx].concept.as_ref().is_some_and(|c| {
+                                    matches!(c.as_str(), "uast:ready" | "uast:happy")
+                                })
+                            })
+                    });
                 if word.relation.relation == UniversalRelation::Mark
-                    && word.concept.as_ref() == Some(&inf_to_concept)
+                    && (word.concept.as_ref() == Some(&inf_to_concept) || is_adj_xcomp_mark)
                     && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
                 {
                     drop_inf_to.insert(idx);
@@ -1921,19 +1930,17 @@ impl Translator {
             } else if to_base == "es"
                 && out.words[idx].concept.as_ref() == Some(&ConceptId::COPULA)
                 && out.words[idx].head.is_some_and(|head| {
-                    out.words[head]
-                        .concept
-                        .as_ref()
-                        .is_some_and(|c| c.as_str() == "uast:where")
-                        || out.words.iter().any(|dep| {
-                            dep.head == Some(head)
-                                && dep.relation.relation == UniversalRelation::Case
-                                && dep.upos == UPos::Adp
-                                && dep
-                                    .concept
-                                    .as_ref()
-                                    .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
-                        })
+                    out.words[head].concept.as_ref().is_some_and(|c| {
+                        matches!(c.as_str(), "uast:where" | "uast:ready" | "uast:happy")
+                    }) || out.words.iter().any(|dep| {
+                        dep.head == Some(head)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep.upos == UPos::Adp
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
+                    })
                 })
             {
                 out.words[idx].concept = Some(loc_copula_concept.clone());
@@ -7203,44 +7210,55 @@ impl Translator {
                 }
             }
         }
-        // Structural insertion: English infinitive marker `to` (`uast:inf_to`)
-        // on infinitival `Xcomp` complements of control verbs (`want to see`,
-        // `want to be big`).
-        if to_base == "en" {
-            let need_inf_to: Vec<usize> = (0..out.words.len())
-                .filter(|&idx| {
-                    out.words[idx].relation.relation == UniversalRelation::Xcomp
-                        && out.words[idx].head.is_some_and(|h| {
-                            out.words[h]
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:want")
-                        })
-                        && (out.words[idx].upos == UPos::Verb
-                            || out.words.iter().any(|dep| {
-                                dep.head == Some(idx)
-                                    && dep.relation.relation == UniversalRelation::Cop
-                            }))
-                        && !out.words.iter().any(|dep| {
-                            dep.head == Some(idx)
-                                && dep.relation.relation == UniversalRelation::Mark
-                                && dep.concept.as_ref() == Some(&inf_to_concept)
-                        })
+        // Structural insertion: infinitive markers on `Xcomp` complements:
+        // - English `to` (`uast:inf_to`) on `want`/`ready`/`happy`
+        // - German `zu` (`uast:inf_to`) on `bereit`/`froh` (`ready`/`happy`)
+        // - French `à` (`uast:to`) on `prêt` (`ready`) and `de` (`uast:of`) on `content` (`happy`)
+        // - Spanish `para` (`uast:for`) on `listo` (`ready`) and `de` (`uast:of`) on `contento` (`happy`)
+        if matches!(to_base, "en" | "de" | "fr" | "es") {
+            let of_concept: ConceptId = "uast:of".parse().expect("uast:of");
+            let for_concept: ConceptId = "uast:for".parse().expect("uast:for");
+            let need_inf_marks: Vec<(usize, ConceptId, UPos)> = (0..out.words.len())
+                .filter_map(|idx| {
+                    if out.words[idx].relation.relation != UniversalRelation::Xcomp {
+                        return None;
+                    }
+                    let head_idx = out.words[idx].head?;
+                    let head_concept = out.words[head_idx].concept.as_ref()?.as_str();
+                    let (mark_concept, mark_upos) = match (to_base, head_concept) {
+                        ("en", "uast:want" | "uast:ready" | "uast:happy") => {
+                            (inf_to_concept.clone(), UPos::Part)
+                        }
+                        ("de", "uast:ready" | "uast:happy") => (inf_to_concept.clone(), UPos::Part),
+                        ("fr", "uast:ready") => (to_adp_concept.clone(), UPos::Adp),
+                        ("fr", "uast:happy") => (of_concept.clone(), UPos::Adp),
+                        ("es", "uast:ready") => (for_concept.clone(), UPos::Adp),
+                        ("es", "uast:happy") => (of_concept.clone(), UPos::Adp),
+                        _ => return None,
+                    };
+                    let is_inf_target = out.words[idx].upos == UPos::Verb
+                        || out.words.iter().any(|dep| {
+                            dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Cop
+                        });
+                    let has_mark = out.words.iter().any(|dep| {
+                        dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Mark
+                    });
+                    (is_inf_target && !has_mark).then_some((idx, mark_concept, mark_upos))
                 })
                 .collect();
-            for xcomp_idx in need_inf_to {
-                if let Some(to_expr) = self.choose_concept(
+            for (xcomp_idx, mark_concept, mark_upos) in need_inf_marks {
+                if let Some(mark_expr) = self.choose_concept(
                     to,
-                    &inf_to_concept,
-                    UPos::Part,
+                    &mark_concept,
+                    mark_upos,
                     UniversalRelation::Mark,
                     &[],
                     lexicon,
                 ) {
                     out.words.push(SyntacticWord {
-                        form: to_expr.lemma.clone(),
-                        lemma: Some(to_expr.lemma.clone()),
-                        upos: UPos::Part,
+                        form: mark_expr.lemma.clone(),
+                        lemma: Some(mark_expr.lemma.clone()),
+                        upos: mark_expr.upos.unwrap_or(mark_upos),
                         xpos: None,
                         features: Vec::new(),
                         head: Some(xcomp_idx),
@@ -7250,7 +7268,7 @@ impl Translator {
                         },
                         span: None,
                         misc: None,
-                        concept: Some(inf_to_concept.clone()),
+                        concept: Some(mark_concept),
                         morphemes: Vec::new(),
                     });
                     origins.push(None);
@@ -7584,7 +7602,8 @@ impl Translator {
         }
 
         // Honest refusal: Russian short-form `нужен`/`нужна`/`нужно` (`uast:need`)
-        // inflects for grammatical gender on every singular stimulus; refuse
+        // and short-form predicate adjectives `готов`/`рад` (`uast:ready`/`uast:happy`)
+        // inflect for grammatical gender on every singular agreeing argument; refuse
         // genderless singular pronouns (`я`/`ты`) rather than inventing masculine.
         if to_base == "ru" {
             for (v_idx, v) in out.words.iter().enumerate() {
@@ -7594,25 +7613,37 @@ impl Translator {
                         .as_ref()
                         .is_some_and(|c| c.as_str() == "uast:need")
                         || v.lemma.as_deref() == Some("нужен"));
-                if !is_ru_need {
+                let is_ru_short_pred_adj = v.upos == UPos::Adj
+                    && (v
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| matches!(c.as_str(), "uast:ready" | "uast:happy"))
+                        || matches!(v.lemma.as_deref(), Some("готов" | "рад")));
+                let agree_rel = if is_ru_need {
+                    UniversalRelation::Obj
+                } else if is_ru_short_pred_adj {
+                    UniversalRelation::Nsubj
+                } else {
                     continue;
-                }
-                if let Some(obj_idx) = out.words.iter().position(|dep| {
-                    dep.head == Some(v_idx) && dep.relation.relation == UniversalRelation::Obj
-                }) {
-                    let is_plur = out.words[obj_idx].features.iter().any(|f| {
+                };
+                if let Some(arg_idx) = out
+                    .words
+                    .iter()
+                    .position(|dep| dep.head == Some(v_idx) && dep.relation.relation == agree_rel)
+                {
+                    let is_plur = out.words[arg_idx].features.iter().any(|f| {
                         f.name == FeatureName::NUMBER
                             && f.values.iter().any(|val| val.as_str() == "Plur")
                     }) || out.words.iter().any(|dep| {
-                        dep.head == Some(obj_idx)
+                        dep.head == Some(arg_idx)
                             && dep.relation.relation == UniversalRelation::Conj
                     });
                     if !is_plur {
-                        let has_gender = out.words[obj_idx]
+                        let has_gender = out.words[arg_idx]
                             .features
                             .iter()
                             .any(|f| f.name == FeatureName::GENDER)
-                            || out.words[obj_idx]
+                            || out.words[arg_idx]
                                 .lemma
                                 .as_deref()
                                 .and_then(|lemma| {
@@ -7620,8 +7651,8 @@ impl Translator {
                                         lexicon,
                                         to,
                                         lemma,
-                                        Some(out.words[obj_idx].upos),
-                                        out.words[obj_idx].concept.as_ref(),
+                                        Some(out.words[arg_idx].upos),
+                                        out.words[arg_idx].concept.as_ref(),
                                     )
                                 })
                                 .is_some_and(|lex| {
@@ -7631,7 +7662,7 @@ impl Translator {
                                 });
                         if !has_gender {
                             return Err(LanguageError::new(
-                                "Russian short-form `нужен`/`нужна`/`нужно` requires a grammatical gender on a singular stimulus; cannot realize a genderless pronoun without inventing gender",
+                                "Russian short-form predicate requires a grammatical gender on a singular agreeing argument; cannot realize a genderless pronoun without inventing gender",
                             ));
                         }
                     }

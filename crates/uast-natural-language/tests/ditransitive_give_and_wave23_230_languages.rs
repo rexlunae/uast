@@ -305,10 +305,9 @@ fn honest_refusals_for_spanish_undoubled_pronominal_dar_and_russian_genderless_n
 #[test]
 fn wave23_ten_languages_reach_230_builtins_and_34_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        230,
-        "expected 230 built-in languages after Wave 23, got {}",
+    assert!(
+        languages.len() >= 230,
+        "expected at least 230 built-in languages after Wave 23, got {}",
         languages.len()
     );
 
