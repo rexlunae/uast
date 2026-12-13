@@ -6593,8 +6593,19 @@ template <class T> struct Pick { static double f(double) { return 1; } };
 template <> struct Pick<int> { static int f(int) { return 2; } };
 template <class T> struct C { static int f(int) { return 1; } };
 template <> struct C<double> { static int f(double) { return 2; } };
+int f(double) { return 1; }
+namespace api {
+using ::f;
+int f(float) { return 2; }
+}
+namespace client {
+int api;
+// The qualifier names the namespace, past a nearer variable.
+int call() { return api::f(1.0f); }
+}
 int main() {
-    return (int)Pick<int>::f(1.5) * 10 + C<double>::f(1) + (int)Pick<char>::f(1) * 100;
+    return (int)Pick<int>::f(1.5) * 10 + C<double>::f(1) + (int)Pick<char>::f(1) * 100
+        + client::call() * 3;
 }
 "#,
     );

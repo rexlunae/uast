@@ -623,11 +623,7 @@ impl Sema {
         if name.parts.len() < 2 {
             return name.global.then_some(EntityId::UNIT);
         }
-        let prefix = Name {
-            global: name.global,
-            parts: name.parts[..name.parts.len() - 1].to_vec(),
-        };
-        let q = match self.resolve_name(&prefix, ctx)?.0 {
+        let q = match self.resolve_qualifier(name, ctx)? {
             super::Found::Entity(q) => q,
             super::Found::Type(t) => self.record_of(t)?,
         };
