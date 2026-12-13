@@ -433,6 +433,21 @@ impl Body<'_, '_> {
             _ if name.starts_with("__c11_atomic_") => {
                 return self.c11_atomic(&name["__c11_atomic_".len()..], args, at, out);
             }
+            // GCC's atomic builtins, which libc++abi uses: the same
+            // operations, named apart (`_n` for an object's own value; a
+            // compare-exchange's extra `weak` operand is evaluated like
+            // the orders).
+            _ if name.starts_with("__atomic_") => {
+                let op = match &name["__atomic_".len()..] {
+                    "load_n" => "load",
+                    "store_n" => "store",
+                    "exchange_n" => "exchange",
+                    "compare_exchange_n" => "compare_exchange_strong",
+                    "always_lock_free" | "is_lock_free" => "is_lock_free",
+                    other => other,
+                };
+                return self.c11_atomic(op, args, at, out);
+            }
             _ => return Ok(None),
         };
         Ok(Some(op))
@@ -639,7 +654,18 @@ impl Body<'_, '_> {
                 Operand::Value(equal, bool_t)
             }
             "fetch_add" | "fetch_sub" | "fetch_and" | "fetch_or" | "fetch_xor" | "fetch_max"
-            | "fetch_min" => {
+            | "fetch_min" | "add_fetch" | "sub_fetch" | "and_fetch" | "or_fetch" | "xor_fetch" => {
+                // `fetch_add` gives the value before; GCC's `add_fetch`,
+                // the value after.
+                let after = op.ends_with("_fetch");
+                let op = match op {
+                    "add_fetch" => "fetch_add",
+                    "sub_fetch" => "fetch_sub",
+                    "and_fetch" => "fetch_and",
+                    "or_fetch" => "fetch_or",
+                    "xor_fetch" => "fetch_xor",
+                    other => other,
+                };
                 if !matches!(vt, ValueType::Fixed { .. }) {
                     return Err(
                         self.unsupported(at, &format!("`__c11_atomic_{op}` of a non-integer"))
@@ -681,8 +707,14 @@ impl Body<'_, '_> {
                         super::conversions::name(&r)
                     }
                 };
-                self.store(&place, t, new, at, out)?;
-                Operand::Value(old, t)
+                if after {
+                    let new = self.kept(new, vt, out);
+                    self.store(&place, t, new.clone(), at, out)?;
+                    Operand::Value(new, t)
+                } else {
+                    self.store(&place, t, new, at, out)?;
+                    Operand::Value(old, t)
+                }
             }
             _ => return Ok(None),
         };

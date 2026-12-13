@@ -6677,3 +6677,32 @@ int main() {
 "#,
     );
 }
+
+/// GCC's atomic builtins, which libc++abi uses, are the C11 ones under
+/// other names: on one thread, plain reads and writes.
+#[test]
+fn gcc_atomic_builtins_read_and_write() {
+    same(
+        "gcc_atomics",
+        r#"
+#ifndef __ATOMIC_RELAXED
+#define __ATOMIC_RELAXED 0
+#define __ATOMIC_ACQ_REL 4
+#define __ATOMIC_SEQ_CST 5
+#endif
+template <class T> T load(const T* p) { return __atomic_load_n(p, __ATOMIC_SEQ_CST); }
+int main() {
+    long n = 5;
+    __atomic_store_n(&n, 7, __ATOMIC_RELAXED);
+    long old = __atomic_exchange_n(&n, 9, __ATOMIC_ACQ_REL);
+    long added = __atomic_add_fetch(&n, 2, __ATOMIC_SEQ_CST);
+    long before = __atomic_fetch_sub(&n, 1, __ATOMIC_SEQ_CST);
+    long expected = 10;
+    bool swapped = __atomic_compare_exchange_n(&n, &expected, 20, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    long expected2 = 3;
+    bool failed = __atomic_compare_exchange_n(&n, &expected2, 30, true, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return (int)(load(&n) + old * 2 + added * 3 + before + swapped * 100 + failed * 50 + expected2);
+}
+"#,
+    );
+}
