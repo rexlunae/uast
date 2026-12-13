@@ -1647,8 +1647,9 @@ impl Body<'_, '_> {
     }
 
     /// Whether every name inside brackets in `start..end` (an
-    /// `offsetof`'s array indices) is a constant: an enumerator, or a
-    /// `constexpr` or non-volatile `const` variable that is not a local.
+    /// `offsetof`'s array indices) is a constant: an enumerator, a
+    /// `constexpr` variable, or a type. A call, even of a `constexpr`
+    /// function, is refused for now.
     fn constant_indices(&mut self, start: usize, end: usize) -> bool {
         let mut depth = 0usize;
         let mut i = start;
@@ -1659,12 +1660,21 @@ impl Body<'_, '_> {
                 "]" => depth = depth.saturating_sub(1),
                 // Literals, and operands that are not evaluated.
                 "true" | "false" | "nullptr" => {}
+                // An operand that is not evaluated needs only types, but
+                // a local's type is the body's: refused there.
                 "sizeof" | "alignof" | "__alignof__" | "decltype" if depth > 0 => {
                     if self.text(i + 1) == "(" {
-                        match self.matching(i + 1) {
-                            Ok(close) => i = close,
-                            Err(_) => return false,
+                        let Ok(close) = self.matching(i + 1) else {
+                            return false;
+                        };
+                        let named_local = (i + 2..close).any(|k| {
+                            let t = self.text(k).to_string();
+                            self.local(&t).is_some()
+                        });
+                        if named_local {
+                            return false;
                         }
+                        i = close;
                     }
                 }
                 _ if depth > 0
