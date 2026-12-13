@@ -156,6 +156,9 @@ pub struct Sema {
     pub(crate) object_ids: HashMap<Object, ObjectId>,
     /// Using-declarations being followed, against cycles.
     pub(crate) following: Vec<EntityId>,
+    /// Functions whose types are being resolved to compare
+    /// redeclarations, against a `decltype` that names its own overloads.
+    pub(crate) typing_functions: Vec<EntityId>,
 }
 
 impl Sema {
@@ -221,6 +224,7 @@ impl Sema {
             lexical: HashMap::new(),
             object_ids: HashMap::new(),
             following: vec![],
+            typing_functions: vec![],
         };
         sema.scopes.insert(EntityId::UNIT, ScopeTable::default());
         let mut builder = super::Builder::default();

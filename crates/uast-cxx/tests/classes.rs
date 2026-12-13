@@ -2873,7 +2873,7 @@ fn standard_header_models_follow_cxx() {
          float limit() { return INFINITY; }\n\
          float nan() { return NAN; }\n\
          namespace app { void abort() {} int run() { assert(1 + 1 == 2); return 1; } }\n\
-         struct Items { int previous; int items[4]; };\nenum { Third = 2 };\nconst int second = 1;\nnamespace ns { constexpr int index = 1; }\n\
+         struct Items { int previous; int items[4]; };\nenum { Third = 2 };\nconstexpr int second = 1;\nnamespace ns { constexpr int index = 1; }\n\
          char buf[8];\nconst char cbuf[4] = \"ab\";\n\
          I vkind(const void*);\nL vkind(void*);\nconst char grid[2][4] = {};\nvolatile char vgrid[2][4];\n\
          I wkind(const volatile void*);\nL wkind(void*);\n\
@@ -2904,12 +2904,24 @@ fn standard_header_models_follow_cxx() {
 /// variable's initial value.
 #[test]
 fn offsetof_indices_read_at_run_time_are_refused() {
-    let mut files = Memory(HashMap::from([(
-        PathBuf::from("main.cc"),
+    for source in [
         "#include <cstddef>\nint i = 0;\nstruct S { int a[2]; };\n\
-         int main() { i = 1; return (int)offsetof(S, a[i]); }\n"
-            .to_string(),
-    )]));
+         int main() { i = 1; return (int)offsetof(S, a[i]); }\n",
+        // A `const` whose initializer reads a mutable global.
+        "#include <cstddef>\nint state = 1;\nnamespace N { const int index = state; }\n\
+         struct A { char data[16]; };\nint main() { return (int)offsetof(A, data[N::index]); }\n",
+        // `sizeof` of a local that hides a global of another size.
+        "#include <cstddef>\nchar width;\nstruct A { char data[16]; };\n\
+         int main() { int width = 0; return (int)offsetof(A, data[sizeof(width)]); }\n",
+    ] {
+        refused_offsetof(Memory(HashMap::from([(
+            PathBuf::from("main.cc"),
+            source.to_string(),
+        )])));
+    }
+}
+
+fn refused_offsetof(mut files: Memory) {
     let config = Config {
         cplusplus: true,
         standard_headers: true,

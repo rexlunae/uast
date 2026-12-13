@@ -57,8 +57,8 @@ impl Sema {
 
     /// The name written at token `pos` (before `end`), read as an
     /// expression reads it: where it ends, and whether it is a constant
-    /// (an enumerator, a `constexpr` or non-volatile `const` variable
-    /// with an initializer, or a type). None when it is not a name.
+    /// (an enumerator, a `constexpr` variable, or a type; a `const` one's
+    /// initializer need not be constant). None when it is not a name.
     pub(crate) fn constant_name_at(
         &mut self,
         pos: usize,
@@ -81,13 +81,6 @@ impl Sema {
             Some((Found::Entity(found), _)) => match self.entity(found).kind.clone() {
                 EntityKind::Enumerator { .. } => true,
                 EntityKind::Variable(v) if v.constexpr => true,
-                EntityKind::Variable(v) if v.initializer.is_some() => {
-                    let vctx = self.context_of(found);
-                    let t = self.resolve_type(&v.ty, &vctx);
-                    let c = self.canonical(t);
-                    let (is_const, is_volatile, _) = self.qualifiers(c);
-                    is_const && !is_volatile
-                }
                 _ => false,
             },
             None => false,
