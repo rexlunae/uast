@@ -742,13 +742,12 @@ impl SentenceAnalysis {
                                     f.name == FeatureName::VERB_FORM
                                         && f.values.iter().any(|v| v.as_str() == "Inf")
                                 });
-                            h.concept
-                                .as_ref()
-                                .is_some_and(|c| matches!(c.as_str(), "uast:fear" | "uast:like"))
-                                || is_ru_exist_have
+                            h.concept.as_ref().is_some_and(|c| {
+                                matches!(c.as_str(), "uast:fear" | "uast:like" | "uast:need")
+                            }) || is_ru_exist_have
                                 || matches!(
                                     h.lemma.as_deref(),
-                                    Some("бояться" | "есть" | "нравиться" | "gustar")
+                                    Some("бояться" | "есть" | "нравиться" | "нужен" | "gustar")
                                 )
                         });
                 let is_es_like_obj = (to_base == "es" || from_base == "es")
@@ -774,14 +773,19 @@ impl SentenceAnalysis {
                         .is_some_and(|clause_head| {
                             let h = &translated.analysis.words[clause_head];
                             ((to_base == "ru" || from_base == "ru")
-                                && h.concept
+                                && ((h
+                                    .concept
                                     .as_ref()
                                     .is_some_and(|c| c.as_str() == "uast:have")
-                                && h.lemma.as_deref() != Some("иметь")
-                                && !h.features.iter().any(|f| {
-                                    f.name == FeatureName::VERB_FORM
-                                        && f.values.iter().any(|v| v.as_str() == "Inf")
-                                }))
+                                    && h.lemma.as_deref() != Some("иметь")
+                                    && !h.features.iter().any(|f| {
+                                        f.name == FeatureName::VERB_FORM
+                                            && f.values.iter().any(|v| v.as_str() == "Inf")
+                                    }))
+                                    || h.concept
+                                        .as_ref()
+                                        .is_some_and(|c| c.as_str() == "uast:need")
+                                    || h.lemma.as_deref() == Some("нужен")))
                                 || h.concept
                                     .as_ref()
                                     .is_some_and(|c| c.as_str() == "uast:like")
@@ -1013,11 +1017,12 @@ impl SentenceAnalysis {
                             || matches!(source_tag.as_str().split('-').next(), Some("ru" | "es")))
                         && target_tag.as_str().split('-').next()
                             != source_tag.as_str().split('-').next()
-                        && (word
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| matches!(c.as_str(), "uast:have" | "uast:like"))
-                            || matches!(word.lemma.as_deref(), Some("нравиться" | "gustar"))))
+                        && (word.concept.as_ref().is_some_and(|c| {
+                            matches!(c.as_str(), "uast:have" | "uast:like" | "uast:need")
+                        }) || matches!(
+                            word.lemma.as_deref(),
+                            Some("нравиться" | "нужен" | "gustar")
+                        )))
                     || (feature.name == FeatureName::VOICE && word.upos == UPos::Aux)
                     || (word.upos == UPos::Pron
                         && word

@@ -3695,11 +3695,11 @@ impl<'a> Chunker<'a> {
                     (None, *at, *at + 1)
                 };
                 let is_ru_like_verb = lang_base == "ru"
-                    && (words[verb_idx].lemma.as_str() == "нравиться"
+                    && (matches!(words[verb_idx].lemma.as_str(), "нравиться" | "нужен")
                         || words[verb_idx]
                             .concept
                             .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:like"));
+                            .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need")));
                 if !is_ru_like_verb {
                     *at = verb_idx + 1;
                     if let Ok(post_np) =
@@ -5997,15 +5997,16 @@ impl<'a> Chunker<'a> {
                 words[adj].form
             )));
         }
-        // Russian stimulus-first `нравиться` (`Книга нравится ребёнку.`,
-        // `Я нравлюсь ребёнку.`): normalize both surface orders to the shared
-        // semantic tree (`Nsubj` = dative experiencer, `Obj` = nominative stimulus).
+        // Russian stimulus-first `нравиться` / `нужен` (`Книга нравится ребёнку.`,
+        // `Книга нужна ребёнку.`, `Я нравлюсь ребёнку.`): normalize both surface
+        // orders to the shared semantic tree (`Nsubj` = dative experiencer,
+        // `Obj` = nominative stimulus).
         if language.as_str().split('-').next() == Some("ru")
-            && (words[verb].lemma.as_str() == "нравиться"
+            && (matches!(words[verb].lemma.as_str(), "нравиться" | "нужен")
                 || words[verb]
                     .concept
                     .as_ref()
-                    .is_some_and(|c| c.as_str() == "uast:like"))
+                    .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need")))
             && let (Some(subj), Some(obj)) = (subject, object)
             && self.nominal_case(words, nodes, subj, UniversalRelation::Iobj, language)?
                 == Some(false)
@@ -7768,23 +7769,37 @@ impl<'a> Chunker<'a> {
                 });
             let is_ru_have_neg_obj = is_ru_have_head && head_is_negated;
             let is_ru_have_aff_obj = is_ru_have_head && !head_is_negated;
-            let is_ru_like_subj = matches!(base_lang, Some("ru" | "es"))
-                && nodes[role_node].relation.relation == UniversalRelation::Nsubj
+            let is_ru_like_subj = nodes[role_node].relation.relation == UniversalRelation::Nsubj
                 && nodes[role_node].head.is_some_and(|head| {
-                    nodes[head]
-                        .concept
-                        .as_ref()
-                        .is_some_and(|c| c.as_str() == "uast:like")
-                        || matches!(nodes[head].lemma.as_deref(), Some("нравиться" | "gustar"))
+                    let h = &nodes[head];
+                    (base_lang == Some("ru")
+                        && (h
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
+                            || matches!(h.lemma.as_deref(), Some("нравиться" | "нужен"))))
+                        || (base_lang == Some("es")
+                            && (h
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:like")
+                                || h.lemma.as_deref() == Some("gustar")))
                 });
-            let is_ru_like_obj = matches!(base_lang, Some("ru" | "es"))
-                && nodes[role_node].relation.relation == UniversalRelation::Obj
+            let is_ru_like_obj = nodes[role_node].relation.relation == UniversalRelation::Obj
                 && nodes[role_node].head.is_some_and(|head| {
-                    nodes[head]
-                        .concept
-                        .as_ref()
-                        .is_some_and(|c| c.as_str() == "uast:like")
-                        || matches!(nodes[head].lemma.as_deref(), Some("нравиться" | "gustar"))
+                    let h = &nodes[head];
+                    (base_lang == Some("ru")
+                        && (h
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
+                            || matches!(h.lemma.as_deref(), Some("нравиться" | "нужен"))))
+                        || (base_lang == Some("es")
+                            && (h
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:like")
+                                || h.lemma.as_deref() == Some("gustar")))
                 });
             let is_dat_obj_verb = matches!(base_lang, Some("ru" | "de"))
                 && nodes[role_node].relation.relation == UniversalRelation::Obj
@@ -8588,15 +8603,22 @@ impl<'a> Chunker<'a> {
                 return Ok(());
             }
         }
-        let is_ru_like = matches!(language.as_str().split('-').next(), Some("ru" | "es"))
+        let lang_base_ag = language.as_str().split('-').next();
+        let is_ru_like = (lang_base_ag == Some("ru")
             && (nodes[predicate]
                 .concept
                 .as_ref()
-                .is_some_and(|c| c.as_str() == "uast:like")
+                .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
                 || matches!(
                     nodes[predicate].lemma.as_deref(),
-                    Some("нравиться" | "gustar")
-                ));
+                    Some("нравиться" | "нужен")
+                )))
+            || (lang_base_ag == Some("es")
+                && (nodes[predicate]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:like")
+                    || nodes[predicate].lemma.as_deref() == Some("gustar")));
         let agrees_with_obj = is_ru_have || is_ru_like;
         let Some(subject) = nodes.iter().position(|word| {
             word.head == Some(predicate)
