@@ -1614,44 +1614,41 @@ impl Body<'_, '_> {
     /// `constexpr` or non-volatile `const` variable that is not a local.
     fn constant_indices(&mut self, start: usize, end: usize) -> bool {
         let mut depth = 0usize;
-        for i in start..end {
+        let mut i = start;
+        while i < end {
             let text = self.text(i).to_string();
             match text.as_str() {
                 "[" => depth += 1,
                 "]" => depth = depth.saturating_sub(1),
-                _ if depth > 0
-                    && text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                    && text != "sizeof" =>
-                {
-                    if self.text(i + 1) == "::" || (i > 0 && self.text(i - 1) == "::") {
-                        return false;
+                // Literals, and operands that are not evaluated.
+                "true" | "false" | "nullptr" => {}
+                "sizeof" | "alignof" | "__alignof__" | "decltype" if depth > 0 => {
+                    if self.text(i + 1) == "(" {
+                        match self.matching(i + 1) {
+                            Ok(close) => i = close,
+                            Err(_) => return false,
+                        }
                     }
+                }
+                _ if depth > 0
+                    && (text == "::"
+                        || text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')) =>
+                {
                     if self.local(&text).is_some() {
                         return false;
                     }
-                    let scope = self.ctx.scope;
-                    let found = self.p.sema.lookup(&text, scope);
-                    let Some(&e) = found.first() else {
-                        return false;
-                    };
-                    let constant = match self.p.sema.entity(e).kind.clone() {
-                        EntityKind::Enumerator { .. } => true,
-                        EntityKind::Variable(v) if v.constexpr => true,
-                        EntityKind::Variable(v) if v.initializer.is_some() => {
-                            let ctx = self.p.sema.context_of(e);
-                            let t = self.p.sema.resolve_type(&v.ty, &ctx);
-                            let c = self.p.sema.canonical(t);
-                            let (is_const, is_volatile, _) = self.p.sema.qualifiers(c);
-                            is_const && !is_volatile
+                    let ctx = self.ctx.clone();
+                    match self.p.sema.constant_name_at(i, end, &ctx) {
+                        Some((next, true)) => {
+                            i = next;
+                            continue;
                         }
-                        _ => false,
-                    };
-                    if !constant {
-                        return false;
+                        _ => return false,
                     }
                 }
                 _ => {}
             }
+            i += 1;
         }
         true
     }
@@ -2640,6 +2637,9 @@ impl Body<'_, '_> {
                         }
                         if !candidates.contains(&e) {
                             candidates.push(e);
+                        }
+                        if name.parts.len() > 1 {
+                            self.p.sema.seen_at(&mut candidates, name.last().at);
                         }
                         let explicit = name.last().arguments.as_ref().map(|a| -> Rc<[Arg]> {
                             Rc::from(self.p.sema.resolve_arguments(a, &ctx))

@@ -1533,8 +1533,10 @@ impl Sema {
         };
         let t = self.canonical(target);
         let g = self.canonical(given);
-        let (tc, tv, _) = self.qualifiers(t);
-        let (gc, gv, _) = self.qualifiers(g);
+        // An array is as qualified as its elements: a row of a
+        // `const char[2][4]` is const.
+        let (tc, tv) = self.object_qualifiers(t);
+        let (gc, gv) = self.object_qualifiers(g);
         if (tc && !gc) || (tv && !gv) { 2 } else { 1 }
     }
 
@@ -1651,8 +1653,8 @@ impl Sema {
                 let ec = self.canonical(*element);
                 let eu = self.unqualified(ec);
                 // The pointer keeps every qualifier of the elements.
-                let (xc_, xv, _) = self.qualifiers(xc);
-                let (ec_, ev, _) = self.qualifiers(ec);
+                let (xc_, xv) = self.object_qualifiers(xc);
+                let (ec_, ev) = self.object_qualifiers(ec);
                 if (ec_ && !xc_) || (ev && !xv) {
                     return None;
                 }
@@ -3145,6 +3147,9 @@ impl Typer<'_> {
                     out.push(f);
                 }
             }
+        }
+        if name.parts.len() > 1 {
+            s.seen_at(&mut out, name.last().at);
         }
         if out.is_empty() {
             out.push(e);

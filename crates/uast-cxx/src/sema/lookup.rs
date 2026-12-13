@@ -293,6 +293,26 @@ impl Sema {
         out
     }
 
+    /// `candidates` of a call written at token `at`, without the
+    /// redeclarations written at or after it: a default argument such a
+    /// declaration adds is not yet seen there, and the earlier
+    /// declaration of the same function stays.
+    pub(crate) fn seen_at(&mut self, candidates: &mut Vec<EntityId>, at: usize) {
+        let earlier: Vec<EntityId> = candidates
+            .iter()
+            .copied()
+            .filter(|&f| self.entity(f).at.is_none_or(|a| a < at))
+            .collect();
+        let mut kept = vec![];
+        for &f in candidates.iter() {
+            let later = self.entity(f).at.is_some_and(|a| a >= at);
+            if !later || !self.redeclares_any(f, &earlier) {
+                kept.push(f);
+            }
+        }
+        *candidates = kept;
+    }
+
     /// Whether `g` is a function (not a template) declared again among
     /// `functions`: the same type, declared in the same namespace.
     fn redeclares_any(&mut self, g: EntityId, functions: &[EntityId]) -> bool {
