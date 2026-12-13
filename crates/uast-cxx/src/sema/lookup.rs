@@ -295,19 +295,32 @@ impl Sema {
     }
 
     /// Whether `g` is a function (not a template) declared again among
-    /// `functions`, with the same type.
+    /// `functions`: the same type, declared in the same namespace.
     fn redeclares_any(&mut self, g: EntityId, functions: &[EntityId]) -> bool {
         let Some(gt) = self.plain_function_type(g) else {
             return false;
         };
+        let home = self.declaring_namespace(g);
         for &f in functions {
             if let Some(ft) = self.plain_function_type(f)
                 && self.same_function_type(gt, ft)
+                && home.is_some()
+                && self.declaring_namespace(f) == home
             {
                 return true;
             }
         }
         false
+    }
+
+    /// The namespace (its first declaration) an entity is declared in,
+    /// through `extern "C"` blocks.
+    fn declaring_namespace(&mut self, e: EntityId) -> Option<EntityId> {
+        let mut p = self.entity(e).parent?;
+        while matches!(self.entity(p).kind, EntityKind::Linkage(_)) {
+            p = self.entity(p).parent?;
+        }
+        self.namespace_first(p)
     }
 
     /// A function's type, none for a template or anything else.

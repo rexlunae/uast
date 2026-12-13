@@ -1697,7 +1697,7 @@ impl Sema {
         }
     }
 
-    fn qualifiers(&mut self, t: TypeId) -> (bool, bool, TypeId) {
+    pub(crate) fn qualifiers(&mut self, t: TypeId) -> (bool, bool, TypeId) {
         let c = self.canonical(t);
         match *self.ty(c) {
             Type::Qualified {

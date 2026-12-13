@@ -2873,7 +2873,7 @@ fn standard_header_models_follow_cxx() {
          float limit() { return INFINITY; }\n\
          float nan() { return NAN; }\n\
          namespace app { void abort() {} int run() { assert(1 + 1 == 2); return 1; } }\n\
-         struct Items { int previous; int items[4]; };\n\
+         struct Items { int previous; int items[4]; };\nenum { Third = 2 };\nconst int second = 1;\n\
          char buf[8];\nconst char cbuf[4] = \"ab\";\n\
          I vkind(const void*);\nL vkind(void*);\n\
          unsigned bits_of(float f) { return *(unsigned*)&f; }\n\
@@ -2891,9 +2891,33 @@ fn standard_header_models_follow_cxx() {
              return (MaxFL == 16) + (MaxLF == 16) * 2 + (Ldexp == 3) * 4 + (Frexp == 3) * 8\n\
                  + (Modf == 3) * 16 + (Const == 1) * 32 + (Mut == 2) * 64\n\
                  + (offsetof(S, b) == 4) + (huge > 1e300) + (limit() > 1e30f) + (n != n) + app::run()\n\
-                 + (offsetof(Items, items[-1]) == 0) + arrays() + nonfinite();\n\
+                 + (offsetof(Items, items[-1]) == 0) + (offsetof(Items, items[Third]) == 12)\n\
+                 + (offsetof(Items, items[second]) == 8) + arrays() + nonfinite();\n\
          }\n",
     );
+}
+
+/// An `offsetof` index read at run time is refused, not folded to its
+/// variable's initial value.
+#[test]
+fn offsetof_indices_read_at_run_time_are_refused() {
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        "#include <cstddef>\nint i = 0;\nstruct S { int a[2]; };\n\
+         int main() { i = 1; return (int)offsetof(S, a[i]); }\n"
+            .to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let error = uast_cxx::lower::lower_classes(&mut sema, "main")
+        .map(|_| ())
+        .unwrap_err();
+    assert!(error.to_string().contains("offsetof index"), "{error}");
 }
 
 /// The standard streams are objects of the C library that a translated
