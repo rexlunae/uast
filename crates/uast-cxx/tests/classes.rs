@@ -2852,6 +2852,36 @@ fn each_standard_header_gives_its_overloads_alone() {
     );
 }
 
+/// Mixed floating arguments are computed in the wider type; `ldexp`,
+/// `frexp` and `modf` have `float` forms; the string searches give a
+/// const result for a const argument; `offsetof`, `HUGE_VAL`, `INFINITY`
+/// and `NAN` are values; and `assert` calls the global `abort`.
+#[test]
+fn standard_header_models_follow_cxx() {
+    translated(
+        "standard_models",
+        "#include <cmath>\n#include <cstring>\n#include <cstddef>\n#include <cassert>\n\
+         struct I { char c[1]; };\nstruct L { char c[2]; };\nstruct F { char c[3]; };\n\
+         I kind(const char*);\nL kind(char*);\nF kind(float);\n\
+         extern const char* cs;\nextern char* ms;\nextern float fi;\nextern int ex;\n\
+         enum { MaxFL = sizeof(std::fmax(1.0f, 2.0L)), MaxLF = sizeof(std::fmax(2.0L, 1.0f)),\n\
+                Ldexp = sizeof(kind(std::ldexp(1.0f, 2))), Frexp = sizeof(kind(std::frexp(1.0f, &ex))),\n\
+                Modf = sizeof(kind(std::modf(1.25f, &fi))), Const = sizeof(kind(std::strchr(cs, 'b'))),\n\
+                Mut = sizeof(kind(std::strchr(ms, 'b'))) };\n\
+         struct S { int a; int b; };\n\
+         static const double huge = HUGE_VAL;\n\
+         float limit() { return INFINITY; }\n\
+         float nan() { return NAN; }\n\
+         namespace app { void abort() {} int run() { assert(1 + 1 == 2); return 1; } }\n\
+         int main() {\n\
+             float n = nan();\n\
+             return (MaxFL == 16) + (MaxLF == 16) * 2 + (Ldexp == 3) * 4 + (Frexp == 3) * 8\n\
+                 + (Modf == 3) * 16 + (Const == 1) * 32 + (Mut == 2) * 64\n\
+                 + (offsetof(S, b) == 4) + (huge > 1e300) + (limit() > 1e30f) + (n != n) + app::run();\n\
+         }\n",
+    );
+}
+
 /// The standard streams are objects of the C library that a translated
 /// program cannot name yet: a program that names one is refused, not
 /// given a null stand-in.
