@@ -107,13 +107,34 @@ impl Body<'_, '_> {
         if name.parts.len() < 2 && !name.global {
             return Err(self.error("expected a qualified name"));
         }
+        let imported = match &name.last().name {
+            crate::syntax::UnqualifiedName::Identifier(i) => Some(i.clone()),
+            _ => None,
+        };
         let scope = self.ctx.scope;
         let declarator = crate::syntax::UsingDeclarator {
             name,
             typename,
             pack: false,
         };
-        self.ctx.scope = self.p.sema.local_using(semi - 1, declarator, scope);
+        let id = self.p.sema.local_using(semi - 1, declarator, scope);
+        if let Some(imported) = imported {
+            let block = self.scopes.last_mut().expect("a function has a scope");
+            // An earlier using-declaration of the name in this block is
+            // found with this one: `using A::f; using B::f;` gives both
+            // sets of overloads.
+            let earlier: Vec<_> = block
+                .imported
+                .iter()
+                .filter(|(n, _)| *n == imported)
+                .map(|&(_, e)| e)
+                .collect();
+            block.imported.push((imported.clone(), id));
+            for e in earlier {
+                self.p.sema.join_local_using(id, &imported, e);
+            }
+        }
+        self.ctx.scope = id;
         self.pos = semi + 1;
         Ok(())
     }
@@ -136,11 +157,11 @@ impl Body<'_, '_> {
         if self.text(close + 1) != ";" {
             return Err(self.unsupported(at, "a variable declared with a class it defines"));
         }
-        let scope = self.ctx.scope;
+        let ctx = self.ctx.clone();
         self.ctx.scope = self
             .p
             .sema
-            .local_class(at, close + 2, scope)
+            .local_class(at, close + 2, &ctx)
             .ok_or_else(|| self.error("expected a class definition"))?;
         self.pos = close + 2;
         Ok(())

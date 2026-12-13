@@ -629,9 +629,19 @@ impl<'p, 's> Body<'p, 's> {
     }
 
     /// The local in scope named `name`: the innermost scope's that has
-    /// one, found by each scope's map of its locals' names.
+    /// one, found by each scope's map of its locals' names. A block that
+    /// brings the name in with a using-declaration hides the outer
+    /// blocks' locals of it.
     pub(crate) fn local(&self, name: &str) -> Option<&Local> {
-        self.scopes.iter().rev().find_map(|s| s.local(name))
+        for scope in self.scopes.iter().rev() {
+            if let Some(local) = scope.local(name) {
+                return Some(local);
+            }
+            if scope.imported.iter().any(|(n, _)| **n == *name) {
+                return None;
+            }
+        }
+        None
     }
 
     pub(crate) fn span(&self, at: usize) -> Span {

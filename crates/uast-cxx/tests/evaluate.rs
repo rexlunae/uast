@@ -6602,6 +6602,23 @@ struct E { int v; };
 int make(E e) { return e.v + 1; }
 }
 int make(int x) { return x + 100; }
+namespace lib { int count = 2; }
+namespace A { int f(int) { return 1; } }
+namespace B { int f(double) { return 2; } }
+// An outer local is hidden by a block's using-declaration of its name;
+// two using-declarations in one block both give overloads.
+int hidden() {
+    int count = 1;
+    int seen;
+    {
+        using lib::count;
+        count += 1;
+        seen = count;
+    }
+    using A::f;
+    using B::f;
+    return seen * 1000 + count * 100 + f(1) * 10 + f(1.0);
+}
 int use(adl::E e) {
     using adl::make;
     return make(e);
@@ -6615,7 +6632,7 @@ int main() {
     using util::twice;
     using typename util::Kind;
     Kind k{4};
-    return twice(a) + b * 10 + use(adl::E{5}) + make(1) * 0 + k.v;
+    return twice(a) + b * 10 + use(adl::E{5}) + make(1) * 0 + k.v + hidden();
 }
 "#,
     );
@@ -6630,6 +6647,9 @@ fn classes_defined_in_functions() {
         "local_classes",
         r#"
 struct Counter { int n; int next() { return ++n; } };
+// A class a function template defines is laid out for each
+// specialization.
+template <class T> int size() { struct S { T value; }; return sizeof(S); }
 int category() {
     union Keep {
         Counter counter;
@@ -6650,7 +6670,7 @@ int main() {
     Twice t{};
     t.x = 1;
     t.y = 2;
-    return p.sum() + category() * 10 + t.doubled() * 100;
+    return p.sum() + category() * 10 + t.doubled() * 100 + size<char>() + size<long long>() * 2;
 }
 "#,
     );
@@ -6672,7 +6692,16 @@ int main() {
     rep->count = 3;
     int n = (int)sizeof(n) + rep->count;
     free(rep);
-    return n;
+    // The variable being declared hides an outer local and an outer type
+    // of its name in its initializer.
+    long long m = 0;
+    typedef char T;
+    {
+        int m = (int)sizeof(m);
+        int T = (int)sizeof(T);
+        n += m * 10 + T * 100;
+    }
+    return n + (int)m;
 }
 "#,
     );
@@ -6701,7 +6730,14 @@ int main() {
     bool swapped = __atomic_compare_exchange_n(&n, &expected, 20, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
     long expected2 = 3;
     bool failed = __atomic_compare_exchange_n(&n, &expected2, 30, true, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-    return (int)(load(&n) + old * 2 + added * 3 + before + swapped * 100 + failed * 50 + expected2);
+    // The generic forms pass values and take results through pointers.
+    long source = 42, result = 0, put = 6, swapped_out = 0, want = 6, next = 8;
+    __atomic_load(&source, &result, __ATOMIC_SEQ_CST);
+    __atomic_store(&source, &put, __ATOMIC_SEQ_CST);
+    __atomic_exchange(&source, &result, &swapped_out, __ATOMIC_SEQ_CST);
+    bool generic = __atomic_compare_exchange(&source, &want, &next, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    long generic_sum = result + source * 3 + swapped_out * 5 + generic * 7 + want;
+    return (int)(load(&n) + old * 2 + added * 3 + before + swapped * 100 + failed * 50 + expected2 + generic_sum);
 }
 "#,
     );

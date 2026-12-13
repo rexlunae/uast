@@ -1612,9 +1612,17 @@ set_default_toolchain("//build/toolchain:host")
     );
     host.0.insert(
         PathBuf::from("/src/BUILD.gn"),
-        "executable(\"app\") {\n  sources = [ \"main.cc\" ]\n  deps = [ \":manifest\" ]\n}\ngroup(\"manifest\") {\n}\n".into(),
+        "executable(\"app\") {\n  sources = [ \"main.cc\" ]\n  deps = [ \":manifest\" ]\n}\ngroup(\"manifest\") {\n}\ntarget(\"executable\", \"tool\") {\n  sources = [ \"tool.cc\" ]\n}\n".into(),
     );
     let graph = evaluate(linux(), &mut host).unwrap();
+    // target() with the type as a string reaches the template too.
+    let tool = &graph.targets["//:tool"];
+    assert_eq!(tool.kind, TargetKind::Executable);
+    assert!(
+        tool.deps.iter().any(|d| d == "//build:executable_deps"),
+        "{:?}",
+        tool.deps
+    );
     let app = &graph.targets["//:app"];
     assert_eq!(app.kind, TargetKind::Executable);
     assert!(

@@ -1478,7 +1478,16 @@ impl Body<'_, '_> {
             let open = self.pos;
             let close = self.matching(open)?;
             let first = self.text(open + 1).to_string();
-            let is_type = if super::declarations::starts_type(&first) {
+            // The variable being declared, named alone: a value, even
+            // where an outer type has its name.
+            let declaring = close == open + 2
+                && self
+                    .declaring
+                    .as_ref()
+                    .is_some_and(|(name, _, tokens)| **name == *first && tokens.contains(&open));
+            let is_type = if declaring {
+                false
+            } else if super::declarations::starts_type(&first) {
                 true
             } else {
                 let save = (self.pos, self.end);
@@ -2424,16 +2433,9 @@ impl Body<'_, '_> {
     fn named(&mut self, _out: &mut Vec<Statement>) -> Result<Operand> {
         let at = self.pos;
         let text = self.peek().to_string();
-        if self.p.sema.tokens[at].kind == TokenKind::Identifier
-            && !crate::is_keyword(&text)
-            && self.peek_at(1) != "::"
-            && let Some(local) = self.local(&text).cloned()
-        {
-            self.pos += 1;
-            return Ok(self.local_operand(&local));
-        }
         // The variable being declared, named in an unevaluated operand of
-        // its own initializer: only its type is read.
+        // its own initializer: only its type is read. It hides any outer
+        // local of its name there.
         if self.unevaluated_depth > 0
             && self.peek_at(1) != "::"
             && let Some((name, ty, tokens)) = &self.declaring
@@ -2447,6 +2449,14 @@ impl Body<'_, '_> {
                 ty,
                 Category::LValue,
             ));
+        }
+        if self.p.sema.tokens[at].kind == TokenKind::Identifier
+            && !crate::is_keyword(&text)
+            && self.peek_at(1) != "::"
+            && let Some(local) = self.local(&text).cloned()
+        {
+            self.pos += 1;
+            return Ok(self.local_operand(&local));
         }
         // `operator*()`: an operator function named.
         if !(self.p.sema.tokens[at].kind == TokenKind::Identifier
@@ -2483,7 +2493,25 @@ impl Body<'_, '_> {
                 match self.p.sema.entity(e).kind.clone() {
                     EntityKind::Function(_) => {
                         let mut candidates = vec![];
-                        for f in self.p.sema.overloads(e) {
+                        // The overloads where the name is found as well as
+                        // where the function found is declared: `std`'s
+                        // `using ::sqrt;` stands beside its own
+                        // `float sqrt(float)`.
+                        let mut set = self.p.sema.overloads(e);
+                        if let Some(last) = name.identifier().map(|i| i.to_string()) {
+                            if name.parts.len() > 1 {
+                                let prefix = crate::syntax::Name {
+                                    global: name.global,
+                                    parts: name.parts[..name.parts.len() - 1].to_vec(),
+                                };
+                                if let Some(q) = self.p.sema.find_scope_entity(&prefix, ctx.scope) {
+                                    set.extend(self.p.sema.lookup_in(q, &last));
+                                }
+                            } else if !name.global {
+                                set.extend(self.p.sema.lookup(&last, ctx.scope));
+                            }
+                        }
+                        for f in set {
                             for f in self.p.sema.follow(f) {
                                 if matches!(self.p.sema.entity(f).kind, EntityKind::Function(_))
                                     && !candidates.contains(&f)

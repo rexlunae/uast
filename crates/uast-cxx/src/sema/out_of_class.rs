@@ -210,6 +210,15 @@ impl Sema {
         id
     }
 
+    /// Makes the scope of the block-scope using-declaration `id` also find
+    /// `earlier`, an earlier one of the same block bringing in `name`.
+    pub(crate) fn join_local_using(&mut self, id: EntityId, name: &Rc<str>, earlier: EntityId) {
+        let table = self.scopes.entry(id).or_default();
+        if !table.names.get(name).is_some_and(|f| f.contains(&earlier)) {
+            table.add(name, earlier);
+        }
+    }
+
     /// The class a function body defines with the declaration in tokens
     /// `at..end` (`union U { ... };`), made once in a scope of its own
     /// inside `scope`, like a local alias: what is read after it in its
@@ -219,8 +228,9 @@ impl Sema {
         &mut self,
         at: usize,
         end: usize,
-        scope: EntityId,
+        ctx: &super::Context,
     ) -> Option<EntityId> {
+        let scope = ctx.scope;
         if let Some(id) = self.local_aliases.get(&(scope, at)) {
             return Some(*id);
         }
@@ -249,6 +259,9 @@ impl Sema {
         });
         self.scopes.entry(id).or_default();
         self.local_aliases.insert((scope, at), id);
+        if let Some(env) = &ctx.env {
+            self.local_class_envs.insert(id, env.clone());
+        }
         let mut builder = super::Builder::default();
         builder.declare(self, declaration, id, id, None);
         self.attach_definitions();

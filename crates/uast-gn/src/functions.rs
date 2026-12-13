@@ -163,7 +163,21 @@ impl Loader<'_> {
                 let kind_name = self.string_arg(frame, args[0], &values[0], "the target type")?;
                 let target_name = self.string_arg(frame, args[1], &values[1], "a target's name")?;
                 let block = self.need_block(frame, id, name, block)?;
-                if let Some(kind) = TargetKind::from_name(&kind_name) {
+                // As for a direct call: a template of the type's name comes
+                // first, except inside that template's own expansion.
+                let template = scope
+                    .template(&kind_name)
+                    .filter(|_| !self.expanding.contains(&kind_name));
+                if let Some(template) = template {
+                    self.invoke(
+                        frame,
+                        scope,
+                        &kind_name,
+                        template,
+                        &target_name,
+                        Some(block),
+                    )?;
+                } else if let Some(kind) = TargetKind::from_name(&kind_name) {
                     self.define_target(frame, scope, kind, &kind_name, &target_name, block)?;
                 } else if let Some(template) = scope.template(&kind_name) {
                     self.invoke(
