@@ -1668,6 +1668,84 @@ impl Body<'_, '_> {
                                 }
                             }
                         }
+                        // `HUGE_VAL`, `INFINITY`, `NAN`: computed in
+                        // binary64, rounded to binary32 for the `f`
+                        // forms. A NaN's payload string must be empty.
+                        Operand::Overload {
+                            ref candidates,
+                            name: Some(ref n),
+                            object: None,
+                            ..
+                        } if candidates.is_empty()
+                            && matches!(
+                                &**n,
+                                "__builtin_huge_val"
+                                    | "__builtin_inf"
+                                    | "__builtin_huge_valf"
+                                    | "__builtin_inff"
+                                    | "__builtin_nan"
+                                    | "__builtin_nanf"
+                            ) =>
+                        {
+                            let nan = n.starts_with("__builtin_nan");
+                            let float = n.ends_with('f');
+                            let empty_payload = items.len() == 1
+                                && items[0].len() == 1
+                                && self.text(items[0].start) == "\"\"";
+                            if nan != empty_payload || (!nan && !items.is_empty()) {
+                                return Err(self.unsupported(at, "this floating builtin"));
+                            }
+                            let literal = |text: &str| {
+                                Expression::new(
+                                    K::Literal(Literal::Float(text.into())),
+                                    Span::EMPTY,
+                                )
+                            };
+                            // Overflow gives the infinity (a division by
+                            // zero faults), and infinity less itself the
+                            // NaN.
+                            let infinity =
+                                || binary(BinaryOp::Multiply, literal("1e308"), literal("10.0"));
+                            let mut e = if nan {
+                                binary(BinaryOp::Subtract, infinity(), infinity())
+                            } else {
+                                infinity()
+                            };
+                            let t = if float {
+                                e = Expression::new(
+                                    K::Convert {
+                                        to: ValueType::Float32,
+                                        value: Box::new(e),
+                                    },
+                                    Span::EMPTY,
+                                );
+                                self.builtin(Builtin::Float)
+                            } else {
+                                self.builtin(Builtin::Double)
+                            };
+                            Operand::Value(e, t)
+                        }
+                        // `__builtin_offsetof(T, a.b[2])`, `offsetof`: a
+                        // type and a member designator, not two values;
+                        // the constant evaluator reads them.
+                        Operand::Overload {
+                            ref candidates,
+                            name: Some(ref n),
+                            object: None,
+                            ..
+                        } if candidates.is_empty() && &**n == "__builtin_offsetof" => {
+                            let ctx = self.ctx.clone();
+                            let value = self
+                                .p
+                                .sema
+                                .evaluate(start..close + 1, &ctx)
+                                .ok()
+                                .and_then(|v| v.integer())
+                                .ok_or_else(|| self.unsupported(at, "this offsetof"))?;
+                            let size_t = self.builtin(Builtin::UnsignedLong);
+                            let vt = self.scalar_of(size_t, at)?;
+                            Operand::Value(constant(value, vt, at)?, size_t)
+                        }
                         // `__builtin_constant_p(e)` does not evaluate `e`,
                         // and nothing that runs is known to be constant:
                         // 0, as an unoptimized build gives for anything
