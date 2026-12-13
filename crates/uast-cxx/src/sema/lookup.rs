@@ -632,10 +632,13 @@ impl Sema {
     /// only what is declared before the name is written: a namespace
     /// reopened later adds nothing to an earlier call.
     pub(crate) fn qualified_lookup(&mut self, name: &Name, ctx: &super::Context) -> Vec<EntityId> {
-        let (Some(last), Some(part)) = (name.identifier(), name.parts.last()) else {
+        let Some(part) = name.parts.last() else {
             return vec![];
         };
-        let last = last.to_string();
+        let last = super::builder::spelling(name).to_string();
+        if last.is_empty() {
+            return vec![];
+        }
         let Some(q) = self.qualifier_scope(name, ctx) else {
             return vec![];
         };
