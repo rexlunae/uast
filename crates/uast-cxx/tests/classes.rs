@@ -2802,3 +2802,75 @@ fn floating_literals_are_rust_floats() {
     );
     has(&main, &["1.5f64", "0.5f64", "0.001f64", "0.25f64"]);
 }
+
+/// The models' C++ overloads: `float` and `long double` forms of the
+/// `<cmath>` functions, integral arguments computed as `double`, `long`
+/// forms of `std::abs`, and `max_align_t` as x86-64 Linux lays it out.
+#[test]
+fn standard_headers_overload_as_cxx_does() {
+    translated(
+        "standard_overloads",
+        "#include <cmath>\n#include <cstdlib>\n#include <cstddef>\n\
+         int main() {\n\
+             return (int)(sizeof(std::sqrt(1.0f)) + sizeof(std::sqrt(9)) + sizeof(std::pow(2.0f, 1.0f))\n\
+                 + sizeof(std::pow(2, 3)) + sizeof(std::abs(1L)) + sizeof(std::abs(1.0f))\n\
+                 + sizeof(max_align_t) + alignof(max_align_t));\n\
+         }\n",
+    );
+}
+
+/// Each header alone gives every `std::abs`, and math on a `long double`
+/// and an integer is computed in `long double`.
+#[test]
+fn each_standard_header_gives_its_overloads_alone() {
+    // Which overload a call chose, read from its result's type alone.
+    let kinds = "struct I { char c[1]; };\nstruct L { char c[2]; };\nstruct F { char c[3]; };\n\
+                 struct D { char c[4]; };\nI kind(int);\nL kind(long);\nF kind(float);\nD kind(double);\n";
+    translated(
+        "cmath_alone",
+        &format!(
+            "#include <cmath>\n{kinds}\
+             enum {{ AbsI = sizeof(kind(std::abs(-1))), AbsL = sizeof(kind(std::abs(-1L))),\n\
+                     PowLd = sizeof(std::pow(2.0L, 3)), MaxLd = sizeof(std::fmax(1, 2.0L)),\n\
+                     PowF = sizeof(kind(std::pow(2.0f, 3))) }};\n\
+             int main() {{\n\
+                 return (AbsI == 1) + (AbsL == 2) * 2 + (PowLd == 16) * 4 + (MaxLd == 16) * 8\n\
+                     + (PowF == 4) * 16;\n\
+             }}\n"
+        ),
+    );
+    translated(
+        "cstdlib_alone",
+        &format!(
+            "#include <cstdlib>\n{kinds}\
+             enum {{ AbsI = sizeof(kind(std::abs(-1))), AbsD = sizeof(kind(std::abs(1.5))),\n\
+                     AbsF = sizeof(kind(std::abs(1.5f))), AbsLd = sizeof(std::abs(1.5L)) }};\n\
+             int main() {{\n\
+                 return (AbsI == 1) + (AbsD == 4) * 2 + (AbsF == 3) * 4 + (AbsLd == 16) * 8;\n\
+             }}\n"
+        ),
+    );
+}
+
+/// The standard streams are objects of the C library that a translated
+/// program cannot name yet: a program that names one is refused, not
+/// given a null stand-in.
+#[test]
+fn the_standard_streams_are_refused() {
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        "#include <cstdio>\nint main() { return fputs(\"x\", stderr); }\n".to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let error = match uast_cxx::lower::lower_classes(&mut sema, "main") {
+        Ok(_) => panic!("stderr was lowered"),
+        Err(e) => e.to_string(),
+    };
+    assert!(error.contains("stderr"), "{error}");
+}

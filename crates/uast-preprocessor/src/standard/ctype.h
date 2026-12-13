@@ -1,7 +1,7 @@
 /* uast's model of <ctype.h>. No system header is read. */
 #ifndef __UAST_CTYPE_H
 #define __UAST_CTYPE_H
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 extern "C" {
 #endif
 int isalnum(int);
@@ -18,7 +18,7 @@ int isupper(int);
 int isxdigit(int);
 int tolower(int);
 int toupper(int);
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 }
 #endif
 #endif

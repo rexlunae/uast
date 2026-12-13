@@ -2467,7 +2467,21 @@ impl Body<'_, '_> {
                 match self.p.sema.entity(e).kind.clone() {
                     EntityKind::Function(_) => {
                         let mut candidates = vec![];
-                        for f in self.p.sema.overloads(e) {
+                        // The overloads where the name is found as well as
+                        // where the function found is declared: `std`'s
+                        // `using ::sqrt;` stands beside its own
+                        // `float sqrt(float)`.
+                        let mut set = self.p.sema.overloads(e);
+                        if let Some(last) = name.identifier().map(|i| i.to_string()) {
+                            if name.parts.len() > 1 {
+                                if let Some(q) = self.p.sema.qualifier_scope(&name, &ctx) {
+                                    set.extend(self.p.sema.lookup_in(q, &last));
+                                }
+                            } else if !name.global {
+                                set.extend(self.p.sema.lookup(&last, ctx.scope));
+                            }
+                        }
+                        for f in set {
                             for f in self.p.sema.follow(f) {
                                 if matches!(self.p.sema.entity(f).kind, EntityKind::Function(_))
                                     && !candidates.contains(&f)

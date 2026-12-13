@@ -1,7 +1,7 @@
 /* uast's model of <stdbool.h>. */
 #ifndef __UAST_STDBOOL_H
 #define __UAST_STDBOOL_H
-#ifndef __cplusplus
+#ifndef __UAST_CXX
 #define bool _Bool
 #define true 1
 #define false 0

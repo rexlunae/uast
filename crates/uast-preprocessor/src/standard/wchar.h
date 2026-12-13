@@ -7,7 +7,7 @@ typedef struct { int __count; union { unsigned int __wch; char __wchb[4]; } __va
 #define WEOF (0xffffffffu)
 #define WCHAR_MIN (-2147483647-1)
 #define WCHAR_MAX 2147483647
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 extern "C" {
 #endif
 size_t wcslen(const wchar_t *);
@@ -32,7 +32,7 @@ int wctob(wint_t);
 long wcstol(const wchar_t *, wchar_t **, int);
 unsigned long wcstoul(const wchar_t *, wchar_t **, int);
 double wcstod(const wchar_t *, wchar_t **);
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 }
 #endif
 #endif

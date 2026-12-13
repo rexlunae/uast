@@ -1650,8 +1650,17 @@ impl Preprocessor<'_, '_> {
         {
             let path = model.path();
             if !self.read.iter().any(|(p, _)| *p == path) {
-                self.read
-                    .push((path.clone(), Rc::from(model.text().as_bytes())));
+                // The models declare C++'s forms when the unit is read as
+                // C++, whether or not `__cplusplus` is defined for it.
+                let text = if config.cplusplus {
+                    format!(
+                        "#ifndef __UAST_CXX\n#define __UAST_CXX 1\n#endif\n{}",
+                        model.text()
+                    )
+                } else {
+                    model.text().to_string()
+                };
+                self.read.push((path.clone(), Rc::from(text.as_bytes())));
             }
             return Ok(Some((path, Some(dirs.len()))));
         }

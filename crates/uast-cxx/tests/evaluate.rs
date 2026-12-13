@@ -6581,3 +6581,21 @@ int main() {
 "#,
     );
 }
+
+/// A call through a class template's specialization sees that
+/// specialization's members only, not the primary template's.
+#[test]
+fn specializations_overload_on_their_own_members() {
+    same(
+        "specialized_overloads",
+        r#"
+template <class T> struct Pick { static double f(double) { return 1; } };
+template <> struct Pick<int> { static int f(int) { return 2; } };
+template <class T> struct C { static int f(int) { return 1; } };
+template <> struct C<double> { static int f(double) { return 2; } };
+int main() {
+    return (int)Pick<int>::f(1.5) * 10 + C<double>::f(1) + (int)Pick<char>::f(1) * 100;
+}
+"#,
+    );
+}

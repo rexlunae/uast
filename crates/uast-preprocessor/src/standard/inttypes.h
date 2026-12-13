@@ -28,12 +28,12 @@
 #define PRIxPTR "lx"
 #define PRIdMAX "ld"
 #define PRIuMAX "lu"
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 extern "C" {
 #endif
 intmax_t strtoimax(const char *, char **, int);
 uintmax_t strtoumax(const char *, char **, int);
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 }
 #endif
 #endif

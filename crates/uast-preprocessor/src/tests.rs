@@ -1214,6 +1214,8 @@ fn standard_headers_are_read_from_uast_s_models() {
         "size_t strlen(const char *);",
         "int wrapped;",
         "int has_stdlib;",
+        // C++'s forms, though `__cplusplus` is not defined here.
+        "extern \"C\" {",
         "int32_t x = (-1); size_t n = (2147483647);",
     ] {
         assert!(
