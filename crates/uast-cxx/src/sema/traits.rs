@@ -399,26 +399,16 @@ impl Sema {
         if tokens.is_empty() {
             return self.zero_constructed(t);
         }
-        let c = self.canonical(t);
-        let u = self.unqualified(c);
-        match self.ty(u).clone() {
-            // An aggregate of scalars all the way down, given only zeros:
-            // whichever element each zero lands on, braces elided or not,
-            // it is a scalar made zero.
-            Type::Record(_) | Type::ConstantArray { .. } => {
-                self.plain_aggregate(t) && self.only_zeros(tokens)
-            }
-            // A reference holds an address, never zero.
-            Type::LValueReference(_) | Type::RValueReference(_) => false,
-            _ => {
-                if tokens.len() == 1 && self.tokens[tokens.start].is("nullptr") {
-                    return true;
-                }
-                let calls = self.nonconstant_calls;
-                let value = self.evaluate(tokens, ctx);
-                self.nonconstant_calls == calls && value.is_ok_and(|v| v.integer() == Some(0))
-            }
-        }
+        // Zeros written out, or an enumerator whose value is zero, and
+        // nothing computed: a computed default may read a volatile, call,
+        // or convert in ways only running it shows. A scalar or an
+        // aggregate of scalars all the way down, given only zeros:
+        // whichever element each zero lands on, braces elided or not, it
+        // is a scalar made zero. A reference holds an address and a
+        // member pointer's null is not zero bytes, so neither is a plain
+        // aggregate.
+        self.plain_aggregate(t)
+            && (self.only_zeros(tokens.clone()) || self.zero_enumerator(tokens, ctx))
     }
 
     /// Whether `t` is a scalar whose zero is all zero bytes (not a
@@ -466,6 +456,7 @@ impl Sema {
                 true
             }
             Type::Builtin(_) | Type::Pointer(_) | Type::Enum(_) | Type::Vector { .. } => true,
+            Type::Atomic(inner) => self.plain_aggregate(inner),
             _ => false,
         }
     }

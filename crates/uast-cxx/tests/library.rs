@@ -277,6 +277,12 @@ fn a_library_refuses_globals_constructed_as_other_values() {
         "struct Child { int value; constexpr Child() : value(0) {} constexpr Child(int) : value(7) {} };\n\
          struct Payload { Child child; };\nstruct Outer { Payload p = {0}; };\nOuter o;\n\
          int get() { return o.p.child.value; }\n",
+        // A computed default is not proved zero: `1.0f / 2 > 0` is 1.
+        "struct A { int x; int y = static_cast<float>(1) / 2 > 0; };\nstruct B { A a = {0}; };\n\
+         constinit B b;\nint get() { return b.a.y; }\n",
+        // Reading a volatile is work done at startup, whatever it holds.
+        "volatile int seed = 0;\nstruct A { int x; int y = seed; };\nstruct B { A a = {0}; };\nB b;\n\
+         int get() { return b.a.y; }\n",
     ] {
         let error = lowered_library(source).map(|_| ()).unwrap_err();
         assert!(error.contains("default constructor"), "{error}");
