@@ -179,6 +179,37 @@ impl Sema {
         id
     }
 
+    /// The using-declaration `using Q::name;` a function body declares at
+    /// token `at` in `scope`, made once. Like a local alias, it is a scope
+    /// of its own inside `scope`, where `name` is looked up as what `Q`
+    /// declares by it from here on in its block.
+    pub(crate) fn local_using(
+        &mut self,
+        at: usize,
+        declarator: crate::syntax::UsingDeclarator,
+        scope: EntityId,
+    ) -> EntityId {
+        if let Some(id) = self.local_aliases.get(&(scope, at)) {
+            return *id;
+        }
+        let name: Rc<str> = match &declarator.name.last().name {
+            crate::syntax::UnqualifiedName::Identifier(i) => i.clone(),
+            _ => Rc::from(""),
+        };
+        let id = self.push(super::Entity {
+            kind: EntityKind::Using(Rc::new(declarator)),
+            name: name.clone(),
+            parent: Some(scope),
+            at: Some(at),
+            attributes: Rc::from(Vec::new()),
+            children: vec![],
+            pattern: None,
+        });
+        self.scopes.entry(id).or_default().add(&name, id);
+        self.local_aliases.insert((scope, at), id);
+        id
+    }
+
     /// Whether `typedef` from token `start` declares one name, the token
     /// `named`, of the type the tokens between spell: no declarator other
     /// than the name (an array's, a function's, a second one), while a

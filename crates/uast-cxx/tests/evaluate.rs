@@ -6581,3 +6581,42 @@ int main() {
 "#,
     );
 }
+
+/// A using-declaration in a function brings a name into its block from
+/// there on: libc++ writes `using __adl_only::make_error_code;` before an
+/// unqualified call that argument-dependent lookup may answer instead, and
+/// `using std::swap; swap(a, b);` is the common form.
+#[test]
+fn using_declarations_in_functions_name_from_there_on() {
+    same(
+        "local_using",
+        r#"
+namespace util {
+int twice(int x) { return x * 2; }
+void swap(int& a, int& b) { int t = a; a = b; b = t; }
+struct Kind { int v; };
+}
+namespace adl {
+void make(); // the poison pill: never chosen
+struct E { int v; };
+int make(E e) { return e.v + 1; }
+}
+int make(int x) { return x + 100; }
+int use(adl::E e) {
+    using adl::make;
+    return make(e);
+}
+int main() {
+    int a = 1, b = 9;
+    {
+        using util::swap;
+        swap(a, b);
+    }
+    using util::twice;
+    using typename util::Kind;
+    Kind k{4};
+    return twice(a) + b * 10 + use(adl::E{5}) + make(1) * 0 + k.v;
+}
+"#,
+    );
+}
