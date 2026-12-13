@@ -274,6 +274,9 @@ impl<'s> ProgramLowering<'s> {
                 "the library defines no function with external linkage in its own sources",
             ));
         }
+        for unit in 0..self.parked.len() {
+            self.in_unit(unit, Self::refuse_startup_work)?;
+        }
         let mut lowered = self.finish(String::new())?;
         if let Some((_, _, _, initializer)) = lowered.1.first() {
             return Err(LowerError::new(format!(
@@ -294,14 +297,26 @@ impl<'s> ProgramLowering<'s> {
     /// namespace scope, with external linkage (not `static`, not in an
     /// unnamed namespace), and not a template, whose specializations are
     /// made only where they are used.
+    ///
+    /// A function declared in one place and defined in another (`int
+    /// n::f() {...}` after `namespace n { int f(); }`) is one function: the
+    /// declaration, which has the definition's body, and is the library's
+    /// when the definition is written in the unit's own file.
     fn library_roots(&mut self) -> Vec<EntityId> {
         let mut roots = vec![];
+        let written_at: HashMap<EntityId, EntityId> = self
+            .sema
+            .attached
+            .iter()
+            .map(|(&def, &decl)| (decl, def))
+            .collect();
         for i in 0..self.sema.entities.len() {
             let e = EntityId(i as u32);
             let EntityKind::Function(f) = &self.sema.entity(e).kind else {
                 continue;
             };
-            if f.is_static
+            if self.sema.attached.contains_key(&e)
+                || f.is_static
                 || f.parameters.is_some()
                 || !matches!(f.definition, crate::syntax::Definition::Body(_))
                 || self.sema.in_template_pattern(e)
@@ -309,9 +324,10 @@ impl<'s> ProgramLowering<'s> {
             {
                 continue;
             }
+            let written = written_at.get(&e).copied().unwrap_or(e);
             let in_own_file = self
                 .sema
-                .entity(e)
+                .entity(written)
                 .at
                 .and_then(|at| self.sema.tokens.get(at))
                 .is_some_and(|t| Some(t.file) == self.sema.main_file);
@@ -321,6 +337,86 @@ impl<'s> ProgramLowering<'s> {
             roots.push(e);
         }
         roots
+    }
+
+    /// Refuses a library a global of which needs code run before the
+    /// library is first called that no initializer written for it shows:
+    /// one defined without an initializer whose type (or element type) has
+    /// a default constructor that does something, and a reference bound
+    /// at startup, whose initializer may call a function for its effects.
+    /// The globals with initializers are refused by `lower_library` once
+    /// lowering has queued their initializers.
+    fn refuse_startup_work(&mut self) -> Result<()> {
+        for i in 0..self.sema.entities.len() {
+            let e = EntityId(i as u32);
+            let EntityKind::Variable(v) = self.sema.entity(e).kind.clone() else {
+                continue;
+            };
+            if v.parameters.is_some() || v.constexpr || self.sema.in_template_pattern(e) {
+                continue;
+            }
+            let Some(parent) = self.sema.entity(e).parent else {
+                continue;
+            };
+            // A definition: at namespace scope, one not declared `extern`
+            // (or `extern` with an initializer); a static data member, one
+            // defined outside its class or `inline`.
+            let defined = match &self.sema.entity(parent).kind {
+                EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_) => {
+                    !v.is_extern || v.initializer.is_some()
+                }
+                EntityKind::Record(r) => {
+                    v.is_static
+                        && r.template.is_none()
+                        && r.parameters.is_none()
+                        && (v.defined_outside.is_some() || v.is_inline)
+                }
+                _ => false,
+            };
+            if !defined {
+                continue;
+            }
+            let at = self.sema.entity(e).at.unwrap_or(0);
+            let ctx = self.sema.context_of(e);
+            let ty = self.variable_type(e, &ctx, at)?;
+            let mut c = self.sema.canonical(ty);
+            let spelled = self.sema.qualified_spelling(e);
+            if matches!(
+                self.sema.ty(c),
+                Type::LValueReference(_) | Type::RValueReference(_)
+            ) {
+                if v.initializer.is_some() {
+                    return Err(LowerError::at(
+                        at,
+                        format!(
+                            "a library global reference `{spelled}` is bound when the program \
+                             starts, which may call code Rust does not run before the library \
+                             is first called"
+                        ),
+                    ));
+                }
+                continue;
+            }
+            if v.initializer.is_some() {
+                continue;
+            }
+            while let Type::ConstantArray { element, .. } | Type::IncompleteArray(element) =
+                self.sema.ty(self.sema.unqualified(c)).clone()
+            {
+                c = self.sema.canonical(element);
+            }
+            if !self.sema.trivially_constructible(c, &[]) {
+                return Err(LowerError::at(
+                    at,
+                    format!(
+                        "a library global `{spelled}` is constructed by a default constructor \
+                         that runs code before the library is first called, which Rust does \
+                         not run"
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Whether every scope around `e` is a namespace with a name (or the

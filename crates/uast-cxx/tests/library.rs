@@ -166,3 +166,74 @@ fn a_library_is_a_crate_whose_exported_functions_compute_as_the_cxx() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+fn lowered_library(source: &str) -> Result<uast_cxx::lower::Lowered, String> {
+    let mut units = units(&[("lib.cc", source)]);
+    uast_cxx::lower::lower_library(&mut units).map_err(|e| e.to_string())
+}
+
+/// A function declared in its namespace and defined with a qualified name
+/// is one function, exported once: its static locals are one object.
+#[test]
+fn a_qualified_definition_is_exported_once() {
+    let lowered = lowered_library(
+        "namespace n { int next(); }\n\
+         int n::next() { static int calls = 0; return ++calls; }\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(lowered.exported, ["n_next"]);
+    // Declared in a header, defined with a qualified name in the unit's
+    // own file: the unit's.
+    let files = [
+        ("n.h", "namespace n { int next(); }\n"),
+        (
+            "n.cc",
+            "#include \"n.h\"\nint n::next() { static int calls = 0; return ++calls; }\n",
+        ),
+    ];
+    let mut units = units(&files);
+    let lowered = uast_cxx::lower::lower_library(&mut units).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(lowered.exported, ["n_next"]);
+}
+
+/// Globals that need no code run at startup are kept: scalars, arrays and
+/// classes whose default construction does nothing, zeroed.
+#[test]
+fn a_library_keeps_globals_initialized_without_code() {
+    lowered_library(
+        "int counter;\nint table[4];\nstruct P { int x; };\nP p;\nP ps[2];\n\
+         extern int elsewhere;\n\
+         int get() { return counter + table[0] + p.x + ps[1].x; }\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// A global whose default constructor runs code, alone or as an array's
+/// elements, is refused: nothing runs it before the library is called,
+/// and the library would see state the C++ never has.
+#[test]
+fn a_library_refuses_globals_a_default_constructor_sets_up() {
+    for source in [
+        "int ready;\nstruct Startup { Startup() { ready = 1; } };\nStartup startup;\n\
+         int status() { return ready; }\n",
+        "int ready;\nstruct Startup { Startup() { ready += 1; } };\nStartup startups[3];\n\
+         int status() { return ready; }\n",
+        "struct Counted { int n = 7; };\nCounted counted;\nint status() { return counted.n; }\n",
+    ] {
+        let error = lowered_library(source).map(|_| ()).unwrap_err();
+        assert!(error.contains("default constructor"), "{error}");
+    }
+}
+
+/// A global reference is bound when the program starts, by an initializer
+/// that may call a function for its effects: refused.
+#[test]
+fn a_library_refuses_references_bound_at_startup() {
+    let error = lowered_library(
+        "int ready;\nstatic int& init() { ready = 1; return ready; }\n\
+         int& registration = init();\nint status() { return ready; }\n",
+    )
+    .map(|_| ())
+    .unwrap_err();
+    assert!(error.contains("reference"), "{error}");
+}

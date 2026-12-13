@@ -62,6 +62,11 @@ pub struct Sema {
     /// Functions defined out of the scope that declares them, whose
     /// bodies go to their declarations once all are declared.
     pub(crate) out_of_class: Vec<EntityId>,
+    /// Each definition written out of the scope that declares it whose
+    /// body was given to that declaration, with the declaration: the
+    /// declaration is the function, and the definition says where its
+    /// body is written.
+    pub(crate) attached: HashMap<EntityId, EntityId>,
     /// The aliases function bodies declare, by the scope each is declared
     /// in and the token of its name. Each is a scope of its own, inside
     /// that one, so that it is seen only after it in its block.
@@ -186,6 +191,7 @@ impl Sema {
             specializing: vec![],
             converting: 0,
             out_of_class: vec![],
+            attached: HashMap::new(),
             local_aliases: HashMap::new(),
             files: unit.files.clone(),
             main_file: unit.main_file,
