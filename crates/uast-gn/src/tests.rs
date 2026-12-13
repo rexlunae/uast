@@ -1578,3 +1578,48 @@ fn another_platforms_root_is_not_left_out() {
     let error = evaluate(settings, &mut host).unwrap_err().to_string();
     assert!(error.contains("assert: no Android SDK"), "{error}");
 }
+
+/// Chromium's BUILDCONFIG.gn redefines `executable` as a template that
+/// calls `target("executable", ...)` and adds the default deps every
+/// program links (libc++ among them).
+#[test]
+fn a_template_named_for_a_target_type_adds_its_deps() {
+    let mut host = default_only();
+    host.0.insert(
+        PathBuf::from("/src/build/BUILDCONFIG.gn"),
+        r#"
+foreach(_target_type, [ "executable", "shared_library" ]) {
+  template(_target_type) {
+    _target_name = target_name
+    target(_target_type, _target_name) {
+      forward_variables_from(invoker, "*", [ "no_default_deps" ])
+      if (!defined(deps)) {
+        deps = []
+      }
+      if (!defined(invoker.no_default_deps) || !invoker.no_default_deps) {
+        deps += [ "//build:${_target_type}_deps" ]
+      }
+    }
+  }
+}
+set_default_toolchain("//build/toolchain:host")
+"#
+        .into(),
+    );
+    host.0.insert(
+        PathBuf::from("/src/build/BUILD.gn"),
+        "group(\"executable_deps\") {\n}\n".into(),
+    );
+    host.0.insert(
+        PathBuf::from("/src/BUILD.gn"),
+        "executable(\"app\") {\n  sources = [ \"main.cc\" ]\n  deps = [ \":manifest\" ]\n}\ngroup(\"manifest\") {\n}\n".into(),
+    );
+    let graph = evaluate(linux(), &mut host).unwrap();
+    let app = &graph.targets["//:app"];
+    assert_eq!(app.kind, TargetKind::Executable);
+    assert!(
+        app.deps.iter().any(|d| d == "//build:executable_deps"),
+        "{:?}",
+        app.deps
+    );
+}
