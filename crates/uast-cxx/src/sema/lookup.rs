@@ -611,6 +611,29 @@ impl Sema {
     /// looked up as a nested-name-specifier is: as its first declaration
     /// for a namespace, its definition (or first declaration) for a
     /// class.
+    /// The scope a qualified name's qualifier names, read as
+    /// [`resolve_name`](Self::resolve_name) reads it where `ctx` is: a
+    /// namespace, or a class (a template's specialization, not the
+    /// template). None for an unqualified name.
+    pub(crate) fn qualifier_scope(
+        &mut self,
+        name: &Name,
+        ctx: &super::Context,
+    ) -> Option<EntityId> {
+        if name.parts.len() < 2 {
+            return name.global.then_some(EntityId::UNIT);
+        }
+        let prefix = Name {
+            global: name.global,
+            parts: name.parts[..name.parts.len() - 1].to_vec(),
+        };
+        let q = match self.resolve_name(&prefix, ctx)?.0 {
+            super::Found::Entity(q) => q,
+            super::Found::Type(t) => self.record_of(t)?,
+        };
+        Some(self.definition(q).unwrap_or(q))
+    }
+
     pub fn find_scope_entity(&mut self, name: &Name, from: EntityId) -> Option<EntityId> {
         let mut scope: Option<EntityId> = if name.global {
             Some(EntityId::UNIT)

@@ -3108,11 +3108,9 @@ impl Typer<'_> {
         // `float sqrt(float)`), wherever a using-declaration among them
         // leads.
         if name.parts.len() > 1 {
-            let prefix = crate::syntax::Name {
-                global: name.global,
-                parts: name.parts[..name.parts.len() - 1].to_vec(),
-            };
-            if let Some(q) = s.find_scope_entity(&prefix, scope_here) {
+            let ctx = self.ev.ctx.clone();
+            let s = self.sema();
+            if let Some(q) = s.qualifier_scope(name, &ctx) {
                 found.extend(s.lookup_in(q, &spelled));
             }
         }

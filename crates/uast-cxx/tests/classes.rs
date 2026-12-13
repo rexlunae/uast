@@ -2819,6 +2819,39 @@ fn standard_headers_overload_as_cxx_does() {
     );
 }
 
+/// Each header alone gives every `std::abs`, and math on a `long double`
+/// and an integer is computed in `long double`.
+#[test]
+fn each_standard_header_gives_its_overloads_alone() {
+    // Which overload a call chose, read from its result's type alone.
+    let kinds = "struct I { char c[1]; };\nstruct L { char c[2]; };\nstruct F { char c[3]; };\n\
+                 struct D { char c[4]; };\nI kind(int);\nL kind(long);\nF kind(float);\nD kind(double);\n";
+    translated(
+        "cmath_alone",
+        &format!(
+            "#include <cmath>\n{kinds}\
+             enum {{ AbsI = sizeof(kind(std::abs(-1))), AbsL = sizeof(kind(std::abs(-1L))),\n\
+                     PowLd = sizeof(std::pow(2.0L, 3)), MaxLd = sizeof(std::fmax(1, 2.0L)),\n\
+                     PowF = sizeof(kind(std::pow(2.0f, 3))) }};\n\
+             int main() {{\n\
+                 return (AbsI == 1) + (AbsL == 2) * 2 + (PowLd == 16) * 4 + (MaxLd == 16) * 8\n\
+                     + (PowF == 4) * 16;\n\
+             }}\n"
+        ),
+    );
+    translated(
+        "cstdlib_alone",
+        &format!(
+            "#include <cstdlib>\n{kinds}\
+             enum {{ AbsI = sizeof(kind(std::abs(-1))), AbsD = sizeof(kind(std::abs(1.5))),\n\
+                     AbsF = sizeof(kind(std::abs(1.5f))), AbsLd = sizeof(std::abs(1.5L)) }};\n\
+             int main() {{\n\
+                 return (AbsI == 1) + (AbsD == 4) * 2 + (AbsF == 3) * 4 + (AbsLd == 16) * 8;\n\
+             }}\n"
+        ),
+    );
+}
+
 /// The standard streams are objects of the C library that a translated
 /// program cannot name yet: a program that names one is refused, not
 /// given a null stand-in.

@@ -29,14 +29,32 @@ using ::strtoll;
 using ::strtoull;
 using ::strtod;
 using ::strtof;
-using ::abs;
 using ::labs;
 using ::llabs;
-inline long abs(long x) { return ::labs(x); }
-inline long long abs(long long x) { return ::llabs(x); }
 using ::rand;
 using ::srand;
 using ::qsort;
 using ::bsearch;
 }
+/* std::abs, every overload, whichever of <cmath> and <cstdlib> comes
+ first: each header declares them all. */
+#ifndef __UAST_STD_ABS
+#define __UAST_STD_ABS
+extern "C" {
+int abs(int);
+long labs(long);
+long long llabs(long long);
+double fabs(double);
+float fabsf(float);
+long double fabsl(long double);
+}
+namespace std {
+using ::abs;
+inline long abs(long x) { return ::labs(x); }
+inline long long abs(long long x) { return ::llabs(x); }
+inline double abs(double x) { return ::fabs(x); }
+inline float abs(float x) { return ::fabsf(x); }
+inline long double abs(long double x) { return ::fabsl(x); }
+}
+#endif
 #endif

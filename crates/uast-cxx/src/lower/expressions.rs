@@ -2474,11 +2474,7 @@ impl Body<'_, '_> {
                         let mut set = self.p.sema.overloads(e);
                         if let Some(last) = name.identifier().map(|i| i.to_string()) {
                             if name.parts.len() > 1 {
-                                let prefix = crate::syntax::Name {
-                                    global: name.global,
-                                    parts: name.parts[..name.parts.len() - 1].to_vec(),
-                                };
-                                if let Some(q) = self.p.sema.find_scope_entity(&prefix, ctx.scope) {
+                                if let Some(q) = self.p.sema.qualifier_scope(&name, &ctx) {
                                     set.extend(self.p.sema.lookup_in(q, &last));
                                 }
                             } else if !name.global {
