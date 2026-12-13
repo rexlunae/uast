@@ -30,6 +30,8 @@ pub enum StandardHeader {
     CStdlib,
     /// `<string.h>`.
     CString,
+    /// `<wchar.h>`.
+    CWchar,
     /// `<cassert>`.
     CxxAssert,
     /// `<cctype>`.
@@ -54,7 +56,7 @@ pub enum StandardHeader {
 
 impl StandardHeader {
     /// Every modelled header.
-    pub const ALL: [StandardHeader; 21] = [
+    pub const ALL: [StandardHeader; 22] = [
         Self::CAssert,
         Self::CCtype,
         Self::CInttypes,
@@ -66,6 +68,7 @@ impl StandardHeader {
         Self::CStdio,
         Self::CStdlib,
         Self::CString,
+        Self::CWchar,
         Self::CxxAssert,
         Self::CxxCtype,
         Self::CxxInttypes,
@@ -97,6 +100,7 @@ impl StandardHeader {
             Self::CStdio => "stdio.h",
             Self::CStdlib => "stdlib.h",
             Self::CString => "string.h",
+            Self::CWchar => "wchar.h",
             Self::CxxAssert => "cassert",
             Self::CxxCtype => "cctype",
             Self::CxxInttypes => "cinttypes",
@@ -124,6 +128,7 @@ impl StandardHeader {
             Self::CStdio => include_str!("standard/stdio.h"),
             Self::CStdlib => include_str!("standard/stdlib.h"),
             Self::CString => include_str!("standard/string.h"),
+            Self::CWchar => include_str!("standard/wchar.h"),
             Self::CxxAssert => include_str!("standard/cassert"),
             Self::CxxCtype => include_str!("standard/cctype"),
             Self::CxxInttypes => include_str!("standard/cinttypes"),

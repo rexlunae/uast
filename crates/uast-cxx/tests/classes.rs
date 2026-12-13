@@ -2768,7 +2768,7 @@ fn an_object_declared_before_it_is_defined_is_one_global() {
 fn standard_headers_declare_the_standard_types() {
     translated(
         "standard_headers",
-        "#include <cstdint>\n#include <cstddef>\n#include <climits>\n#include <stdint.h>\n\
+        "#include <cstdint>\n#include <cstddef>\n#include <climits>\n#include <stdint.h>\n#include <wchar.h>\n\
          static uint32_t hash(const uint8_t* d, size_t n) {\n\
              uint32_t h = 2166136261u;\n\
              for (size_t i = 0; i < n; i++) { h ^= d[i]; h *= 16777619u; }\n\
@@ -2778,7 +2778,8 @@ fn standard_headers_declare_the_standard_types() {
              std::uint8_t data[4] = {1, 2, 3, 4};\n\
              std::int64_t wide = INT64_MAX;\n\
              std::size_t bits = sizeof(wide) * CHAR_BIT;\n\
-             return (int)((hash(data, 4) & 0x3f) + bits + (INT32_MAX == 2147483647) + (SIZE_MAX > 0));\n\
+             wint_t end = WEOF;\n\
+             return (int)((hash(data, 4) & 0x3f) + bits + (INT32_MAX == 2147483647) + (SIZE_MAX > 0) + (end == 0xffffffffu));\n\
          }\n",
     );
 }
