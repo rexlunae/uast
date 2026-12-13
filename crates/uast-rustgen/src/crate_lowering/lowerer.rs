@@ -837,6 +837,21 @@ impl<'a> Lowerer<'a> {
                     S::node("boolean_literal", vec![tok(word)])
                 }
                 Literal::Unit => S::node("unit_expression", vec![tok("("), tok(")")]),
+                // A binary64 constant: the checker holds it finite, and
+                // Rust reads the shortest spelling that round-trips as the
+                // same binary64, so the value is the source's exactly.
+                Literal::Float(spelling) => {
+                    let value: f64 = spelling.parse().unwrap_or(f64::NAN);
+                    if !value.is_finite() {
+                        bail!("the float literal `{spelling}` is not finite");
+                    }
+                    let magnitude = S::leaf("float_literal", format!("{:?}f64", value.abs()));
+                    if value.is_sign_negative() {
+                        S::node("unary_expression", vec![tok("-"), magnitude])
+                    } else {
+                        magnitude
+                    }
+                }
                 other => bail!("literal {other:?} has no Rust form in this lowering"),
             },
             // The system's constant, as the type the program reads it as.
