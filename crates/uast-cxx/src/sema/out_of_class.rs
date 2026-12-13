@@ -210,6 +210,51 @@ impl Sema {
         id
     }
 
+    /// The class a function body defines with the declaration in tokens
+    /// `at..end` (`union U { ... };`), made once in a scope of its own
+    /// inside `scope`, like a local alias: what is read after it in its
+    /// block sees the class. Gives that scope, or none when the tokens do
+    /// not read as one class's definition alone.
+    pub(crate) fn local_class(
+        &mut self,
+        at: usize,
+        end: usize,
+        scope: EntityId,
+    ) -> Option<EntityId> {
+        if let Some(id) = self.local_aliases.get(&(scope, at)) {
+            return Some(*id);
+        }
+        let tokens = std::mem::take(&mut self.tokens);
+        let parsed = crate::parser::Parser::declaration_in(&tokens, at..end);
+        self.tokens = tokens;
+        let declaration = parsed?;
+        if !matches!(
+            &declaration.kind,
+            crate::syntax::DeclarationKind::Record {
+                members: Some(_),
+                name: Some(_),
+                ..
+            }
+        ) {
+            return None;
+        }
+        let id = self.push(super::Entity {
+            kind: EntityKind::Block,
+            name: Rc::from(""),
+            parent: Some(scope),
+            at: Some(at),
+            attributes: Rc::from(Vec::new()),
+            children: vec![],
+            pattern: None,
+        });
+        self.scopes.entry(id).or_default();
+        self.local_aliases.insert((scope, at), id);
+        let mut builder = super::Builder::default();
+        builder.declare(self, declaration, id, id, None);
+        self.attach_definitions();
+        Some(id)
+    }
+
     /// Whether `typedef` from token `start` declares one name, the token
     /// `named`, of the type the tokens between spell: no declarator other
     /// than the name (an array's, a function's, a second one), while a

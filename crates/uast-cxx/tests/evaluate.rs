@@ -6620,3 +6620,38 @@ int main() {
 "#,
     );
 }
+
+/// A class defined in a function is seen from there on in its block, with
+/// its members, constructors and destructor; libc++'s
+/// `iostream_category()` defines a union so to keep its object alive.
+#[test]
+fn classes_defined_in_functions() {
+    same(
+        "local_classes",
+        r#"
+struct Counter { int n; int next() { return ++n; } };
+int category() {
+    union Keep {
+        Counter counter;
+        constexpr explicit Keep() : counter() {}
+        ~Keep() {}
+    };
+    static Keep keep;
+    return keep.counter.next();
+}
+int main() {
+    struct Point {
+        int x, y;
+        int sum() const { return x + y; }
+    };
+    Point p{3, 4};
+    category();
+    struct Twice : Point { int doubled() const { return sum() * 2; } };
+    Twice t{};
+    t.x = 1;
+    t.y = 2;
+    return p.sum() + category() * 10 + t.doubled() * 100;
+}
+"#,
+    );
+}

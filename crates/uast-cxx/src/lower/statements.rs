@@ -181,6 +181,7 @@ impl Body<'_, '_> {
                 self.local_using(at)
             }
             "typedef" => self.local_typedef(at),
+            "struct" | "class" | "union" if self.defines_local_class(at) => self.local_class(at),
             "using" | "namespace" => {
                 Err(self.unsupported(at, &format!("`{}` in a function", self.peek())))
             }

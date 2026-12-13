@@ -118,6 +118,34 @@ impl Body<'_, '_> {
         Ok(())
     }
 
+    /// Whether the statement at `at` (`struct`, `class` or `union`)
+    /// defines a named class: the name, maybe `final` or bases, then `{`.
+    pub(crate) fn defines_local_class(&self, at: usize) -> bool {
+        if !self.p.sema.tokens[at + 1].is_identifier() {
+            return false;
+        }
+        matches!(self.text(at + 2), "{" | ":" | "final")
+    }
+
+    /// `struct S { ... };` from the `struct`: the class `S` is defined in
+    /// the function from here on. A declarator after the class
+    /// (`struct S { ... } s;`) has no lowering yet.
+    pub(crate) fn local_class(&mut self, at: usize) -> Result<()> {
+        let open = self.find_from("{", at, self.end)?;
+        let close = self.matching(open)?;
+        if self.text(close + 1) != ";" {
+            return Err(self.unsupported(at, "a variable declared with a class it defines"));
+        }
+        let scope = self.ctx.scope;
+        self.ctx.scope = self
+            .p
+            .sema
+            .local_class(at, close + 2, scope)
+            .ok_or_else(|| self.error("expected a class definition"))?;
+        self.pos = close + 2;
+        Ok(())
+    }
+
     /// `typedef T A;` from the `typedef`: `A` names `T` in the function
     /// from here on. A declarator other than a name after the type, such
     /// as an array's or a function's, has no lowering yet.
