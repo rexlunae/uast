@@ -66,6 +66,11 @@ pub(crate) struct Body<'p, 's> {
     /// expression being lowered is inside: there, a variable needs a
     /// type and no storage, so one no unit defines is no error.
     pub(crate) unevaluated_depth: usize,
+    /// The variable whose declarator is being lowered: its name, its type,
+    /// and its initializer's tokens. Its name is declared from its
+    /// declarator on, so an unevaluated operand of its initializer
+    /// (`T* p = alloc(sizeof(*p));`) reads its type.
+    pub(crate) declaring: Option<(Rc<str>, TypeId, std::ops::Range<usize>)>,
     /// In a constructor that only ever makes a base: its virtual bases are
     /// left to the class it is a base of.
     pub(crate) leave_virtual_bases: bool,
@@ -115,6 +120,7 @@ impl<'p, 's> Body<'p, 's> {
             base_elements: vec![],
             forwarded: vec![],
             unevaluated_depth: 0,
+            declaring: None,
             leave_virtual_bases: false,
             call_site: None,
             call_begin: None,

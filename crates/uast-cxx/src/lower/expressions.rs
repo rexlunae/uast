@@ -2432,6 +2432,22 @@ impl Body<'_, '_> {
             self.pos += 1;
             return Ok(self.local_operand(&local));
         }
+        // The variable being declared, named in an unevaluated operand of
+        // its own initializer: only its type is read.
+        if self.unevaluated_depth > 0
+            && self.peek_at(1) != "::"
+            && let Some((name, ty, tokens)) = &self.declaring
+            && **name == *text
+            && tokens.contains(&at)
+        {
+            let ty = *ty;
+            self.pos += 1;
+            return Ok(Operand::Object(
+                Lvalue::Binding(text.clone()),
+                ty,
+                Category::LValue,
+            ));
+        }
         // `operator*()`: an operator function named.
         if !(self.p.sema.tokens[at].kind == TokenKind::Identifier
             || text == "::"

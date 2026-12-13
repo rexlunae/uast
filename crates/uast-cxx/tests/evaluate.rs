@@ -6655,3 +6655,25 @@ int main() {
 "#,
     );
 }
+
+/// A variable is declared from its declarator on: its initializer may
+/// name it in an unevaluated operand, as libc++'s `__libcpp_refstring`
+/// sizes an allocation by `sizeof(*rep)`.
+#[test]
+fn an_initializer_may_take_the_size_of_its_variable() {
+    same(
+        "self_sizeof",
+        r#"
+extern "C" void* malloc(unsigned long);
+extern "C" void free(void*);
+struct Rep { long len; long cap; int count; };
+int main() {
+    Rep* rep = static_cast<Rep*>(malloc(sizeof(*rep) + 8));
+    rep->count = 3;
+    int n = (int)sizeof(n) + rep->count;
+    free(rep);
+    return n;
+}
+"#,
+    );
+}
