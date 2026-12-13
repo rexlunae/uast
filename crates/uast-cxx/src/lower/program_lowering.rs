@@ -385,7 +385,9 @@ impl<'s> ProgramLowering<'s> {
                 self.sema.ty(c),
                 Type::LValueReference(_) | Type::RValueReference(_)
             ) {
-                if v.initializer.is_some() {
+                if let Some(tokens) = v.initializer.clone()
+                    && !self.binds_static_object(tokens, &ctx)
+                {
                     return Err(LowerError::at(
                         at,
                         format!(
@@ -405,7 +407,7 @@ impl<'s> ProgramLowering<'s> {
             {
                 c = self.sema.canonical(element);
             }
-            if !self.sema.trivially_constructible(c, &[]) {
+            if !self.sema.trivially_constructible(c, &[]) && !self.sema.zero_constructed(c) {
                 return Err(LowerError::at(
                     at,
                     format!(
@@ -417,6 +419,49 @@ impl<'s> ProgramLowering<'s> {
             }
         }
         Ok(())
+    }
+
+    /// Whether a reference's initializer `tokens` names, alone, a variable
+    /// that is not a reference and has static storage: binding to it runs
+    /// no code (`static int& alias = value;`).
+    fn binds_static_object(
+        &mut self,
+        tokens: crate::syntax::Tokens,
+        ctx: &crate::sema::Context,
+    ) -> bool {
+        let tokens = self.sema.unbraced(tokens);
+        let Some(crate::syntax::TypeName::Named(name)) =
+            crate::Parser::type_in(&self.sema.tokens, tokens)
+        else {
+            return false;
+        };
+        let Some((crate::sema::Found::Entity(e), _)) = self.sema.resolve_name(&name, ctx) else {
+            return false;
+        };
+        let EntityKind::Variable(v) = self.sema.entity(e).kind.clone() else {
+            return false;
+        };
+        let Some(parent) = self.sema.entity(e).parent else {
+            return false;
+        };
+        let static_storage = match &self.sema.entity(parent).kind {
+            EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_) => true,
+            EntityKind::Record(_) => v.is_static,
+            _ => false,
+        };
+        if !static_storage {
+            return false;
+        }
+        let at = self.sema.entity(e).at.unwrap_or(0);
+        let target_ctx = self.sema.context_of(e);
+        let Ok(ty) = self.variable_type(e, &target_ctx, at) else {
+            return false;
+        };
+        let c = self.sema.canonical(ty);
+        !matches!(
+            self.sema.ty(c),
+            Type::LValueReference(_) | Type::RValueReference(_)
+        )
     }
 
     /// Whether every scope around `e` is a namespace with a name (or the

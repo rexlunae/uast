@@ -237,3 +237,44 @@ fn a_library_refuses_references_bound_at_startup() {
     .unwrap_err();
     assert!(error.contains("reference"), "{error}");
 }
+
+/// A global whose `constexpr` default constructor sets it to zeros is
+/// constant-initialized: its zeroed storage is its value.
+#[test]
+fn a_library_keeps_globals_constructed_as_zeros() {
+    lowered_library(
+        "enum State { Unset, Done };\n\
+         struct Flag { State state; constexpr Flag() noexcept : state(Unset) {} };\n\
+         struct Raw { int words[2]; };\n\
+         struct Mutex { Raw raw = { { 0, 0 } }; void* owner = nullptr; constexpr Mutex() = default; };\n\
+         struct Settings { int enabled; Flag flag; Mutex m; constexpr Settings() : enabled(0) {} };\n\
+         constinit static Settings settings;\nFlag once;\n\
+         int status() { return settings.enabled + (int)once.state; }\n",
+    )
+    .unwrap();
+}
+
+/// A default constructor that sets something not zero, or runs a body,
+/// still needs code at startup: refused.
+#[test]
+fn a_library_refuses_globals_constructed_as_other_values() {
+    for source in [
+        "struct S { int v; constexpr S() : v(1) {} };\nS s;\nint get() { return s.v; }\n",
+        "int calls;\nstruct S { int v; S() : v(0) { ++calls; } };\nS s;\nint get() { return s.v; }\n",
+        "struct S { int v = 2; S() {} };\nS s;\nint get() { return s.v; }\n",
+    ] {
+        let error = lowered_library(source).map(|_| ()).unwrap_err();
+        assert!(error.contains("default constructor"), "{error}");
+    }
+}
+
+/// A reference bound to a variable with static storage needs no code at
+/// startup: the library is lowered.
+#[test]
+fn a_library_keeps_references_bound_to_static_objects() {
+    lowered_library(
+        "static int value;\nstatic int& alias = value;\nnamespace n { int other; }\n\
+         int& other_alias = n::other;\nint get() { return value + n::other; }\n",
+    )
+    .unwrap();
+}
