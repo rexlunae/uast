@@ -249,7 +249,9 @@ fn a_library_keeps_globals_constructed_as_zeros() {
          struct Mutex { Raw raw = { { 0, 0 } }; void* owner = nullptr; constexpr Mutex() = default; };\n\
          struct Settings { int enabled; Flag flag; Mutex m; constexpr Settings() : enabled(0) {} };\n\
          constinit static Settings settings;\nFlag once;\n\
-         int status() { return settings.enabled + (int)once.state; }\n",
+         int status() { return settings.enabled + (int)once.state; }\n\
+         struct Inner { int x; int y = 0; };\nstruct Wrapper { Inner member = {0}; };\n\
+         constinit Wrapper wrapper;\nint get() { return wrapper.member.y; }\n",
     )
     .unwrap();
 }
@@ -265,6 +267,9 @@ fn a_library_refuses_globals_constructed_as_other_values() {
         // A reference member holds an address.
         "static int backing = 0;\nstruct S { int& ref; S() : ref(backing) {} };\nS s;\n\
          int get() { return s.ref; }\n",
+        // A null data member pointer is not zero bytes.
+        "struct A { int x; };\nstruct P { int A::*ptr; };\nstruct Outer { P p[1] = {{nullptr}}; };\n\
+         constinit Outer o;\nint get() { return *(unsigned char*)&o; }\n",
         // A default argument runs code.
         "int calls;\nint bump() { return ++calls; }\nstruct S { S(int unused = bump()) {} };\n\
          S s;\nint get() { return calls; }\n",

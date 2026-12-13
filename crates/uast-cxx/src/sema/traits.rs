@@ -383,12 +383,10 @@ impl Sema {
                 // An initializer naming no member (a base's) is not proved.
                 named == initializers.len()
             }
-            Type::Builtin(_)
-            | Type::Pointer(_)
-            | Type::MemberPointer { .. }
-            | Type::Enum(_)
-            | Type::Vector { .. }
-            | Type::Atomic(_) => true,
+            // A null data member pointer is not all zeros (Itanium's is
+            // -1), so a member pointer is not proved.
+            Type::Builtin(_) | Type::Pointer(_) | Type::Enum(_) | Type::Vector { .. } => true,
+            Type::Atomic(inner) => self.zero_constructed(inner),
             _ => false,
         }
     }
@@ -423,9 +421,10 @@ impl Sema {
         }
     }
 
-    /// Whether `t` is a scalar (not a reference), or an aggregate made of
-    /// such all the way down: no constructor declared, no default member
-    /// initializer, nothing virtual.
+    /// Whether `t` is a scalar whose zero is all zero bytes (not a
+    /// reference or a member pointer), or an aggregate made of such all
+    /// the way down: no constructor declared, nothing virtual, and each
+    /// default member initializer a zero.
     fn plain_aggregate(&mut self, t: TypeId) -> bool {
         let c = self.canonical(t);
         let u = self.unqualified(c);
@@ -451,22 +450,22 @@ impl Sema {
                     let EntityKind::Field(f) = self.entity(m).kind.clone() else {
                         continue;
                     };
-                    if f.default.is_some() {
-                        return false;
-                    }
                     let ctx = self.context_of(m);
                     let ty = self.resolve_type(&f.ty, &ctx);
                     if !self.plain_aggregate(ty) {
                         return false;
                     }
+                    // A member no zero lands on takes its default, which
+                    // must be zero too.
+                    if let Some(default) = f.default
+                        && !self.zero_initial(ty, default, &ctx)
+                    {
+                        return false;
+                    }
                 }
                 true
             }
-            Type::Builtin(_)
-            | Type::Pointer(_)
-            | Type::MemberPointer { .. }
-            | Type::Enum(_)
-            | Type::Vector { .. } => true,
+            Type::Builtin(_) | Type::Pointer(_) | Type::Enum(_) | Type::Vector { .. } => true,
             _ => false,
         }
     }
