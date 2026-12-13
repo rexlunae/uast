@@ -6585,6 +6585,24 @@ int main() {
 /// A call through a class template's specialization sees that
 /// specialization's members only, not the primary template's.
 #[test]
+fn qualified_operators_see_every_inline_namespace() {
+    same(
+        "qualified_operators",
+        r#"
+namespace N {
+struct X {};
+inline namespace I { int operator+(X, long) { return 1; } }
+inline namespace J { char operator+(X, int) { return 2; } }
+}
+N::X value() { return N::X(); }
+int main() {
+    return (int)sizeof(decltype(N::operator+(value(), 0))) * 10 + N::operator+(value(), 0);
+}
+"#,
+    );
+}
+
+#[test]
 fn specializations_overload_on_their_own_members() {
     same(
         "specialized_overloads",
