@@ -6790,6 +6790,8 @@ namespace api {
 int f(long) { return 1; }
 using b::f;
 }
+// Before the default is declared, the call cannot omit it.
+int early() { return api::f(0); }
 namespace b { int f(int, int x = 7) { return x; } }
 // A function of the same type in another namespace is another function.
 namespace old { int g(int, int); }
@@ -6799,7 +6801,7 @@ int g(long) { return 1; }
 using c::g;
 }
 namespace c { int g(int, int x = 7) { return x; } }
-int main() { return api::f(0) * 10 + api2::g(0); }
+int main() { return api::f(0) * 10 + api2::g(0) + early() * 100; }
 "#,
     );
 }

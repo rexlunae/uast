@@ -2873,14 +2873,16 @@ fn standard_header_models_follow_cxx() {
          float limit() { return INFINITY; }\n\
          float nan() { return NAN; }\n\
          namespace app { void abort() {} int run() { assert(1 + 1 == 2); return 1; } }\n\
-         struct Items { int previous; int items[4]; };\nenum { Third = 2 };\nconst int second = 1;\n\
+         struct Items { int previous; int items[4]; };\nenum { Third = 2 };\nconst int second = 1;\nnamespace ns { constexpr int index = 1; }\n\
          char buf[8];\nconst char cbuf[4] = \"ab\";\n\
-         I vkind(const void*);\nL vkind(void*);\n\
+         I vkind(const void*);\nL vkind(void*);\nconst char grid[2][4] = {};\nvolatile char vgrid[2][4];\n\
+         I wkind(const volatile void*);\nL wkind(void*);\n\
          unsigned bits_of(float f) { return *(unsigned*)&f; }\n\
          unsigned long long bits_of(double d) { return *(unsigned long long*)&d; }\n\
          enum { BufS = sizeof(kind(std::strchr(buf, ':'))), CbufS = sizeof(kind(std::strchr(cbuf, ':'))),\n\
-                BufM = sizeof(vkind(std::memchr(buf, 0, 8))), CbufM = sizeof(vkind(std::memchr(cbuf, 0, 4))) };\n\
-         int arrays() { return (BufS == 2) + (CbufS == 1) * 2 + (BufM == 2) * 4 + (CbufM == 1) * 8; }\n\
+                BufM = sizeof(vkind(std::memchr(buf, 0, 8))), CbufM = sizeof(vkind(std::memchr(cbuf, 0, 4))),\n\
+                Grid = sizeof(vkind(grid)), Vgrid = sizeof(wkind(vgrid)) };\n\
+         int arrays() { return (BufS == 2) + (CbufS == 1) * 2 + (BufM == 2) * 4 + (CbufM == 1) * 8 + (Grid == 1) * 16 + (Vgrid == 1) * 32; }\n\
          int nonfinite() {\n\
              return (bits_of(NAN) == 0x7fc00000u) + (bits_of(INFINITY) == 0x7f800000u) * 2\n\
                  + (bits_of(HUGE_VAL) == 0x7ff0000000000000ull) * 4\n\
@@ -2892,7 +2894,8 @@ fn standard_header_models_follow_cxx() {
                  + (Modf == 3) * 16 + (Const == 1) * 32 + (Mut == 2) * 64\n\
                  + (offsetof(S, b) == 4) + (huge > 1e300) + (limit() > 1e30f) + (n != n) + app::run()\n\
                  + (offsetof(Items, items[-1]) == 0) + (offsetof(Items, items[Third]) == 12)\n\
-                 + (offsetof(Items, items[second]) == 8) + arrays() + nonfinite();\n\
+                 + (offsetof(Items, items[second]) == 8) + (offsetof(Items, items[ns::index]) == 8)\n\
+                 + (offsetof(Items, items[true]) == 8) + (offsetof(Items, items[sizeof(char)]) == 8) + arrays() + nonfinite();\n\
          }\n",
     );
 }

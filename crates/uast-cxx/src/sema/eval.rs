@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use super::{
-    Arg, Builtin, Context, EntityId, EntityKind, EvalError, Evaluator, ParameterKind, Sema, Type,
-    TypeId, Value,
+    Arg, Builtin, Context, EntityId, EntityKind, EvalError, Evaluator, Found, ParameterKind, Sema,
+    Type, TypeId, Value,
 };
 use crate::syntax::Tokens;
 
@@ -26,6 +26,46 @@ impl Sema {
             return Err(EvalError::Unknown);
         }
         Ok(v)
+    }
+
+    /// The name written at token `pos` (before `end`), read as an
+    /// expression reads it: where it ends, and whether it is a constant
+    /// (an enumerator, a `constexpr` or non-volatile `const` variable
+    /// with an initializer, or a type). None when it is not a name.
+    pub(crate) fn constant_name_at(
+        &mut self,
+        pos: usize,
+        end: usize,
+        ctx: &Context,
+    ) -> Option<(usize, bool)> {
+        let mut e = Evaluator {
+            sema: self,
+            pos,
+            end,
+            ctx: ctx.clone(),
+            locals: Rc::default(),
+            dry: true,
+            this: None,
+        };
+        let name = e.read_name().ok()?;
+        let next = e.pos;
+        let constant = match self.resolve_name(&name, ctx) {
+            Some((Found::Type(_), _)) => true,
+            Some((Found::Entity(found), _)) => match self.entity(found).kind.clone() {
+                EntityKind::Enumerator { .. } => true,
+                EntityKind::Variable(v) if v.constexpr => true,
+                EntityKind::Variable(v) if v.initializer.is_some() => {
+                    let vctx = self.context_of(found);
+                    let t = self.resolve_type(&v.ty, &vctx);
+                    let c = self.canonical(t);
+                    let (is_const, is_volatile, _) = self.qualifiers(c);
+                    is_const && !is_volatile
+                }
+                _ => false,
+            },
+            None => false,
+        };
+        Some((next.max(pos + 1), constant))
     }
 
     /// A range without the braces of a braced initializer around it.
