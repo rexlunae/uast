@@ -143,6 +143,7 @@ impl Sema {
             self.lexical.insert(decl, written_in);
         }
         self.entity_mut(decl).kind = EntityKind::Function(f);
+        self.attached.insert(def, decl);
     }
 }
 

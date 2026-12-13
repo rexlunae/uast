@@ -28,6 +28,33 @@ impl Sema {
         Ok(v)
     }
 
+    /// Whether `tokens` are only a name, and it names an enumerator whose
+    /// value is zero: `Unset`, `State::Unset`.
+    pub(crate) fn zero_enumerator(&mut self, tokens: Tokens, ctx: &Context) -> bool {
+        let mut e = Evaluator {
+            sema: self,
+            pos: tokens.start,
+            end: tokens.end,
+            ctx: ctx.clone(),
+            locals: Rc::default(),
+            dry: true,
+            this: None,
+        };
+        let Ok(name) = e.read_name() else {
+            return false;
+        };
+        if e.pos != e.end {
+            return false;
+        }
+        let Some((Found::Entity(found), _)) = self.resolve_name(&name, ctx) else {
+            return false;
+        };
+        matches!(self.entity(found).kind, EntityKind::Enumerator { .. })
+            && self
+                .enumerator_value(found)
+                .is_ok_and(|v| v.integer() == Some(0))
+    }
+
     /// The name written at token `pos` (before `end`), read as an
     /// expression reads it: where it ends, and whether it is a constant
     /// (an enumerator, a `constexpr` variable, or a type; a `const` one's

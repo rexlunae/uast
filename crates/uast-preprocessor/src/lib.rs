@@ -195,6 +195,11 @@ fn preprocess_keeping(
         column: 1,
         message: "no such file".into(),
     })?;
+    let main_file = p
+        .read
+        .iter()
+        .position(|(path, _)| path == main)
+        .unwrap_or(0);
     while let Some(token) = p.next_token()? {
         p.emit(token);
     }
@@ -218,6 +223,7 @@ fn preprocess_keeping(
         tree,
         text: p.out,
         files: p.read,
+        main: main_file,
         origins: p.origins,
         macros: p.defined,
         unexpanded: p.unexpanded,
