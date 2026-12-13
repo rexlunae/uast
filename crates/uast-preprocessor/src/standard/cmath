@@ -98,35 +98,46 @@ template <class T> inline typename __uast_enable_if<__is_integral(T), double>::t
 using ::pow;
 inline float pow(float x, float y) { return ::powf(x, y); }
 inline long double pow(long double x, long double y) { return ::powl(x, y); }
-template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B)), typename __uast_promote2<A, B>::type>::type pow(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return pow((R)x, (R)y); }
+template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B) || !__is_same(A, B)), typename __uast_promote2<A, B>::type>::type pow(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return pow((R)x, (R)y); }
 using ::atan2;
 inline float atan2(float x, float y) { return ::atan2f(x, y); }
 inline long double atan2(long double x, long double y) { return ::atan2l(x, y); }
-template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B)), typename __uast_promote2<A, B>::type>::type atan2(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return atan2((R)x, (R)y); }
+template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B) || !__is_same(A, B)), typename __uast_promote2<A, B>::type>::type atan2(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return atan2((R)x, (R)y); }
 using ::fmod;
 inline float fmod(float x, float y) { return ::fmodf(x, y); }
 inline long double fmod(long double x, long double y) { return ::fmodl(x, y); }
-template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B)), typename __uast_promote2<A, B>::type>::type fmod(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return fmod((R)x, (R)y); }
+template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B) || !__is_same(A, B)), typename __uast_promote2<A, B>::type>::type fmod(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return fmod((R)x, (R)y); }
 using ::hypot;
 inline float hypot(float x, float y) { return ::hypotf(x, y); }
 inline long double hypot(long double x, long double y) { return ::hypotl(x, y); }
-template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B)), typename __uast_promote2<A, B>::type>::type hypot(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return hypot((R)x, (R)y); }
+template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B) || !__is_same(A, B)), typename __uast_promote2<A, B>::type>::type hypot(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return hypot((R)x, (R)y); }
 using ::fmin;
 inline float fmin(float x, float y) { return ::fminf(x, y); }
 inline long double fmin(long double x, long double y) { return ::fminl(x, y); }
-template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B)), typename __uast_promote2<A, B>::type>::type fmin(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return fmin((R)x, (R)y); }
+template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B) || !__is_same(A, B)), typename __uast_promote2<A, B>::type>::type fmin(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return fmin((R)x, (R)y); }
 using ::fmax;
 inline float fmax(float x, float y) { return ::fmaxf(x, y); }
 inline long double fmax(long double x, long double y) { return ::fmaxl(x, y); }
-template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B)), typename __uast_promote2<A, B>::type>::type fmax(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return fmax((R)x, (R)y); }
+template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B) || !__is_same(A, B)), typename __uast_promote2<A, B>::type>::type fmax(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return fmax((R)x, (R)y); }
 using ::copysign;
 inline float copysign(float x, float y) { return ::copysignf(x, y); }
 inline long double copysign(long double x, long double y) { return ::copysignl(x, y); }
-template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B)), typename __uast_promote2<A, B>::type>::type copysign(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return copysign((R)x, (R)y); }
+template <class A, class B> inline typename __uast_enable_if<(__is_arithmetic(A) && __is_arithmetic(B)) && (__is_integral(A) || __is_integral(B) || !__is_same(A, B)), typename __uast_promote2<A, B>::type>::type copysign(A x, B y) { typedef typename __uast_promote2<A, B>::type R; return copysign((R)x, (R)y); }
 using ::ldexp;
+inline float ldexp(float x, int e) { return ::ldexpf(x, e); }
+inline long double ldexp(long double x, int e) { return ::ldexpl(x, e); }
+template <class T> inline typename __uast_enable_if<__is_integral(T), double>::type ldexp(T x, int e) { return ::ldexp((double)x, e); }
 using ::frexp;
+inline float frexp(float x, int *e) { return ::frexpf(x, e); }
+inline long double frexp(long double x, int *e) { return ::frexpl(x, e); }
+template <class T> inline typename __uast_enable_if<__is_integral(T), double>::type frexp(T x, int *e) { return ::frexp((double)x, e); }
 using ::modf;
+inline float modf(float x, float *i) { return ::modff(x, i); }
+inline long double modf(long double x, long double *i) { return ::modfl(x, i); }
 using ::lround;
+inline long lround(float x) { return ::lroundf(x); }
+inline long lround(long double x) { return ::lroundl(x); }
+template <class T> inline typename __uast_enable_if<__is_integral(T), long>::type lround(T x) { return ::lround((double)x); }
 using ::fabsf;
 using ::sqrtf;
 using ::powf;

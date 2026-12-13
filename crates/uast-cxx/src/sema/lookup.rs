@@ -232,11 +232,22 @@ impl Sema {
     /// A namespace's members named `name`, with its inline namespaces'
     /// and those of the namespaces it uses.
     pub fn lookup_namespace(&self, first: EntityId, name: &str) -> Vec<EntityId> {
+        self.lookup_namespace_before(first, name, None)
+    }
+
+    /// [`lookup_namespace`](Self::lookup_namespace) as seen from token
+    /// `before`: only what is declared, and namespaces used, before it.
+    pub(crate) fn lookup_namespace_before(
+        &self,
+        first: EntityId,
+        name: &str,
+        before: Option<usize>,
+    ) -> Vec<EntityId> {
         let mut seen = vec![];
-        let mut out = self.namespace_members(first, name, &mut seen, false);
+        let mut out = self.namespace_members(first, name, &mut seen, false, before);
         if out.is_empty() {
             let mut seen = vec![];
-            out = self.namespace_members(first, name, &mut seen, true);
+            out = self.namespace_members(first, name, &mut seen, true, before);
         }
         out
     }
@@ -247,6 +258,7 @@ impl Sema {
         name: &str,
         seen: &mut Vec<EntityId>,
         using: bool,
+        before: Option<usize>,
     ) -> Vec<EntityId> {
         if seen.contains(&first) {
             return vec![];
@@ -255,16 +267,47 @@ impl Sema {
         let Some(table) = self.scopes.get(&first) else {
             return vec![];
         };
-        let mut out: Vec<EntityId> = table.names.get(name).cloned().unwrap_or_default();
+        let visible = |at: Option<usize>| match (at, before) {
+            (Some(at), Some(before)) => at < before,
+            _ => true,
+        };
+        let mut out: Vec<EntityId> = table
+            .names
+            .get(name)
+            .map(|ids| {
+                ids.iter()
+                    .copied()
+                    .filter(|&i| visible(self.entity(i).at))
+                    .collect()
+            })
+            .unwrap_or_default();
         for &i in &table.inline {
-            out.extend(self.namespace_members(i, name, seen, using));
+            out.extend(self.namespace_members(i, name, seen, using, before));
         }
         if using && out.is_empty() {
-            for &u in &table.using {
-                out.extend(self.namespace_members(u, name, seen, true));
+            for &(u, at) in &table.using {
+                if visible(at) {
+                    out.extend(self.namespace_members(u, name, seen, true, before));
+                }
             }
         }
         out
+    }
+
+    /// The first declaration of the namespace `scope` names: itself, the
+    /// unit, or an alias's target. None for anything else.
+    fn namespace_first(&mut self, scope: EntityId) -> Option<EntityId> {
+        match &self.entity(scope).kind {
+            EntityKind::Namespace { first, .. } => Some(*first),
+            EntityKind::Unit => Some(EntityId::UNIT),
+            EntityKind::NamespaceAlias(target) => {
+                let target = target.clone();
+                let parent = self.entity(scope).parent.unwrap_or(EntityId::UNIT);
+                let ns = self.find_namespace(&target, parent)?;
+                self.namespace_first(ns)
+            }
+            _ => None,
+        }
     }
 
     /// `std::strong_ordering` or another comparison category, the class
@@ -597,7 +640,12 @@ impl Sema {
                     return vec![];
                 };
                 let last = last.clone();
-                let found = self.lookup_in(scope, &last);
+                // From a namespace, only what it declares before the
+                // using-declaration: a reopening later adds nothing.
+                let found = match self.namespace_first(scope) {
+                    Some(ns) => self.lookup_namespace_before(ns, &last, self.entity(id).at),
+                    None => self.lookup_in(scope, &last),
+                };
                 found
                     .into_iter()
                     .filter(|f| *f != id)
@@ -642,14 +690,10 @@ impl Sema {
         let Some(q) = self.qualifier_scope(name, ctx) else {
             return vec![];
         };
-        let mut found = self.lookup_in(q, &last);
-        if matches!(
-            self.entity(q).kind,
-            EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_)
-        ) {
-            found.retain(|&f| self.entity(f).at.is_none_or(|at| at < part.at));
+        match self.namespace_first(q) {
+            Some(ns) => self.lookup_namespace_before(ns, &last, Some(part.at)),
+            None => self.lookup_in(q, &last),
         }
-        found
     }
 
     /// The namespace or class a name without template arguments names,

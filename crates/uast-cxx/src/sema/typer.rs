@@ -2798,6 +2798,20 @@ impl Typer<'_> {
                 self.ev.pos = close + 1;
                 Ok(Operand::Value(v.0, v.1))
             }
+            "__builtin_huge_val" | "__builtin_inf" | "__builtin_nan" => {
+                self.skip_call();
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::Double),
+                    Category::PRValue,
+                ))
+            }
+            "__builtin_huge_valf" | "__builtin_inff" | "__builtin_nanf" => {
+                self.skip_call();
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::Float),
+                    Category::PRValue,
+                ))
+            }
             "__builtin_LINE" | "__builtin_COLUMN" => {
                 self.skip_call();
                 Ok(Operand::Value(

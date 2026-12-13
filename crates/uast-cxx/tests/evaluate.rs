@@ -6747,6 +6747,40 @@ int main() {
 /// A call through a class template's specialization sees that
 /// specialization's members only, not the primary template's.
 #[test]
+fn qualified_names_see_only_what_was_visible() {
+    same(
+        "qualified_visibility",
+        r#"
+namespace N {
+struct X {};
+inline namespace I { int operator+(X, long) { return 1; } }
+}
+namespace A = N;
+namespace S { int g(N::X, long) { return 1; } }
+namespace T { int g(N::X, int) { return 2; } }
+namespace Q { using namespace S; }
+namespace a { int f(double) { return 1; } }
+namespace b { int f(long) { return 2; } }
+namespace api { using a::f; using b::f; }
+// Through an alias, a directive written before a later one, and two
+// using-declarations: each sees only what was declared before it.
+int through_alias(N::X x) { return A::operator+(x, 0); }
+int before_directive(N::X x) { return Q::g(x, 0); }
+int through_usings() { return api::f(1.0f); }
+namespace N { inline namespace J { int operator+(X, int) { return 2; } } }
+namespace Q { using namespace T; }
+namespace b { int f(float) { return 3; } }
+int after_directive(N::X x) { return Q::g(x, 0); }
+int main() {
+    N::X x;
+    return through_alias(x) + before_directive(x) * 10 + through_usings() * 100
+        + after_directive(x) * 3;
+}
+"#,
+    );
+}
+
+#[test]
 fn qualified_operators_see_every_inline_namespace() {
     same(
         "qualified_operators",

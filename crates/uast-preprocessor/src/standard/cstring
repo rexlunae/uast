@@ -1,4 +1,5 @@
-/* uast's model of <cstring>: <string.h>, its names also in std. */
+/* uast's model of <cstring>: <string.h>, its names also in std. The
+   searches are C++'s pairs: a const argument gives a const result. */
 #ifndef __UAST_CSTRING
 #define __UAST_CSTRING
 #include <string.h>
@@ -7,7 +8,8 @@ using ::memcpy;
 using ::memmove;
 using ::memset;
 using ::memcmp;
-using ::memchr;
+inline const void *memchr(const void *s, int c, size_t n) { return ::memchr(s, c, n); }
+inline void *memchr(void *s, int c, size_t n) { return ::memchr(s, c, n); }
 using ::strlen;
 using ::strnlen;
 using ::strcpy;
@@ -17,10 +19,14 @@ using ::strncat;
 using ::strcmp;
 using ::strncmp;
 using ::strcoll;
-using ::strchr;
-using ::strrchr;
-using ::strstr;
-using ::strpbrk;
+inline const char *strchr(const char *s, int c) { return ::strchr(s, c); }
+inline char *strchr(char *s, int c) { return ::strchr(s, c); }
+inline const char *strrchr(const char *s, int c) { return ::strrchr(s, c); }
+inline char *strrchr(char *s, int c) { return ::strrchr(s, c); }
+inline const char *strstr(const char *s, const char *t) { return ::strstr(s, t); }
+inline char *strstr(char *s, const char *t) { return ::strstr(s, t); }
+inline const char *strpbrk(const char *s, const char *t) { return ::strpbrk(s, t); }
+inline char *strpbrk(char *s, const char *t) { return ::strpbrk(s, t); }
 using ::strspn;
 using ::strcspn;
 using ::strtok;
