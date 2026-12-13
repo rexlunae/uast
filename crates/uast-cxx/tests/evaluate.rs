@@ -6581,3 +6581,130 @@ int main() {
 "#,
     );
 }
+
+/// A call through a class template's specialization sees that
+/// specialization's members only, not the primary template's.
+#[test]
+fn qualified_names_see_only_what_was_visible() {
+    same(
+        "qualified_visibility",
+        r#"
+namespace N {
+struct X {};
+inline namespace I { int operator+(X, long) { return 1; } }
+}
+namespace A = N;
+namespace S { int g(N::X, long) { return 1; } }
+namespace T { int g(N::X, int) { return 2; } }
+namespace Q { using namespace S; }
+namespace a { int f(double) { return 1; } }
+namespace b { int f(long) { return 2; } }
+namespace api { using a::f; using b::f; }
+// Through an alias, a directive written before a later one, and two
+// using-declarations: each sees only what was declared before it.
+int through_alias(N::X x) { return A::operator+(x, 0); }
+int before_directive(N::X x) { return Q::g(x, 0); }
+int through_usings() { return api::f(1.0f); }
+namespace N { inline namespace J { int operator+(X, int) { return 2; } } }
+namespace Q { using namespace T; }
+namespace b { int f(float) { return 3; } }
+int after_directive(N::X x) { return Q::g(x, 0); }
+int main() {
+    N::X x;
+    return through_alias(x) + before_directive(x) * 10 + through_usings() * 100
+        + after_directive(x) * 3;
+}
+"#,
+    );
+}
+
+#[test]
+fn imported_functions_take_later_default_arguments() {
+    same(
+        "imported_defaults",
+        r#"
+namespace b { int f(int, int); }
+namespace api {
+int f(long) { return 1; }
+using b::f;
+}
+// Before the default is declared, the call cannot omit it.
+int early() { return api::f(0); }
+namespace b { int f(int, int x = 7) { return x; } }
+// A function of the same type in another namespace is another function.
+namespace old { int g(int, int); }
+namespace c { using namespace old; }
+namespace api2 {
+int g(long) { return 1; }
+using c::g;
+}
+namespace c { int g(int, int x = 7) { return x; } }
+int main() { return api::f(0) * 10 + api2::g(0) + early() * 100; }
+"#,
+    );
+}
+
+#[test]
+fn a_return_type_may_call_an_earlier_overload() {
+    same(
+        "decltype_earlier_overload",
+        r#"
+namespace N {
+int f(int x) { return x; }
+decltype(N::f(1)) f(int x, int y) { return x + y; }
+}
+int main() { return N::f(1, 2) + N::f(4); }
+"#,
+    );
+}
+
+#[test]
+fn qualified_operators_see_every_inline_namespace() {
+    same(
+        "qualified_operators",
+        r#"
+namespace N {
+struct X {};
+inline namespace I { int operator+(X, long) { return 1; } }
+inline namespace J { char operator+(X, int) { return 2; } }
+}
+N::X value() { return N::X(); }
+int main() {
+    return (int)sizeof(decltype(N::operator+(value(), 0))) * 10 + N::operator+(value(), 0);
+}
+"#,
+    );
+}
+
+#[test]
+fn specializations_overload_on_their_own_members() {
+    same(
+        "specialized_overloads",
+        r#"
+template <class T> struct Pick { static double f(double) { return 1; } };
+template <> struct Pick<int> { static int f(int) { return 2; } };
+template <class T> struct C { static int f(int) { return 1; } };
+template <> struct C<double> { static int f(double) { return 2; } };
+int f(double) { return 1; }
+namespace api {
+using ::f;
+int f(float) { return 2; }
+}
+int g(double) { return 1; }
+namespace late { using ::g; }
+namespace client {
+int api;
+int late;
+// The qualifier names the namespace, past a nearer variable.
+int call() { return api::f(1.0f); }
+// Only what the namespace declares before the call is seen.
+int call_late() { return late::g(1.0f); }
+}
+namespace late { int g(float) { return 2; } }
+int main() {
+    return (int)Pick<int>::f(1.5) * 10 + C<double>::f(1) + (int)Pick<char>::f(1) * 100
+        + client::call() * 3 + client::call_late() * 50;
+}
+"#,
+    );
+}

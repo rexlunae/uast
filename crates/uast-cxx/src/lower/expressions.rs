@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use uast_core::Span;
 use uast_semantic::{
-    BinaryOp, Expression, ExpressionKind as K, Literal, Statement, UnaryOp, ValueType,
+    BinaryOp, Expression, ExpressionKind as K, Literal, Signedness, Statement, UnaryOp, ValueType,
 };
 
 use super::body::Result;
@@ -1609,6 +1609,60 @@ impl Body<'_, '_> {
         Ok(Operand::Object(place, t, Category::PRValue))
     }
 
+    /// Whether every name inside brackets in `start..end` (an
+    /// `offsetof`'s array indices) is a constant: an enumerator, a
+    /// `constexpr` variable, or a type. A call, even of a `constexpr`
+    /// function, is refused for now.
+    fn constant_indices(&mut self, start: usize, end: usize) -> bool {
+        let mut depth = 0usize;
+        let mut i = start;
+        while i < end {
+            let text = self.text(i).to_string();
+            match text.as_str() {
+                "[" => depth += 1,
+                "]" => depth = depth.saturating_sub(1),
+                // Literals, and operands that are not evaluated.
+                "true" | "false" | "nullptr" => {}
+                // An operand that is not evaluated needs only types, but
+                // a local's type is the body's: refused there.
+                "sizeof" | "alignof" | "__alignof__" | "decltype" if depth > 0 => {
+                    if self.text(i + 1) == "(" {
+                        let Ok(close) = self.matching(i + 1) else {
+                            return false;
+                        };
+                        let named_local = (i + 2..close).any(|k| {
+                            let t = self.text(k).to_string();
+                            self.local(&t).is_some()
+                        });
+                        if named_local {
+                            return false;
+                        }
+                        i = close;
+                    }
+                }
+                _ if depth > 0
+                    && (text == "::"
+                        || text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')) =>
+                {
+                    if self.local(&text).is_some() {
+                        return false;
+                    }
+                    let ctx = self.ctx.clone();
+                    match self.p.sema.constant_name_at(i, end, &ctx) {
+                        Some((next, true)) => {
+                            i = next;
+                            continue;
+                        }
+                        _ => return false,
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        true
+    }
+
     /// Whether the operand just lowered from the tokens `start..end` is
     /// a throw-expression, possibly parenthesized: `throw x`, `(throw x)`,
     /// `((throw x))`, but not `(throw x, y)` or `(throw x), y`, comma
@@ -1667,6 +1721,109 @@ impl Body<'_, '_> {
                                     }
                                 }
                             }
+                        }
+                        // `HUGE_VAL`, `INFINITY`, `NAN`: positive infinity
+                        // and GCC's positive quiet NaN. A NaN's payload
+                        // string must be empty.
+                        Operand::Overload {
+                            ref candidates,
+                            name: Some(ref n),
+                            object: None,
+                            ..
+                        } if candidates.is_empty()
+                            && matches!(
+                                &**n,
+                                "__builtin_huge_val"
+                                    | "__builtin_inf"
+                                    | "__builtin_huge_valf"
+                                    | "__builtin_inff"
+                                    | "__builtin_nan"
+                                    | "__builtin_nanf"
+                            ) =>
+                        {
+                            let nan = n.starts_with("__builtin_nan");
+                            let float = n.ends_with('f');
+                            let empty_payload = items.len() == 1
+                                && items[0].len() == 1
+                                && self.text(items[0].start) == "\"\"";
+                            if nan != empty_payload || (!nan && !items.is_empty()) {
+                                return Err(self.unsupported(at, "this floating builtin"));
+                            }
+                            // The target's bits, held in an integer and
+                            // read back as the floating value: a NaN made by
+                            // arithmetic has no fixed sign, GCC's is
+                            // positive and quiet.
+                            let (bits, pattern, vt, t) = match (float, nan) {
+                                (true, true) => {
+                                    (32, 0x7fc0_0000_u64, ValueType::Float32, Builtin::Float)
+                                }
+                                (true, false) => {
+                                    (32, 0x7f80_0000, ValueType::Float32, Builtin::Float)
+                                }
+                                (false, true) => {
+                                    (64, 0x7ff8_0000_0000_0000, ValueType::Float, Builtin::Double)
+                                }
+                                (false, false) => {
+                                    (64, 0x7ff0_0000_0000_0000, ValueType::Float, Builtin::Double)
+                                }
+                            };
+                            let fixed = ValueType::Fixed {
+                                bits,
+                                signedness: Signedness::Unsigned,
+                            };
+                            let b = self.temporary();
+                            out.push(Statement::Let {
+                                name: b.clone(),
+                                value_type: Some(fixed),
+                                value: Expression::new(
+                                    K::Literal(Literal::Fixed {
+                                        value: pattern.to_string(),
+                                        bits,
+                                        signedness: Signedness::Unsigned,
+                                    }),
+                                    Span::EMPTY,
+                                ),
+                                span: self.span(at),
+                            });
+                            let e = Expression::new(
+                                K::Load {
+                                    value_type: vt,
+                                    address: Box::new(address_of_binding(&b)),
+                                    order: Some(uast_core::ByteOrder::Little),
+                                },
+                                Span::EMPTY,
+                            );
+                            let t = self.builtin(t);
+                            Operand::Value(e, t)
+                        }
+                        // `__builtin_offsetof(T, a.b[2])`, `offsetof`: a
+                        // type and a member designator, not two values;
+                        // the constant evaluator reads them.
+                        Operand::Overload {
+                            ref candidates,
+                            name: Some(ref n),
+                            object: None,
+                            ..
+                        } if candidates.is_empty() && &**n == "__builtin_offsetof" => {
+                            // An index is folded only when it is a
+                            // constant; one read at run time is not
+                            // lowered yet.
+                            if !self.constant_indices(start, close) {
+                                return Err(
+                                    self.unsupported(at, "an offsetof index read at run time")
+                                );
+                            }
+                            let ctx = self.ctx.clone();
+                            let value = self
+                                .p
+                                .sema
+                                .evaluate(start..close + 1, &ctx)
+                                .ok()
+                                .and_then(|v| v.integer())
+                                .ok_or_else(|| self.unsupported(at, "this offsetof"))?;
+                            let size_t = self.builtin(Builtin::UnsignedLong);
+                            let vt = self.scalar_of(size_t, at)?;
+                            Operand::Value(constant(value, vt, at)?, size_t)
                         }
                         // `__builtin_constant_p(e)` does not evaluate `e`,
                         // and nothing that runs is known to be constant:
@@ -2467,7 +2624,19 @@ impl Body<'_, '_> {
                 match self.p.sema.entity(e).kind.clone() {
                     EntityKind::Function(_) => {
                         let mut candidates = vec![];
-                        for f in self.p.sema.overloads(e) {
+                        // The overloads where the name is found as well as
+                        // where the function found is declared: `std`'s
+                        // `using ::sqrt;` stands beside its own
+                        // `float sqrt(float)`.
+                        let mut set = self.p.sema.overloads(e);
+                        if name.parts.len() > 1 {
+                            set.extend(self.p.sema.qualified_lookup(&name, &ctx));
+                        } else if let Some(last) = name.identifier().map(|i| i.to_string())
+                            && !name.global
+                        {
+                            set.extend(self.p.sema.lookup(&last, ctx.scope));
+                        }
+                        for f in set {
                             for f in self.p.sema.follow(f) {
                                 if matches!(self.p.sema.entity(f).kind, EntityKind::Function(_))
                                     && !candidates.contains(&f)
@@ -2478,6 +2647,9 @@ impl Body<'_, '_> {
                         }
                         if !candidates.contains(&e) {
                             candidates.push(e);
+                        }
+                        if name.parts.len() > 1 {
+                            self.p.sema.seen_at(&mut candidates, name.last().at);
                         }
                         let explicit = name.last().arguments.as_ref().map(|a| -> Rc<[Arg]> {
                             Rc::from(self.p.sema.resolve_arguments(a, &ctx))

@@ -147,6 +147,7 @@ fn translated(name: &str, source: &str) -> (String, Vec<String>) {
     )]));
     let config = Config {
         cplusplus: true,
+        standard_headers: true,
         ..Default::default()
     };
     let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
@@ -2759,6 +2760,30 @@ fn an_object_declared_before_it_is_defined_is_one_global() {
     assert!(!main.contains("g_2"), "{main}");
 }
 
+/// A program that includes standard headers, which no file of the input
+/// holds, reads uast's models of them: `int32_t`, `size_t`, `uint8_t` and
+/// the limits are declared as the LP64 data model has them, in `std` too,
+/// and the program computes as the C++ compiler's build of it does.
+#[test]
+fn standard_headers_declare_the_standard_types() {
+    translated(
+        "standard_headers",
+        "#include <cstdint>\n#include <cstddef>\n#include <climits>\n#include <stdint.h>\n#include <wchar.h>\n\
+         static uint32_t hash(const uint8_t* d, size_t n) {\n\
+             uint32_t h = 2166136261u;\n\
+             for (size_t i = 0; i < n; i++) { h ^= d[i]; h *= 16777619u; }\n\
+             return h;\n\
+         }\n\
+         int main() {\n\
+             std::uint8_t data[4] = {1, 2, 3, 4};\n\
+             std::int64_t wide = INT64_MAX;\n\
+             std::size_t bits = sizeof(wide) * CHAR_BIT;\n\
+             wint_t end = WEOF;\n\
+             return (int)((hash(data, 4) & 0x3f) + bits + (INT32_MAX == 2147483647) + (SIZE_MAX > 0) + (end == 0xffffffffu));\n\
+         }\n",
+    );
+}
+
 /// A floating literal is the binary64 it spells, written in Rust as the
 /// shortest spelling that reads back as the same value; a `float` one is
 /// that value rounded once to binary32. Both compute as the C++ does.
@@ -2776,4 +2801,159 @@ fn floating_literals_are_rust_floats() {
          }\n",
     );
     has(&main, &["1.5f64", "0.5f64", "0.001f64", "0.25f64"]);
+}
+
+/// The models' C++ overloads: `float` and `long double` forms of the
+/// `<cmath>` functions, integral arguments computed as `double`, `long`
+/// forms of `std::abs`, and `max_align_t` as x86-64 Linux lays it out.
+#[test]
+fn standard_headers_overload_as_cxx_does() {
+    translated(
+        "standard_overloads",
+        "#include <cmath>\n#include <cstdlib>\n#include <cstddef>\n\
+         int main() {\n\
+             return (int)(sizeof(std::sqrt(1.0f)) + sizeof(std::sqrt(9)) + sizeof(std::pow(2.0f, 1.0f))\n\
+                 + sizeof(std::pow(2, 3)) + sizeof(std::abs(1L)) + sizeof(std::abs(1.0f))\n\
+                 + sizeof(max_align_t) + alignof(max_align_t));\n\
+         }\n",
+    );
+}
+
+/// Each header alone gives every `std::abs`, and math on a `long double`
+/// and an integer is computed in `long double`.
+#[test]
+fn each_standard_header_gives_its_overloads_alone() {
+    // Which overload a call chose, read from its result's type alone.
+    let kinds = "struct I { char c[1]; };\nstruct L { char c[2]; };\nstruct F { char c[3]; };\n\
+                 struct D { char c[4]; };\nI kind(int);\nL kind(long);\nF kind(float);\nD kind(double);\n";
+    translated(
+        "cmath_alone",
+        &format!(
+            "#include <cmath>\n{kinds}\
+             enum {{ AbsI = sizeof(kind(std::abs(-1))), AbsL = sizeof(kind(std::abs(-1L))),\n\
+                     PowLd = sizeof(std::pow(2.0L, 3)), MaxLd = sizeof(std::fmax(1, 2.0L)),\n\
+                     PowF = sizeof(kind(std::pow(2.0f, 3))) }};\n\
+             int main() {{\n\
+                 return (AbsI == 1) + (AbsL == 2) * 2 + (PowLd == 16) * 4 + (MaxLd == 16) * 8\n\
+                     + (PowF == 4) * 16;\n\
+             }}\n"
+        ),
+    );
+    translated(
+        "cstdlib_alone",
+        &format!(
+            "#include <cstdlib>\n{kinds}\
+             enum {{ AbsI = sizeof(kind(std::abs(-1))), AbsD = sizeof(kind(std::abs(1.5))),\n\
+                     AbsF = sizeof(kind(std::abs(1.5f))), AbsLd = sizeof(std::abs(1.5L)) }};\n\
+             int main() {{\n\
+                 return (AbsI == 1) + (AbsD == 4) * 2 + (AbsF == 3) * 4 + (AbsLd == 16) * 8;\n\
+             }}\n"
+        ),
+    );
+}
+
+/// Mixed floating arguments are computed in the wider type; `ldexp`,
+/// `frexp` and `modf` have `float` forms; the string searches give a
+/// const result for a const argument; `offsetof`, `HUGE_VAL`, `INFINITY`
+/// and `NAN` are values; and `assert` calls the global `abort`.
+#[test]
+fn standard_header_models_follow_cxx() {
+    translated(
+        "standard_models",
+        "#include <cmath>\n#include <cstring>\n#include <cstddef>\n#include <cassert>\n\
+         struct I { char c[1]; };\nstruct L { char c[2]; };\nstruct F { char c[3]; };\n\
+         I kind(const char*);\nL kind(char*);\nF kind(float);\n\
+         extern const char* cs;\nextern char* ms;\nextern float fi;\nextern int ex;\n\
+         enum { MaxFL = sizeof(std::fmax(1.0f, 2.0L)), MaxLF = sizeof(std::fmax(2.0L, 1.0f)),\n\
+                Ldexp = sizeof(kind(std::ldexp(1.0f, 2))), Frexp = sizeof(kind(std::frexp(1.0f, &ex))),\n\
+                Modf = sizeof(kind(std::modf(1.25f, &fi))), Const = sizeof(kind(std::strchr(cs, 'b'))),\n\
+                Mut = sizeof(kind(std::strchr(ms, 'b'))) };\n\
+         struct S { int a; int b; };\n\
+         static const double huge = HUGE_VAL;\n\
+         float limit() { return INFINITY; }\n\
+         float nan() { return NAN; }\n\
+         namespace app { void abort() {} int run() { assert(1 + 1 == 2); return 1; } }\n\
+         struct Items { int previous; int items[4]; };\nenum { Third = 2 };\nconstexpr int second = 1;\nnamespace ns { constexpr int index = 1; }\n\
+         char buf[8];\nconst char cbuf[4] = \"ab\";\n\
+         I vkind(const void*);\nL vkind(void*);\nconst char grid[2][4] = {};\nvolatile char vgrid[2][4];\n\
+         I wkind(const volatile void*);\nL wkind(void*);\n\
+         unsigned bits_of(float f) { return *(unsigned*)&f; }\n\
+         unsigned long long bits_of(double d) { return *(unsigned long long*)&d; }\n\
+         enum { BufS = sizeof(kind(std::strchr(buf, ':'))), CbufS = sizeof(kind(std::strchr(cbuf, ':'))),\n\
+                BufM = sizeof(vkind(std::memchr(buf, 0, 8))), CbufM = sizeof(vkind(std::memchr(cbuf, 0, 4))),\n\
+                Grid = sizeof(vkind(grid)), Vgrid = sizeof(wkind(vgrid)) };\n\
+         int arrays() { return (BufS == 2) + (CbufS == 1) * 2 + (BufM == 2) * 4 + (CbufM == 1) * 8 + (Grid == 1) * 16 + (Vgrid == 1) * 32; }\n\
+         int nonfinite() {\n\
+             return (bits_of(NAN) == 0x7fc00000u) + (bits_of(INFINITY) == 0x7f800000u) * 2\n\
+                 + (bits_of(HUGE_VAL) == 0x7ff0000000000000ull) * 4\n\
+                 + (bits_of(__builtin_nan(\"\")) == 0x7ff8000000000000ull) * 8;\n\
+         }\n\
+         int main() {\n\
+             float n = nan();\n\
+             return (MaxFL == 16) + (MaxLF == 16) * 2 + (Ldexp == 3) * 4 + (Frexp == 3) * 8\n\
+                 + (Modf == 3) * 16 + (Const == 1) * 32 + (Mut == 2) * 64\n\
+                 + (offsetof(S, b) == 4) + (huge > 1e300) + (limit() > 1e30f) + (n != n) + app::run()\n\
+                 + (offsetof(Items, items[-1]) == 0) + (offsetof(Items, items[Third]) == 12)\n\
+                 + (offsetof(Items, items[second]) == 8) + (offsetof(Items, items[ns::index]) == 8)\n\
+                 + (offsetof(Items, items[true]) == 8) + (offsetof(Items, items[sizeof(char)]) == 8) + arrays() + nonfinite();\n\
+         }\n",
+    );
+}
+
+/// An `offsetof` index read at run time is refused, not folded to its
+/// variable's initial value.
+#[test]
+fn offsetof_indices_read_at_run_time_are_refused() {
+    for source in [
+        "#include <cstddef>\nint i = 0;\nstruct S { int a[2]; };\n\
+         int main() { i = 1; return (int)offsetof(S, a[i]); }\n",
+        // A `const` whose initializer reads a mutable global.
+        "#include <cstddef>\nint state = 1;\nnamespace N { const int index = state; }\n\
+         struct A { char data[16]; };\nint main() { return (int)offsetof(A, data[N::index]); }\n",
+        // `sizeof` of a local that hides a global of another size.
+        "#include <cstddef>\nchar width;\nstruct A { char data[16]; };\n\
+         int main() { int width = 0; return (int)offsetof(A, data[sizeof(width)]); }\n",
+    ] {
+        refused_offsetof(Memory(HashMap::from([(
+            PathBuf::from("main.cc"),
+            source.to_string(),
+        )])));
+    }
+}
+
+fn refused_offsetof(mut files: Memory) {
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let error = uast_cxx::lower::lower_classes(&mut sema, "main")
+        .map(|_| ())
+        .unwrap_err();
+    assert!(error.to_string().contains("offsetof index"), "{error}");
+}
+
+/// The standard streams are objects of the C library that a translated
+/// program cannot name yet: a program that names one is refused, not
+/// given a null stand-in.
+#[test]
+fn the_standard_streams_are_refused() {
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        "#include <cstdio>\nint main() { return fputs(\"x\", stderr); }\n".to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let error = match uast_cxx::lower::lower_classes(&mut sema, "main") {
+        Ok(_) => panic!("stderr was lowered"),
+        Err(e) => e.to_string(),
+    };
+    assert!(error.contains("stderr"), "{error}");
 }

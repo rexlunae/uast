@@ -1182,3 +1182,63 @@ fn a_bridge_named_by_a_bridge_is_found_on_the_search_path() {
     let sources: Vec<&Path> = unit.bridged.iter().map(|b| b.source.as_path()).collect();
     assert_eq!(sources, [Path::new("src/glue.rs"), Path::new("src/b.rs")]);
 }
+
+/// With `standard_headers`, an `#include` of a C or C++ standard header that
+/// no searched directory holds reads uast's own model of it: the unit sees
+/// the standard's types and functions declared, its constants as macros, and
+/// `__has_include` finds it. A header the tree holds is still read first,
+/// and its `#include_next` reaches the model.
+#[test]
+fn standard_headers_are_read_from_uast_s_models() {
+    let files = [
+        (
+            "main.cc",
+            "#include <cstdio>\n#include <stdint.h>\n#include \"wrap/string.h\"\n\
+             #if __has_include(<stdlib.h>)\nint has_stdlib;\n#endif\n\
+             int32_t x = EOF; size_t n = INT32_MAX;\n",
+        ),
+        ("wrap/string.h", "#include_next <string.h>\nint wrapped;\n"),
+    ];
+    let config = Config {
+        cplusplus: true,
+        include_dirs: vec![PathBuf::from("wrap")],
+        standard_headers: true,
+        ..Config::default()
+    };
+    let unit = run_with(&files, &config).unwrap();
+    for declared in [
+        "int printf(const char *, ...);",
+        "using ::printf;",
+        "typedef int int32_t;",
+        "typedef unsigned long size_t;",
+        "size_t strlen(const char *);",
+        "int wrapped;",
+        "int has_stdlib;",
+        // C++'s forms, though `__cplusplus` is not defined here.
+        "extern \"C\" {",
+        "int32_t x = (-1); size_t n = (2147483647);",
+    ] {
+        assert!(
+            unit.text.contains(declared),
+            "no `{declared}` in:\n{}",
+            unit.text
+        );
+    }
+    assert!(unit.unexpanded.is_empty(), "{:?}", unit.unexpanded);
+    // A header the standard does not have is still missing.
+    let error = run_with(&[("main.c", "#include <unistd.h>\n")], &config)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("cannot find the included file unistd.h"),
+        "{error}"
+    );
+    // Without the flag nothing is modelled.
+    let error = run_with(&[("main.c", "#include <stdio.h>\n")], &Config::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("cannot find the included file stdio.h"),
+        "{error}"
+    );
+}

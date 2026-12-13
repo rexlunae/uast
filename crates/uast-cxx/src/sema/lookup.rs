@@ -231,11 +231,22 @@ impl Sema {
     /// A namespace's members named `name`, with its inline namespaces'
     /// and those of the namespaces it uses.
     pub fn lookup_namespace(&self, first: EntityId, name: &str) -> Vec<EntityId> {
+        self.lookup_namespace_before(first, name, None)
+    }
+
+    /// [`lookup_namespace`](Self::lookup_namespace) as seen from token
+    /// `before`: only what is declared, and namespaces used, before it.
+    pub(crate) fn lookup_namespace_before(
+        &self,
+        first: EntityId,
+        name: &str,
+        before: Option<usize>,
+    ) -> Vec<EntityId> {
         let mut seen = vec![];
-        let mut out = self.namespace_members(first, name, &mut seen, false);
+        let mut out = self.namespace_members(first, name, &mut seen, false, before);
         if out.is_empty() {
             let mut seen = vec![];
-            out = self.namespace_members(first, name, &mut seen, true);
+            out = self.namespace_members(first, name, &mut seen, true, before);
         }
         out
     }
@@ -246,6 +257,7 @@ impl Sema {
         name: &str,
         seen: &mut Vec<EntityId>,
         using: bool,
+        before: Option<usize>,
     ) -> Vec<EntityId> {
         if seen.contains(&first) {
             return vec![];
@@ -254,16 +266,111 @@ impl Sema {
         let Some(table) = self.scopes.get(&first) else {
             return vec![];
         };
-        let mut out: Vec<EntityId> = table.names.get(name).cloned().unwrap_or_default();
+        let visible = |at: Option<usize>| match (at, before) {
+            (Some(at), Some(before)) => at < before,
+            _ => true,
+        };
+        let mut out: Vec<EntityId> = table
+            .names
+            .get(name)
+            .map(|ids| {
+                ids.iter()
+                    .copied()
+                    .filter(|&i| visible(self.entity(i).at))
+                    .collect()
+            })
+            .unwrap_or_default();
         for &i in &table.inline {
-            out.extend(self.namespace_members(i, name, seen, using));
+            out.extend(self.namespace_members(i, name, seen, using, before));
         }
         if using && out.is_empty() {
-            for &u in &table.using {
-                out.extend(self.namespace_members(u, name, seen, true));
+            for &(u, at) in &table.using {
+                if visible(at) {
+                    out.extend(self.namespace_members(u, name, seen, true, before));
+                }
             }
         }
         out
+    }
+
+    /// `candidates` of a call written at token `at`, without the
+    /// redeclarations written at or after it: a default argument such a
+    /// declaration adds is not yet seen there, and the earlier
+    /// declaration of the same function stays.
+    pub(crate) fn seen_at(&mut self, candidates: &mut Vec<EntityId>, at: usize) {
+        let earlier: Vec<EntityId> = candidates
+            .iter()
+            .copied()
+            .filter(|&f| self.entity(f).at.is_none_or(|a| a < at))
+            .collect();
+        let mut kept = vec![];
+        for &f in candidates.iter() {
+            let later = self.entity(f).at.is_some_and(|a| a >= at);
+            if !later || !self.redeclares_any(f, &earlier) {
+                kept.push(f);
+            }
+        }
+        *candidates = kept;
+    }
+
+    /// Whether `g` is a function (not a template) declared again among
+    /// `functions`: the same type, declared in the same namespace.
+    fn redeclares_any(&mut self, g: EntityId, functions: &[EntityId]) -> bool {
+        let Some(gt) = self.plain_function_type(g) else {
+            return false;
+        };
+        let home = self.declaring_namespace(g);
+        for &f in functions {
+            if let Some(ft) = self.plain_function_type(f)
+                && self.same_function_type(gt, ft)
+                && home.is_some()
+                && self.declaring_namespace(f) == home
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The namespace (its first declaration) an entity is declared in,
+    /// through `extern "C"` blocks.
+    fn declaring_namespace(&mut self, e: EntityId) -> Option<EntityId> {
+        let mut p = self.entity(e).parent?;
+        while matches!(self.entity(p).kind, EntityKind::Linkage(_)) {
+            p = self.entity(p).parent?;
+        }
+        self.namespace_first(p)
+    }
+
+    /// A function's type, none for a template or anything else.
+    fn plain_function_type(&mut self, f: EntityId) -> Option<super::TypeId> {
+        let EntityKind::Function(func) = self.entity(f).kind.clone() else {
+            return None;
+        };
+        if func.parameters.is_some() || self.typing_functions.contains(&f) {
+            return None;
+        }
+        self.typing_functions.push(f);
+        let ctx = self.context_of(f);
+        let t = self.resolve_type(&func.ty, &ctx);
+        self.typing_functions.retain(|g| *g != f);
+        Some(t)
+    }
+
+    /// The first declaration of the namespace `scope` names: itself, the
+    /// unit, or an alias's target. None for anything else.
+    fn namespace_first(&mut self, scope: EntityId) -> Option<EntityId> {
+        match &self.entity(scope).kind {
+            EntityKind::Namespace { first, .. } => Some(*first),
+            EntityKind::Unit => Some(EntityId::UNIT),
+            EntityKind::NamespaceAlias(target) => {
+                let target = target.clone();
+                let parent = self.entity(scope).parent.unwrap_or(EntityId::UNIT);
+                let ns = self.find_namespace(&target, parent)?;
+                self.namespace_first(ns)
+            }
+            _ => None,
+        }
     }
 
     /// `std::strong_ordering` or another comparison category, the class
@@ -596,7 +703,23 @@ impl Sema {
                     return vec![];
                 };
                 let last = last.clone();
-                let found = self.lookup_in(scope, &last);
+                // From a namespace, only what it declares before the
+                // using-declaration: a reopening later adds nothing.
+                let found = match self.namespace_first(scope) {
+                    Some(ns) => {
+                        let mut found = self.lookup_namespace_before(ns, &last, self.entity(id).at);
+                        // A later redeclaration of a function imported is
+                        // the same function, with the default arguments it
+                        // adds.
+                        for g in self.lookup_namespace(ns, &last) {
+                            if !found.contains(&g) && self.redeclares_any(g, &found) {
+                                found.push(g);
+                            }
+                        }
+                        found
+                    }
+                    None => self.lookup_in(scope, &last),
+                };
                 found
                     .into_iter()
                     .filter(|f| *f != id)
@@ -604,6 +727,46 @@ impl Sema {
                     .collect()
             }
             _ => vec![id],
+        }
+    }
+
+    /// The scope a qualified name's qualifier names, read as
+    /// [`resolve_name`](Self::resolve_name) reads it where `ctx` is: a
+    /// namespace, or a class (a template's specialization, not the
+    /// template). None for an unqualified name.
+    pub(crate) fn qualifier_scope(
+        &mut self,
+        name: &Name,
+        ctx: &super::Context,
+    ) -> Option<EntityId> {
+        if name.parts.len() < 2 {
+            return name.global.then_some(EntityId::UNIT);
+        }
+        let q = match self.resolve_qualifier(name, ctx)? {
+            super::Found::Entity(q) => q,
+            super::Found::Type(t) => self.record_of(t)?,
+        };
+        Some(self.definition(q).unwrap_or(q))
+    }
+
+    /// What a qualified name's last part finds in the scope its qualifier
+    /// names ([`qualifier_scope`](Self::qualifier_scope)). In a namespace,
+    /// only what is declared before the name is written: a namespace
+    /// reopened later adds nothing to an earlier call.
+    pub(crate) fn qualified_lookup(&mut self, name: &Name, ctx: &super::Context) -> Vec<EntityId> {
+        let Some(part) = name.parts.last() else {
+            return vec![];
+        };
+        let last = super::builder::spelling(name).to_string();
+        if last.is_empty() {
+            return vec![];
+        }
+        let Some(q) = self.qualifier_scope(name, ctx) else {
+            return vec![];
+        };
+        match self.namespace_first(q) {
+            Some(ns) => self.lookup_namespace_before(ns, &last, Some(part.at)),
+            None => self.lookup_in(q, &last),
         }
     }
 
