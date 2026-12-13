@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use uast_core::Span;
 use uast_semantic::{
-    BinaryOp, Expression, ExpressionKind as K, Literal, Statement, UnaryOp, ValueType,
+    BinaryOp, Expression, ExpressionKind as K, Literal, Signedness, Statement, UnaryOp, ValueType,
 };
 
 use super::body::Result;
@@ -1705,9 +1705,9 @@ impl Body<'_, '_> {
                                 }
                             }
                         }
-                        // `HUGE_VAL`, `INFINITY`, `NAN`: computed in
-                        // binary64, rounded to binary32 for the `f`
-                        // forms. A NaN's payload string must be empty.
+                        // `HUGE_VAL`, `INFINITY`, `NAN`: positive infinity
+                        // and GCC's positive quiet NaN. A NaN's payload
+                        // string must be empty.
                         Operand::Overload {
                             ref candidates,
                             name: Some(ref n),
@@ -1732,34 +1732,51 @@ impl Body<'_, '_> {
                             if nan != empty_payload || (!nan && !items.is_empty()) {
                                 return Err(self.unsupported(at, "this floating builtin"));
                             }
-                            let literal = |text: &str| {
-                                Expression::new(
-                                    K::Literal(Literal::Float(text.into())),
+                            // The target's bits, held in an integer and
+                            // read back as the floating value: a NaN made by
+                            // arithmetic has no fixed sign, GCC's is
+                            // positive and quiet.
+                            let (bits, pattern, vt, t) = match (float, nan) {
+                                (true, true) => {
+                                    (32, 0x7fc0_0000_u64, ValueType::Float32, Builtin::Float)
+                                }
+                                (true, false) => {
+                                    (32, 0x7f80_0000, ValueType::Float32, Builtin::Float)
+                                }
+                                (false, true) => {
+                                    (64, 0x7ff8_0000_0000_0000, ValueType::Float, Builtin::Double)
+                                }
+                                (false, false) => {
+                                    (64, 0x7ff0_0000_0000_0000, ValueType::Float, Builtin::Double)
+                                }
+                            };
+                            let fixed = ValueType::Fixed {
+                                bits,
+                                signedness: Signedness::Unsigned,
+                            };
+                            let b = self.temporary();
+                            out.push(Statement::Let {
+                                name: b.clone(),
+                                value_type: Some(fixed),
+                                value: Expression::new(
+                                    K::Literal(Literal::Fixed {
+                                        value: pattern.to_string(),
+                                        bits,
+                                        signedness: Signedness::Unsigned,
+                                    }),
                                     Span::EMPTY,
-                                )
-                            };
-                            // Overflow gives the infinity (a division by
-                            // zero faults), and infinity less itself the
-                            // NaN.
-                            let infinity =
-                                || binary(BinaryOp::Multiply, literal("1e308"), literal("10.0"));
-                            let mut e = if nan {
-                                binary(BinaryOp::Subtract, infinity(), infinity())
-                            } else {
-                                infinity()
-                            };
-                            let t = if float {
-                                e = Expression::new(
-                                    K::Convert {
-                                        to: ValueType::Float32,
-                                        value: Box::new(e),
-                                    },
-                                    Span::EMPTY,
-                                );
-                                self.builtin(Builtin::Float)
-                            } else {
-                                self.builtin(Builtin::Double)
-                            };
+                                ),
+                                span: self.span(at),
+                            });
+                            let e = Expression::new(
+                                K::Load {
+                                    value_type: vt,
+                                    address: Box::new(address_of_binding(&b)),
+                                    order: Some(uast_core::ByteOrder::Little),
+                                },
+                                Span::EMPTY,
+                            );
+                            let t = self.builtin(t);
                             Operand::Value(e, t)
                         }
                         // `__builtin_offsetof(T, a.b[2])`, `offsetof`: a

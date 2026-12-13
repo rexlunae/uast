@@ -294,6 +294,34 @@ impl Sema {
         out
     }
 
+    /// Whether `g` is a function (not a template) declared again among
+    /// `functions`, with the same type.
+    fn redeclares_any(&mut self, g: EntityId, functions: &[EntityId]) -> bool {
+        let Some(gt) = self.plain_function_type(g) else {
+            return false;
+        };
+        for &f in functions {
+            if let Some(ft) = self.plain_function_type(f)
+                && self.same_function_type(gt, ft)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A function's type, none for a template or anything else.
+    fn plain_function_type(&mut self, f: EntityId) -> Option<super::TypeId> {
+        let EntityKind::Function(func) = self.entity(f).kind.clone() else {
+            return None;
+        };
+        if func.parameters.is_some() {
+            return None;
+        }
+        let ctx = self.context_of(f);
+        Some(self.resolve_type(&func.ty, &ctx))
+    }
+
     /// The first declaration of the namespace `scope` names: itself, the
     /// unit, or an alias's target. None for anything else.
     fn namespace_first(&mut self, scope: EntityId) -> Option<EntityId> {
@@ -643,7 +671,18 @@ impl Sema {
                 // From a namespace, only what it declares before the
                 // using-declaration: a reopening later adds nothing.
                 let found = match self.namespace_first(scope) {
-                    Some(ns) => self.lookup_namespace_before(ns, &last, self.entity(id).at),
+                    Some(ns) => {
+                        let mut found = self.lookup_namespace_before(ns, &last, self.entity(id).at);
+                        // A later redeclaration of a function imported is
+                        // the same function, with the default arguments it
+                        // adds.
+                        for g in self.lookup_namespace(ns, &last) {
+                            if !found.contains(&g) && self.redeclares_any(g, &found) {
+                                found.push(g);
+                            }
+                        }
+                        found
+                    }
                     None => self.lookup_in(scope, &last),
                 };
                 found

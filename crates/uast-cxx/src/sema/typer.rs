@@ -1524,6 +1524,11 @@ impl Sema {
         let (target, given) = match (self.ty(pc).clone(), self.ty(ac).clone()) {
             (Type::LValueReference(r) | Type::RValueReference(r), _) => (r, ac),
             (Type::Pointer(x), Type::Pointer(y)) => (x, y),
+            // An array decays to a pointer to its elements.
+            (
+                Type::Pointer(x),
+                Type::ConstantArray { element, .. } | Type::IncompleteArray(element),
+            ) => (x, element),
             _ => return 0,
         };
         let t = self.canonical(target);
@@ -1645,6 +1650,12 @@ impl Sema {
                 let xu = self.unqualified(xc);
                 let ec = self.canonical(*element);
                 let eu = self.unqualified(ec);
+                // The pointer keeps every qualifier of the elements.
+                let (xc_, xv, _) = self.qualifiers(xc);
+                let (ec_, ev, _) = self.qualifiers(ec);
+                if (ec_ && !xc_) || (ev && !xv) {
+                    return None;
+                }
                 if xu == eu || self.qualifies(*x, *element, true) {
                     return Some(0);
                 }
