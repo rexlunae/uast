@@ -245,6 +245,106 @@ impl<'s> ProgramLowering<'s> {
         let (unit, def) =
             found.ok_or_else(|| LowerError::new(format!("no function `{entry}` is defined")))?;
         let name = self.in_unit(unit, |p| p.function(def, None))?;
+        Ok(self.finish(name)?.0)
+    }
+
+    /// Lowers a library: every function its units define with external
+    /// linkage in their own source files, and every function those may
+    /// call. Each such function is one of the library's
+    /// [`Lowered::exported`], under the name it was given; there is no
+    /// entry. A library whose globals need code run before its first
+    /// call (a dynamic initializer) is refused: no Rust code runs before
+    /// a function of the library is called.
+    pub(crate) fn run_library(self) -> Result<Lowered> {
+        let unit = self.unit;
+        self.lower_library().map_err(|e| e.in_unit(unit))
+    }
+
+    fn lower_library(mut self) -> Result<Lowered> {
+        let mut exported = vec![];
+        for unit in 0..self.parked.len() {
+            let roots = self.in_unit(unit, |p| Ok(p.library_roots()))?;
+            for def in roots {
+                let name = self.in_unit(unit, |p| p.function(def, None))?;
+                exported.push(name);
+            }
+        }
+        if exported.is_empty() {
+            return Err(LowerError::new(
+                "the library defines no function with external linkage in its own sources",
+            ));
+        }
+        let mut lowered = self.finish(String::new())?;
+        if let Some((_, _, _, initializer)) = lowered.1.first() {
+            return Err(LowerError::new(format!(
+                "a library global needs code run before the library is first called \
+                 (`{initializer}`), which Rust does not run"
+            )));
+        }
+        // What calls into the library is outside the program: an exported
+        // function keeps the signature it has.
+        lowered.0.program.claims.exported = exported.iter().cloned().collect();
+        lowered.0.exported = exported;
+        Ok(lowered.0)
+    }
+
+    /// The functions this unit defines that a library exports: each with a
+    /// body written in the unit's own source file (not a header it
+    /// includes, whose functions every unit including it defines), at
+    /// namespace scope, with external linkage (not `static`, not in an
+    /// unnamed namespace), and not a template, whose specializations are
+    /// made only where they are used.
+    fn library_roots(&mut self) -> Vec<EntityId> {
+        let mut roots = vec![];
+        for i in 0..self.sema.entities.len() {
+            let e = EntityId(i as u32);
+            let EntityKind::Function(f) = &self.sema.entity(e).kind else {
+                continue;
+            };
+            if f.is_static
+                || f.parameters.is_some()
+                || !matches!(f.definition, crate::syntax::Definition::Body(_))
+                || self.sema.in_template_pattern(e)
+                || self.sema.entity(e).name.is_empty()
+            {
+                continue;
+            }
+            let in_own_file = self
+                .sema
+                .entity(e)
+                .at
+                .and_then(|at| self.sema.tokens.get(at))
+                .is_some_and(|t| Some(t.file) == self.sema.main_file);
+            if !in_own_file || !self.at_namespace_scope_with_linkage(e) {
+                continue;
+            }
+            roots.push(e);
+        }
+        roots
+    }
+
+    /// Whether every scope around `e` is a namespace with a name (or the
+    /// unit, or a linkage specification): what is declared there has
+    /// external linkage unless declared `static`.
+    fn at_namespace_scope_with_linkage(&self, e: EntityId) -> bool {
+        let mut scope = self.sema.entity(e).parent;
+        while let Some(s) = scope {
+            match &self.sema.entity(s).kind {
+                EntityKind::Unit => return true,
+                EntityKind::Linkage(_) => {}
+                EntityKind::Namespace { .. } if !self.sema.entity(s).name.is_empty() => {}
+                _ => return false,
+            }
+            scope = self.sema.entity(s).parent;
+        }
+        true
+    }
+
+    /// Lowers what is queued after the entry `name` (empty for a library)
+    /// and every global initializer, and gives the program with the
+    /// initializers that were not run from an entry.
+    #[allow(clippy::type_complexity)]
+    fn finish(mut self, name: String) -> Result<(Lowered, Vec<(bool, usize, usize, String)>)> {
         // Every global with an initializer runs it, used or not: it may
         // have effects.
         for unit in 0..self.parked.len() {
@@ -271,15 +371,23 @@ impl<'s> ProgramLowering<'s> {
                 break;
             }
         }
-        let entry = self.run_initializers_first(&name);
+        let (entry, left) = if name.is_empty() {
+            (name, std::mem::take(&mut self.initializers))
+        } else {
+            (self.run_initializers_first(&name), vec![])
+        };
         // A variable was named before every function there would be was
         // known: one that has the name of something called gets its own.
         self.program.name_variables_apart();
-        Ok(Lowered {
-            program: self.program,
-            entry,
-            declined: vec![],
-        })
+        Ok((
+            Lowered {
+                program: self.program,
+                entry,
+                declined: vec![],
+                exported: vec![],
+            },
+            left,
+        ))
     }
 
     /// Makes the global of every variable at namespace scope with an
