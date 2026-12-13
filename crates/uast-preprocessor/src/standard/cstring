@@ -1,0 +1,31 @@
+/* uast's model of <cstring>: <string.h>, its names also in std. */
+#ifndef __UAST_CSTRING
+#define __UAST_CSTRING
+#include <string.h>
+namespace std {
+using ::memcpy;
+using ::memmove;
+using ::memset;
+using ::memcmp;
+using ::memchr;
+using ::strlen;
+using ::strnlen;
+using ::strcpy;
+using ::strncpy;
+using ::strcat;
+using ::strncat;
+using ::strcmp;
+using ::strncmp;
+using ::strcoll;
+using ::strchr;
+using ::strrchr;
+using ::strstr;
+using ::strpbrk;
+using ::strspn;
+using ::strcspn;
+using ::strtok;
+using ::strdup;
+using ::strndup;
+using ::strerror;
+}
+#endif

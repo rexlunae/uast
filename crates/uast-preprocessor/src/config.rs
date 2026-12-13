@@ -44,4 +44,11 @@ pub struct Config {
     /// between uses (`__LINE__` in it, or a redefinition), is not kept.
     /// Not in assembly.
     pub keep_constants: bool,
+    /// Read uast's own model of a C or C++ standard header
+    /// ([`StandardHeader`](crate::StandardHeader)) for an `#include <...>`
+    /// of one that no searched directory holds, after every directory has
+    /// been searched (so `#include_next` from the tree's own wrapper of it
+    /// reaches the model too). The model declares the standard's types,
+    /// macros and functions; no system header is read.
+    pub standard_headers: bool,
 }

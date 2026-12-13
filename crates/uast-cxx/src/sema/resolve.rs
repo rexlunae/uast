@@ -1040,6 +1040,17 @@ impl Sema {
         result.map(|f| (f, Rc::from(qualifier)))
     }
 
+    /// What a qualified name's qualifier (every part but the last) names,
+    /// each part read as [`resolve_name`](Self::resolve_name) reads it
+    /// before a `::`: only namespaces, types and templates count.
+    pub(crate) fn resolve_qualifier(&mut self, name: &Name, ctx: &Context) -> Option<Found> {
+        let mut scope: Option<Found> = name.global.then_some(Found::Entity(EntityId::UNIT));
+        for part in &name.parts[..name.parts.len().saturating_sub(1)] {
+            scope = Some(self.resolve_part(part, scope, true, ctx)?);
+        }
+        scope
+    }
+
     /// One part of a name, in `scope` or where `ctx` is; `prefix` when a
     /// `::` follows it.
     fn resolve_part(

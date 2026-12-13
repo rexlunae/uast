@@ -6743,3 +6743,45 @@ int main() {
 "#,
     );
 }
+
+/// A call through a class template's specialization sees that
+/// specialization's members only, not the primary template's.
+#[test]
+fn specializations_overload_on_their_own_members() {
+    same(
+        "specialized_overloads",
+        r#"
+template <class T> struct Pick { static double f(double) { return 1; } };
+template <> struct Pick<int> { static int f(int) { return 2; } };
+template <class T> struct C { static int f(int) { return 1; } };
+template <> struct C<double> { static int f(double) { return 2; } };
+int f(double) { return 1; }
+namespace api {
+using ::f;
+int f(float) { return 2; }
+}
+int g(double) { return 1; }
+namespace late { using ::g; }
+namespace client {
+int api;
+int late;
+// The qualifier names the namespace, past a nearer variable.
+int call() { return api::f(1.0f); }
+// Only what the namespace declares before the call is seen.
+int call_late() { return late::g(1.0f); }
+}
+namespace late { int g(float) { return 2; } }
+namespace la { struct A { static int f(int) { return 1; } }; }
+namespace lb { struct B { static int f(double) { return 2; } }; }
+// A class's using-declarations give a qualified call both overloads.
+int local_overloads() {
+    struct Local : la::A, lb::B { using la::A::f; using lb::B::f; };
+    return Local::f(1) * 10 + Local::f(1.0);
+}
+int main() {
+    return (int)Pick<int>::f(1.5) * 10 + C<double>::f(1) + (int)Pick<char>::f(1) * 100
+        + client::call() * 3 + client::call_late() * 50 + local_overloads() * 7;
+}
+"#,
+    );
+}

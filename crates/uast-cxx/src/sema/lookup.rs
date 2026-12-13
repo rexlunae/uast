@@ -608,6 +608,47 @@ impl Sema {
         }
     }
 
+    /// The scope a qualified name's qualifier names, read as
+    /// [`resolve_name`](Self::resolve_name) reads it where `ctx` is: a
+    /// namespace, or a class (a template's specialization, not the
+    /// template). None for an unqualified name.
+    pub(crate) fn qualifier_scope(
+        &mut self,
+        name: &Name,
+        ctx: &super::Context,
+    ) -> Option<EntityId> {
+        if name.parts.len() < 2 {
+            return name.global.then_some(EntityId::UNIT);
+        }
+        let q = match self.resolve_qualifier(name, ctx)? {
+            super::Found::Entity(q) => q,
+            super::Found::Type(t) => self.record_of(t)?,
+        };
+        Some(self.definition(q).unwrap_or(q))
+    }
+
+    /// What a qualified name's last part finds in the scope its qualifier
+    /// names ([`qualifier_scope`](Self::qualifier_scope)). In a namespace,
+    /// only what is declared before the name is written: a namespace
+    /// reopened later adds nothing to an earlier call.
+    pub(crate) fn qualified_lookup(&mut self, name: &Name, ctx: &super::Context) -> Vec<EntityId> {
+        let (Some(last), Some(part)) = (name.identifier(), name.parts.last()) else {
+            return vec![];
+        };
+        let last = last.to_string();
+        let Some(q) = self.qualifier_scope(name, ctx) else {
+            return vec![];
+        };
+        let mut found = self.lookup_in(q, &last);
+        if matches!(
+            self.entity(q).kind,
+            EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_)
+        ) {
+            found.retain(|&f| self.entity(f).at.is_none_or(|at| at < part.at));
+        }
+        found
+    }
+
     /// The namespace or class a name without template arguments names,
     /// looked up as a nested-name-specifier is: as its first declaration
     /// for a namespace, its definition (or first declaration) for a

@@ -1642,6 +1642,28 @@ impl Preprocessor<'_, '_> {
                 return Ok(Some((path, Some(index))));
             }
         }
+        // No directory holds it: uast's own model of a standard header,
+        // found after every directory, so a search from it goes no further.
+        if angled
+            && config.standard_headers
+            && let Some(model) = crate::StandardHeader::from_name(header)
+        {
+            let path = model.path();
+            if !self.read.iter().any(|(p, _)| *p == path) {
+                // The models declare C++'s forms when the unit is read as
+                // C++, whether or not `__cplusplus` is defined for it.
+                let text = if config.cplusplus {
+                    format!(
+                        "#ifndef __UAST_CXX\n#define __UAST_CXX 1\n#endif\n{}",
+                        model.text()
+                    )
+                } else {
+                    model.text().to_string()
+                };
+                self.read.push((path.clone(), Rc::from(text.as_bytes())));
+            }
+            return Ok(Some((path, Some(dirs.len()))));
+        }
         Ok(None)
     }
 
