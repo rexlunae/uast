@@ -40,6 +40,7 @@ mod macro_defined;
 mod macro_definition;
 mod preprocessed;
 mod preprocessor;
+mod standard_header;
 mod syntax;
 mod unexpanded_include;
 
@@ -53,6 +54,7 @@ pub use kept_constant::KeptConstant;
 pub use line_mark::LineMark;
 pub use macro_defined::MacroDefined;
 pub use preprocessed::Preprocessed;
+pub use standard_header::StandardHeader;
 pub use syntax::{LANGUAGE, parse};
 pub use uast_treesitter::CFamilyLanguage;
 pub use unexpanded_include::UnexpandedInclude;

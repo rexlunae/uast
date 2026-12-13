@@ -1,0 +1,40 @@
+/* uast's model of <cstdlib>: <stdlib.h>, its names also in std. */
+#ifndef __UAST_CSTDLIB
+#define __UAST_CSTDLIB
+#include <stdlib.h>
+namespace std {
+using ::div_t;
+using ::ldiv_t;
+using ::malloc;
+using ::calloc;
+using ::realloc;
+using ::aligned_alloc;
+using ::posix_memalign;
+using ::free;
+using ::abort;
+using ::exit;
+using ::_Exit;
+using ::atexit;
+using ::getenv;
+using ::setenv;
+using ::unsetenv;
+using ::system;
+using ::atoi;
+using ::atol;
+using ::atoll;
+using ::atof;
+using ::strtol;
+using ::strtoul;
+using ::strtoll;
+using ::strtoull;
+using ::strtod;
+using ::strtof;
+using ::abs;
+using ::labs;
+using ::llabs;
+using ::rand;
+using ::srand;
+using ::qsort;
+using ::bsearch;
+}
+#endif

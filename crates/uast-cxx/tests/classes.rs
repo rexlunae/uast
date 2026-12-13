@@ -147,6 +147,7 @@ fn translated(name: &str, source: &str) -> (String, Vec<String>) {
     )]));
     let config = Config {
         cplusplus: true,
+        standard_headers: true,
         ..Default::default()
     };
     let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
@@ -2757,4 +2758,27 @@ fn an_object_declared_before_it_is_defined_is_one_global() {
     let (main, _) = translated("extern_global", source);
     assert_eq!(main.matches("fn g_initializer").count(), 1, "{main}");
     assert!(!main.contains("g_2"), "{main}");
+}
+
+/// A program that includes standard headers, which no file of the input
+/// holds, reads uast's models of them: `int32_t`, `size_t`, `uint8_t` and
+/// the limits are declared as the LP64 data model has them, in `std` too,
+/// and the program computes as the C++ compiler's build of it does.
+#[test]
+fn standard_headers_declare_the_standard_types() {
+    translated(
+        "standard_headers",
+        "#include <cstdint>\n#include <cstddef>\n#include <climits>\n#include <stdint.h>\n\
+         static uint32_t hash(const uint8_t* d, size_t n) {\n\
+             uint32_t h = 2166136261u;\n\
+             for (size_t i = 0; i < n; i++) { h ^= d[i]; h *= 16777619u; }\n\
+             return h;\n\
+         }\n\
+         int main() {\n\
+             std::uint8_t data[4] = {1, 2, 3, 4};\n\
+             std::int64_t wide = INT64_MAX;\n\
+             std::size_t bits = sizeof(wide) * CHAR_BIT;\n\
+             return (int)((hash(data, 4) & 0x3f) + bits + (INT32_MAX == 2147483647) + (SIZE_MAX > 0));\n\
+         }\n",
+    );
 }

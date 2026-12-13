@@ -1,0 +1,53 @@
+/* uast's model of <cmath>: <math.h>, its names also in std. */
+#ifndef __UAST_CMATH
+#define __UAST_CMATH
+#include <math.h>
+namespace std {
+using ::fabs;
+using ::sqrt;
+using ::cbrt;
+using ::pow;
+using ::exp;
+using ::exp2;
+using ::log;
+using ::log2;
+using ::log10;
+using ::sin;
+using ::cos;
+using ::tan;
+using ::asin;
+using ::acos;
+using ::atan;
+using ::atan2;
+using ::sinh;
+using ::cosh;
+using ::tanh;
+using ::floor;
+using ::ceil;
+using ::round;
+using ::trunc;
+using ::fmod;
+using ::hypot;
+using ::fmin;
+using ::fmax;
+using ::copysign;
+using ::ldexp;
+using ::frexp;
+using ::modf;
+using ::lround;
+using ::fabsf;
+using ::sqrtf;
+using ::powf;
+using ::floorf;
+using ::ceilf;
+using ::roundf;
+using ::truncf;
+using ::fmodf;
+using ::sinf;
+using ::cosf;
+using ::expf;
+using ::logf;
+using ::fminf;
+using ::fmaxf;
+}
+#endif
