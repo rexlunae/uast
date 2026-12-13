@@ -6699,7 +6699,8 @@ int main() {
     {
         int m = (int)sizeof(m);
         int T = (int)sizeof(T) + 10;
-        n += m * 10 + T * 100;
+        int a[2] = {(int)sizeof(a)[0], 3};
+        n += m * 10 + T * 100 + a[0] * 1000 + a[1];
     }
     return n + (int)m;
 }
