@@ -2873,11 +2873,25 @@ fn standard_header_models_follow_cxx() {
          float limit() { return INFINITY; }\n\
          float nan() { return NAN; }\n\
          namespace app { void abort() {} int run() { assert(1 + 1 == 2); return 1; } }\n\
+         struct Items { int previous; int items[4]; };\n\
+         char buf[8];\nconst char cbuf[4] = \"ab\";\n\
+         I vkind(const void*);\nL vkind(void*);\n\
+         unsigned bits_of(float f) { return *(unsigned*)&f; }\n\
+         unsigned long long bits_of(double d) { return *(unsigned long long*)&d; }\n\
+         enum { BufS = sizeof(kind(std::strchr(buf, ':'))), CbufS = sizeof(kind(std::strchr(cbuf, ':'))),\n\
+                BufM = sizeof(vkind(std::memchr(buf, 0, 8))), CbufM = sizeof(vkind(std::memchr(cbuf, 0, 4))) };\n\
+         int arrays() { return (BufS == 2) + (CbufS == 1) * 2 + (BufM == 2) * 4 + (CbufM == 1) * 8; }\n\
+         int nonfinite() {\n\
+             return (bits_of(NAN) == 0x7fc00000u) + (bits_of(INFINITY) == 0x7f800000u) * 2\n\
+                 + (bits_of(HUGE_VAL) == 0x7ff0000000000000ull) * 4\n\
+                 + (bits_of(__builtin_nan(\"\")) == 0x7ff8000000000000ull) * 8;\n\
+         }\n\
          int main() {\n\
              float n = nan();\n\
              return (MaxFL == 16) + (MaxLF == 16) * 2 + (Ldexp == 3) * 4 + (Frexp == 3) * 8\n\
                  + (Modf == 3) * 16 + (Const == 1) * 32 + (Mut == 2) * 64\n\
-                 + (offsetof(S, b) == 4) + (huge > 1e300) + (limit() > 1e30f) + (n != n) + app::run();\n\
+                 + (offsetof(S, b) == 4) + (huge > 1e300) + (limit() > 1e30f) + (n != n) + app::run()\n\
+                 + (offsetof(Items, items[-1]) == 0) + arrays() + nonfinite();\n\
          }\n",
     );
 }

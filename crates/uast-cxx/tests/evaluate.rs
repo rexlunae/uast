@@ -6619,6 +6619,22 @@ int main() {
 }
 
 #[test]
+fn imported_functions_take_later_default_arguments() {
+    same(
+        "imported_defaults",
+        r#"
+namespace b { int f(int, int); }
+namespace api {
+int f(long) { return 1; }
+using b::f;
+}
+namespace b { int f(int, int x = 7) { return x; } }
+int main() { return api::f(0); }
+"#,
+    );
+}
+
+#[test]
 fn qualified_operators_see_every_inline_namespace() {
     same(
         "qualified_operators",
