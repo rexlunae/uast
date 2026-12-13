@@ -6598,14 +6598,20 @@ namespace api {
 using ::f;
 int f(float) { return 2; }
 }
+int g(double) { return 1; }
+namespace late { using ::g; }
 namespace client {
 int api;
+int late;
 // The qualifier names the namespace, past a nearer variable.
 int call() { return api::f(1.0f); }
+// Only what the namespace declares before the call is seen.
+int call_late() { return late::g(1.0f); }
 }
+namespace late { int g(float) { return 2; } }
 int main() {
     return (int)Pick<int>::f(1.5) * 10 + C<double>::f(1) + (int)Pick<char>::f(1) * 100
-        + client::call() * 3;
+        + client::call() * 3 + client::call_late() * 50;
 }
 "#,
     );
