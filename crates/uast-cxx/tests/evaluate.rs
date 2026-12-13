@@ -6698,7 +6698,7 @@ int main() {
     typedef char T;
     {
         int m = (int)sizeof(m);
-        int T = (int)sizeof(T);
+        int T = (int)sizeof(T) + 10;
         n += m * 10 + T * 100;
     }
     return n + (int)m;

@@ -1485,9 +1485,14 @@ impl Body<'_, '_> {
                     .declaring
                     .as_ref()
                     .is_some_and(|(name, _, tokens)| **name == *first && tokens.contains(&open));
-            let is_type = if declaring {
-                false
-            } else if super::declarations::starts_type(&first) {
+            if declaring && let Some((_, ty, _)) = &self.declaring {
+                // `sizeof(n)` of the variable `n` being declared: its type,
+                // the operand alone (`sizeof(T) + 10` adds after it).
+                let t = *ty;
+                self.pos = close + 1;
+                return self.size_of_type(t, size, at);
+            }
+            let is_type = if super::declarations::starts_type(&first) {
                 true
             } else {
                 let save = (self.pos, self.end);
@@ -1507,6 +1512,11 @@ impl Body<'_, '_> {
         } else {
             self.expression_type(out)?
         };
+        self.size_of_type(t, size, at)
+    }
+
+    /// `sizeof` (or `alignof`) of type `t`, a `size_t` constant.
+    fn size_of_type(&mut self, t: TypeId, size: bool, at: usize) -> Result<Operand> {
         let (s, a) = self
             .p
             .sema
@@ -2493,23 +2503,14 @@ impl Body<'_, '_> {
                 match self.p.sema.entity(e).kind.clone() {
                     EntityKind::Function(_) => {
                         let mut candidates = vec![];
-                        // The overloads where the name is found as well as
-                        // where the function found is declared: `std`'s
-                        // `using ::sqrt;` stands beside its own
-                        // `float sqrt(float)`.
+                        // The overloads where an unqualified name is found
+                        // as well as where the function found is declared:
+                        // `using A::f; using B::f;` in a block gives both.
                         let mut set = self.p.sema.overloads(e);
-                        if let Some(last) = name.identifier().map(|i| i.to_string()) {
-                            if name.parts.len() > 1 {
-                                let prefix = crate::syntax::Name {
-                                    global: name.global,
-                                    parts: name.parts[..name.parts.len() - 1].to_vec(),
-                                };
-                                if let Some(q) = self.p.sema.find_scope_entity(&prefix, ctx.scope) {
-                                    set.extend(self.p.sema.lookup_in(q, &last));
-                                }
-                            } else if !name.global {
-                                set.extend(self.p.sema.lookup(&last, ctx.scope));
-                            }
+                        if let Some(last) = name.identifier().map(|i| i.to_string())
+                            && !name.is_qualified()
+                        {
+                            set.extend(self.p.sema.lookup(&last, ctx.scope));
                         }
                         for f in set {
                             for f in self.p.sema.follow(f) {
