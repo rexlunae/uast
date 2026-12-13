@@ -1609,6 +1609,53 @@ impl Body<'_, '_> {
         Ok(Operand::Object(place, t, Category::PRValue))
     }
 
+    /// Whether every name inside brackets in `start..end` (an
+    /// `offsetof`'s array indices) is a constant: an enumerator, or a
+    /// `constexpr` or non-volatile `const` variable that is not a local.
+    fn constant_indices(&mut self, start: usize, end: usize) -> bool {
+        let mut depth = 0usize;
+        for i in start..end {
+            let text = self.text(i).to_string();
+            match text.as_str() {
+                "[" => depth += 1,
+                "]" => depth = depth.saturating_sub(1),
+                _ if depth > 0
+                    && text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    && text != "sizeof" =>
+                {
+                    if self.text(i + 1) == "::" || (i > 0 && self.text(i - 1) == "::") {
+                        return false;
+                    }
+                    if self.local(&text).is_some() {
+                        return false;
+                    }
+                    let scope = self.ctx.scope;
+                    let found = self.p.sema.lookup(&text, scope);
+                    let Some(&e) = found.first() else {
+                        return false;
+                    };
+                    let constant = match self.p.sema.entity(e).kind.clone() {
+                        EntityKind::Enumerator { .. } => true,
+                        EntityKind::Variable(v) if v.constexpr => true,
+                        EntityKind::Variable(v) if v.initializer.is_some() => {
+                            let ctx = self.p.sema.context_of(e);
+                            let t = self.p.sema.resolve_type(&v.ty, &ctx);
+                            let c = self.p.sema.canonical(t);
+                            let (is_const, is_volatile, _) = self.p.sema.qualifiers(c);
+                            is_const && !is_volatile
+                        }
+                        _ => false,
+                    };
+                    if !constant {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
     /// Whether the operand just lowered from the tokens `start..end` is
     /// a throw-expression, possibly parenthesized: `throw x`, `(throw x)`,
     /// `((throw x))`, but not `(throw x, y)` or `(throw x), y`, comma
@@ -1751,6 +1798,14 @@ impl Body<'_, '_> {
                             object: None,
                             ..
                         } if candidates.is_empty() && &**n == "__builtin_offsetof" => {
+                            // An index is folded only when it is a
+                            // constant; one read at run time is not
+                            // lowered yet.
+                            if !self.constant_indices(start, close) {
+                                return Err(
+                                    self.unsupported(at, "an offsetof index read at run time")
+                                );
+                            }
                             let ctx = self.ctx.clone();
                             let value = self
                                 .p

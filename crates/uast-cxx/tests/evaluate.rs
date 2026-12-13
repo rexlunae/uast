@@ -6629,7 +6629,15 @@ int f(long) { return 1; }
 using b::f;
 }
 namespace b { int f(int, int x = 7) { return x; } }
-int main() { return api::f(0); }
+// A function of the same type in another namespace is another function.
+namespace old { int g(int, int); }
+namespace c { using namespace old; }
+namespace api2 {
+int g(long) { return 1; }
+using c::g;
+}
+namespace c { int g(int, int x = 7) { return x; } }
+int main() { return api::f(0) * 10 + api2::g(0); }
 "#,
     );
 }
