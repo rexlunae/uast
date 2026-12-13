@@ -347,11 +347,14 @@ impl Sema {
         let EntityKind::Function(func) = self.entity(f).kind.clone() else {
             return None;
         };
-        if func.parameters.is_some() {
+        if func.parameters.is_some() || self.typing_functions.contains(&f) {
             return None;
         }
+        self.typing_functions.push(f);
         let ctx = self.context_of(f);
-        Some(self.resolve_type(&func.ty, &ctx))
+        let t = self.resolve_type(&func.ty, &ctx);
+        self.typing_functions.retain(|g| *g != f);
+        Some(t)
     }
 
     /// The first declaration of the namespace `scope` names: itself, the

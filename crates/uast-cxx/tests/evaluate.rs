@@ -6645,6 +6645,20 @@ int main() { return api::f(0) * 10 + api2::g(0) + early() * 100; }
 }
 
 #[test]
+fn a_return_type_may_call_an_earlier_overload() {
+    same(
+        "decltype_earlier_overload",
+        r#"
+namespace N {
+int f(int x) { return x; }
+decltype(N::f(1)) f(int x, int y) { return x + y; }
+}
+int main() { return N::f(1, 2) + N::f(4); }
+"#,
+    );
+}
+
+#[test]
 fn qualified_operators_see_every_inline_namespace() {
     same(
         "qualified_operators",
