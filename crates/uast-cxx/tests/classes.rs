@@ -2768,7 +2768,7 @@ fn an_object_declared_before_it_is_defined_is_one_global() {
 fn standard_headers_declare_the_standard_types() {
     translated(
         "standard_headers",
-        "#include <cstdint>\n#include <cstddef>\n#include <climits>\n#include <stdint.h>\n\
+        "#include <cstdint>\n#include <cstddef>\n#include <climits>\n#include <stdint.h>\n#include <wchar.h>\n\
          static uint32_t hash(const uint8_t* d, size_t n) {\n\
              uint32_t h = 2166136261u;\n\
              for (size_t i = 0; i < n; i++) { h ^= d[i]; h *= 16777619u; }\n\
@@ -2778,7 +2778,27 @@ fn standard_headers_declare_the_standard_types() {
              std::uint8_t data[4] = {1, 2, 3, 4};\n\
              std::int64_t wide = INT64_MAX;\n\
              std::size_t bits = sizeof(wide) * CHAR_BIT;\n\
-             return (int)((hash(data, 4) & 0x3f) + bits + (INT32_MAX == 2147483647) + (SIZE_MAX > 0));\n\
+             wint_t end = WEOF;\n\
+             return (int)((hash(data, 4) & 0x3f) + bits + (INT32_MAX == 2147483647) + (SIZE_MAX > 0) + (end == 0xffffffffu));\n\
          }\n",
     );
+}
+
+/// A floating literal is the binary64 it spells, written in Rust as the
+/// shortest spelling that reads back as the same value; a `float` one is
+/// that value rounded once to binary32. Both compute as the C++ does.
+#[test]
+fn floating_literals_are_rust_floats() {
+    let (main, _) = translated(
+        "floating_literals",
+        "double half(double x) { return x * 0.5; }\n\
+         int main() {\n\
+             double d = 1.5 * 2;\n\
+             float f = 2.5f;\n\
+             double tiny = 1e-3;\n\
+             double neg = -0.25;\n\
+             return (int)(d + f * 2 + half(9.0) + tiny * 1000 + neg * 4);\n\
+         }\n",
+    );
+    has(&main, &["1.5f64", "0.5f64", "0.001f64", "0.25f64"]);
 }
