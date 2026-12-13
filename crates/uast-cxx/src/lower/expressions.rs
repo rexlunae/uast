@@ -2472,12 +2472,12 @@ impl Body<'_, '_> {
                         // `using ::sqrt;` stands beside its own
                         // `float sqrt(float)`.
                         let mut set = self.p.sema.overloads(e);
-                        if let Some(last) = name.identifier().map(|i| i.to_string()) {
-                            if name.parts.len() > 1 {
-                                set.extend(self.p.sema.qualified_lookup(&name, &ctx));
-                            } else if !name.global {
-                                set.extend(self.p.sema.lookup(&last, ctx.scope));
-                            }
+                        if name.parts.len() > 1 {
+                            set.extend(self.p.sema.qualified_lookup(&name, &ctx));
+                        } else if let Some(last) = name.identifier().map(|i| i.to_string())
+                            && !name.global
+                        {
+                            set.extend(self.p.sema.lookup(&last, ctx.scope));
                         }
                         for f in set {
                             for f in self.p.sema.follow(f) {
