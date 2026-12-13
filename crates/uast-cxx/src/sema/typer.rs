@@ -3110,9 +3110,7 @@ impl Typer<'_> {
         if name.parts.len() > 1 {
             let ctx = self.ev.ctx.clone();
             let s = self.sema();
-            if let Some(q) = s.qualifier_scope(name, &ctx) {
-                found.extend(s.lookup_in(q, &spelled));
-            }
+            found.extend(s.qualified_lookup(name, &ctx));
         }
         let s = self.sema();
         let mut out = vec![];

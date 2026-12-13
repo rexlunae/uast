@@ -2474,9 +2474,7 @@ impl Body<'_, '_> {
                         let mut set = self.p.sema.overloads(e);
                         if let Some(last) = name.identifier().map(|i| i.to_string()) {
                             if name.parts.len() > 1 {
-                                if let Some(q) = self.p.sema.qualifier_scope(&name, &ctx) {
-                                    set.extend(self.p.sema.lookup_in(q, &last));
-                                }
+                                set.extend(self.p.sema.qualified_lookup(&name, &ctx));
                             } else if !name.global {
                                 set.extend(self.p.sema.lookup(&last, ctx.scope));
                             }
