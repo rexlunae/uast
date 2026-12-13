@@ -386,7 +386,7 @@ impl<'s> ProgramLowering<'s> {
                 Type::LValueReference(_) | Type::RValueReference(_)
             ) {
                 if let Some(tokens) = v.initializer.clone()
-                    && !self.binds_static_object(tokens, &ctx)
+                    && !self.binds_static_object(tokens, &ctx, c)
                 {
                     return Err(LowerError::at(
                         at,
@@ -421,14 +421,21 @@ impl<'s> ProgramLowering<'s> {
         Ok(())
     }
 
-    /// Whether a reference's initializer `tokens` names, alone, a variable
-    /// that is not a reference and has static storage: binding to it runs
-    /// no code (`static int& alias = value;`).
+    /// Whether the initializer `tokens` of a reference of type `reference`
+    /// names, alone, a variable of the type it refers to (no conversion,
+    /// no temporary) that is not a reference and has static storage:
+    /// binding to it runs no code (`static int& alias = value;`).
     fn binds_static_object(
         &mut self,
         tokens: crate::syntax::Tokens,
         ctx: &crate::sema::Context,
+        reference: TypeId,
     ) -> bool {
+        let (Type::LValueReference(referred) | Type::RValueReference(referred)) =
+            self.sema.ty(reference).clone()
+        else {
+            return false;
+        };
         let tokens = self.sema.unbraced(tokens);
         let Some(crate::syntax::TypeName::Named(name)) =
             crate::Parser::type_in(&self.sema.tokens, tokens)
@@ -458,10 +465,14 @@ impl<'s> ProgramLowering<'s> {
             return false;
         };
         let c = self.sema.canonical(ty);
-        !matches!(
+        if matches!(
             self.sema.ty(c),
             Type::LValueReference(_) | Type::RValueReference(_)
-        )
+        ) {
+            return false;
+        }
+        let referred = self.sema.canonical(referred);
+        self.sema.unqualified(referred) == self.sema.unqualified(c)
     }
 
     /// Whether every scope around `e` is a namespace with a name (or the

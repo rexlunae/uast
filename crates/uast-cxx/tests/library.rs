@@ -262,10 +262,33 @@ fn a_library_refuses_globals_constructed_as_other_values() {
         "struct S { int v; constexpr S() : v(1) {} };\nS s;\nint get() { return s.v; }\n",
         "int calls;\nstruct S { int v; S() : v(0) { ++calls; } };\nS s;\nint get() { return s.v; }\n",
         "struct S { int v = 2; S() {} };\nS s;\nint get() { return s.v; }\n",
+        // A reference member holds an address.
+        "static int backing = 0;\nstruct S { int& ref; S() : ref(backing) {} };\nS s;\n\
+         int get() { return s.ref; }\n",
+        // A default argument runs code.
+        "int calls;\nint bump() { return ++calls; }\nstruct S { S(int unused = bump()) {} };\n\
+         S s;\nint get() { return calls; }\n",
+        // A zero given to a class with a constructor of its own runs it.
+        "struct Child { int value; constexpr Child() : value(0) {} constexpr Child(int) : value(7) {} };\n\
+         struct Payload { Child child; };\nstruct Outer { Payload p = {0}; };\nOuter o;\n\
+         int get() { return o.p.child.value; }\n",
     ] {
         let error = lowered_library(source).map(|_| ()).unwrap_err();
         assert!(error.contains("default constructor"), "{error}");
     }
+}
+
+/// A reference bound through a conversion runs the conversion at
+/// startup: refused.
+#[test]
+fn a_library_refuses_references_bound_through_a_conversion() {
+    let error = lowered_library(
+        "int calls;\nstruct Source { operator int() const { return ++calls; } };\nSource src;\n\
+         static const int& alias = src;\nint get() { return calls; }\n",
+    )
+    .map(|_| ())
+    .unwrap_err();
+    assert!(error.contains("reference"), "{error}");
 }
 
 /// A reference bound to a variable with static storage needs no code at

@@ -338,6 +338,11 @@ impl Sema {
                 let s = self.specials(def);
                 let (initializers, ctor_ctx) = match s.default {
                     Some(d) if self.provided(Some(d)) => {
+                        // Called with no arguments, not with defaults that
+                        // may run code (`S(int n = bump())`).
+                        if !self.takes_no_parameters(d) {
+                            return false;
+                        }
                         let Some(list) = self.zero_member_initializers(d) else {
                             return false;
                         };
@@ -399,23 +404,14 @@ impl Sema {
         let c = self.canonical(t);
         let u = self.unqualified(c);
         match self.ty(u).clone() {
-            Type::Record(r) => {
-                // An aggregate given only zeros.
-                let Some(def) = self.definition(r) else {
-                    return false;
-                };
-                let s = self.specials(def);
-                s.constructors.is_empty()
-                    && s.default.is_none()
-                    && self.only_zeros(tokens)
-                    && self.zero_constructed(t)
+            // An aggregate of scalars all the way down, given only zeros:
+            // whichever element each zero lands on, braces elided or not,
+            // it is a scalar made zero.
+            Type::Record(_) | Type::ConstantArray { .. } => {
+                self.plain_aggregate(t) && self.only_zeros(tokens)
             }
-            Type::ConstantArray { element, .. } => {
-                let e = self.canonical(element);
-                !matches!(self.ty(self.unqualified(e)), Type::Record(_))
-                    && self.only_zeros(tokens)
-                    && self.zero_constructed(t)
-            }
+            // A reference holds an address, never zero.
+            Type::LValueReference(_) | Type::RValueReference(_) => false,
             _ => {
                 if tokens.len() == 1 && self.tokens[tokens.start].is("nullptr") {
                     return true;
@@ -424,6 +420,54 @@ impl Sema {
                 let value = self.evaluate(tokens, ctx);
                 self.nonconstant_calls == calls && value.is_ok_and(|v| v.integer() == Some(0))
             }
+        }
+    }
+
+    /// Whether `t` is a scalar (not a reference), or an aggregate made of
+    /// such all the way down: no constructor declared, no default member
+    /// initializer, nothing virtual.
+    fn plain_aggregate(&mut self, t: TypeId) -> bool {
+        let c = self.canonical(t);
+        let u = self.unqualified(c);
+        match self.ty(u).clone() {
+            Type::ConstantArray { element, .. } => self.plain_aggregate(element),
+            Type::Record(r) => {
+                let Some(def) = self.definition(r) else {
+                    return false;
+                };
+                if self.is_dynamic(def) {
+                    return false;
+                }
+                let s = self.specials(def);
+                if !s.constructors.is_empty() || s.default.is_some() {
+                    return false;
+                }
+                for b in self.bases(def).to_vec() {
+                    if !self.plain_aggregate(b) {
+                        return false;
+                    }
+                }
+                for m in self.entity(def).children.clone() {
+                    let EntityKind::Field(f) = self.entity(m).kind.clone() else {
+                        continue;
+                    };
+                    if f.default.is_some() {
+                        return false;
+                    }
+                    let ctx = self.context_of(m);
+                    let ty = self.resolve_type(&f.ty, &ctx);
+                    if !self.plain_aggregate(ty) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Type::Builtin(_)
+            | Type::Pointer(_)
+            | Type::MemberPointer { .. }
+            | Type::Enum(_)
+            | Type::Vector { .. } => true,
+            _ => false,
         }
     }
 
@@ -437,6 +481,17 @@ impl Sema {
                 !text.is_empty() && text.chars().all(|ch| ch == '0')
             }
         })
+    }
+
+    /// Whether function `f` is declared with no parameters at all.
+    fn takes_no_parameters(&mut self, f: EntityId) -> bool {
+        let EntityKind::Function(func) = self.entity(f).kind.clone() else {
+            return false;
+        };
+        let ctx = self.context_of(f);
+        let t = self.resolve_type(&func.ty, &ctx);
+        let c = self.canonical(t);
+        matches!(self.ty(c), Type::Function { parameters, variadic: false, .. } if parameters.is_empty())
     }
 
     /// A user-provided default constructor's member initializers, each a
