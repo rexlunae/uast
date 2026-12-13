@@ -7,7 +7,7 @@
 #define RAND_MAX 2147483647
 typedef struct { int quot; int rem; } div_t;
 typedef struct { long quot; long rem; } ldiv_t;
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 extern "C" {
 #endif
 void *malloc(size_t);
@@ -41,7 +41,7 @@ int rand(void);
 void srand(unsigned);
 void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
 void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 }
 #endif
 #endif

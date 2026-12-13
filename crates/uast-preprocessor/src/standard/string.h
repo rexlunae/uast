@@ -2,7 +2,7 @@
 #ifndef __UAST_STRING_H
 #define __UAST_STRING_H
 #include <stddef.h>
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 extern "C" {
 #endif
 void *memcpy(void *, const void *, size_t);
@@ -29,7 +29,7 @@ char *strtok(char *, const char *);
 char *strdup(const char *);
 char *strndup(const char *, size_t);
 char *strerror(int);
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 }
 #endif
 #endif

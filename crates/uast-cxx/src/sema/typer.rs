@@ -3089,7 +3089,7 @@ impl Typer<'_> {
         let spelled = super::builder::spelling(name);
         let scope_here = self.ev.ctx.scope;
         let s = self.sema();
-        let found = match s.entity(e).parent {
+        let mut found = match s.entity(e).parent {
             Some(p) => {
                 let scope = match s.entity(p).kind {
                     EntityKind::Namespace { first, .. } => first,
@@ -3103,6 +3103,19 @@ impl Typer<'_> {
             }
             None => vec![e],
         };
+        // A qualified name's overloads are those of the scope it names
+        // (`std::sqrt`: `std`'s `using ::sqrt;` beside its own
+        // `float sqrt(float)`), wherever a using-declaration among them
+        // leads.
+        if name.parts.len() > 1 {
+            let prefix = crate::syntax::Name {
+                global: name.global,
+                parts: name.parts[..name.parts.len() - 1].to_vec(),
+            };
+            if let Some(q) = s.find_scope_entity(&prefix, scope_here) {
+                found.extend(s.lookup_in(q, &spelled));
+            }
+        }
         let s = self.sema();
         let mut out = vec![];
         for f in found {

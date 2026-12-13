@@ -3,7 +3,7 @@
 #ifdef NDEBUG
 #define assert(e) ((void)0)
 #else
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 extern "C" void abort(void);
 #else
 void abort(void);

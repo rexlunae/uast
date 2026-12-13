@@ -2802,3 +2802,42 @@ fn floating_literals_are_rust_floats() {
     );
     has(&main, &["1.5f64", "0.5f64", "0.001f64", "0.25f64"]);
 }
+
+/// The models' C++ overloads: `float` and `long double` forms of the
+/// `<cmath>` functions, integral arguments computed as `double`, `long`
+/// forms of `std::abs`, and `max_align_t` as x86-64 Linux lays it out.
+#[test]
+fn standard_headers_overload_as_cxx_does() {
+    translated(
+        "standard_overloads",
+        "#include <cmath>\n#include <cstdlib>\n#include <cstddef>\n\
+         int main() {\n\
+             return (int)(sizeof(std::sqrt(1.0f)) + sizeof(std::sqrt(9)) + sizeof(std::pow(2.0f, 1.0f))\n\
+                 + sizeof(std::pow(2, 3)) + sizeof(std::abs(1L)) + sizeof(std::abs(1.0f))\n\
+                 + sizeof(max_align_t) + alignof(max_align_t));\n\
+         }\n",
+    );
+}
+
+/// The standard streams are objects of the C library that a translated
+/// program cannot name yet: a program that names one is refused, not
+/// given a null stand-in.
+#[test]
+fn the_standard_streams_are_refused() {
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        "#include <cstdio>\nint main() { return fputs(\"x\", stderr); }\n".to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let error = match uast_cxx::lower::lower_classes(&mut sema, "main") {
+        Ok(_) => panic!("stderr was lowered"),
+        Err(e) => e.to_string(),
+    };
+    assert!(error.contains("stderr"), "{error}");
+}

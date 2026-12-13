@@ -10,12 +10,12 @@ typedef long fpos_t;
 #define SEEK_SET 0
 #define SEEK_CUR 1
 #define SEEK_END 2
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 extern "C" {
 #endif
-extern FILE *stdin;
-extern FILE *stdout;
-extern FILE *stderr;
+/* stdin, stdout and stderr are not modelled: they are objects of the C
+   library that a translated program has no way to name yet, and a null
+   stand-in would be wrong, so a program that names one is refused. */
 int printf(const char *, ...);
 int fprintf(FILE *, const char *, ...);
 int sprintf(char *, const char *, ...);
@@ -53,7 +53,7 @@ int rename(const char *, const char *);
 FILE *tmpfile(void);
 int setvbuf(FILE *, char *, int, size_t);
 void setbuf(FILE *, char *);
-#ifdef __cplusplus
+#ifdef __UAST_CXX
 }
 #endif
 #endif

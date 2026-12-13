@@ -32,6 +32,8 @@ using ::strtof;
 using ::abs;
 using ::labs;
 using ::llabs;
+inline long abs(long x) { return ::labs(x); }
+inline long long abs(long long x) { return ::llabs(x); }
 using ::rand;
 using ::srand;
 using ::qsort;
