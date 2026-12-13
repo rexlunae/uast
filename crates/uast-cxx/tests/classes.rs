@@ -2782,3 +2782,22 @@ fn standard_headers_declare_the_standard_types() {
          }\n",
     );
 }
+
+/// A floating literal is the binary64 it spells, written in Rust as the
+/// shortest spelling that reads back as the same value; a `float` one is
+/// that value rounded once to binary32. Both compute as the C++ does.
+#[test]
+fn floating_literals_are_rust_floats() {
+    let (main, _) = translated(
+        "floating_literals",
+        "double half(double x) { return x * 0.5; }\n\
+         int main() {\n\
+             double d = 1.5 * 2;\n\
+             float f = 2.5f;\n\
+             double tiny = 1e-3;\n\
+             double neg = -0.25;\n\
+             return (int)(d + f * 2 + half(9.0) + tiny * 1000 + neg * 4);\n\
+         }\n",
+    );
+    has(&main, &["1.5f64", "0.5f64", "0.001f64", "0.25f64"]);
+}
