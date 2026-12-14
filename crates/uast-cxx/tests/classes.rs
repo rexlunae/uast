@@ -3405,3 +3405,39 @@ fn a_returned_local_given_another_value_stays_bound() {
          int main() { int a = 1, b = 2; redirect(&a, &b); return a * 10 + b; }\n",
     );
 }
+
+/// A named `std::initializer_list` made from braces is over the array
+/// the braces make, which lives as long as the variable: read in later
+/// statements, and given to a vector.
+#[test]
+fn a_named_initializer_list_holds_its_elements() {
+    evaluated_both(
+        "named_initializer_list",
+        "#include <initializer_list>\n#include <vector>\n\
+         int main() {\n\
+           std::initializer_list<int> items{7, 9};\n\
+           std::initializer_list<int> more = {1, 2, 3};\n\
+           std::vector<int> v(items);\n\
+           int s = 0;\n\
+           for (int x : more) s += x;\n\
+           return (int)items.size() * 100 + v[1] * 10 + s + (int)more.size();\n\
+         }\n",
+    );
+}
+
+/// Character types other than `char` compare by their own values:
+/// `signed char` with its sign, and `char8_t` as itself.
+#[test]
+fn other_character_strings_compare_by_their_values() {
+    evaluated_both(
+        "other_character_strings",
+        "#include <string>\n\
+         int main() {\n\
+           signed char low[] = {-5, 0}, high[] = {5, 0};\n\
+           std::basic_string<signed char> a(low), b(high);\n\
+           char8_t text[] = {1, 0};\n\
+           std::basic_string<char8_t> c(text), d(text);\n\
+           return (a.compare(b) < 0 ? 1 : 0) + (c.compare(d) == 0 ? 10 : 0);\n\
+         }\n",
+    );
+}
