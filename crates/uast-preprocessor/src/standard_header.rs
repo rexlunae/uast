@@ -150,6 +150,14 @@ impl StandardHeader {
     /// The path the model is read as: absolute, so that it is never taken
     /// for a file of the translated tree, and under no real directory.
     pub fn path(self) -> std::path::PathBuf {
-        std::path::Path::new("/<uast standard library>").join(self.name())
+        std::path::Path::new(MODELS).join(self.name())
+    }
+
+    /// Whether `path` is where a model is read as.
+    pub fn is_model_path(path: &std::path::Path) -> bool {
+        path.parent() == Some(std::path::Path::new(MODELS))
     }
 }
+
+/// The directory, under no real one, that the models are read as being in.
+const MODELS: &str = "/<uast standard library>";
