@@ -133,8 +133,10 @@ impl Body<'_, '_> {
 
     /// A named `std::initializer_list<element>` of class type `t` at
     /// `target`, initialized from the braced list `items`: its array
-    /// lives as long as the variable does, which only a temporary of
-    /// elements that nothing destroys does here.
+    /// lives as long as the variable does, which a frame temporary of
+    /// elements that nothing destroys does for a local. A list of
+    /// elements that are destroyed, or one of static duration, is
+    /// refused.
     pub(crate) fn named_initializer_list(
         &mut self,
         items: Vec<Tokens>,
@@ -144,16 +146,23 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<()> {
-        let mark = self.temporaries.len();
-        let object = self.address(target);
-        self.fill_initializer_list(items, t, element, object, at, out)?;
-        if self.temporaries.len() > mark {
+        if self.needs_cleanup(element) {
             return Err(self.unsupported(
                 at,
                 "a named `initializer_list` of elements that are destroyed",
             ));
         }
-        Ok(())
+        // A global or static list outlives the frame that makes its
+        // array.
+        if let super::Lvalue::Memory(address) = target
+            && let uast_semantic::ExpressionKind::Address(place) = &address.kind
+            && place.path.is_empty()
+            && self.p.program.globals.iter().any(|g| g.name == place.root)
+        {
+            return Err(self.unsupported(at, "a global or static `initializer_list`"));
+        }
+        let object = self.address(target);
+        self.fill_initializer_list(items, t, element, object, at, out)
     }
 
     /// Fills the `std::initializer_list` at `object` with a temporary
