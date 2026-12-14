@@ -3372,6 +3372,8 @@ int main() {
     return (int)s.size() + (int)word.size() * 10 + n + total * 3 + (int)buffer.str().size();
 }
 "#,
+    );
+}
 
 /// Strings order their characters as `char_traits<char>` does, by their
 /// unsigned values, so UTF-8 text sorts after ASCII.
