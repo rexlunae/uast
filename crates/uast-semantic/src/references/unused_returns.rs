@@ -54,9 +54,11 @@ pub(crate) fn drop_unused_returns(program: &mut Program, claims: &Claims) {
         // statement, or given back by a function being dropped.
         let mut dropped: HashMap<String, usize> = HashMap::new();
         let mut keeps = BTreeSet::new();
-        let mut walk = |body: &[Statement], giving: bool, name: Option<&str>| {
+        let mut walk = |body: &[Statement], giving: bool, name: Option<&str>, given: &[&str]| {
             let reads = reads_of(body);
             let returned = returned_names(body, &reads);
+            let passed = passed_on(body, given);
+            let calls_given = calls_given_back(body, &returned, &dropping);
             crate::names::each_statement(body, &mut |statement| match statement {
                 Statement::Evaluate { value } => {
                     if let K::Call { function, .. } = &value.kind {
@@ -79,7 +81,8 @@ pub(crate) fn drop_unused_returns(program: &mut Program, claims: &Claims) {
                     K::Call { function, .. } if dropping.contains(function) => {
                         *dropped.entry(function.clone()).or_default() += 1;
                     }
-                    _ if pure(value) => {}
+                    _ if pure(value, &passed) => {}
+                    K::Name(name) if calls_given.contains(name) => {}
                     _ => {
                         keeps.extend(name.map(str::to_string));
                     }
@@ -87,10 +90,15 @@ pub(crate) fn drop_unused_returns(program: &mut Program, claims: &Claims) {
                 _ => {}
             });
         };
-        walk(&program.body, false, None);
+        walk(&program.body, false, None, &[]);
         for function in &program.functions {
             let giving = dropping.contains(&function.name);
-            walk(&function.body, giving, Some(&function.name));
+            let given: Vec<&str> = function
+                .parameters
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect();
+            walk(&function.body, giving, Some(&function.name), &given);
         }
         let before = dropping.len();
         dropping.retain(|name| {
@@ -192,13 +200,78 @@ fn calls_made(body: &mut [Statement], dropping: &BTreeSet<String>) {
     }
 }
 
-/// Whether reading `e` does nothing but read: what a `Return` of a
-/// dropped function may leave unread.
-fn pure(e: &Expression) -> bool {
+/// Whether `e` is what a `Return` of a dropped function may leave
+/// unread: a literal, a zero, or what the function was given (a
+/// parameter, or a name bound to one), never what it made, which may
+/// own what it reaches.
+fn pure(e: &Expression, passed: &BTreeSet<String>) -> bool {
     match &e.kind {
-        K::Name(_) | K::Literal(_) | K::Zero(_) => true,
-        K::Convert { value, .. } => pure(value),
+        K::Name(name) => passed.contains(name),
+        K::Literal(_) | K::Zero(_) => true,
+        K::Convert { value, .. } => pure(value, passed),
         _ => false,
+    }
+}
+
+/// The names among `returned` (read only to be given back) that hold
+/// what a call of a function being dropped gave: `let t = f(); let u =
+/// t; return u;`.
+fn calls_given_back(
+    body: &[Statement],
+    returned: &BTreeSet<String>,
+    dropping: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    crate::names::each_statement(body, &mut |statement| {
+        if let Statement::Let { name, value, .. } = statement
+            && returned.contains(name)
+            && matches!(&value.kind, K::Call { function, .. } if dropping.contains(function))
+        {
+            names.insert(name.clone());
+        }
+    });
+    loop {
+        let before = names.len();
+        crate::names::each_statement(body, &mut |statement| {
+            if let Statement::Let { name, value, .. } = statement
+                && returned.contains(name)
+                && let K::Name(from) = &value.kind
+                && names.contains(from)
+            {
+                names.insert(name.clone());
+            }
+        });
+        if names.len() == before {
+            return names;
+        }
+    }
+}
+
+/// The parameters `given`, and the names of `body` bound to one of them
+/// (`let t = this;`).
+fn passed_on(body: &[Statement], given: &[&str]) -> BTreeSet<String> {
+    let mut names: BTreeSet<String> = given.iter().map(|g| g.to_string()).collect();
+    let mut bound: HashMap<String, usize> = HashMap::new();
+    crate::names::each_statement(body, &mut |statement| {
+        if let Statement::Let { name, .. } | Statement::Assign { name, .. } = statement {
+            *bound.entry(name.clone()).or_default() += 1;
+        }
+    });
+    names.retain(|name| !bound.contains_key(name));
+    loop {
+        let before = names.len();
+        crate::names::each_statement(body, &mut |statement| {
+            if let Statement::Let { name, value, .. } = statement
+                && bound.get(name) == Some(&1)
+                && let K::Name(from) = &value.kind
+                && names.contains(from)
+            {
+                names.insert(name.clone());
+            }
+        });
+        if names.len() == before {
+            return names;
+        }
     }
 }
 

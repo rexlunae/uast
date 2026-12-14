@@ -577,6 +577,28 @@ Tested in `uast-cxx/tests/classes.rs`:
 `&mut i32` and `back() const` gives `&i32`, and
 `a_vector_element_is_assigned_another`.
 
+#### 2.3g Addresses no call reads (implemented)
+
+A C++ member function that gives back `*this` (`operator+=`,
+`operator=`, `append`) gives the address of its object, which would
+make the object an address that escapes. Before the references are
+inferred, a function that gives an address is made to give nothing
+when no call of it reads what it gives: every call is a statement, a
+binding never read, or given back (directly or through bindings of one
+name to another) by a function made so too, found as a greatest fixed
+point. Each `Return` of such a function then gives nothing, after
+making the call it gave back, if it gave one. A function whose address
+is taken, that is exported, or one of whose `Return`s gives anything
+but a name, a literal, a zero or a conversion of one is left as it is.
+Dropping a value no one reads changes nothing the program does.
+
+A call that reads it, as a chain does (`s.append(a).append(b)`), keeps
+the function as it is, and its object stays an address.
+
+Tested in `uast-cxx/tests/classes.rs`:
+`a_this_no_call_reads_is_not_given`, and the string model's
+`operator+=` and `append` in `a_string_runs_as_the_standard_library_does`.
+
 ### 2.4 Views (tranche 3, implemented)
 
 A pointer used to reach *several* values of one type, one after another,

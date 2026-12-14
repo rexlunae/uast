@@ -184,6 +184,18 @@ against the compiled Rust) cover every operation.
    index iterators.
 3. Text: `std::string`, `std::string_view`, `<cstring>` interplay
    (`c_str` as a terminated borrow), `std::to_string`, comparisons.
+   Done first: the `<string>` model, `basic_string<CharT>` over one
+   owned run of the characters and a zero after them, so a string is a
+   `Vec<i8>` (constructors from text and from strings, assignment,
+   `size`, `operator[]`, `at`, `push_back`, `append`, `+=`, `+`,
+   `substr`, `find`, `compare` and its operators); a C++ string literal
+   is constant text, so a `const char *` given only literals is `&str`;
+   a function's `*this` that no call reads is not given (0005 §2.3g).
+   Open: `c_str()` lends the whole run as an address, which the
+   inference does not follow yet (the evaluator runs it; Rust
+   generation refuses it by name); temporaries end where their full
+   expression does, so a string's destructor stays a method there;
+   `Vec<u8>` and UTF-8 text in place of `Vec<i8>`.
 4. Ownership: `unique_ptr`, `make_unique`, `optional`, `pair`, `tuple`;
    then `shared_ptr` with 0005 tranche 6.
 5. Streams: `<iostream>`, `<ostream>`, `<sstream>` output of numbers and
