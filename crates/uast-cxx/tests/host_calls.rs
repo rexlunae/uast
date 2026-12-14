@@ -442,3 +442,91 @@ int main(int argc, char** argv) {
         fs::read_to_string(Path::new(&dir_c).join("out.txt")).unwrap()
     );
 }
+
+/// A host tool shaped as Chromium's protobuf-javascript
+/// `generate-version-header` is: it reads a `package.json` whole through
+/// an `ifstream`, finds its version with a `std::regex`, writes a header
+/// through an `ofstream` and says so on `std::cout`; on a missing file it
+/// writes to `std::cerr` and exits. Both runs are as g++'s build's.
+#[test]
+fn a_version_header_host_tool_runs_as_its_build_does() {
+    let source = r##"
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <regex>
+#include <sstream>
+#include <string>
+
+std::string ReadPackageVersion(const std::string& path) {
+  std::ifstream file(path);
+  if (!file.is_open()) {
+    std::cerr << "Error: Could not open " << path << std::endl;
+    exit(1);
+  }
+  std::stringstream buffer;
+  buffer << file.rdbuf();
+  std::string content = buffer.str();
+  std::regex version_regex(R"#("version"\s*:\s*"([^"]+)")#");
+  std::smatch match;
+  if (std::regex_search(content, match, version_regex)) {
+    return match[1].str();
+  }
+  std::cerr << "Error: Could not find version in " << path << std::endl;
+  exit(1);
+}
+
+void WriteHeader(const std::string& path, const std::string& version) {
+  std::ofstream file(path);
+  if (!file.is_open()) {
+    std::cerr << "Error: Could not write to " << path << std::endl;
+    exit(1);
+  }
+  file << "#ifndef VERSION_H_\n"
+       << "#define VERSION_H_\n"
+       << "const char* const kVersion = \"" << version << "\";\n"
+       << "#endif\n";
+}
+
+int main(int argc, char* argv[]) {
+  if (argc != 3) {
+    std::cerr << "Usage: " << argv[0] << " <package_json> <header>" << std::endl;
+    return 1;
+  }
+  std::string package = argv[1];
+  std::string header = argv[2];
+  std::string version = ReadPackageVersion(package);
+  WriteHeader(header, version);
+  std::cout << "Generated " << header << " with version " << version << std::endl;
+  return 0;
+}
+"##;
+    let package = "{\n  \"name\": \"google-protobuf\",\n  \"version\": \"4.0.0-rc.2\",\n  \"main\": \"x.js\"\n}\n";
+    let mut runs = vec![];
+    for name in ["tool-compiled", "tool-evaluated"] {
+        let dir = scratch(name);
+        fs::write(Path::new(&dir).join("package.json"), package).unwrap();
+        let json = format!("{dir}/package.json");
+        let header = format!("{dir}/version.h");
+        let missing = format!("{dir}/none.json");
+        let (ok, failed) = if name == "tool-compiled" {
+            (
+                compiled_apart("tool", source, &[&json, &header]),
+                compiled_apart("tool", source, &[&missing, &header]),
+            )
+        } else {
+            (
+                evaluated_apart(source, &[&json, &header]),
+                evaluated_apart(source, &[&missing, &header]),
+            )
+        };
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap().replace(&dir, "DIR");
+        runs.push((
+            (ok.0, text(ok.1), text(ok.2)),
+            (failed.0, text(failed.1), text(failed.2)),
+            fs::read_to_string(Path::new(&dir).join("version.h")).unwrap(),
+        ));
+    }
+    assert_eq!(runs[1], runs[0]);
+    assert!(runs[1].2.contains("\"4.0.0-rc.2\""), "{}", runs[1].2);
+}
