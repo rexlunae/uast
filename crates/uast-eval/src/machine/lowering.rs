@@ -616,6 +616,48 @@ impl<'p> Lowering<'p> {
                     }
                     _ => None,
                 };
+                // An owner held in memory (a field of a record): the
+                // block moves, and the slot holds where it went.
+                if element.is_none()
+                    && !place.path.is_empty()
+                    && let Some(owner) = self.reached(&place.root, &place.path)
+                    && self.owns(owner)
+                    && let Some(ValueType::Aggregate(id)) = self.access_target(owner)
+                    && let Some(TypeDefinition::Run { element, .. }) = self.shape.definition(id)
+                    && let Some((slot, _)) = self.place(place, span)
+                {
+                    let element = *element;
+                    let at = self.made("slot");
+                    let (count, _, _) = self.expression(count);
+                    let (each, _, _) = self.expression(each);
+                    let (size, align) = self.layout(element);
+                    let kind = self.piece(element);
+                    let held = call(
+                        O::Load,
+                        vec![scalar(Scalar::Pointer), name(&at, span)],
+                        span,
+                    );
+                    let moved = call(
+                        O::Resize,
+                        vec![held, count, int(size), int(align), piece(kind), each],
+                        span,
+                    );
+                    return vec![
+                        S::Let {
+                            name: at.clone(),
+                            value_type: None,
+                            value: slot,
+                            span,
+                        },
+                        S::Evaluate {
+                            value: call(
+                                O::Store,
+                                vec![scalar(Scalar::Pointer), name(&at, span), moved],
+                                span,
+                            ),
+                        },
+                    ];
+                }
                 let Some(element) = element else {
                     return vec![S::Evaluate {
                         value: unsupported("a resize of what is not an owner of a run", span),

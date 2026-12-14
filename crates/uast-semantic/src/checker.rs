@@ -1234,15 +1234,21 @@ impl<'a> Checker<'a> {
             return;
         };
         let element = match self.access(ty, expression.span) {
-            Some((target, Hold::Owned, false)) if place.path.is_empty() => self.run(target),
+            Some((target, Hold::Owned, false)) => self.run(target),
             _ => None,
         };
+        if element.is_some() && self.read_only(place) {
+            self.error(
+                expression.span,
+                "an owner reached through a reference that only reads is not resized",
+            );
+        }
         match element {
             Some(element) => self.each(value, element),
             None => {
                 self.error(
                     expression.span,
-                    "only a variable that owns a run, and always holds one, is resized",
+                    "only a variable or a field that owns a run, and always holds one, is resized",
                 );
                 self.expression(value);
             }

@@ -2719,9 +2719,9 @@ fn an_owner_resizes_the_run_it_holds() {
         .insert(0, resize("xs", int(1, 32), int(0, 32)));
     let errors = borrowed.check().expect_err("a borrowed run resized");
     assert!(
-        errors
-            .iter()
-            .any(|d| d.message.contains("only a variable that owns a run")),
+        errors.iter().any(|d| d
+            .message
+            .contains("only a variable or a field that owns a run")),
         "{errors:?}"
     );
 }
@@ -6825,4 +6825,159 @@ fn an_owner_counts_and_duplicates_its_run() {
         errors.iter().any(|d| d.message.contains("is counted")),
         "{errors:?}"
     );
+}
+
+/// A record holds an owner of a run in a field, which a function that
+/// borrows the record grows, writes and counts: a struct with a `Vec`
+/// field and `self.items.resize(..)` in Rust, a slot holding the block's
+/// address in the evaluator, which moves the block and writes the slot.
+#[test]
+fn a_field_owns_a_run_that_grows() {
+    let run = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let bag = ValueType::Aggregate(TypeId(2));
+    let lent = ValueType::Reference(TypeId(3));
+    let items = |through: bool| Place {
+        root: if through { "b" } else { "bag" }.into(),
+        path: if through {
+            vec![Projection::Target, Projection::Field("items".into())]
+        } else {
+            vec![Projection::Field("items".into())]
+        },
+    };
+    let count = |through: bool| {
+        e(ExpressionKind::Count {
+            place: items(through),
+            value_type: I32,
+        })
+    };
+    let push = function(
+        "push",
+        &[("b", lent), ("v", I32)],
+        ValueType::Unit,
+        vec![
+            bind("n", I32, count(true)),
+            Statement::Evaluate {
+                value: e(ExpressionKind::Resize {
+                    place: items(true),
+                    count: Box::new(add(name("n"), int(1, 32))),
+                    value: Box::new(int(0, 32)),
+                }),
+            },
+            Statement::Set {
+                place: Place {
+                    root: "b".into(),
+                    path: vec![
+                        Projection::Target,
+                        Projection::Field("items".into()),
+                        Projection::Target,
+                        Projection::Index(name("n")),
+                    ],
+                },
+                value: name("v"),
+                span: Span::EMPTY,
+            },
+        ],
+    );
+    let borrow = || {
+        e(ExpressionKind::Borrow {
+            place: Place {
+                root: "bag".into(),
+                path: vec![],
+            },
+            value_type: lent,
+        })
+    };
+    let filled = function(
+        "filled",
+        &[],
+        I32,
+        vec![
+            bind(
+                "bag",
+                bag,
+                e(ExpressionKind::Record {
+                    value_type: bag,
+                    fields: vec![(
+                        "items".into(),
+                        e(ExpressionKind::Own {
+                            value: Box::new(e(ExpressionKind::Repeat {
+                                value: Box::new(int(0, 32)),
+                                count: Box::new(int(0, 32)),
+                                value_type: run,
+                            })),
+                            value_type: owner,
+                        }),
+                    )],
+                }),
+            ),
+            Statement::Evaluate {
+                value: call("push", vec![borrow(), int(5, 32)]),
+            },
+            Statement::Evaluate {
+                value: call("push", vec![borrow(), int(7, 32)]),
+            },
+            ret(add(
+                binary(BinaryOp::Multiply, count(false), int(10, 32)),
+                e(ExpressionKind::Index {
+                    value: Box::new(e(ExpressionKind::Target {
+                        reference: Box::new(e(ExpressionKind::Field {
+                            value: Box::new(name("bag")),
+                            field: "items".into(),
+                        })),
+                    })),
+                    index: Box::new(int(1, 32)),
+                }),
+            )),
+        ],
+    );
+    let built = Program {
+        functions: vec![
+            push,
+            filled,
+            function("run", &[], I32, vec![ret(call("filled", vec![]))]),
+        ],
+        types: vec![
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+            TypeDefinition::Record {
+                name: "Bag".into(),
+                fields: vec![Field {
+                    name: "items".into(),
+                    value_type: owner,
+                }],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: bag,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    built.check().expect("checks");
+    assert_eq!(evaluated(&built), 27);
+    let mut running = built.clone();
+    running.body.push(Statement::Evaluate {
+        value: call("run", vec![]),
+    });
+    let before = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    interpreter
+        .run(running)
+        .unwrap_or_else(|e| panic!("{:?}", e.value));
+    assert_eq!(interpreter.live_blocks(), before.live_blocks());
+    let (status, main) = compiled(&built, "field_run");
+    assert_eq!(status, 27, "{main}");
+    assert!(main.contains("items : Vec < i32 >"), "{main}");
 }
