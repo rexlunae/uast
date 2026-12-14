@@ -1096,10 +1096,14 @@ fn bridged(files: &[(&str, &'static str)], include_dirs: &[&str]) -> Result<Prep
         cplusplus: true,
         ..Config::default()
     };
+    bridged_with(files, &config)
+}
+
+fn bridged_with(files: &[(&str, &'static str)], config: &Config) -> Result<Preprocessed, Error> {
     let mut host = Bridges(Memory(
         files.iter().map(|(p, s)| (PathBuf::from(p), *s)).collect(),
     ));
-    preprocess(Path::new(files[0].0), &config, &mut host)
+    preprocess(Path::new(files[0].0), config, &mut host)
 }
 
 /// A bridge's headers are found as its unwritten header would find them:
@@ -1294,6 +1298,49 @@ fn the_cxx_library_comes_from_uast_s_models_first() {
     };
     let error = run_with(&files, &default).unwrap_err().to_string();
     assert!(error.contains("the tree copy was read"), "{error}");
+    // A C++ library's `<stdlib.h>` wrapper comes first on the search path
+    // and includes `<cstdlib>` back: the model of `<cstdlib>` still reads
+    // the model of `<stdlib.h>`, never the wrapper, so the C names are
+    // declared.
+    let wrapped = [
+        (
+            "main.cc",
+            "#include <cstdlib>
+int main() { return EXIT_FAILURE; }
+",
+        ),
+        (
+            "libcxx/stdlib.h",
+            "#ifndef WRAPPER
+#define WRAPPER
+#include <cstdlib>
+#endif
+",
+        ),
+    ];
+    let unit = run_with(&wrapped, &config).unwrap();
+    assert!(unit.text.contains("void *malloc"), "{}", unit.text);
+    assert!(unit.text.contains("return 1;"), "{}", unit.text);
+    // A cxx bridge's include of a C++ library header with no model is
+    // refused by name too, even where missing includes are kept.
+    let bridge = [
+        ("main.cc", "#include \"glue.rs.h\"\n"),
+        (
+            "glue.rs",
+            "#[cxx::bridge]\nmod ffi {\n    unsafe extern \"C++\" {\n        include!(<regex>);\n    }\n}\n",
+        ),
+        ("rust/cxx.h", "#pragma once\nint cxx;\n"),
+    ];
+    let kept = Config {
+        include_dirs: vec![PathBuf::from(".")],
+        keep_missing_includes: true,
+        ..config.clone()
+    };
+    let error = bridged_with(&bridge, &kept).unwrap_err().to_string();
+    assert!(
+        error.contains("uast has no model of the C++ library header <regex> yet, which the cxx bridge"),
+        "{error}"
+    );
     assert_eq!(
         crate::CxxLibraryHeader::from_name("string_view"),
         Some(crate::CxxLibraryHeader::StringView)
