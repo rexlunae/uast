@@ -189,6 +189,40 @@ impl Memory {
         Some((at, kept as u64))
     }
 
+    /// Cuts the block that starts at `address` to its first `size` bytes,
+    /// where it is: what is in them stays where it was, as a `Vec`'s
+    /// elements do when it is truncated, and what only the bytes cut off
+    /// held ends with them. Whether there is such a block, no shorter.
+    pub(crate) fn shrink(&mut self, address: u64, size: u64) -> bool {
+        let Ok(size) = usize::try_from(size) else {
+            return false;
+        };
+        let Some(block) = self.blocks.get_mut(&address) else {
+            return false;
+        };
+        if size > block.len() {
+            return false;
+        }
+        let old = std::mem::take(block);
+        block.extend_from_slice(&old[..size]);
+        let mut ended = vec![];
+        if let Some(held) = self.held.get_mut(&address) {
+            held.retain(|child| {
+                let cut = holds(&old, size.., *child) && !holds(&old, ..size, *child);
+                if cut {
+                    ended.push(*child);
+                }
+                !cut
+            });
+        }
+        for child in ended {
+            if self.owner.get(&child) == Some(&Holder::Block(address)) {
+                self.free(child);
+            }
+        }
+        true
+    }
+
     /// Ends the block that starts at `address` when the block `part`
     /// lies in holds it: what an owner written over reached.
     pub(crate) fn release(&mut self, part: u64, address: u64) {
