@@ -457,7 +457,12 @@ impl Fields<'_> {
                         return None;
                     }
                 }
-                _ => return None,
+                // An index of one-byte elements, which no product scales.
+                _ => {
+                    if index.replace((part.clone(), 1)).is_some() {
+                        return None;
+                    }
+                }
             }
         }
         let (place, part) = field?;

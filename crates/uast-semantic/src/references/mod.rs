@@ -48,6 +48,7 @@ mod return_source;
 mod rewriter;
 mod scanner;
 mod slots;
+mod unused_returns;
 
 use accesses::Accesses;
 use addressed::Addressed;
@@ -1589,6 +1590,7 @@ pub(crate) fn inferences() -> usize {
 
 /// See [`Program::infer_references`].
 pub(crate) fn infer(program: &mut Program, claims: &Claims) -> Vec<Fallback> {
+    unused_returns::drop_unused_returns(program, claims);
     let fallbacks = inferred(program, claims, true);
     // Each report names what it is of, but the one that says nothing is
     // changed.
