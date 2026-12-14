@@ -154,6 +154,29 @@ impl Interpreter {
                         self.scalar_bytes(kind, &value)?
                     }
                 };
+                // An owner that holds the empty run holds no block: the
+                // run's first block is a new one, held where the owner
+                // is (an owner in memory holds it once written there).
+                if old == 0 {
+                    let lasting = matches!(values.get(6), Some(Value::Bool(true)));
+                    let Some(total) = count.checked_mul(size) else {
+                        return Err(self.error(ErrorKind::Memory, "out of addresses"));
+                    };
+                    let at = if lasting {
+                        match self.memory.allocate_lasting(total, align) {
+                            Some(at) => at,
+                            None => return Err(self.error(ErrorKind::Memory, "out of addresses")),
+                        }
+                    } else {
+                        self.machine_allocate(total, align)?
+                    };
+                    if each.iter().any(|byte| *byte != 0) {
+                        for i in 0..count {
+                            self.put(at + i * size, &each)?;
+                        }
+                    }
+                    return Ok(Value::Int(i128::from(at)));
+                }
                 let moved = count
                     .checked_mul(size)
                     .and_then(|total| self.memory.replace(old, total, align));
@@ -430,6 +453,52 @@ impl Interpreter {
                         ));
                     }
                 }
+            }
+            O::Count => {
+                let run = address(self, 0)?;
+                let size = address(self, 1)?;
+                if run == 0 {
+                    return Ok(Value::Int(0));
+                }
+                let Some(held) = self.memory.block_size(run) else {
+                    return Err(self.error(
+                        ErrorKind::Memory,
+                        &format!("counting {run:#x}, which is not the start of a live block"),
+                    ));
+                };
+                Value::Int(i128::from(held.checked_div(size).unwrap_or(0)))
+            }
+            O::RunCount => {
+                let run = address(self, 0)?;
+                let size = address(self, 1)?;
+                if run == 0 {
+                    Value::Int(0)
+                } else {
+                    let Some(held) = self.memory.block_size(run) else {
+                        return Err(self.error(
+                            ErrorKind::Memory,
+                            &format!("counting {run:#x}, which is not the start of a live block"),
+                        ));
+                    };
+                    Value::Int(i128::from(held.checked_div(size).unwrap_or(0)))
+                }
+            }
+            O::Duplicate => {
+                let run = address(self, 0)?;
+                let align = address(self, 1)?;
+                if run == 0 {
+                    return Ok(Value::Int(0));
+                }
+                let Some(held) = self.memory.block_size(run) else {
+                    return Err(self.error(
+                        ErrorKind::Memory,
+                        &format!("duplicating {run:#x}, which is not the start of a live block"),
+                    ));
+                };
+                let bytes = self.bytes(run, held)?;
+                let at = self.machine_allocate(held, align)?;
+                self.put(at, &bytes)?;
+                Value::Int(i128::from(at))
             }
             O::Measure => {
                 let run = address(self, 0)?;

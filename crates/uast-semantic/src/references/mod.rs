@@ -1453,6 +1453,9 @@ fn inferred(program: &mut Program, claims: &Claims, attributing: bool) -> Vec<Fa
     // each try takes those left to own, and drops the ones the program's
     // uses then refute.
     let (mut parts, mut refuted) = fields::candidates(program, claims);
+    // The fields among them whose uses show they hold several values:
+    // each owns a run, which is never null.
+    let mut runs: BTreeSet<slots::Part> = BTreeSet::new();
     // Each method written out for one record, with the function it
     // calls: a call of the one may become a call of the other.
     let direct: Vec<(String, String)> = Dispatch::read(program, claims)
@@ -1469,6 +1472,13 @@ fn inferred(program: &mut Program, claims: &Claims, attributing: bool) -> Vec<Fa
             .iter()
             .filter_map(|part| {
                 let target = *claims.fields.get(&part.0)?.get(&part.1)?;
+                if runs.contains(part) {
+                    let run = made.run(&mut tried, target, false, false);
+                    return Some((
+                        part.clone(),
+                        made.access(&mut tried, run, Hold::Owned, false),
+                    ));
+                }
                 Some((
                     part.clone(),
                     made.access(&mut tried, target, Hold::Owned, true),
@@ -1476,7 +1486,15 @@ fn inferred(program: &mut Program, claims: &Claims, attributing: bool) -> Vec<Fa
             })
             .collect();
         let mut fallbacks = infer_with(&mut tried, claims, &owning);
-        let fell = fields::rewrite(&mut tried, claims, &owning);
+        let mut several = BTreeSet::new();
+        let fell = fields::rewrite(&mut tried, claims, &owning, &mut several);
+        // Tried again with the fields that hold several values owning
+        // runs.
+        several.retain(|part| parts.contains(part));
+        if !several.is_empty() {
+            runs.extend(several);
+            continue;
+        }
         if !fell.is_empty() {
             for (part, reason) in fell {
                 parts.remove(&part);

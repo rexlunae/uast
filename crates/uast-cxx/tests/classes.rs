@@ -1166,7 +1166,11 @@ fn a_copy_of_an_object_writes_its_own_number() {
         "interface_copied",
         include_str!("classes/interface_copied.cc"),
     );
-    assert_eq!(fallbacks, Vec::<String>::new());
+    // The pointer member reaches a number the object does not own.
+    assert_eq!(
+        fallbacks,
+        ["`seen` in `Mixed` stays an address: it is used as an address in its own right"]
+    );
     has(
         &main,
         &[
@@ -2956,4 +2960,100 @@ fn the_standard_streams_are_refused() {
         Err(e) => e.to_string(),
     };
     assert!(error.contains("stderr"), "{error}");
+}
+
+/// A class over a buffer it grows with `realloc` and frees in its
+/// destructor: the field is a `Vec`, as it is for a C struct.
+#[test]
+fn a_class_field_owns_a_run() {
+    let (main, reports) = translated(
+        "class_owned_run",
+        "#include <cstdlib>\n#include <cstddef>\n\
+         struct IntVec {\n\
+           int* data; size_t len;\n\
+           IntVec() : data(nullptr), len(0) {}\n\
+           ~IntVec() { free(data); }\n\
+           void push(int v) { data = (int*)realloc(data, (len + 1) * sizeof(int)); data[len] = v; len++; }\n\
+           int at(size_t i) const { return data[i]; }\n\
+         };\n\
+         int main() { IntVec v; v.push(3); v.push(4); return v.at(0) + v.at(1) + (int)v.len; }\n",
+    );
+    assert!(reports.is_empty(), "{reports:?}");
+    for expected in [
+        "pub struct IntVec { pub data : Vec < i32 > , pub len : u64 }",
+        "fn push ( & mut self , mut v__1 : i32 ) { self . data . resize (",
+        "self . data [ ( self . len as i64 ) as usize ] = v__1 ;",
+        "let mut t__2 : i32 = self . data [ ( i__1 as i64 ) as usize ] ;",
+        // Freed in the destructor: the empty run.
+        "self . data = std :: vec :: Vec :: new ( ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
+/// The program `source` lowered with classes kept, checked to give what
+/// the C++ compiler's build of it gives in the evaluator, before and
+/// after its references are inferred: with what the inference reports.
+fn evaluated_both(name: &str, source: &str) -> (Program, String, Vec<String>) {
+    let expected = built(name, source);
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered =
+        uast_cxx::lower::lower_classes(&mut sema, "main").unwrap_or_else(|e| panic!("{name}: {e}"));
+    let mut program = lowered.program;
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{name} checks: {e:?}"));
+    assert_eq!(evaluated(&program, &lowered.entry), expected, "{name}");
+    let fallbacks = program.infer_references();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{name} checks with references: {e:?}"));
+    assert_eq!(
+        evaluated(&program, &lowered.entry),
+        expected,
+        "{name} with references"
+    );
+    let reports = fallbacks.iter().map(ToString::to_string).collect();
+    (program, lowered.entry, reports)
+}
+
+/// A `std::vector` of uast's model is pushed to, indexed, counted,
+/// popped, resized and copied as the C++ compiler's own library does it.
+/// Its run is not yet a `Vec`: `operator[]` gives a reference to an
+/// element, which a function does not yet return as a borrow (spec 0006
+/// §5, tranche 2).
+#[test]
+fn a_vector_runs_as_the_standard_library_does() {
+    let (_, _, reports) = evaluated_both(
+        "std_vector",
+        "#include <vector>\n\
+         int total(const std::vector<int>& v) { int t = 0; for (size_t i = 0; i < v.size(); ++i) t += v[i]; return t; }\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.push_back(3); v.push_back(4); v.push_back(5);\n\
+           v.pop_back();\n\
+           std::vector<int> w(v);\n\
+           w.push_back(10);\n\
+           v.resize(4, 1);\n\
+           return total(v) * 10 + (int)w.size() + w.back();\n\
+         }\n",
+    );
+    assert_eq!(
+        reports,
+        [
+            "`__run` in `std__vector_int_` stays an address: it is used as an address in its own right"
+        ]
+    );
 }

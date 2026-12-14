@@ -1067,6 +1067,10 @@ impl Lowerer<'_> {
         if matches!(self.access(ty)?, Some((_, _, true))) {
             return Ok(S::leaf("identifier", "None"));
         }
+        // An owner of a run that is never null: the empty `Vec`.
+        if matches!(self.access(ty)?, Some((_, Hold::Owned, false))) && self.run_of(ty)?.is_some() {
+            return Ok(call(scoped(&["std", "vec", "Vec", "new"]), vec![]));
+        }
         Ok(match ty {
             ValueType::Fixed { bits, signedness } => integer("0", &primitive(bits, signedness)?),
             ValueType::Boolean => S::node("boolean_literal", vec![tok("false")]),
@@ -1108,6 +1112,13 @@ impl Lowerer<'_> {
                 | ValueType::Float32
                 | ValueType::Pointer => Some(self.zero(ty)?),
                 ValueType::Reference(_) if matches!(self.access(ty)?, Some((_, _, true))) => {
+                    Some(self.zero(ty)?)
+                }
+                // The empty run an owner of one that is never null holds.
+                ValueType::Reference(_)
+                    if matches!(self.access(ty)?, Some((_, Hold::Owned, false)))
+                        && self.run_of(ty)?.is_some() =>
+                {
                     Some(self.zero(ty)?)
                 }
                 _ => None,
@@ -1374,6 +1385,16 @@ impl Lowerer<'_> {
             K::Zero(ty) => self.zero(*ty)?,
             K::Text { bytes, value_type } => self.text(bytes, *value_type)?,
             K::Measure { place, value_type } => self.measure(place, *value_type, e.span)?,
+            // `v.len() as T`, of a `Vec` or a slice.
+            K::Count { place, value_type } => {
+                let (counted, _, _) = self.place(place, e.span)?;
+                cast(method(counted, "len", vec![]), self.ty(*value_type)?)
+            }
+            // `v.clone()`.
+            K::Duplicate { place, .. } => {
+                let (copied, _, _) = self.place(place, e.span)?;
+                method(copied, "clone", vec![])
+            }
             K::Repeat { .. } => bail!("a run is made only where an owner takes it"),
             // `v.resize(count as usize, value)`.
             K::Resize {
@@ -1631,6 +1652,8 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         } => place.root == name || mentions(value, name) || mentions(count, name),
         K::Address(place)
         | K::Measure { place, .. }
+        | K::Count { place, .. }
+        | K::Duplicate { place, .. }
         | K::Move { place }
         | K::Borrow { place, .. } => {
             place.root == name

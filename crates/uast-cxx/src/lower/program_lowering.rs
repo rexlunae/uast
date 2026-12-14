@@ -531,6 +531,46 @@ impl<'s> ProgramLowering<'s> {
         // A variable was named before every function there would be was
         // known: one that has the name of something called gets its own.
         self.program.name_variables_apart();
+        // The C library's functions that give and take back memory, and
+        // the models' own names for them, where the program calls them
+        // and does not define them: for the inference to check.
+        if self.typed {
+            use uast_semantic::MemoryRole;
+            for (name, role) in [
+                ("malloc", MemoryRole::Allocates { size: 0 }),
+                ("calloc", MemoryRole::AllocatesZeroed { count: 0, size: 1 }),
+                ("free", MemoryRole::Releases { pointer: 0 }),
+                (
+                    "realloc",
+                    MemoryRole::Resizes {
+                        pointer: 0,
+                        size: 1,
+                    },
+                ),
+                ("strlen", MemoryRole::Measures { pointer: 0 }),
+                ("__uast_run_release", MemoryRole::Releases { pointer: 0 }),
+                (
+                    "__uast_run_resize",
+                    MemoryRole::Resizes {
+                        pointer: 0,
+                        size: 1,
+                    },
+                ),
+                (
+                    "__uast_run_count",
+                    MemoryRole::Counts {
+                        pointer: 0,
+                        size: 1,
+                    },
+                ),
+            ] {
+                if self.program.declarations.iter().any(|d| d.name == name)
+                    && !self.program.functions.iter().any(|f| f.name == name)
+                {
+                    self.program.claims.roles.insert(name.to_string(), role);
+                }
+            }
+        }
         Ok((
             Lowered {
                 program: self.program,

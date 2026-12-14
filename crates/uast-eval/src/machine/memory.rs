@@ -94,6 +94,11 @@ impl Memory {
         self.blocks.get(&address).map(|b| b.len() as u64)
     }
 
+    /// The size of the live block that starts at `address`.
+    pub(crate) fn block_size(&self, address: u64) -> Option<u64> {
+        self.blocks.get(&address).map(|b| b.len() as u64)
+    }
+
     /// The bytes from `address` to the end of its block.
     pub(crate) fn rest(&self, address: u64) -> Option<&[u8]> {
         let (start, at) = self.locate(address, 0)?;

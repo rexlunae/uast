@@ -693,6 +693,16 @@ impl<'a> Checker<'a> {
         }
     }
     /// Whether `ty` is a reference that owns what it reaches.
+    /// Whether `ty` owns a run and is never null: its zero is the empty
+    /// run.
+    fn owns_a_run(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Reference(id) if matches!(
+            self.program.definition(id),
+            Some(TypeDefinition::Access { target, hold: Hold::Owned, nullable: false })
+                if self.run(*target).is_some()
+        ))
+    }
+
     fn owned(&self, ty: ValueType) -> bool {
         matches!(ty, ValueType::Reference(id) if matches!(
             self.program.definition(id),
@@ -1234,15 +1244,21 @@ impl<'a> Checker<'a> {
             return;
         };
         let element = match self.access(ty, expression.span) {
-            Some((target, Hold::Owned, false)) if place.path.is_empty() => self.run(target),
+            Some((target, Hold::Owned, false)) => self.run(target),
             _ => None,
         };
+        if element.is_some() && self.read_only(place) {
+            self.error(
+                expression.span,
+                "an owner reached through a reference that only reads is not resized",
+            );
+        }
         match element {
             Some(element) => self.each(value, element),
             None => {
                 self.error(
                     expression.span,
-                    "only a variable that owns a run, and always holds one, is resized",
+                    "only a variable or a field that owns a run, and always holds one, is resized",
                 );
                 self.expression(value);
             }
@@ -1732,7 +1748,52 @@ impl<'a> Checker<'a> {
                 }
                 Some(*value_type)
             }
+            ExpressionKind::Count { place, value_type } => {
+                if let Some(ty) = self.place(place, expression.span) {
+                    let run = match self.access(ty, expression.span) {
+                        Some((target, _, false)) => self.run(target),
+                        _ => None,
+                    };
+                    if run.is_none() {
+                        self.error(
+                            expression.span,
+                            "only a run an owner or a borrow always reaches is counted",
+                        );
+                    }
+                }
+                if !matches!(value_type, T::Fixed { bits: 1.., .. }) {
+                    self.error(expression.span, "a count is a fixed integer");
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Duplicate { place, value_type } => {
+                if let Some(ty) = self.place(place, expression.span) {
+                    let element = match self.access(ty, expression.span) {
+                        Some((target, Hold::Owned, false)) => self.run(target),
+                        _ => None,
+                    };
+                    match element {
+                        None => self.error(
+                            expression.span,
+                            "only an owner that always holds a run is duplicated",
+                        ),
+                        Some(element) if self.holds_owner(element) => self.error(
+                            expression.span,
+                            "a run whose elements hold owners is not duplicated",
+                        ),
+                        Some(_) if ty != *value_type => self.error(
+                            expression.span,
+                            &format!("a duplicate of a {ty:?} given as a {value_type:?}"),
+                        ),
+                        Some(_) => {}
+                    }
+                }
+                Some(*value_type)
+            }
             ExpressionKind::Zero(value_type) if self.nullable(*value_type) => Some(*value_type),
+            // The zero of an owner of a run that is never null is the
+            // empty run.
+            ExpressionKind::Zero(value_type) if self.owns_a_run(*value_type) => Some(*value_type),
             ExpressionKind::Zero(value_type) => {
                 self.check_type(*value_type, expression.span);
                 if self.layout(*value_type).is_none() && *value_type != T::Boolean {
@@ -2084,6 +2145,8 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
         | ExpressionKind::Resize { .. }
         | ExpressionKind::Text { .. }
         | ExpressionKind::Measure { .. }
+        | ExpressionKind::Count { .. }
+        | ExpressionKind::Duplicate { .. }
         | ExpressionKind::Move { .. }
         | ExpressionKind::Borrow { .. }
         | ExpressionKind::New { .. }
