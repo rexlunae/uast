@@ -70,6 +70,8 @@ pub enum StandardHeader {
     CxxSstream,
     /// `<fstream>`.
     CxxFstream,
+    /// `<initializer_list>`.
+    CxxInitializerList,
     /// `<string>`.
     CxxText,
     /// `<vector>`.
@@ -78,7 +80,7 @@ pub enum StandardHeader {
 
 impl StandardHeader {
     /// Every modelled header.
-    pub const ALL: [StandardHeader; 33] = [
+    pub const ALL: [StandardHeader; 34] = [
         Self::CAssert,
         Self::CCtype,
         Self::CInttypes,
@@ -110,6 +112,7 @@ impl StandardHeader {
         Self::CxxIostream,
         Self::CxxSstream,
         Self::CxxFstream,
+        Self::CxxInitializerList,
         Self::CxxText,
         Self::CxxVector,
     ];
@@ -154,6 +157,7 @@ impl StandardHeader {
             Self::CxxSstream => "sstream",
             Self::CxxFstream => "fstream",
             Self::CxxText => "string",
+            Self::CxxInitializerList => "initializer_list",
             Self::CxxVector => "vector",
         }
     }
@@ -193,6 +197,7 @@ impl StandardHeader {
             Self::CxxSstream => include_str!("standard/sstream"),
             Self::CxxFstream => include_str!("standard/fstream"),
             Self::CxxText => include_str!("standard/string"),
+            Self::CxxInitializerList => include_str!("standard/initializer_list"),
             Self::CxxVector => include_str!("standard/vector"),
         }
     }

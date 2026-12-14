@@ -3372,5 +3372,67 @@ int main() {
     return (int)s.size() + (int)word.size() * 10 + n + total * 3 + (int)buffer.str().size();
 }
 "#,
+
+/// Strings order their characters as `char_traits<char>` does, by their
+/// unsigned values, so UTF-8 text sorts after ASCII.
+#[test]
+fn strings_order_bytes_unsigned() {
+    evaluated_both(
+        "std_string_unsigned_order",
+        "#include <string>\n\
+         int main() {\n\
+           std::string e(\"\\xc3\\xa9\"), z(\"z\");\n\
+           return (e < z ? 1 : 0) + (z.compare(e) < 0 ? 10 : 0) + (e.compare(z) > 0 ? 100 : 0);\n\
+         }\n",
+    );
+}
+
+/// A braced list of characters or elements is what the string or vector
+/// holds, not a count and a value to repeat.
+#[test]
+fn braced_lists_are_the_elements() {
+    evaluated_both(
+        "std_braced_lists",
+        "#include <string>\n#include <vector>\n\
+         int main() {\n\
+           std::string s{'a', 'b'};\n\
+           std::string f(3, 'x');\n\
+           std::vector<int> v{7, 9};\n\
+           std::vector<int> w(7, 9);\n\
+           return (int)s.size() + (int)f.size() * 10 + (int)v.size() * 100 + v[1] + (int)w.size() + s[1];\n\
+         }\n",
+    );
+}
+
+/// Text from inside the same string is copied before the string is
+/// resized: assigning a suffix, appending itself, and appending with
+/// its terminator counted.
+#[test]
+fn a_string_assigned_or_appended_from_itself_keeps_the_text() {
+    evaluated_both(
+        "std_string_self_text",
+        "#include <string>\n\
+         int main() {\n\
+           std::string s(\"abcd\");\n\
+           s = s.c_str() + 1;\n\
+           std::string t(\"ab\");\n\
+           t.append(t.c_str());\n\
+           std::string u(\"xy\");\n\
+           u.append(u.c_str(), 3);\n\
+           return (s == \"bcd\" ? 1 : 0) + (t == \"abab\" ? 10 : 0) + (int)u.size() * 100 + u[0] - 'x';\n\
+         }\n",
+    );
+}
+
+/// A function whose pointer result no call reads, but whose returned
+/// local is given another value before it is returned, keeps its
+/// binding: what it returns is not what the binding was made from.
+#[test]
+fn a_returned_local_given_another_value_stays_bound() {
+    evaluated_both(
+        "returned_local_reassigned",
+        "int* id(int* p) { return p; }\n\
+         int* redirect(int* p, int* q) { int* result = id(p); result = q; return result; }\n\
+         int main() { int a = 1, b = 2; redirect(&a, &b); return a * 10 + b; }\n",
     );
 }
