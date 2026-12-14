@@ -22,6 +22,9 @@ impl Sema {
             {
                 return Some(env.clone());
             }
+            if let Some(env) = self.local_class_envs.get(&c) {
+                return Some(env.clone());
+            }
             current = self.entity(c).parent;
         }
         None

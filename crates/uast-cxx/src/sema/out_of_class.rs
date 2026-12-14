@@ -180,6 +180,95 @@ impl Sema {
         id
     }
 
+    /// The using-declaration `using Q::name;` a function body declares at
+    /// token `at` in `scope`, made once. Like a local alias, it is a scope
+    /// of its own inside `scope`, where `name` is looked up as what `Q`
+    /// declares by it from here on in its block.
+    pub(crate) fn local_using(
+        &mut self,
+        at: usize,
+        declarator: crate::syntax::UsingDeclarator,
+        scope: EntityId,
+    ) -> EntityId {
+        if let Some(id) = self.local_aliases.get(&(scope, at)) {
+            return *id;
+        }
+        let name: Rc<str> = match &declarator.name.last().name {
+            crate::syntax::UnqualifiedName::Identifier(i) => i.clone(),
+            _ => Rc::from(""),
+        };
+        let id = self.push(super::Entity {
+            kind: EntityKind::Using(Rc::new(declarator)),
+            name: name.clone(),
+            parent: Some(scope),
+            at: Some(at),
+            attributes: Rc::from(Vec::new()),
+            children: vec![],
+            pattern: None,
+        });
+        self.scopes.entry(id).or_default().add(&name, id);
+        self.local_aliases.insert((scope, at), id);
+        id
+    }
+
+    /// Makes the scope of the block-scope using-declaration `id` also find
+    /// `earlier`, an earlier one of the same block bringing in `name`.
+    pub(crate) fn join_local_using(&mut self, id: EntityId, name: &Rc<str>, earlier: EntityId) {
+        let table = self.scopes.entry(id).or_default();
+        if !table.names.get(name).is_some_and(|f| f.contains(&earlier)) {
+            table.add(name, earlier);
+        }
+    }
+
+    /// The class a function body defines with the declaration in tokens
+    /// `at..end` (`union U { ... };`), made once in a scope of its own
+    /// inside `scope`, like a local alias: what is read after it in its
+    /// block sees the class. Gives that scope, or none when the tokens do
+    /// not read as one class's definition alone.
+    pub(crate) fn local_class(
+        &mut self,
+        at: usize,
+        end: usize,
+        ctx: &super::Context,
+    ) -> Option<EntityId> {
+        let scope = ctx.scope;
+        if let Some(id) = self.local_aliases.get(&(scope, at)) {
+            return Some(*id);
+        }
+        let tokens = std::mem::take(&mut self.tokens);
+        let parsed = crate::parser::Parser::declaration_in(&tokens, at..end);
+        self.tokens = tokens;
+        let declaration = parsed?;
+        if !matches!(
+            &declaration.kind,
+            crate::syntax::DeclarationKind::Record {
+                members: Some(_),
+                name: Some(_),
+                ..
+            }
+        ) {
+            return None;
+        }
+        let id = self.push(super::Entity {
+            kind: EntityKind::Block,
+            name: Rc::from(""),
+            parent: Some(scope),
+            at: Some(at),
+            attributes: Rc::from(Vec::new()),
+            children: vec![],
+            pattern: None,
+        });
+        self.scopes.entry(id).or_default();
+        self.local_aliases.insert((scope, at), id);
+        if let Some(env) = &ctx.env {
+            self.local_class_envs.insert(id, env.clone());
+        }
+        let mut builder = super::Builder::default();
+        builder.declare(self, declaration, id, id, None);
+        self.attach_definitions();
+        Some(id)
+    }
+
     /// Whether `typedef` from token `start` declares one name, the token
     /// `named`, of the type the tokens between spell: no declarator other
     /// than the name (an array's, a function's, a second one), while a

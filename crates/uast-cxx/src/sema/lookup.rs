@@ -152,8 +152,9 @@ impl Sema {
                     })
                     .unwrap_or_default()
             }
-            EntityKind::Alias(_) | EntityKind::Variable(_) => {
-                // A local alias is the scope of what follows it.
+            EntityKind::Alias(_) | EntityKind::Variable(_) | EntityKind::Using(_) => {
+                // A local alias (or using-declaration) is the scope of
+                // what follows it.
                 if let Some(ids) = self.scopes.get(&e).and_then(|t| t.names.get(name)) {
                     return ids.clone();
                 }

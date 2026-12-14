@@ -71,6 +71,10 @@ pub struct Sema {
     /// in and the token of its name. Each is a scope of its own, inside
     /// that one, so that it is seen only after it in its block.
     pub(crate) local_aliases: HashMap<(EntityId, usize), EntityId>,
+    /// The template arguments a function template specialization's body
+    /// was lowered with, kept on the scope of each class it defines, so
+    /// the class is laid out and read for that specialization.
+    pub(crate) local_class_envs: HashMap<EntityId, Rc<super::Env>>,
     /// The files the unit's tokens were read from, by their file number.
     pub files: Rc<[crate::SourceFile]>,
     /// The file the unit was preprocessed from, when it is known.
@@ -196,6 +200,7 @@ impl Sema {
             out_of_class: vec![],
             attached: HashMap::new(),
             local_aliases: HashMap::new(),
+            local_class_envs: HashMap::new(),
             files: unit.files.clone(),
             main_file: unit.main_file,
             presumed_lines: unit.presumed_lines.clone(),

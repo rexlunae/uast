@@ -1478,7 +1478,29 @@ impl Body<'_, '_> {
             let open = self.pos;
             let close = self.matching(open)?;
             let first = self.text(open + 1).to_string();
-            let is_type = if super::declarations::starts_type(&first) {
+            // The variable being declared, named alone: a value, even
+            // where an outer type has its name.
+            let declaring = close == open + 2
+                && self
+                    .declaring
+                    .as_ref()
+                    .is_some_and(|(name, _, tokens)| **name == *first && tokens.contains(&open));
+            // `sizeof(a)[0]` is the size of `(a)[0]`: an operand that goes
+            // on past the parentheses is read whole, below.
+            let postfix = matches!(self.text(close + 1), "[" | "(" | "." | "->" | "++" | "--");
+            if declaring
+                && !postfix
+                && let Some((_, ty, _)) = &self.declaring
+            {
+                // `sizeof(n)` of the variable `n` being declared: its type,
+                // the operand alone (`sizeof(T) + 10` adds after it).
+                let t = *ty;
+                self.pos = close + 1;
+                return self.size_of_type(t, size, at);
+            }
+            let is_type = if declaring {
+                false
+            } else if super::declarations::starts_type(&first) {
                 true
             } else {
                 let save = (self.pos, self.end);
@@ -1498,6 +1520,11 @@ impl Body<'_, '_> {
         } else {
             self.expression_type(out)?
         };
+        self.size_of_type(t, size, at)
+    }
+
+    /// `sizeof` (or `alignof`) of type `t`, a `size_t` constant.
+    fn size_of_type(&mut self, t: TypeId, size: bool, at: usize) -> Result<Operand> {
         let (s, a) = self
             .p
             .sema
@@ -1517,6 +1544,16 @@ impl Body<'_, '_> {
         let identifier = self.p.sema.tokens[open + 1].kind == TokenKind::Identifier
             && !crate::is_keyword(&first);
         if !(identifier || first == "::") || (identifier && self.local(&first).is_some()) {
+            return Ok(false);
+        }
+        // `(n)` of the variable `n` being declared, in its initializer: the
+        // variable, though an outer type has its name.
+        if close == open + 2
+            && self
+                .declaring
+                .as_ref()
+                .is_some_and(|(name, _, tokens)| **name == *first && tokens.contains(&open))
+        {
             return Ok(false);
         }
         if Parser::type_in(&self.p.sema.tokens, open + 1..close).is_none() {
@@ -2581,6 +2618,23 @@ impl Body<'_, '_> {
     fn named(&mut self, _out: &mut Vec<Statement>) -> Result<Operand> {
         let at = self.pos;
         let text = self.peek().to_string();
+        // The variable being declared, named in an unevaluated operand of
+        // its own initializer: only its type is read. It hides any outer
+        // local of its name there.
+        if self.unevaluated_depth > 0
+            && self.peek_at(1) != "::"
+            && let Some((name, ty, tokens)) = &self.declaring
+            && **name == *text
+            && tokens.contains(&at)
+        {
+            let ty = *ty;
+            self.pos += 1;
+            return Ok(Operand::Object(
+                Lvalue::Binding(text.clone()),
+                ty,
+                Category::LValue,
+            ));
+        }
         if self.p.sema.tokens[at].kind == TokenKind::Identifier
             && !crate::is_keyword(&text)
             && self.peek_at(1) != "::"
@@ -2627,7 +2681,8 @@ impl Body<'_, '_> {
                         // The overloads where the name is found as well as
                         // where the function found is declared: `std`'s
                         // `using ::sqrt;` stands beside its own
-                        // `float sqrt(float)`.
+                        // `float sqrt(float)`, and `using A::f; using B::f;`
+                        // in a block gives both.
                         let mut set = self.p.sema.overloads(e);
                         if name.parts.len() > 1 {
                             set.extend(self.p.sema.qualified_lookup(&name, &ctx));
