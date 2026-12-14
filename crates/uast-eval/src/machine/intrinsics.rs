@@ -185,6 +185,21 @@ impl Interpreter {
                 {
                     return Ok(Value::Int(i128::from(old)));
                 }
+                // A run grown within what its block once had (reserved,
+                // then cut back) stays where it is, as a `Vec` does within
+                // its capacity.
+                let had = self.memory.block_size(old);
+                if let (Some(total), Some(had)) = (count.checked_mul(size), had)
+                    && total > had
+                    && self.memory.grow(old, total)
+                {
+                    if size > 0 && each.iter().any(|byte| *byte != 0) {
+                        for i in had.div_ceil(size)..count {
+                            self.put(old + i * size, &each)?;
+                        }
+                    }
+                    return Ok(Value::Int(i128::from(old)));
+                }
                 let moved = count
                     .checked_mul(size)
                     .and_then(|total| self.memory.replace(old, total, align));
@@ -375,6 +390,14 @@ impl Interpreter {
             O::Persist => {
                 let at = address(self, 0)?;
                 self.memory.persist(at);
+                Value::Int(i128::from(at))
+            }
+            O::Settle => {
+                let at = address(self, 0)?;
+                let depth = usize::try_from(int(self, 1)?).unwrap_or(0);
+                if at != 0 {
+                    self.memory.settle(at, depth.saturating_sub(1));
+                }
                 Value::Int(i128::from(at))
             }
             O::Adopt => {
@@ -581,6 +604,11 @@ impl Interpreter {
                 // good (`pop_back` of a vector keeps references to the
                 // elements before the last).
                 if from != 0 && size <= old && self.memory.shrink(from, size) {
+                    return Ok(Value::Int(i128::from(from)));
+                }
+                // Made longer within what it once had, it grows where it
+                // is, as a vector does within its capacity.
+                if from != 0 && size > old && self.memory.grow(from, size) {
                     return Ok(Value::Int(i128::from(from)));
                 }
                 let Some(to) = self.lasting(size) else {

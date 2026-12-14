@@ -6923,6 +6923,123 @@ fn an_empty_run_grows_in_a_loop() {
     assert_eq!(status, (-119i32).rem_euclid(256), "{main}");
 }
 
+/// Empty inner runs a run of runs is filled with grow apart: one grown
+/// leaves its sibling empty. An owner bound before a loop and given an
+/// empty run inside it keeps that run after the loop, and grows it there.
+#[test]
+fn empty_runs_are_each_their_own() {
+    let inner_run = ValueType::Aggregate(TypeId(0));
+    let inner = ValueType::Reference(TypeId(1));
+    let outer_run = ValueType::Aggregate(TypeId(2));
+    let outer = ValueType::Reference(TypeId(3));
+    let at = |root: &str, path: Vec<Projection>| Place {
+        root: root.into(),
+        path,
+    };
+    let slot = |i: i64| vec![Projection::Target, Projection::Index(int(i, 32))];
+    let element = |value: Expression, i: i64| {
+        e(ExpressionKind::Index {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(value),
+            })),
+            index: Box::new(int(i, 32)),
+        })
+    };
+    let count = |place: Place| {
+        e(ExpressionKind::Count {
+            place,
+            value_type: I32,
+        })
+    };
+    let resize = |place: Place, n: i64, value: i64| Statement::Evaluate {
+        value: e(ExpressionKind::Resize {
+            place,
+            count: Box::new(int(n, 32)),
+            value: Box::new(int(value, 32)),
+        }),
+    };
+    let body = vec![
+        bind(
+            "v",
+            outer,
+            e(ExpressionKind::Own {
+                value: Box::new(e(ExpressionKind::Repeat {
+                    value: Box::new(e(ExpressionKind::Zero(inner))),
+                    count: Box::new(int(2, 32)),
+                    value_type: outer_run,
+                })),
+                value_type: outer,
+            }),
+        ),
+        resize(at("v", slot(0)), 1, 5),
+        bind("a", I32, count(at("v", slot(1)))),
+        bind("b", I32, element(element(name("v"), 0), 0)),
+        bind("w", inner, e(ExpressionKind::Zero(inner))),
+        resize(at("w", vec![]), 3, 2),
+        bind("i", I32, int(0, 32)),
+        Statement::While {
+            condition: binary(BinaryOp::Less, name("i"), int(1, 32)),
+            body: vec![
+                Statement::Assign {
+                    name: "w".into(),
+                    value: e(ExpressionKind::Zero(inner)),
+                    span: Span::EMPTY,
+                },
+                Statement::Assign {
+                    name: "i".into(),
+                    value: add(name("i"), int(1, 32)),
+                    span: Span::EMPTY,
+                },
+            ],
+            label: None,
+        },
+        bind("c", I32, count(at("w", vec![]))),
+        resize(at("w", vec![]), 2, 4),
+        bind("d", I32, add(count(at("w", vec![])), element(name("w"), 1))),
+        // 1 * 1000 + 5 * 100 + 0 * 10 + (2 + 4) with a = 0 first
+        ret(add(
+            add(
+                binary(BinaryOp::Multiply, name("a"), int(1000, 32)),
+                binary(BinaryOp::Multiply, name("b"), int(100, 32)),
+            ),
+            add(
+                binary(BinaryOp::Multiply, name("c"), int(10, 32)),
+                name("d"),
+            ),
+        )),
+    ];
+    let built = Program {
+        functions: vec![function("run", &[], I32, body)],
+        types: vec![
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Access {
+                target: inner_run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+            TypeDefinition::Run {
+                element: inner,
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Access {
+                target: outer_run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    built.check().expect("checks");
+    assert_eq!(evaluated(&built), 506);
+    let (status, main) = compiled(&built, "empty_runs");
+    assert_eq!(status, 506 % 256, "{main}");
+}
+
 /// A record holds an owner of a run in a field, which a function that
 /// borrows the record grows, writes and counts: a struct with a `Vec`
 /// field and `self.items.resize(..)` in Rust, a slot holding the block's
