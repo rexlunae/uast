@@ -560,6 +560,10 @@ stays an address (`Escapes`):
   reference;
 - from the call to the last use of the variable, nothing names what the
   argument reaches (`Aliased`): two borrows of one record never overlap.
+- the source declares the function's result a reference
+  (`Claims::referring`, C++'s `T&`): a pointer it returns may be one
+  past the end of the run, which a borrow of an element cannot be, and
+  a borrow is made, and its index checked, where the call is.
 
 The borrow is mutable when any call's variable is written through. The
 parameter is then mutable too, so the two are one kind of borrow, and so
