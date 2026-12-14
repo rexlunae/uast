@@ -431,6 +431,31 @@ impl Interpreter {
                     }
                 }
             }
+            O::Count => {
+                let run = address(self, 0)?;
+                let size = address(self, 1)?;
+                let Some(held) = self.memory.block_size(run) else {
+                    return Err(self.error(
+                        ErrorKind::Memory,
+                        &format!("counting {run:#x}, which is not the start of a live block"),
+                    ));
+                };
+                Value::Int(i128::from(held.checked_div(size).unwrap_or(0)))
+            }
+            O::Duplicate => {
+                let run = address(self, 0)?;
+                let align = address(self, 1)?;
+                let Some(held) = self.memory.block_size(run) else {
+                    return Err(self.error(
+                        ErrorKind::Memory,
+                        &format!("duplicating {run:#x}, which is not the start of a live block"),
+                    ));
+                };
+                let bytes = self.bytes(run, held)?;
+                let at = self.machine_allocate(held, align)?;
+                self.put(at, &bytes)?;
+                Value::Int(i128::from(at))
+            }
             O::Measure => {
                 let run = address(self, 0)?;
                 let size = address(self, 1)?;

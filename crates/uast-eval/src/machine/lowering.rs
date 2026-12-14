@@ -1630,6 +1630,49 @@ impl<'p> Lowering<'p> {
                     ),
                 }
             }
+            // The run an owner reaches starts its block, which knows its
+            // size; a borrow may reach part of a block, so it is not
+            // counted here.
+            K::Count { place, value_type } | K::Duplicate { place, value_type } => {
+                let mut run = place.clone();
+                run.path.push(uast_semantic::Projection::Target);
+                let owner = self
+                    .reached(&place.root, &place.path)
+                    .is_some_and(|ty| self.owns(ty));
+                let reached = self
+                    .place(&run, span)
+                    .filter(|_| owner)
+                    .and_then(|(address, ty)| {
+                        let ValueType::Aggregate(id) = ty else {
+                            return None;
+                        };
+                        let TypeDefinition::Run { element, .. } = self.shape.definition(id)? else {
+                            return None;
+                        };
+                        Some((address, *element))
+                    });
+                let duplicate = matches!(e.kind, K::Duplicate { .. });
+                match reached {
+                    Some((address, element)) => {
+                        let (size, align) = self.layout(element);
+                        let (operation, measure) = if duplicate {
+                            (O::Duplicate, align)
+                        } else {
+                            (O::Count, size)
+                        };
+                        (
+                            call(operation, vec![address, int(measure)], span),
+                            Some(*value_type),
+                            false,
+                        )
+                    }
+                    None => (
+                        unsupported("a count or duplicate of what no owner of a run holds", span),
+                        Some(*value_type),
+                        false,
+                    ),
+                }
+            }
             K::Address(place) => match self.place(place, span) {
                 Some((address, _)) => (address, Some(ValueType::Pointer), false),
                 None => (
@@ -2075,6 +2118,8 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         K::Sequence { elements, .. } | K::Tuple { elements } => elements.iter().for_each(each),
         K::Address(place)
         | K::Measure { place, .. }
+        | K::Count { place, .. }
+        | K::Duplicate { place, .. }
         | K::Move { place }
         | K::Borrow { place, .. } => {
             for step in &place.path {

@@ -1732,6 +1732,48 @@ impl<'a> Checker<'a> {
                 }
                 Some(*value_type)
             }
+            ExpressionKind::Count { place, value_type } => {
+                if let Some(ty) = self.place(place, expression.span) {
+                    let run = match self.access(ty, expression.span) {
+                        Some((target, _, false)) => self.run(target),
+                        _ => None,
+                    };
+                    if run.is_none() {
+                        self.error(
+                            expression.span,
+                            "only a run an owner or a borrow always reaches is counted",
+                        );
+                    }
+                }
+                if !matches!(value_type, T::Fixed { bits: 1.., .. }) {
+                    self.error(expression.span, "a count is a fixed integer");
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Duplicate { place, value_type } => {
+                if let Some(ty) = self.place(place, expression.span) {
+                    let element = match self.access(ty, expression.span) {
+                        Some((target, Hold::Owned, false)) => self.run(target),
+                        _ => None,
+                    };
+                    match element {
+                        None => self.error(
+                            expression.span,
+                            "only an owner that always holds a run is duplicated",
+                        ),
+                        Some(element) if self.holds_owner(element) => self.error(
+                            expression.span,
+                            "a run whose elements hold owners is not duplicated",
+                        ),
+                        Some(_) if ty != *value_type => self.error(
+                            expression.span,
+                            &format!("a duplicate of a {ty:?} given as a {value_type:?}"),
+                        ),
+                        Some(_) => {}
+                    }
+                }
+                Some(*value_type)
+            }
             ExpressionKind::Zero(value_type) if self.nullable(*value_type) => Some(*value_type),
             ExpressionKind::Zero(value_type) => {
                 self.check_type(*value_type, expression.span);
@@ -2084,6 +2126,8 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
         | ExpressionKind::Resize { .. }
         | ExpressionKind::Text { .. }
         | ExpressionKind::Measure { .. }
+        | ExpressionKind::Count { .. }
+        | ExpressionKind::Duplicate { .. }
         | ExpressionKind::Move { .. }
         | ExpressionKind::Borrow { .. }
         | ExpressionKind::New { .. }

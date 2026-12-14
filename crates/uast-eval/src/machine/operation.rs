@@ -73,6 +73,12 @@ pub(crate) enum Operation {
     /// first that is zero, within the block the address lies in and
     /// within a count of elements when one is given.
     Measure,
+    /// How many elements of a size the block that starts at an address
+    /// holds.
+    Count,
+    /// A new block holding a copy of the bytes of the block that starts
+    /// at an address.
+    Duplicate,
     /// Moves a run to a new block of a count of elements, held as the old
     /// one was, which ends: the elements both have are kept, and each new
     /// one is one value.
@@ -180,7 +186,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 72] = [
+    const ALL: [Self; 74] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -209,6 +215,8 @@ impl Operation {
         Self::Element,
         Self::Repeat,
         Self::Measure,
+        Self::Count,
+        Self::Duplicate,
         Self::Resize,
         Self::Enter,
         Self::Depth,
@@ -286,6 +294,8 @@ impl Operation {
             Self::Element => "element",
             Self::Repeat => "repeat",
             Self::Measure => "measure",
+            Self::Count => "count",
+            Self::Duplicate => "duplicate",
             Self::Resize => "resize",
             Self::Enter => "enter",
             Self::Depth => "depth",

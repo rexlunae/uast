@@ -6686,3 +6686,143 @@ fn a_record_of_many_fields_written_in_part_is_written_in_time_near_linear_in_the
         "writing 8000 fields took {least_many:?}, 2000 {least_few:?}"
     );
 }
+
+/// A run an owner holds is counted, and duplicated into a second owner
+/// that is written apart from the first: `len` and `clone` of a `Vec` in
+/// Rust, the size of the owner's block and a copy of it in the evaluator.
+#[test]
+fn an_owner_counts_and_duplicates_its_run() {
+    let run = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let at = |root: &str| Place {
+        root: root.into(),
+        path: vec![],
+    };
+    let element = |root: &str, index: Expression| {
+        e(ExpressionKind::Index {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(name(root)),
+            })),
+            index: Box::new(index),
+        })
+    };
+    let count = |root: &str| {
+        e(ExpressionKind::Count {
+            place: at(root),
+            value_type: I32,
+        })
+    };
+    let body = vec![
+        bind(
+            "v",
+            owner,
+            e(ExpressionKind::Own {
+                value: Box::new(e(ExpressionKind::Repeat {
+                    value: Box::new(int(4, 32)),
+                    count: Box::new(name("n")),
+                    value_type: run,
+                })),
+                value_type: owner,
+            }),
+        ),
+        bind(
+            "w",
+            owner,
+            e(ExpressionKind::Duplicate {
+                place: at("v"),
+                value_type: owner,
+            }),
+        ),
+        Statement::Set {
+            place: Place {
+                root: "w".into(),
+                path: vec![Projection::Target, Projection::Index(int(0, 32))],
+            },
+            value: int(30, 32),
+            span: Span::EMPTY,
+        },
+        Statement::Evaluate {
+            value: e(ExpressionKind::Resize {
+                place: at("v"),
+                count: Box::new(add(name("n"), int(2, 32))),
+                value: Box::new(int(1, 32)),
+            }),
+        },
+        // 5 * 10 + 3 + (30 - 4) + 1
+        ret(add(
+            add(
+                add(
+                    binary(BinaryOp::Multiply, count("v"), int(10, 32)),
+                    count("w"),
+                ),
+                binary(
+                    BinaryOp::Subtract,
+                    element("w", int(0, 32)),
+                    element("v", int(0, 32)),
+                ),
+            ),
+            element("v", int(4, 32)),
+        )),
+    ];
+    let built = Program {
+        functions: vec![
+            function("counted", &[("n", I32)], I32, body),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![ret(call("counted", vec![int(3, 32)]))],
+            ),
+        ],
+        types: vec![
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    built.check().expect("checks");
+    assert_eq!(evaluated(&built), 80);
+    // Both blocks end with their owners.
+    let mut running = built.clone();
+    running.body.push(Statement::Evaluate {
+        value: call("run", vec![]),
+    });
+    let before = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    interpreter
+        .run(running)
+        .unwrap_or_else(|e| panic!("{:?}", e.value));
+    assert_eq!(interpreter.live_blocks(), before.live_blocks());
+    let (status, main) = compiled(&built, "counted_run");
+    assert_eq!(status, 80, "{main}");
+    for expected in ["v . clone ( )", "v . len ( ) as i32", "w . len ( ) as i32"] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+
+    // Only an owner of a run is counted or duplicated.
+    let mut scalar = built.clone();
+    scalar.functions[0].body.insert(
+        0,
+        bind(
+            "k",
+            I32,
+            e(ExpressionKind::Count {
+                place: at("n"),
+                value_type: I32,
+            }),
+        ),
+    );
+    let errors = scalar.check().expect_err("a count of a scalar");
+    assert!(
+        errors.iter().any(|d| d.message.contains("is counted")),
+        "{errors:?}"
+    );
+}

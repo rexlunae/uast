@@ -395,6 +395,8 @@ impl<'a> Lowerer<'a> {
             | K::Array { value_type, .. }
             | K::Text { value_type, .. }
             | K::Measure { value_type, .. }
+            | K::Count { value_type, .. }
+            | K::Duplicate { value_type, .. }
             | K::Zero(value_type)
             | K::New { value_type, .. }
             | K::Sequence { value_type, .. }
@@ -891,6 +893,8 @@ impl<'a> Lowerer<'a> {
             | K::Resize { .. }
             | K::Text { .. }
             | K::Measure { .. }
+            | K::Count { .. }
+            | K::Duplicate { .. }
             | K::Move { .. }
             | K::Borrow { .. }
             | K::Address(_) => self.compound(e)?,

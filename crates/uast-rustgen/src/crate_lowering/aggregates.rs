@@ -1374,6 +1374,16 @@ impl Lowerer<'_> {
             K::Zero(ty) => self.zero(*ty)?,
             K::Text { bytes, value_type } => self.text(bytes, *value_type)?,
             K::Measure { place, value_type } => self.measure(place, *value_type, e.span)?,
+            // `v.len() as T`, of a `Vec` or a slice.
+            K::Count { place, value_type } => {
+                let (counted, _, _) = self.place(place, e.span)?;
+                cast(method(counted, "len", vec![]), self.ty(*value_type)?)
+            }
+            // `v.clone()`.
+            K::Duplicate { place, .. } => {
+                let (copied, _, _) = self.place(place, e.span)?;
+                method(copied, "clone", vec![])
+            }
             K::Repeat { .. } => bail!("a run is made only where an owner takes it"),
             // `v.resize(count as usize, value)`.
             K::Resize {
@@ -1631,6 +1641,8 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         } => place.root == name || mentions(value, name) || mentions(count, name),
         K::Address(place)
         | K::Measure { place, .. }
+        | K::Count { place, .. }
+        | K::Duplicate { place, .. }
         | K::Move { place }
         | K::Borrow { place, .. } => {
             place.root == name
