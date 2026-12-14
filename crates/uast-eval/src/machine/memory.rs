@@ -162,17 +162,30 @@ impl Memory {
             }
             None => {}
         }
-        // What the old block held goes with its bytes.
+        // What the old block held goes with its bytes, but what only the
+        // bytes cut off held (an owner in an element a shrink removed)
+        // ends with them, as a `Vec`'s truncated elements drop.
+        let mut ended = vec![];
         if let Some(held) = self.held.remove(&address) {
-            for child in &held {
-                if self.owner.get(child) == Some(&Holder::Block(address)) {
-                    self.owner.insert(*child, Holder::Block(at));
+            let mut kept_held = vec![];
+            for child in held {
+                if self.owner.get(&child) != Some(&Holder::Block(address)) {
+                    continue;
+                }
+                if holds(&old, kept.., child) && !holds(&old, ..kept, child) {
+                    ended.push(child);
+                } else {
+                    self.owner.insert(child, Holder::Block(at));
+                    kept_held.push(child);
                 }
             }
-            self.held.insert(at, held);
+            self.held.insert(at, kept_held);
         }
         self.owner.remove(&address);
         self.blocks.remove(&address);
+        for child in ended {
+            self.free(child);
+        }
         Some((at, kept as u64))
     }
 
@@ -296,6 +309,17 @@ impl Memory {
     }
 }
 
+/// Whether the pointer-sized slots of `block` (counted from its start)
+/// that lie in `range` hold the address `at`: where an owner in them keeps
+/// the block it holds.
+fn holds(block: &[u8], range: impl std::ops::RangeBounds<usize>, at: u64) -> bool {
+    let at = at.to_le_bytes();
+    block
+        .chunks_exact(at.len())
+        .enumerate()
+        .any(|(i, slot)| range.contains(&(i * at.len())) && slot == at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,6 +361,25 @@ mod tests {
         assert!(memory.read(inner, 1).is_none(), "ended with its holder");
         assert!(memory.read(innermost, 1).is_some(), "taken out before");
         assert_eq!(memory.live(), 1);
+    }
+
+    #[test]
+    fn a_shrink_ends_what_only_the_cut_bytes_held() {
+        let mut memory = Memory::default();
+        let run = memory.allocate(16, 8).unwrap();
+        let first = memory.allocate(8, 8).unwrap();
+        let second = memory.allocate(8, 8).unwrap();
+        memory.write(run, 8).unwrap().copy_from_slice(&first.to_le_bytes());
+        memory
+            .write(run + 8, 8)
+            .unwrap()
+            .copy_from_slice(&second.to_le_bytes());
+        assert!(memory.hold(run, first) && memory.hold(run + 8, second));
+        let (moved, kept) = memory.replace(run, 8, 8).unwrap();
+        assert_eq!(kept, 8);
+        assert_eq!(memory.holder(first), Some(moved), "kept with its slot");
+        assert!(memory.read(second, 1).is_none(), "ended with its slot");
+        assert_eq!(memory.live(), 2);
     }
 
     #[test]

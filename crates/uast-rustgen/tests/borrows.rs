@@ -6825,6 +6825,106 @@ fn an_owner_counts_and_duplicates_its_run() {
         errors.iter().any(|d| d.message.contains("is counted")),
         "{errors:?}"
     );
+
+    // A count or a duplicate reads its owner: neither follows a move.
+    for read in [
+        count("v"),
+        e(ExpressionKind::Duplicate {
+            place: at("v"),
+            value_type: owner,
+        }),
+    ] {
+        let mut moved = built.clone();
+        moved.functions[0].body = vec![
+            moved.functions[0].body[0].clone(),
+            bind(
+                "u",
+                owner,
+                e(ExpressionKind::Move { place: at("v") }),
+            ),
+            Statement::Evaluate { value: read },
+            ret(int(0, 32)),
+        ];
+        let errors = moved.check().expect_err("a read after a move");
+        assert!(
+            errors.iter().any(|d| d.message.contains("not used after")),
+            "{errors:?}"
+        );
+    }
+}
+
+/// An empty run bound before a loop first grows inside it: the run lives
+/// as long as its owner, not as long as the iteration, and is read after
+/// the loop. Its count, of a narrow type, wraps as Rust's cast does.
+#[test]
+fn an_empty_run_grows_in_a_loop() {
+    let run = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let at = |root: &str| Place {
+        root: root.into(),
+        path: vec![],
+    };
+    let body = vec![
+        bind("v", owner, e(ExpressionKind::Zero(owner))),
+        bind("i", I32, int(0, 32)),
+        Statement::While {
+            condition: binary(BinaryOp::Less, name("i"), int(1, 32)),
+            body: vec![
+                Statement::Evaluate {
+                    value: e(ExpressionKind::Resize {
+                        place: at("v"),
+                        count: Box::new(int(130, 32)),
+                        value: Box::new(int(7, 32)),
+                    }),
+                },
+                Statement::Assign {
+                    name: "i".into(),
+                    value: add(name("i"), int(1, 32)),
+                    span: Span::EMPTY,
+                },
+            ],
+            label: None,
+        },
+        // 7 + (130 as i8 = -126)
+        ret(add(
+            e(ExpressionKind::Index {
+                value: Box::new(e(ExpressionKind::Target {
+                    reference: Box::new(name("v")),
+                })),
+                index: Box::new(int(129, 32)),
+            }),
+            e(ExpressionKind::Convert {
+                value: Box::new(e(ExpressionKind::Count {
+                    place: at("v"),
+                    value_type: ValueType::Fixed {
+                        bits: 8,
+                        signedness: Signedness::Signed,
+                    },
+                })),
+                to: I32,
+            }),
+        )),
+    ];
+    let built = Program {
+        functions: vec![function("run", &[], I32, body)],
+        types: vec![
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    built.check().expect("checks");
+    assert_eq!(evaluated(&built), -119);
+    let (status, main) = compiled(&built, "grown_run");
+    assert_eq!(status, (-119i32).rem_euclid(256), "{main}");
 }
 
 /// A record holds an owner of a run in a field, which a function that
