@@ -6837,11 +6837,7 @@ fn an_owner_counts_and_duplicates_its_run() {
         let mut moved = built.clone();
         moved.functions[0].body = vec![
             moved.functions[0].body[0].clone(),
-            bind(
-                "u",
-                owner,
-                e(ExpressionKind::Move { place: at("v") }),
-            ),
+            bind("u", owner, e(ExpressionKind::Move { place: at("v") })),
             Statement::Evaluate { value: read },
             ret(int(0, 32)),
         ];
