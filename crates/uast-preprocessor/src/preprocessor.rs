@@ -1404,10 +1404,7 @@ impl Preprocessor<'_, '_> {
         };
         let next = kind == Directive::IncludeNext;
         let Some((path, found_in)) = self.find(&header, angled, next)? else {
-            if angled
-                && self.config.cxx_library == crate::CxxLibrary::Models
-                && let Some(library) = crate::CxxLibraryHeader::from_name(&header)
-            {
+            if let Some(library) = self.unmodeled(&header, angled) {
                 return Err(self.error(
                     directive.origin,
                     &format!("uast has no model of the C++ library header {library} yet"),
@@ -1568,6 +1565,15 @@ impl Preprocessor<'_, '_> {
             self.enter(path, found_in)?;
             return Ok(());
         }
+        if let Some(library) = self.unmodeled(name, angled) {
+            return Err(self.error(
+                origin,
+                &format!(
+                    "uast has no model of the C++ library header {library} yet, which the cxx bridge in {} includes",
+                    source.display()
+                ),
+            ));
+        }
         // Not beside the file being read, either: the bridge's generated
         // header would not have been there.
         if self.bridge(name, angled, false, false, origin)? {
@@ -1589,6 +1595,16 @@ impl Preprocessor<'_, '_> {
                 source.display()
             ),
         ))
+    }
+
+    /// The C++ library header `header` names when the library comes from
+    /// uast's models and there is no model of it: an include of it is
+    /// refused by name, never kept as missing.
+    fn unmodeled(&self, header: &str, angled: bool) -> Option<crate::CxxLibraryHeader> {
+        if !angled || self.config.cxx_library != crate::CxxLibrary::Models {
+            return None;
+        }
+        crate::CxxLibraryHeader::from_name(header).filter(|library| library.model().is_none())
     }
 
     pub(crate) fn find(
@@ -1627,6 +1643,20 @@ impl Preprocessor<'_, '_> {
                 .map(|model| self.model_path(model, dirs.len())));
         }
         let current = self.stack.last().map(|s| (s.reader.file, s.found_in));
+        // A model's own includes are of other models: the models are read
+        // together, never mixed with a directory's headers of the same
+        // names (a C++ library's `<stdlib.h>` wrapper would include the
+        // model of `<cstdlib>` back, and its guard would leave both empty).
+        let models = config.standard_headers || config.cxx_library == crate::CxxLibrary::Models;
+        if angled
+            && models
+            && current.is_some_and(|(file, _)| {
+                crate::StandardHeader::is_model_path(&self.read[file as usize].0)
+            })
+            && let Some(model) = crate::StandardHeader::from_name(header)
+        {
+            return Ok(Some(self.model_path(model, dirs.len())));
+        }
         let start = if next {
             current.and_then(|(_, found)| found).map_or(0, |i| i + 1)
         } else {
@@ -1664,7 +1694,7 @@ impl Preprocessor<'_, '_> {
         // No directory holds it: uast's own model of a standard header,
         // found after every directory, so a search from it goes no further.
         if angled
-            && (config.standard_headers || config.cxx_library == crate::CxxLibrary::Models)
+            && models
             && let Some(model) = crate::StandardHeader::from_name(header)
         {
             return Ok(Some(self.model_path(model, dirs.len())));

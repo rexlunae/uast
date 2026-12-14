@@ -100,6 +100,10 @@ pub(crate) enum Operation {
     /// Moves a block to the innermost frame, which then ends it: an owner
     /// passed to the function that now holds it.
     Adopt,
+    /// Moves a block a deeper frame holds to the frame below the depth
+    /// given (an owner's binding's frame, by the depth taken when it was
+    /// bound); gives the address.
+    Settle,
     /// Has the block an address lies in hold the blocks the owners at
     /// some offsets from it reach; gives the address.
     Hold,
@@ -189,7 +193,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 75] = [
+    const ALL: [Self; 76] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -227,6 +231,7 @@ impl Operation {
         Self::Leave,
         Self::Persist,
         Self::Adopt,
+        Self::Settle,
         Self::Hold,
         Self::Replace,
         Self::Give,
@@ -307,6 +312,7 @@ impl Operation {
             Self::Leave => "leave",
             Self::Persist => "persist",
             Self::Adopt => "adopt",
+            Self::Settle => "settle",
             Self::Hold => "hold",
             Self::Replace => "replace",
             Self::Give => "give",

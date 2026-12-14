@@ -834,4 +834,13 @@ fn a_field_owns_a_run() {
     for safe in ["push", "at", "c_main"] {
         assert!(!main.contains(&format!("unsafe fn {safe}")), "{main}");
     }
+    // Zeroed whole, the record is still built field by field, its run
+    // empty: never zeroed bytewise, which no `Vec` may be.
+    let whole = include_str!("c/owned_run_fields.c").replace("{NULL, 0}", "{}");
+    let main = same_exit_status("owned_run_fields_zeroed", &whole);
+    assert!(
+        main.contains("bag { items : std :: vec :: Vec :: new ( ) , len : 0u64 }"),
+        "{main}"
+    );
+    assert!(!main.contains("zeroed"), "{main}");
 }

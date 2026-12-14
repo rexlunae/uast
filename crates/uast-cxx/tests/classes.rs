@@ -3057,3 +3057,92 @@ fn a_vector_runs_as_the_standard_library_does() {
         ]
     );
 }
+
+/// A vector pushed one of its own elements reads it before it grows; one
+/// cut shorter keeps its elements where they were, so a reference to
+/// one it keeps still reads it; and what `reserve` asks for, `capacity`
+/// gives at least.
+#[test]
+fn a_vector_keeps_what_refers_into_it() {
+    evaluated_both(
+        "std_vector_aliases",
+        "#include <vector>\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.push_back(7);\n\
+           v.push_back(v[0]);\n\
+           v.resize(4, v[1]);\n\
+           int& first = v.front();\n\
+           v.pop_back();\n\
+           v.resize(2);\n\
+           std::vector<int> w;\n\
+           w.reserve(8);\n\
+           int reserved = w.capacity() >= 8 && w.empty();\n\
+           return first * 10 + (int)v.size() + reserved * 100;\n\
+         }\n",
+    );
+}
+
+/// A push within what reserve() asked for keeps the elements where they
+/// are: a reference taken before it still reads the element after.
+#[test]
+fn a_vector_grows_in_place_within_its_capacity() {
+    evaluated_both(
+        "std_vector_reserved",
+        "#include <vector>\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.reserve(8);\n\
+           for (int i = 0; i < 7; ++i) v.push_back(7 - i);\n\
+           int& first = v.front();\n\
+           if (v.size() < v.capacity()) v.push_back(1);\n\
+           v.reserve(4);\n\
+           std::vector<int> w(10);\n\
+           w.reserve(5);\n\
+           w.clear();\n\
+           int& kept = v[1];\n\
+           for (int i = 0; i < 10; ++i) w.push_back(i);\n\
+           return first * 10 + (int)v.size() + (v.capacity() >= 8) * 100\n\
+             + (w.capacity() >= 10) * 200 + kept;\n\
+         }\n",
+    );
+}
+
+/// uast's vector copies its elements as bytes and never destroys them,
+/// so one of elements with a destructor is refused where it is made: by
+/// a call nothing defines, which the evaluator stops at and Rust
+/// generation names.
+#[test]
+fn a_vector_of_elements_with_a_destructor_is_refused() {
+    let source = "#include <vector>\nstruct D { int x; ~D() {} };\nint main() { std::vector<D> v; return (int)v.size(); }\n";
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+    let mut program = lowered.program;
+    program.body.push(Statement::Evaluate {
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: lowered.entry.clone(),
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+    });
+    let error = uast_eval::Interpreter::new(uast_eval::BareHost)
+        .run(program)
+        .expect_err("a vector of elements with a destructor");
+    assert!(
+        format!("{:?}", error.value).contains("__uast_run_elements_not_trivial"),
+        "{:?}",
+        error.value
+    );
+}

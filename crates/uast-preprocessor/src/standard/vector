@@ -10,6 +10,7 @@ extern "C" {
 void *__uast_run_resize(void *run, size_t bytes);
 void __uast_run_release(void *run);
 size_t __uast_run_count(const void *run, size_t size);
+void __uast_run_elements_not_trivial(void);
 }
 namespace std {
 template <class T>
@@ -17,7 +18,24 @@ class allocator {};
 
 template <class T, class Allocator = allocator<T>>
 class vector {
+    /* Elements are copied as bytes and never destroyed: an element that
+       is not trivially so is refused, by a call that nothing defines (the
+       evaluator stops at it, and Rust generation names it). */
+    static void __uast_elements() {
+        if constexpr (!(__is_trivially_copyable(T) && __is_trivially_destructible(T))) {
+            __uast_run_elements_not_trivial();
+        }
+    }
     T *__run;
+    /* The most elements the storage has held or been reserved for: it
+       keeps that room when cut back (the evaluator's memory does), so
+       this is capacity(), as a Vec's capacity never shrinks on its own. */
+    size_t __reserved = 0;
+    void __grew(size_t count) {
+        if (count > __reserved) {
+            __reserved = count;
+        }
+    }
 
 public:
     using value_type = T;
@@ -26,12 +44,20 @@ public:
     using reference = T &;
     using const_reference = const T &;
 
-    vector() noexcept : __run(nullptr) {}
-    explicit vector(size_type count) : __run(nullptr) { resize(count, T()); }
-    vector(size_type count, const T &value) : __run(nullptr) { resize(count, value); }
+    vector() noexcept : __run(nullptr) { __uast_elements(); }
+    explicit vector(size_type count) : __run(nullptr) {
+        __uast_elements();
+        resize(count, T());
+    }
+    vector(size_type count, const T &value) : __run(nullptr) {
+        __uast_elements();
+        resize(count, value);
+    }
     vector(const vector &other) : __run(nullptr) {
+        __uast_elements();
         size_type count = other.size();
         __run = static_cast<T *>(__uast_run_resize(__run, count * sizeof(T)));
+        __grew(count);
         for (size_type i = 0; i < count; ++i) {
             __run[i] = other.__run[i];
         }
@@ -41,6 +67,7 @@ public:
     vector &operator=(const vector &other) {
         size_type count = other.size();
         __run = static_cast<T *>(__uast_run_resize(__run, count * sizeof(T)));
+        __grew(count);
         for (size_type i = 0; i < count; ++i) {
             __run[i] = other.__run[i];
         }
@@ -70,9 +97,12 @@ public:
     const_reference back() const { return __run[size() - 1]; }
 
     void push_back(const T &value) {
+        /* Read first: value may be an element the resize moves. */
+        T copy = value;
         size_type count = size();
         __run = static_cast<T *>(__uast_run_resize(__run, (count + 1) * sizeof(T)));
-        __run[count] = value;
+        __grew(count + 1);
+        __run[count] = copy;
     }
     void pop_back() {
         size_type count = size();
@@ -80,15 +110,27 @@ public:
     }
     void resize(size_type count) { resize(count, T()); }
     void resize(size_type count, const T &value) {
+        T fill = value;
         size_type had = size();
         __run = static_cast<T *>(__uast_run_resize(__run, count * sizeof(T)));
+        __grew(count);
         for (size_type i = had; i < count; ++i) {
-            __run[i] = value;
+            __run[i] = fill;
         }
     }
     void clear() noexcept { __run = static_cast<T *>(__uast_run_resize(__run, 0)); }
-    void reserve(size_type) {}
-    size_type capacity() const noexcept { return size(); }
+    /* The run grows to what is wanted and is cut back to its elements:
+       its storage keeps the room, so pushes within it stay where they
+       are, as a reference to an element expects (a Vec's capacity). */
+    void reserve(size_type wanted) {
+        if (wanted > __reserved) {
+            size_type count = size();
+            __run = static_cast<T *>(__uast_run_resize(__run, wanted * sizeof(T)));
+            __run = static_cast<T *>(__uast_run_resize(__run, count * sizeof(T)));
+            __reserved = wanted;
+        }
+    }
+    size_type capacity() const noexcept { return __reserved; }
 };
 }
 #endif
