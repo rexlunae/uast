@@ -2991,3 +2991,69 @@ fn a_class_field_owns_a_run() {
     }
     assert!(!main.contains("unsafe fn"), "{main}");
 }
+
+/// The program `source` lowered with classes kept, checked to give what
+/// the C++ compiler's build of it gives in the evaluator, before and
+/// after its references are inferred: with what the inference reports.
+fn evaluated_both(name: &str, source: &str) -> (Program, String, Vec<String>) {
+    let expected = built(name, source);
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered =
+        uast_cxx::lower::lower_classes(&mut sema, "main").unwrap_or_else(|e| panic!("{name}: {e}"));
+    let mut program = lowered.program;
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{name} checks: {e:?}"));
+    assert_eq!(evaluated(&program, &lowered.entry), expected, "{name}");
+    let fallbacks = program.infer_references();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{name} checks with references: {e:?}"));
+    assert_eq!(
+        evaluated(&program, &lowered.entry),
+        expected,
+        "{name} with references"
+    );
+    let reports = fallbacks.iter().map(ToString::to_string).collect();
+    (program, lowered.entry, reports)
+}
+
+/// A `std::vector` of uast's model is pushed to, indexed, counted,
+/// popped, resized and copied as the C++ compiler's own library does it.
+/// Its run is not yet a `Vec`: `operator[]` gives a reference to an
+/// element, which a function does not yet return as a borrow (spec 0006
+/// §5, tranche 2).
+#[test]
+fn a_vector_runs_as_the_standard_library_does() {
+    let (_, _, reports) = evaluated_both(
+        "std_vector",
+        "#include <vector>\n\
+         int total(const std::vector<int>& v) { int t = 0; for (size_t i = 0; i < v.size(); ++i) t += v[i]; return t; }\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.push_back(3); v.push_back(4); v.push_back(5);\n\
+           v.pop_back();\n\
+           std::vector<int> w(v);\n\
+           w.push_back(10);\n\
+           v.resize(4, 1);\n\
+           return total(v) * 10 + (int)w.size() + w.back();\n\
+         }\n",
+    );
+    assert_eq!(
+        reports,
+        [
+            "`__run` in `std__vector_int_` stays an address: it is used as an address in its own right"
+        ]
+    );
+}

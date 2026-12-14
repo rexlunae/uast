@@ -1279,11 +1279,11 @@ fn the_cxx_library_comes_from_uast_s_models_first() {
         );
     }
     assert!(!unit.text.contains("has_regex"), "{}", unit.text);
-    let error = run_with(&[("main.cc", "#include <vector>\n")], &config)
+    let error = run_with(&[("main.cc", "#include <regex>\n")], &config)
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("uast has no model of the C++ library header <vector> yet"),
+        error.contains("uast has no model of the C++ library header <regex> yet"),
         "{error}"
     );
     // Searched in directories by default.
