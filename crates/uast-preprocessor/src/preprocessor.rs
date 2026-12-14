@@ -1404,6 +1404,15 @@ impl Preprocessor<'_, '_> {
         };
         let next = kind == Directive::IncludeNext;
         let Some((path, found_in)) = self.find(&header, angled, next)? else {
+            if angled
+                && self.config.cxx_library == crate::CxxLibrary::Models
+                && let Some(library) = crate::CxxLibraryHeader::from_name(&header)
+            {
+                return Err(self.error(
+                    directive.origin,
+                    &format!("uast has no model of the C++ library header {library} yet"),
+                ));
+            }
             if self.bridge(&header, angled, next, true, directive.origin)? {
                 return Ok(());
             }
@@ -1607,6 +1616,16 @@ impl Preprocessor<'_, '_> {
             .chain(&config.include_dirs)
             .chain(&config.system_dirs)
             .collect();
+        // The C++ library from uast's models: never from a directory, and
+        // not at all where there is no model of the header yet.
+        if angled
+            && config.cxx_library == crate::CxxLibrary::Models
+            && let Some(library) = crate::CxxLibraryHeader::from_name(header)
+        {
+            return Ok(library
+                .model()
+                .map(|model| self.model_path(model, dirs.len())));
+        }
         let current = self.stack.last().map(|s| (s.reader.file, s.found_in));
         let start = if next {
             current.and_then(|(_, found)| found).map_or(0, |i| i + 1)
@@ -1645,26 +1664,36 @@ impl Preprocessor<'_, '_> {
         // No directory holds it: uast's own model of a standard header,
         // found after every directory, so a search from it goes no further.
         if angled
-            && config.standard_headers
+            && (config.standard_headers || config.cxx_library == crate::CxxLibrary::Models)
             && let Some(model) = crate::StandardHeader::from_name(header)
         {
-            let path = model.path();
-            if !self.read.iter().any(|(p, _)| *p == path) {
-                // The models declare C++'s forms when the unit is read as
-                // C++, whether or not `__cplusplus` is defined for it.
-                let text = if config.cplusplus {
-                    format!(
-                        "#ifndef __UAST_CXX\n#define __UAST_CXX 1\n#endif\n{}",
-                        model.text()
-                    )
-                } else {
-                    model.text().to_string()
-                };
-                self.read.push((path.clone(), Rc::from(text.as_bytes())));
-            }
-            return Ok(Some((path, Some(dirs.len()))));
+            return Ok(Some(self.model_path(model, dirs.len())));
         }
         Ok(None)
+    }
+
+    /// Where `model` is read from, after the `searched` directories: its
+    /// text is read the first time it is asked for.
+    fn model_path(
+        &mut self,
+        model: crate::StandardHeader,
+        searched: usize,
+    ) -> (PathBuf, Option<usize>) {
+        let path = model.path();
+        if !self.read.iter().any(|(p, _)| *p == path) {
+            // The models declare C++'s forms when the unit is read as
+            // C++, whether or not `__cplusplus` is defined for it.
+            let text = if self.config.cplusplus {
+                format!(
+                    "#ifndef __UAST_CXX\n#define __UAST_CXX 1\n#endif\n{}",
+                    model.text()
+                )
+            } else {
+                model.text().to_string()
+            };
+            self.read.push((path.clone(), Rc::from(text.as_bytes())));
+        }
+        (path, Some(searched))
     }
 
     pub(crate) fn exists(&mut self, path: &Path) -> Result<bool, Error> {
