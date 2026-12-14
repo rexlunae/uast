@@ -77,11 +77,11 @@ until its `delete[]` becomes, made by `Repeat`, grown and shrunk by
 `Resize`, its elements reached by `Projection::Index` (which stops the
 program outside the run, as `at` does and as `operator[]` may), borrowed
 whole by `Borrow`, and released by `Move`. rustgen already writes it as
-a `Vec<T>`. A vector is that owner, stated by the frontend rather than
-inferred. Two operations are added:
+a `Vec<T>`. A vector is that owner, claimed by the frontend and checked
+by inference (§3). Two operations are added:
 
-- `Length` also measures the run an owned or borrowed reference reaches
-  (`size()`, `Vec::len`, `slice::len`).
+- `Count { place }`: how many elements the run an owner or borrow in
+  `place` reaches holds (`size()`, `Vec::len`, `slice::len`).
 - `Duplicate { place }`: a new owner of a copy of every element of the
   run `place` holds (a copy constructor, `Vec::clone`). A vector is
   copied only where C++ copies it, and that is where its copy
@@ -101,40 +101,67 @@ is refused by name, never turned into an address.
 ## 3. How the models carry the intents
 
 The models are C++ headers in `uast-preprocessor/src/standard/`, small
-enough to read. Each library class is declared with its members, and each
-member is defined through a builtin that `uast-cxx` lowers to the intent:
+enough to read. Each library class is declared with its members, written
+over one owned run and a few builtins whose meaning the frontend states:
 
 ```cpp
 namespace std {
 template <class T, class Allocator = allocator<T>>
 class [[uast::sequence]] vector {
+    T* __run = nullptr;
 public:
     using size_type = size_t;
-    size_type size() const noexcept { return __uast_sequence_length(*this); }
-    void push_back(const T& value) { __uast_sequence_push(*this, value); }
-    T& operator[](size_type i) { return __uast_sequence_element(*this, i); }
+    size_type size() const noexcept { return __uast_run_count(__run, sizeof(T)); }
+    void push_back(const T& value) {
+        size_type n = size();
+        __run = static_cast<T*>(__uast_run_resize(__run, (n + 1) * sizeof(T)));
+        __run[n] = value;
+    }
+    T& operator[](size_type i) { return __run[i]; }
+    ~vector() { __uast_run_release(__run); }
     ...
 };
 }
 ```
 
-`[[uast::sequence]]` tells `uast-cxx` that the class is the owned run
-of its first template argument. `uast-cxx` lowers C++ to memory at
-offsets, and the evaluator already keeps an owner in memory as the
-address of its block (which knows its own size), so the class keeps one
-pointer-sized slot. What changes is its type: the slot is the semantic
-owner (`Reference` to the owned `Access`), not a `Pointer`. Its builtins
-lower to `Length`, `Resize`, `Duplicate`, `Borrow` and indexed places
-through `Projection::Target`, and the class itself is written by rustgen
-as the `Vec<T>` it holds, not as a struct around one.
+The class is a C++ class like any other, over one pointer field, so
+it lowers as every class does. `uast-cxx` lowers C++ to memory at
+offsets: before inference, `this` is a `Pointer` and a member is a
+`Load` or `Store` at an offset, so no frontend can name a vector's
+owner as a place inside a method. The owner is therefore **stated as a
+claim and found by inference**, as 0005 does for every other owner:
 
-The owner is stated, not inferred. Inference (0005) finds owned runs
-in local variables, parameters and returns, but not in a field of a
-record: a plain C++ class over `T*` and `realloc` stays a raw pointer
-with `sys::realloc` (checked 2026-12-14). Stating it in the model is what
-makes every vector a `Vec`. The
-builtins are spelled with a reserved prefix, so no program can collide
-with them. The models compile only under `uast-cxx`.
+- `[[uast::sequence]]` on the class, and the model's one field
+  `T* __run`, become `Claims::fields` (the field points at `T`s) and a
+  claim that the field owns a run.
+- The model's builtins are functions the program calls and does not
+  define, each with a `MemoryRole`: `__uast_run_resize` resizes
+  (`Resizes`), `__uast_run_release` releases (`Releases`), and
+  `__uast_run_count` gives how many elements of a size the memory a
+  pointer reaches holds, 0 for null (a new role, `Counts`).
+- Inference (0005's fields, extended from single values to runs) checks
+  each claim against every use and rewrites the field into an owner of
+  a run: element reads and writes at `__run + i * sizeof(T)` become
+  indexed places, a resize becomes `Resize`, a count becomes `Count`, a
+  release becomes `Move`.
+
+An owner of a run that may not be null has a zero: the empty run (an
+empty `Vec`). A field that owns a run, is never compared with null and
+is never read through when it may be null, starts as the empty run and
+is never null, so it is a `Vec<T>` and not an `Option<Vec<T>>`. In the
+evaluator the empty run may be the null address: its count is 0, a
+resize of it allocates, a release of it does nothing, and an index into
+it stops the program, as one past the end of any run does.
+
+The same inference serves C: a `struct` whose `int *items` is only
+ever `realloc`ed, indexed within its count and `free`d becomes a
+`Vec<i32>` field. Inference never found owned runs in fields before
+(checked 2026-12-14: a plain class over `T*` and `realloc` stayed a raw
+pointer with `sys::realloc`).
+
+rustgen writes a record whose only field owns a run, and that is a
+`[[uast::sequence]]`, as the `Vec<T>` itself rather than a struct around
+one (a later step; a one-field struct is correct meanwhile).
 
 ## 4. Evaluation
 
@@ -147,9 +174,11 @@ against the compiled Rust) cover every operation.
 
 1. This spec, `Config::cxx_library`, the list of C++ header names, and a
    refusal for every header without a model.
-2. `Length` of runs and `Duplicate` in the semantic layer, the evaluator
-   and rustgen; `uast-cxx` lowering `[[uast::sequence]]` classes; the
-   `<vector>` model (with `<initializer_list>`, `<utility>`, `<cstddef>`
+2. `Count` and `Duplicate` in the semantic layer, the evaluator and
+   rustgen, and owners of runs held in fields (uast #495); the `Counts`
+   role; inference of owned runs in fields, with the empty run as the
+   zero of an owner that is never null; `uast-cxx` stating claims for
+   its classes and for `[[uast::sequence]]`; the `<vector>` model (with `<initializer_list>`, `<utility>`, `<cstddef>`
    parts it needs). Range-for and index iterators.
 3. Text: `std::string`, `std::string_view`, `<cstring>` interplay
    (`c_str` as a terminated borrow), `std::to_string`, comparisons.
