@@ -1114,6 +1114,13 @@ impl Lowerer<'_> {
                 ValueType::Reference(_) if matches!(self.access(ty)?, Some((_, _, true))) => {
                     Some(self.zero(ty)?)
                 }
+                // The empty run an owner of one that is never null holds.
+                ValueType::Reference(_)
+                    if matches!(self.access(ty)?, Some((_, Hold::Owned, false)))
+                        && self.run_of(ty)?.is_some() =>
+                {
+                    Some(self.zero(ty)?)
+                }
                 _ => None,
             });
         };

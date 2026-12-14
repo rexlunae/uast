@@ -501,9 +501,65 @@ impl Fields<'_> {
         Some(place)
     }
 
-    fn block(&mut self, body: &mut [Statement]) {
+    fn block(&mut self, body: &mut Vec<Statement>) {
+        self.fold_resizes(body);
         for statement in body {
             self.statement(statement);
+        }
+    }
+
+    /// A resize of what a field holds into a variable that the next
+    /// statement stores into that field, and that is named nowhere else,
+    /// as a frontend that evaluates into temporaries writes it: made the
+    /// store of the resize, which is then the resize of the field.
+    fn fold_resizes(&mut self, body: &mut Vec<Statement>) {
+        let mut at = 0;
+        while at + 1 < body.len() {
+            let folds = match (&body[at], &body[at + 1]) {
+                (
+                    Statement::Let { name, value, .. },
+                    Statement::Set {
+                        place, value: set, ..
+                    },
+                ) => {
+                    let stored = match &set.kind {
+                        K::Name(n) => n == name,
+                        K::Convert { value, .. } => matches!(&value.kind, K::Name(n) if n == name),
+                        _ => false,
+                    };
+                    let resizes = match &value.kind {
+                        K::Call {
+                            function,
+                            arguments,
+                        } if self.facts.global.function(function).is_none() => {
+                            match self.claims.roles.get(function) {
+                                Some(MemoryRole::Resizes { pointer, .. }) => arguments
+                                    .get(*pointer)
+                                    .and_then(place_of)
+                                    .is_some_and(|given| given == *place),
+                                _ => false,
+                            }
+                        }
+                        _ => false,
+                    };
+                    stored
+                        && resizes
+                        && self.facts.bound.get(name) == Some(&1)
+                        && body[at + 2..]
+                            .iter()
+                            .all(|later| crate::names::mentions(later, name) == 0)
+                }
+                _ => false,
+            };
+            if folds {
+                let Statement::Let { value, .. } = body.remove(at) else {
+                    unreachable!("matched as a Let")
+                };
+                if let Statement::Set { value: set, .. } = &mut body[at] {
+                    *set = value;
+                }
+            }
+            at += 1;
         }
     }
 
