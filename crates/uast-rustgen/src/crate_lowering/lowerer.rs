@@ -261,6 +261,14 @@ impl<'a> Lowerer<'a> {
         Ok(if self.signatures.contains_key(function) {
             self.names.ident(function)?
         } else {
+            // uast's own models of the C++ library keep their storage
+            // through these, which no system has: a call left means the
+            // storage stayed an address (spec 0006 §3).
+            if function.starts_with("__uast_run_") {
+                bail!(
+                    "`{function}` is the storage of uast's model of a C++ library container, which stayed an address: its owner was not found (see the inference's reports)"
+                );
+            }
             scoped(&["sys", &self.names.identifier(function)?])
         })
     }

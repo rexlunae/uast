@@ -177,6 +177,14 @@ impl Interpreter {
                     }
                     return Ok(Value::Int(i128::from(at)));
                 }
+                // A run cut shorter stays where it is: what refers to the
+                // elements it keeps still does (`Vec::truncate`).
+                if let Some(total) = count.checked_mul(size)
+                    && self.memory.block_size(old).is_some_and(|had| total <= had)
+                    && self.memory.shrink(old, total)
+                {
+                    return Ok(Value::Int(i128::from(old)));
+                }
                 let moved = count
                     .checked_mul(size)
                     .and_then(|total| self.memory.replace(old, total, align));
@@ -568,6 +576,13 @@ impl Interpreter {
                         )
                     })?
                 };
+                // Made shorter, the memory stays where it is, as C allows
+                // and allocators do: an address into what it keeps stays
+                // good (`pop_back` of a vector keeps references to the
+                // elements before the last).
+                if from != 0 && size <= old && self.memory.shrink(from, size) {
+                    return Ok(Value::Int(i128::from(from)));
+                }
                 let Some(to) = self.lasting(size) else {
                     return Ok(Value::Int(0));
                 };
