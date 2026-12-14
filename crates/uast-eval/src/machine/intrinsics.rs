@@ -442,6 +442,21 @@ impl Interpreter {
                 };
                 Value::Int(i128::from(held.checked_div(size).unwrap_or(0)))
             }
+            O::RunCount => {
+                let run = address(self, 0)?;
+                let size = address(self, 1)?;
+                if run == 0 {
+                    Value::Int(0)
+                } else {
+                    let Some(held) = self.memory.block_size(run) else {
+                        return Err(self.error(
+                            ErrorKind::Memory,
+                            &format!("counting {run:#x}, which is not the start of a live block"),
+                        ));
+                    };
+                    Value::Int(i128::from(held.checked_div(size).unwrap_or(0)))
+                }
+            }
             O::Duplicate => {
                 let run = address(self, 0)?;
                 let align = address(self, 1)?;

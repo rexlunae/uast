@@ -76,6 +76,9 @@ pub(crate) enum Operation {
     /// How many elements of a size the block that starts at an address
     /// holds.
     Count,
+    /// How many elements of a size the block an address starts holds, or
+    /// 0 for the null address (`__uast_run_count`).
+    RunCount,
     /// A new block holding a copy of the bytes of the block that starts
     /// at an address.
     Duplicate,
@@ -186,7 +189,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 74] = [
+    const ALL: [Self; 75] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -216,6 +219,7 @@ impl Operation {
         Self::Repeat,
         Self::Measure,
         Self::Count,
+        Self::RunCount,
         Self::Duplicate,
         Self::Resize,
         Self::Enter,
@@ -295,6 +299,7 @@ impl Operation {
             Self::Repeat => "repeat",
             Self::Measure => "measure",
             Self::Count => "count",
+            Self::RunCount => "run_count",
             Self::Duplicate => "duplicate",
             Self::Resize => "resize",
             Self::Enter => "enter",
@@ -350,7 +355,9 @@ impl Operation {
             "malloc" => Self::Malloc,
             "calloc" => Self::Calloc,
             "realloc" => Self::Realloc,
-            "free" => Self::Release,
+            "free" | "__uast_run_release" => Self::Release,
+            "__uast_run_resize" => Self::Realloc,
+            "__uast_run_count" => Self::RunCount,
             "memcpy" | "memmove" => Self::Copy,
             "memset" => Self::Memset,
             "memcmp" => Self::Memcmp,
