@@ -58,8 +58,8 @@ and the analyses see what it means and not a class with pointers in it.
 
 | C++ | Intent | Rust |
 |---|---|---|
-| `std::vector<T>` | `TypeDefinition::Sequence { element }` | `Vec<T>` |
-| `std::string`, `std::basic_string<char>` | `Sequence` of 8-bit `Fixed` with `text: true` | `Vec<u8>`; `String` where UTF-8 is proven (0005 §1.4) |
+| `std::vector<T>` | a reference to an owned `Access` of a `Run` of `T` (0005, exists) | `Vec<T>` |
+| `std::string`, `std::basic_string<char>` | the same, of 8-bit `Fixed` elements | `Vec<u8>`; `String` where UTF-8 is proven (0005 §1.4) |
 | `std::string_view`, `std::span<T>` | `Access` of a `Run` (0005, exists) | `&[T]`, `&[u8]`, `&str` |
 | `std::array<T, N>` | `Array` (exists) | `[T; N]` |
 | `std::unique_ptr<T>` | `Access { hold: Owned, nullable: true }` (exists) | `Option<Box<T>>` |
@@ -71,16 +71,26 @@ and the analyses see what it means and not a class with pointers in it.
 | `std::function<R(A...)>` | `Access` of a callable (0005 tranche 6) | `Box<dyn Fn>` |
 | `std::cout`, `std::cerr`, `std::ostream` | an output stream (§5, tranche 5) | `std::io::Write` |
 
-A `Sequence` holds its elements as a value: assigning or passing one
-copies every element (a Rust `clone`), and a move (`std::move`, a
-returned local) hands them over (a Rust move). Its operations are
-expressions and statements of their own: new (empty, of a count, of a
-list), length, element place (`Projection::Index`, which stops the program
-outside the length, as `at` does and as `operator[]` may), push, pop,
-insert, erase, resize, clear, swap and a borrow of all of it as a `Run`
-(`data()`, a range-for, a `span`). `capacity` and `reserve` keep only
-what the standard promises: a capacity is at least the length, and
-`reserve` never changes what a program reads.
+A vector needs no new type. 0005 already has an owned run: the
+`Access { target: Run { element }, hold: Owned }` that a `new T[n]` held
+until its `delete[]` becomes, made by `Repeat`, grown and shrunk by
+`Resize`, its elements reached by `Projection::Index` (which stops the
+program outside the run, as `at` does and as `operator[]` may), borrowed
+whole by `Borrow`, and released by `Move`. rustgen already writes it as
+a `Vec<T>`. A vector is that owner, stated by the frontend rather than
+inferred. Two operations are added:
+
+- `Length` also measures the run an owned or borrowed reference reaches
+  (`size()`, `Vec::len`, `slice::len`).
+- `Duplicate { place }`: a new owner of a copy of every element of the
+  run `place` holds (a copy constructor, `Vec::clone`). A vector is
+  copied only where C++ copies it, and that is where its copy
+  constructor runs.
+
+Push, pop, insert and erase are `Resize` and element moves, which
+rustgen recognizes as `push`, `pop`, `insert` and `remove`. `capacity`
+and `reserve` keep only what the standard promises: a capacity is at
+least the length, and `reserve` never changes what a program reads.
 
 An iterator is an index into its sequence, or a position in a mapping.
 An iterator that is only compared, advanced and read through (the forms
@@ -108,15 +118,15 @@ public:
 }
 ```
 
-`[[uast::sequence]]` tells `uast-cxx` that the class is a `Sequence` of
-its first template argument, so no field of it is ever laid out. The
+`[[uast::sequence]]` tells `uast-cxx` that the class is the owned run
+of its first template argument, so no field of it is ever laid out. The
 builtins are spelled with a reserved prefix, so no program can collide
 with them. The models compile only under `uast-cxx`.
 
 ## 4. Evaluation
 
-`uast-eval` runs each intent directly (a sequence is a `Vec<Value>` with
-value semantics), so host tools that use `std::vector` or `std::cerr` run
+`uast-eval` runs each intent directly, as it runs the owned runs that
+0005's inference finds, so host tools that use `std::vector` or `std::cerr` run
 without libc++, and the comparison tests (g++ against the evaluator
 against the compiled Rust) cover every operation.
 
@@ -124,7 +134,8 @@ against the compiled Rust) cover every operation.
 
 1. This spec, `Config::cxx_library`, the list of C++ header names, and a
    refusal for every header without a model.
-2. `Sequence` in the semantic layer, the evaluator and rustgen, and the
+2. `Length` of runs and `Duplicate` in the semantic layer, the evaluator
+   and rustgen; `uast-cxx` lowering `[[uast::sequence]]` classes; the
    `<vector>` model (with `<initializer_list>`, `<utility>`, `<cstddef>`
    parts it needs). Range-for and index iterators.
 3. Text: `std::string`, `std::string_view`, `<cstring>` interplay
