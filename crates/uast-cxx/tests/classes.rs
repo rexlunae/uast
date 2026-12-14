@@ -3251,3 +3251,36 @@ fn a_this_no_call_reads_is_not_given() {
     has(&main, &["fn more ( & mut self , mut x__1 : i32 ) {"]);
     assert!(!main.contains("unsafe fn more"), "{main}");
 }
+
+/// The standard library's string streams (spec 0006 tranche 5) run as
+/// g++'s: `<<` formats numbers, characters and strings, `>>` reads words
+/// and numbers, `getline` splits lines, and `<< rdbuf()` copies what is
+/// left.
+#[test]
+fn string_streams_run_as_the_standard_library_does() {
+    evaluated_both(
+        "std_string_streams",
+        r#"#include <sstream>
+#include <string>
+#include <iostream>
+int main() {
+    std::ostringstream out;
+    out << "v=" << 42 << ' ' << -7L << " " << std::string("ok") << std::endl;
+    std::string s = out.str();
+    std::istringstream in(s);
+    std::string word;
+    in >> word;
+    int n = 0;
+    in >> n;
+    std::istringstream lines("a\nbb\nccc");
+    std::string line;
+    int total = 0;
+    while (std::getline(lines, line)) total += (int)line.size();
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    std::cout << "out " << s.size() << std::endl;
+    return (int)s.size() + (int)word.size() * 10 + n + total * 3 + (int)buffer.str().size();
+}
+"#,
+    );
+}

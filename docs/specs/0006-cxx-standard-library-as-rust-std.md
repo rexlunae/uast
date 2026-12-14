@@ -201,6 +201,24 @@ against the compiled Rust) cover every operation.
 5. Streams: `<iostream>`, `<ostream>`, `<sstream>` output of numbers and
    text as Rust `std::io::Write` and `format!`. This unblocks the
    protobuf-javascript host tool (`std::cerr`).
+   Done first, for the evaluator: one model, `<__uast_streams>`, that
+   `<ios>`, `<iosfwd>`, `<streambuf>`, `<istream>`, `<ostream>`,
+   `<iostream>`, `<sstream>` and `<fstream>` include. An `ostream`
+   writes a descriptor through the C library's `write` (`cout` 1,
+   `cerr` and `clog` 2) or keeps its text in a `string`
+   (`ostringstream`, `stringstream`); numbers are formatted with
+   `snprintf` as libc++ does (`%g` for a double). An `istream` holds its
+   text and reads words, numbers, characters and lines (`getline`) from
+   it; an `ifstream` reads its whole file at `open`, an `ofstream`
+   writes through its descriptor (`app` appends, else it truncates).
+   `<< rdbuf()` copies what an input stream has left. Each runs as g++'s
+   build does, files and standard error included.
+   Open: Rust generation. The stream classes stay addresses (an
+   `ostringstream` is an `ostream` base whose `this` is not stated, `<<`
+   gives back `*this` that the next `<<` reads, and a `string` field
+   inside a record is reached by address), so Rust generation refuses
+   them by the name of the model's storage builtin; `std::io::Write`
+   and `format!` come with those.
 6. Mappings: `map`, `set`, `unordered_map`, `unordered_set`.
 7. `<algorithm>` and `<numeric>` over index iterators (`sort`, `find`,
    `copy`, `fill`, `accumulate`), as slice methods.

@@ -1,0 +1,325 @@
+/* uast's model of the C++ streams (spec 0006 tranche 5), read by its
+   <ios>, <iosfwd>, <streambuf>, <istream>, <ostream>, <iostream>,
+   <sstream> and <fstream>. A stream writes to a file descriptor through
+   write(), or into its own string; one read from a file reads the file
+   whole when it opens. Numbers are written as printf writes them.
+   Written for the translation only: narrow characters, no locales. */
+#ifndef __UAST_STREAMS
+#define __UAST_STREAMS
+#include <cstddef>
+#include <cstdio>
+#include <string>
+extern "C" {
+long write(int fd, const void *bytes, size_t count);
+long read(int fd, void *bytes, size_t count);
+int open(const char *path, int flags, ...);
+int close(int fd);
+}
+namespace std {
+using streamsize = long;
+
+class ios_base {
+public:
+    using openmode = unsigned;
+    static constexpr openmode app = 1;
+    static constexpr openmode binary = 2;
+    static constexpr openmode in = 4;
+    static constexpr openmode out = 8;
+    static constexpr openmode trunc = 16;
+    static constexpr openmode ate = 32;
+    /* The flags of open() the evaluator's descriptors take, as Linux
+       numbers them. */
+    static constexpr int __read_only = 0;
+    static constexpr int __write_only = 01;
+    static constexpr int __create = 0100;
+    static constexpr int __truncate = 01000;
+    static constexpr int __append = 02000;
+};
+
+/* What a stream reads from: the characters not yet read, after __at. */
+class streambuf {
+public:
+    string __text;
+    size_t __at = 0;
+};
+
+class istream : public ios_base, public streambuf {
+public:
+    bool __failed = false;
+    bool __ended = false;
+
+    int get() {
+        if (__at >= __text.size()) {
+            __ended = true;
+            __failed = true;
+            return -1;
+        }
+        unsigned char c = static_cast<unsigned char>(__text[__at]);
+        __at += 1;
+        return c;
+    }
+    int peek() {
+        if (__at >= __text.size()) {
+            return -1;
+        }
+        return static_cast<unsigned char>(__text[__at]);
+    }
+    istream &operator>>(string &word) {
+        while (__at < __text.size() && __space(__text[__at])) {
+            __at += 1;
+        }
+        if (__at >= __text.size()) {
+            __ended = true;
+            __failed = true;
+            return *this;
+        }
+        word.clear();
+        while (__at < __text.size() && !__space(__text[__at])) {
+            word.push_back(__text[__at]);
+            __at += 1;
+        }
+        if (__at >= __text.size()) {
+            __ended = true;
+        }
+        return *this;
+    }
+    istream &operator>>(int &value) {
+        long long read = 0;
+        if (__number(read)) {
+            value = static_cast<int>(read);
+        }
+        return *this;
+    }
+    istream &operator>>(long &value) {
+        long long read = 0;
+        if (__number(read)) {
+            value = static_cast<long>(read);
+        }
+        return *this;
+    }
+    bool eof() const { return __ended; }
+    bool fail() const { return __failed; }
+    bool good() const { return !__failed && !__ended; }
+    explicit operator bool() const { return !__failed; }
+    bool operator!() const { return __failed; }
+    streambuf *rdbuf() { return this; }
+
+    static bool __space(char c) {
+        return c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == '\v' || c == '\f';
+    }
+    bool __number(long long &value) {
+        while (__at < __text.size() && __space(__text[__at])) {
+            __at += 1;
+        }
+        bool negative = false;
+        if (__at < __text.size() && (__text[__at] == '-' || __text[__at] == '+')) {
+            negative = __text[__at] == '-';
+            __at += 1;
+        }
+        size_t first = __at;
+        while (__at < __text.size() && __text[__at] >= '0' && __text[__at] <= '9') {
+            value = value * 10 + (__text[__at] - '0');
+            __at += 1;
+        }
+        if (__at >= __text.size()) {
+            __ended = true;
+        }
+        if (__at == first) {
+            __failed = true;
+            return false;
+        }
+        if (negative) {
+            value = -value;
+        }
+        return true;
+    }
+};
+
+inline istream &getline(istream &from, string &line, char delimiter = '\n') {
+    if (from.__at >= from.__text.size()) {
+        from.__ended = true;
+        from.__failed = true;
+        return from;
+    }
+    line.clear();
+    while (from.__at < from.__text.size() && from.__text[from.__at] != delimiter) {
+        line.push_back(from.__text[from.__at]);
+        from.__at += 1;
+    }
+    if (from.__at < from.__text.size()) {
+        from.__at += 1;
+    } else {
+        from.__ended = true;
+    }
+    return from;
+}
+
+class ostream : public ios_base {
+public:
+    /* Where it writes: a file descriptor, or -1 for its own string. */
+    int __fd;
+    string __text;
+    bool __failed = false;
+
+    explicit ostream(int fd) : __fd(fd) {}
+
+    void __put(const char *bytes, size_t count) {
+        if (__fd < 0) {
+            __text.append(bytes, count);
+        } else if (count > 0 && ::write(__fd, bytes, count) != static_cast<long>(count)) {
+            __failed = true;
+        }
+    }
+    void __put(char c) { __put(&c, 1); }
+
+    ostream &operator<<(const char *text) {
+        size_t count = 0;
+        while (text[count] != 0) {
+            ++count;
+        }
+        __put(text, count);
+        return *this;
+    }
+    ostream &operator<<(const string &text) {
+        for (size_t i = 0; i < text.size(); ++i) {
+            __put(text[i]);
+        }
+        return *this;
+    }
+    ostream &operator<<(char c) {
+        __put(c);
+        return *this;
+    }
+    ostream &operator<<(bool value) {
+        __put(value ? '1' : '0');
+        return *this;
+    }
+    ostream &operator<<(int value) { return __formatted("%d", value); }
+    ostream &operator<<(long value) { return __formatted("%ld", value); }
+    ostream &operator<<(long long value) { return __formatted("%lld", value); }
+    ostream &operator<<(unsigned value) { return __formatted("%u", value); }
+    ostream &operator<<(unsigned long value) { return __formatted("%lu", value); }
+    ostream &operator<<(unsigned long long value) { return __formatted("%llu", value); }
+    ostream &operator<<(double value) { return __formatted("%g", value); }
+    ostream &operator<<(ostream &(*manipulator)(ostream &)) { return manipulator(*this); }
+    /* What is left to read of what a stream reads from, all of it. */
+    ostream &operator<<(streambuf *from) {
+        for (size_t i = from->__at; i < from->__text.size(); ++i) {
+            __put(from->__text[i]);
+        }
+        from->__at = from->__text.size();
+        return *this;
+    }
+    ostream &write(const char *bytes, streamsize count) {
+        __put(bytes, static_cast<size_t>(count));
+        return *this;
+    }
+    ostream &put(char c) {
+        __put(c);
+        return *this;
+    }
+    ostream &flush() { return *this; }
+    bool fail() const { return __failed; }
+    bool good() const { return !__failed; }
+    explicit operator bool() const { return !__failed; }
+    bool operator!() const { return __failed; }
+
+    template <class T>
+    ostream &__formatted(const char *format, T value) {
+        char text[64];
+        int count = snprintf(text, sizeof text, format, value);
+        if (count > 0) {
+            __put(text, static_cast<size_t>(count));
+        }
+        return *this;
+    }
+};
+
+inline ostream &endl(ostream &to) {
+    to.__put('\n');
+    return to;
+}
+inline ostream &flush(ostream &to) { return to; }
+inline ostream &ends(ostream &to) {
+    to.__put('\0');
+    return to;
+}
+
+inline ostream cout(1);
+inline ostream cerr(2);
+inline ostream clog(2);
+
+class ostringstream : public ostream {
+public:
+    ostringstream() : ostream(-1) {}
+    string str() const { return __text; }
+    void str(const string &text) { __text = text; }
+};
+
+class istringstream : public istream {
+public:
+    explicit istringstream(const string &text) { __text = text; }
+    string str() const { return __text; }
+};
+
+/* Written to and read from its one string. */
+class stringstream : public ostream {
+public:
+    size_t __at = 0;
+    stringstream() : ostream(-1) {}
+    explicit stringstream(const string &text) : ostream(-1) { __text = text; }
+    string str() const { return __text; }
+    void str(const string &text) {
+        __text = text;
+        __at = 0;
+    }
+};
+
+class ifstream : public istream {
+public:
+    bool __open = false;
+    ifstream() {}
+    explicit ifstream(const char *path, openmode = in) { open(path); }
+    explicit ifstream(const string &path, openmode = in) { open(path.c_str()); }
+    void open(const char *path, openmode = in) {
+        int fd = ::open(path, __read_only);
+        if (fd < 0) {
+            __failed = true;
+            return;
+        }
+        char chunk[4096];
+        long count = ::read(fd, chunk, sizeof chunk);
+        while (count > 0) {
+            __text.append(chunk, static_cast<size_t>(count));
+            count = ::read(fd, chunk, sizeof chunk);
+        }
+        ::close(fd);
+        __open = true;
+    }
+    bool is_open() const { return __open; }
+    void close() { __open = false; }
+};
+
+class ofstream : public ostream {
+public:
+    ofstream() : ostream(-1) { __failed = true; }
+    explicit ofstream(const char *path, openmode mode = out) : ostream(-1) { open(path, mode); }
+    explicit ofstream(const string &path, openmode mode = out) : ostream(-1) {
+        open(path.c_str(), mode);
+    }
+    ~ofstream() { close(); }
+    void open(const char *path, openmode mode = out) {
+        int flags = __write_only | __create | ((mode & app) ? __append : __truncate);
+        __fd = ::open(path, flags, 0666);
+        __failed = __fd < 0;
+    }
+    bool is_open() const { return __fd >= 0; }
+    void close() {
+        if (__fd >= 0) {
+            ::close(__fd);
+            __fd = -1;
+        }
+    }
+};
+}
+#endif

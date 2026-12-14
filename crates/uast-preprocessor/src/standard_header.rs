@@ -52,6 +52,24 @@ pub enum StandardHeader {
     CxxStdlib,
     /// `<cstring>`.
     CxxString,
+    /// uast's own: the streams every stream header reads (`<__uast_streams>`).
+    CxxStreams,
+    /// `<ios>`.
+    CxxIos,
+    /// `<iosfwd>`.
+    CxxIosfwd,
+    /// `<streambuf>`.
+    CxxStreambuf,
+    /// `<istream>`.
+    CxxIstream,
+    /// `<ostream>`.
+    CxxOstream,
+    /// `<iostream>`.
+    CxxIostream,
+    /// `<sstream>`.
+    CxxSstream,
+    /// `<fstream>`.
+    CxxFstream,
     /// `<string>`.
     CxxText,
     /// `<vector>`.
@@ -60,7 +78,7 @@ pub enum StandardHeader {
 
 impl StandardHeader {
     /// Every modelled header.
-    pub const ALL: [StandardHeader; 24] = [
+    pub const ALL: [StandardHeader; 33] = [
         Self::CAssert,
         Self::CCtype,
         Self::CInttypes,
@@ -83,6 +101,15 @@ impl StandardHeader {
         Self::CxxStdio,
         Self::CxxStdlib,
         Self::CxxString,
+        Self::CxxStreams,
+        Self::CxxIos,
+        Self::CxxIosfwd,
+        Self::CxxStreambuf,
+        Self::CxxIstream,
+        Self::CxxOstream,
+        Self::CxxIostream,
+        Self::CxxSstream,
+        Self::CxxFstream,
         Self::CxxText,
         Self::CxxVector,
     ];
@@ -117,6 +144,15 @@ impl StandardHeader {
             Self::CxxStdio => "cstdio",
             Self::CxxStdlib => "cstdlib",
             Self::CxxString => "cstring",
+            Self::CxxStreams => "__uast_streams",
+            Self::CxxIos => "ios",
+            Self::CxxIosfwd => "iosfwd",
+            Self::CxxStreambuf => "streambuf",
+            Self::CxxIstream => "istream",
+            Self::CxxOstream => "ostream",
+            Self::CxxIostream => "iostream",
+            Self::CxxSstream => "sstream",
+            Self::CxxFstream => "fstream",
             Self::CxxText => "string",
             Self::CxxVector => "vector",
         }
@@ -147,6 +183,15 @@ impl StandardHeader {
             Self::CxxStdio => include_str!("standard/cstdio"),
             Self::CxxStdlib => include_str!("standard/cstdlib"),
             Self::CxxString => include_str!("standard/cstring"),
+            Self::CxxStreams => include_str!("standard/__uast_streams"),
+            Self::CxxIos => include_str!("standard/ios"),
+            Self::CxxIosfwd => include_str!("standard/iosfwd"),
+            Self::CxxStreambuf => include_str!("standard/streambuf"),
+            Self::CxxIstream => include_str!("standard/istream"),
+            Self::CxxOstream => include_str!("standard/ostream"),
+            Self::CxxIostream => include_str!("standard/iostream"),
+            Self::CxxSstream => include_str!("standard/sstream"),
+            Self::CxxFstream => include_str!("standard/fstream"),
             Self::CxxText => include_str!("standard/string"),
             Self::CxxVector => include_str!("standard/vector"),
         }
