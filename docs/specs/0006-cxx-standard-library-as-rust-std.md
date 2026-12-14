@@ -119,7 +119,20 @@ public:
 ```
 
 `[[uast::sequence]]` tells `uast-cxx` that the class is the owned run
-of its first template argument, so no field of it is ever laid out. The
+of its first template argument. `uast-cxx` lowers C++ to memory at
+offsets, and the evaluator already keeps an owner in memory as the
+address of its block (which knows its own size), so the class keeps one
+pointer-sized slot. What changes is its type: the slot is the semantic
+owner (`Reference` to the owned `Access`), not a `Pointer`. Its builtins
+lower to `Length`, `Resize`, `Duplicate`, `Borrow` and indexed places
+through `Projection::Target`, and the class itself is written by rustgen
+as the `Vec<T>` it holds, not as a struct around one.
+
+The owner is stated, not inferred. Inference (0005) finds owned runs
+in local variables, parameters and returns, but not in a field of a
+record: a plain C++ class over `T*` and `realloc` stays a raw pointer
+with `sys::realloc` (checked 2026-12-14). Stating it in the model is what
+makes every vector a `Vec`. The
 builtins are spelled with a reserved prefix, so no program can collide
 with them. The models compile only under `uast-cxx`.
 
