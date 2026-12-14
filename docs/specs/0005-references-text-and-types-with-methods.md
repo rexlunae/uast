@@ -586,10 +586,14 @@ inferred, a function that gives an address is made to give nothing
 when no call of it reads what it gives: every call is a statement, a
 binding never read, or given back (directly or through bindings of one
 name to another) by a function made so too, found as a greatest fixed
-point. Each `Return` of such a function then gives nothing, after
+point; a function the program never calls is left as it is, since
+what calls it from outside may read it. Each `Return` of such a
+function then gives nothing, after
 making the call it gave back, if it gave one. A function whose address
 is taken, that is exported, or one of whose `Return`s gives anything
-but a name, a literal, a zero or a conversion of one is left as it is.
+but a parameter (or a name bound to one), a literal, a zero, a
+conversion of one, or what a call of another such function gave is
+left as it is: what it made may own what it reaches.
 Dropping a value no one reads changes nothing the program does.
 
 A call that reads it, as a chain does (`s.append(a).append(b)`), keeps

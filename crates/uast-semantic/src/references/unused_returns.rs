@@ -8,7 +8,8 @@ use std::collections::{BTreeSet, HashMap};
 
 /// Makes each function that returns an address, which every call of it
 /// drops (a call made as a statement, or given back by a function that
-/// itself becomes one of these), give nothing instead: each of its
+/// itself becomes one of these), and that it calls at least once, give
+/// nothing instead: each of its
 /// `Return`s gives what it gave only where that is a call of another
 /// such function, which is then made as a statement. A function that is
 /// exported, whose address is taken, or that gives back anything that
@@ -101,9 +102,11 @@ pub(crate) fn drop_unused_returns(program: &mut Program, claims: &Claims) {
             walk(&function.body, giving, Some(&function.name), &given);
         }
         let before = dropping.len();
+        // A function the program never calls is called from outside it,
+        // if at all, by what may read what it gives.
         dropping.retain(|name| {
-            !keeps.contains(name)
-                && calls.get(name).copied().unwrap_or(0) == dropped.get(name).copied().unwrap_or(0)
+            let made = calls.get(name).copied().unwrap_or(0);
+            !keeps.contains(name) && made > 0 && made == dropped.get(name).copied().unwrap_or(0)
         });
         if dropping.len() == before {
             break;
