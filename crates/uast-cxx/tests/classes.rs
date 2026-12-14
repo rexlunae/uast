@@ -3030,13 +3030,13 @@ fn evaluated_both(name: &str, source: &str) -> (Program, String, Vec<String>) {
 }
 
 /// A `std::vector` of uast's model is pushed to, indexed, counted,
-/// popped, resized and copied as the C++ compiler's own library does it.
-/// Its run is not yet a `Vec`: `operator[]` gives a reference to an
-/// element, which a function does not yet return as a borrow (spec 0006
-/// §5, tranche 2).
+/// popped, resized and copied as the C++ compiler's own library does it,
+/// and is a `Vec`: `operator[]` and `back()` lend an element of the run,
+/// a Rust function that takes one reference and returns a borrow into
+/// it.
 #[test]
 fn a_vector_runs_as_the_standard_library_does() {
-    let (_, _, reports) = evaluated_both(
+    let (main, reports) = translated(
         "std_vector",
         "#include <vector>\n\
          int total(const std::vector<int>& v) { int t = 0; for (size_t i = 0; i < v.size(); ++i) t += v[i]; return t; }\n\
@@ -3047,13 +3047,53 @@ fn a_vector_runs_as_the_standard_library_does() {
            std::vector<int> w(v);\n\
            w.push_back(10);\n\
            v.resize(4, 1);\n\
+           v[1] = 6;\n\
            return total(v) * 10 + (int)w.size() + w.back();\n\
          }\n",
     );
-    assert_eq!(
-        reports,
-        [
-            "`__run` in `std__vector_int_` stays an address: it is used as an address in its own right"
-        ]
+    assert_eq!(reports, Vec::<String>::new());
+    has(
+        &main,
+        &["pub __run : Vec < i32 >", "-> & mut i32", "-> & i32"],
+    );
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
+/// One element of a vector assigned another: the element read is read
+/// before the one written is lent (C++17 orders the right side of `=`
+/// first), so no two borrows of the vector overlap.
+#[test]
+fn a_vector_element_is_assigned_another() {
+    let (main, reports) = translated(
+        "std_vector_assign",
+        "#include <vector>\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.push_back(1); v.push_back(2);\n\
+           v[0] = v[1] + v[0];\n\
+           v.back() += 4;\n\
+           return v[0] * 10 + v[1];\n\
+         }\n",
+    );
+    assert_eq!(reports, Vec::<String>::new());
+    has(&main, &["pub __run : Vec < i32 >"]);
+}
+
+/// C++17 reads the right side of an assignment before it finds the
+/// left: `a[i++] = i` writes the `i` from before the increment. (A
+/// compound assignment is ordered the same way by the standard, which
+/// GCC does not follow for scalars, so it is not compared here.)
+#[test]
+fn the_right_side_of_an_assignment_is_read_first() {
+    // g++, the evaluator and the Rust agree (the array stays memory).
+    translated(
+        "assigned_right_first",
+        "int main() {\n\
+           int a[3] = {5, 6, 7};\n\
+           int i = 0;\n\
+           a[i++] = i + 10;\n\
+           a[i++] = i;\n\
+           return a[0] * 100 + a[1] * 10 + i;\n\
+         }\n",
     );
 }

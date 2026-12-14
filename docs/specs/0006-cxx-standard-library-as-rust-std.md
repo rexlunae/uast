@@ -179,7 +179,9 @@ against the compiled Rust) cover every operation.
    role; inference of owned runs in fields, with the empty run as the
    zero of an owner that is never null; `uast-cxx` stating claims for
    its classes and for `[[uast::sequence]]`; the `<vector>` model (with `<initializer_list>`, `<utility>`, `<cstddef>`
-   parts it needs). Range-for and index iterators.
+   parts it needs); element references returned as borrows (0005
+   §2.3f), so the model is a `Vec<T>` with no `unsafe`. Range-for and
+   index iterators.
 3. Text: `std::string`, `std::string_view`, `<cstring>` interplay
    (`c_str` as a terminated borrow), `std::to_string`, comparisons.
 4. Ownership: `unique_ptr`, `make_unique`, `optional`, `pair`, `tuple`;

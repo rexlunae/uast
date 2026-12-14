@@ -130,7 +130,9 @@ pub(crate) fn rewrite(
     program: &mut Program,
     claims: &Claims,
     owning: &Owning,
+    lending: &super::Lendings,
     runs: &mut BTreeSet<Part>,
+    lends: &mut super::Lendings,
 ) -> Vec<(Part, FallbackReason)> {
     if owning.is_empty() {
         return vec![];
@@ -173,7 +175,41 @@ pub(crate) fn rewrite(
             seen: &mut seen,
             runs: &mut *runs,
         };
-        walk.block(&mut program.functions[index].body);
+        // A function that returns an element of a run a field of its
+        // parameter owns lends it, where it is taken to and every call
+        // allows: its return type is then the borrow.
+        let body = &mut program.functions[index].body;
+        let lent = match function.return_type {
+            ValueType::Reference(_) if lending.contains_key(&function.name) => {
+                Some(function.return_type)
+            }
+            _ => None,
+        };
+        match walk.lent_element(function, body) {
+            Some((at, element)) => {
+                let mut tail = body.split_off(at);
+                walk.block(body);
+                match lent {
+                    Some(returned) => {
+                        if let Some(lent) = walk.lend(&mut tail, returned) {
+                            body.extend(lent);
+                        } else {
+                            body.append(&mut tail);
+                        }
+                    }
+                    None => {
+                        if function.return_type == ValueType::Pointer
+                            && !lending.contains_key(&function.name)
+                        {
+                            lends.insert(function.name.clone(), element);
+                        }
+                        walk.block(&mut tail);
+                        body.append(&mut tail);
+                    }
+                }
+            }
+            None => walk.block(body),
+        }
     }
     let facts = FunctionFacts::new(global);
     let mut walk = Fields {
@@ -501,6 +537,76 @@ impl Fields<'_> {
         Some(place)
     }
 
+    /// Where `body`, of `function`, binds the address of an element of a
+    /// run a field of one of its parameters owns and returns it, and does
+    /// nothing after but return: the binding's position, with what such a
+    /// function would lend.
+    fn lent_element(
+        &mut self,
+        function: &crate::Function,
+        body: &[Statement],
+    ) -> Option<(usize, super::Lending)> {
+        let at = body
+            .iter()
+            .position(|s| matches!(s, Statement::Return { .. }))?;
+        let at = at.checked_sub(1)?;
+        let Statement::Let { name, value, .. } = &body[at] else {
+            return None;
+        };
+        if !matches!(&body[at + 1], Statement::Return { value: Expression { kind: K::Name(n), .. } } if n == name)
+        {
+            return None;
+        }
+        // Nothing before it returns, and nothing else names it.
+        let mut returns = 0;
+        let mut named = 0;
+        crate::names::each_statement(body, &mut |statement| {
+            returns += usize::from(matches!(statement, Statement::Return { .. }));
+            for e in crate::names::expressions(statement) {
+                crate::names::each(e, &mut |part| {
+                    named += usize::from(matches!(&part.kind, K::Name(n) if n == name));
+                });
+            }
+        });
+        let dead = body[at + 2..]
+            .iter()
+            .all(|s| matches!(s, Statement::Return { .. }));
+        if !dead || returns != body.len() - at - 1 || named != 1 {
+            return None;
+        }
+        let (place, part, _, _) = self.held_indexed(value)?;
+        let target = self.run_element(&part)?;
+        let index = function
+            .parameters
+            .iter()
+            .position(|p| p.name == place.root)?;
+        Some((at, super::Lending { index, target }))
+    }
+
+    /// The binding and return [`Self::lent_element`] found, the address
+    /// made a borrow of the element of type `returned`, with nothing
+    /// after.
+    fn lend(&mut self, tail: &mut [Statement], returned: ValueType) -> Option<Vec<Statement>> {
+        let Some(Statement::Let {
+            value, value_type, ..
+        }) = tail.first_mut()
+        else {
+            return None;
+        };
+        let (place, part, mut index, offset) = self.held_indexed(value)?;
+        let element = self.run_element(&part)?;
+        if let Some((index, _)) = &mut index {
+            self.value(index, false);
+        }
+        let place = self.element(place, &part, index, offset, element)?;
+        value.kind = K::Borrow {
+            place,
+            value_type: returned,
+        };
+        *value_type = Some(returned);
+        Some(tail[..2].to_vec())
+    }
+
     fn block(&mut self, body: &mut Vec<Statement>) {
         self.fold_resizes(body);
         for statement in body {
@@ -593,10 +699,11 @@ impl Fields<'_> {
                 if let Some((index, _)) = &mut index {
                     self.value(index, false);
                 }
+                // Of the value as it was, before its own reads are made
+                // places.
+                let ty = self.facts.type_of(self.program, value);
                 self.value(value, false);
-                let reached = self
-                    .facts
-                    .type_of(self.program, value)
+                let reached = ty
                     .filter(|_| !reordered(*order))
                     .and_then(|ty| self.element(place, &part, index, offset, ty));
                 match reached {
@@ -620,10 +727,9 @@ impl Fields<'_> {
                 let Some((place, part, offset)) = self.held_at(address) else {
                     return;
                 };
+                let ty = self.facts.type_of(self.program, value);
                 self.value(value, false);
-                let reached = self
-                    .facts
-                    .type_of(self.program, value)
+                let reached = ty
                     .filter(|_| !reordered(*order))
                     .and_then(|ty| self.reached(place, &part, offset, ty));
                 match reached {
