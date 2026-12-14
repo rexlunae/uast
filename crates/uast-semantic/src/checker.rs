@@ -656,9 +656,10 @@ impl<'a> Checker<'a> {
     fn held(&mut self, name: &str, rest: &[Statement], span: Span) {
         let rooted = |e: &Expression| match &e.kind {
             ExpressionKind::Name(n) => n == name,
-            ExpressionKind::Address(place) | ExpressionKind::Borrow { place, .. } => {
-                place.root == name
-            }
+            ExpressionKind::Address(place)
+            | ExpressionKind::Borrow { place, .. }
+            | ExpressionKind::Count { place, .. }
+            | ExpressionKind::Duplicate { place, .. } => place.root == name,
             _ => false,
         };
         let moves = |e: &Expression| matches!(&e.kind, ExpressionKind::Move { place } if place.root == name);

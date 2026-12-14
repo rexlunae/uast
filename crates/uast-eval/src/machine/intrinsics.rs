@@ -197,6 +197,11 @@ impl Interpreter {
                 let count = address(self, 1)?;
                 let size = address(self, 2)?;
                 let align = address(self, 3)?;
+                // The empty run: a block of no bytes, whose value is never
+                // read.
+                if count == 0 {
+                    return Ok(Value::Int(i128::from(self.machine_allocate(0, align)?)));
+                }
                 let each = match piece(self, 4)? {
                     Piece::Bytes(_) => {
                         let from = address(self, 0)?;

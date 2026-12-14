@@ -1182,6 +1182,26 @@ impl<'p> Lowering<'p> {
     }
 
     /// Whether `ty` is a reference that owns what it reaches.
+    /// The element of the run `ty` owns when it is never null: its zero is
+    /// the empty run, not the null address.
+    fn owned_run_element(&self, ty: ValueType) -> Option<ValueType> {
+        let ValueType::Reference(id) = ty else {
+            return None;
+        };
+        let Some(TypeDefinition::Access {
+            target: ValueType::Aggregate(run),
+            hold: uast_semantic::Hold::Owned,
+            nullable: false,
+        }) = self.shape.definition(id)
+        else {
+            return None;
+        };
+        match self.shape.definition(*run) {
+            Some(TypeDefinition::Run { element, .. }) => Some(*element),
+            _ => None,
+        }
+    }
+
     fn owns(&self, ty: ValueType) -> bool {
         matches!(ty, ValueType::Reference(id) if matches!(
             self.shape.definition(id),
@@ -1483,6 +1503,24 @@ impl<'p> Lowering<'p> {
                 (self.build(ty, parts, span), Some(ty), true)
             }
             K::Zero(ty) => {
+                // The empty run an owner that is never null holds: a block
+                // of no bytes in this frame, so it lives as long as the
+                // owner bound here, however deep in loops the run first
+                // grows (written into a record, the record's block takes
+                // it).
+                if let Some(element) = self.owned_run_element(*ty) {
+                    let (_, align) = self.layout(element);
+                    let kind = self.piece(element);
+                    return (
+                        call(
+                            O::Repeat,
+                            vec![int(0), int(0), int(0), int(align), piece(kind)],
+                            span,
+                        ),
+                        Some(*ty),
+                        false,
+                    );
+                }
                 let out = match ty {
                     ValueType::Fixed { .. } | ValueType::Pointer | ValueType::Integer => {
                         rebuilt(K::Literal(Literal::Integer("0".into())))
@@ -1711,11 +1749,15 @@ impl<'p> Lowering<'p> {
                         } else {
                             (O::Count, size)
                         };
-                        (
-                            call(operation, vec![address, int(measure)], span),
-                            Some(*value_type),
-                            false,
-                        )
+                        let mut out = call(operation, vec![address, int(measure)], span);
+                        // A count is of its type's width, as Rust's cast
+                        // of the length makes it.
+                        if !duplicate
+                            && let ValueType::Fixed { bits, signedness } = *value_type
+                        {
+                            out = wrap(out, bits, signedness, span);
+                        }
+                        (out, Some(*value_type), false)
                     }
                     None => (
                         unsupported("a count or duplicate of what no owner of a run holds", span),

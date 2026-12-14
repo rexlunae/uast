@@ -1388,7 +1388,10 @@ impl Lowerer<'_> {
             // `v.len() as T`, of a `Vec` or a slice.
             K::Count { place, value_type } => {
                 let (counted, _, _) = self.place(place, e.span)?;
-                cast(method(counted, "len", vec![]), self.ty(*value_type)?)
+                self.wrap(
+                    cast(method(counted, "len", vec![]), self.ty(*value_type)?),
+                    *value_type,
+                )?
             }
             // `v.clone()`.
             K::Duplicate { place, .. } => {
