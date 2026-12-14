@@ -28,6 +28,10 @@ pub(crate) struct Memory {
     /// The blocks each block has held. One held by something else since
     /// stays listed, which [`owner`](Self::owner) tells apart.
     held: HashMap<u64, Vec<u64>>,
+    /// How many bytes from each live block's start no other block takes:
+    /// what it was made with, which a shrink leaves it, so that it grows
+    /// back in place as far as that (a `Vec` within its capacity).
+    room: HashMap<u64, u64>,
     /// Where `errno` is, once the program has asked.
     pub(crate) errno: Option<u64>,
     /// The program's arguments, its name first, for a C `main`.
@@ -44,6 +48,7 @@ impl Default for Memory {
             frames: vec![vec![]],
             owner: HashMap::new(),
             held: HashMap::new(),
+            room: HashMap::new(),
             errno: None,
             arguments: vec![],
             argv: None,
@@ -68,6 +73,7 @@ impl Memory {
         // pointer one past this block from naming the next one.
         self.next = start.checked_add(size)?.checked_add(1)?;
         self.blocks.insert(start, vec![0; length]);
+        self.room.insert(start, size);
         let frame = self.frames.len() - 1;
         self.frames[frame].push(start);
         self.owner.insert(start, Holder::Frame(frame));
@@ -109,6 +115,7 @@ impl Memory {
     /// whether there was one.
     pub(crate) fn free(&mut self, address: u64) -> bool {
         self.owner.remove(&address);
+        self.room.remove(&address);
         if self.blocks.remove(&address).is_none() {
             return false;
         }
@@ -118,6 +125,7 @@ impl Memory {
                 if self.owner.get(&at) == Some(&Holder::Block(holder)) {
                     self.owner.remove(&at);
                     self.blocks.remove(&at);
+                    self.room.remove(&at);
                     ending.push(at);
                 }
             }
@@ -183,6 +191,7 @@ impl Memory {
         }
         self.owner.remove(&address);
         self.blocks.remove(&address);
+        self.room.remove(&address);
         for child in ended {
             self.free(child);
         }
@@ -221,6 +230,40 @@ impl Memory {
             }
         }
         true
+    }
+
+    /// Lengthens the block that starts at `address` to `size` bytes where
+    /// it is, the new bytes zero, when no other block takes them: a block
+    /// that was once that long (a run reserved, then cut back). Whether it
+    /// did.
+    pub(crate) fn grow(&mut self, address: u64, size: u64) -> bool {
+        let Ok(length) = usize::try_from(size) else {
+            return false;
+        };
+        if self.room.get(&address).is_none_or(|room| size > *room) {
+            return false;
+        }
+        match self.blocks.get_mut(&address) {
+            Some(block) if length >= block.len() => {
+                block.resize(length, 0);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves the block that starts at `address` to the frame `frame` when a
+    /// frame deeper than it holds the block: an owner made in a loop or a
+    /// call and written to a binding of an outer frame lives as long as
+    /// that binding does.
+    pub(crate) fn settle(&mut self, address: u64, frame: usize) {
+        if let Some(Holder::Frame(held)) = self.owner.get(&address).copied()
+            && held > frame
+            && frame < self.frames.len()
+        {
+            self.owner.insert(address, Holder::Frame(frame));
+            self.frames[frame].push(address);
+        }
     }
 
     /// Ends the block that starts at `address` when the block `part`

@@ -36,6 +36,10 @@ pub(crate) struct Lowering<'p> {
     libc: HashMap<String, O>,
     /// The variables in scope, innermost scope last.
     scopes: Vec<HashMap<String, Variable>>,
+    /// The owners bound in each scope, by its place in
+    /// [`scopes`](Self::scopes), whose frame's depth a binding beside them
+    /// keeps ([`home`]): what is written to one moves to that frame.
+    homed: HashSet<(usize, String)>,
     /// The scalar variables of the function being lowered whose address it
     /// takes, which live in memory.
     cells: HashSet<String>,
@@ -138,6 +142,7 @@ impl<'p> Lowering<'p> {
             returns,
             libc,
             scopes: vec![HashMap::new()],
+            homed: HashSet::new(),
             cells: HashSet::new(),
             returning: None,
             frame: None,
@@ -246,6 +251,7 @@ impl<'p> Lowering<'p> {
         let saved = (
             std::mem::replace(&mut self.cells, cells_of(&f.body)),
             self.returning.replace(f.return_type),
+            std::mem::take(&mut self.homed),
         );
         // The globals only: a function sees the module's top level, not
         // the scopes of the code that calls it.
@@ -284,12 +290,13 @@ impl<'p> Lowering<'p> {
             } else {
                 // The block of an owner passed in is this function's to
                 // end now.
+                self.bind(&p.name, Variable::Value(ty));
                 if self.owns(ty) {
                     body.push(Statement::Evaluate {
                         value: call(O::Adopt, vec![value], p.span),
                     });
+                    body.push(self.homing(&p.name, p.span));
                 }
-                self.bind(&p.name, Variable::Value(ty));
             }
         }
         for statement in std::mem::take(&mut f.body) {
@@ -329,7 +336,7 @@ impl<'p> Lowering<'p> {
         self.guarded = outer_guarded;
         self.frame = outer_frame;
         self.scopes = outer;
-        (self.cells, self.returning) = saved;
+        (self.cells, self.returning, self.homed) = saved;
         f
     }
 
@@ -351,6 +358,34 @@ impl<'p> Lowering<'p> {
     fn bind(&mut self, name: &str, variable: Variable) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string(), variable);
+        }
+    }
+
+    /// The binding of the depth of the frame the owner `n`, bound in the
+    /// innermost scope, lives in, made beside it.
+    fn homing(&mut self, n: &str, span: Span) -> Statement {
+        self.homed.insert((self.scopes.len() - 1, n.to_string()));
+        Statement::Let {
+            name: home(n),
+            value_type: Some(ValueType::Integer),
+            value: call(O::Depth, vec![], span),
+            span,
+        }
+    }
+
+    /// `value` written to the owner `n`, moved to the frame `n` lives in
+    /// when a deeper one made it (in a loop's iteration, or a run grown
+    /// there): it lives as long as `n` does.
+    fn settled(&self, n: &str, value: Expression, span: Span) -> Expression {
+        let homed = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(n))
+            .is_some_and(|at| self.homed.contains(&(at, n.to_string())));
+        if homed {
+            call(O::Settle, vec![value, name(&home(n), span)], span)
+        } else {
+            value
         }
     }
 
@@ -418,6 +453,17 @@ impl<'p> Lowering<'p> {
                     _ => {
                         if let Some(ty) = ty {
                             self.bind(&n, Variable::Value(ty));
+                            if self.owns(ty) {
+                                return vec![
+                                    self.homing(&n, span),
+                                    S::Let {
+                                        name: n,
+                                        value_type,
+                                        value,
+                                        span,
+                                    },
+                                ];
+                            }
                         }
                         S::Let {
                             name: n,
@@ -441,6 +487,11 @@ impl<'p> Lowering<'p> {
                     Some(Variable::Value(ty @ ValueType::Aggregate(_))) => {
                         self.write(name(&self.runtime(&n), span), ty, value, None, span)
                     }
+                    Some(Variable::Value(ty)) if self.owns(ty) => S::Assign {
+                        value: self.settled(&n, value, span),
+                        name: n,
+                        span,
+                    },
                     _ => S::Assign {
                         name: n,
                         value,
@@ -677,13 +728,14 @@ impl<'p> Lowering<'p> {
                 let (each, _, _) = self.expression(each);
                 let (size, align) = self.layout(element);
                 let kind = self.piece(element);
+                let moved = call(
+                    O::Resize,
+                    vec![held, count, int(size), int(align), piece(kind), each],
+                    span,
+                );
                 S::Assign {
                     name: self.runtime(&place.root),
-                    value: call(
-                        O::Resize,
-                        vec![held, count, int(size), int(align), piece(kind), each],
-                        span,
-                    ),
+                    value: self.settled(&place.root, moved, span),
                     span,
                 }
             }
@@ -1182,26 +1234,6 @@ impl<'p> Lowering<'p> {
     }
 
     /// Whether `ty` is a reference that owns what it reaches.
-    /// The element of the run `ty` owns when it is never null: its zero is
-    /// the empty run, not the null address.
-    fn owned_run_element(&self, ty: ValueType) -> Option<ValueType> {
-        let ValueType::Reference(id) = ty else {
-            return None;
-        };
-        let Some(TypeDefinition::Access {
-            target: ValueType::Aggregate(run),
-            hold: uast_semantic::Hold::Owned,
-            nullable: false,
-        }) = self.shape.definition(id)
-        else {
-            return None;
-        };
-        match self.shape.definition(*run) {
-            Some(TypeDefinition::Run { element, .. }) => Some(*element),
-            _ => None,
-        }
-    }
-
     fn owns(&self, ty: ValueType) -> bool {
         matches!(ty, ValueType::Reference(id) if matches!(
             self.shape.definition(id),
@@ -1503,24 +1535,6 @@ impl<'p> Lowering<'p> {
                 (self.build(ty, parts, span), Some(ty), true)
             }
             K::Zero(ty) => {
-                // The empty run an owner that is never null holds: a block
-                // of no bytes in this frame, so it lives as long as the
-                // owner bound here, however deep in loops the run first
-                // grows (written into a record, the record's block takes
-                // it).
-                if let Some(element) = self.owned_run_element(*ty) {
-                    let (_, align) = self.layout(element);
-                    let kind = self.piece(element);
-                    return (
-                        call(
-                            O::Repeat,
-                            vec![int(0), int(0), int(0), int(align), piece(kind)],
-                            span,
-                        ),
-                        Some(*ty),
-                        false,
-                    );
-                }
                 let out = match ty {
                     ValueType::Fixed { .. } | ValueType::Pointer | ValueType::Integer => {
                         rebuilt(K::Literal(Literal::Integer("0".into())))
@@ -2316,6 +2330,11 @@ fn fixed(
         boolean(signedness == Signedness::Signed),
     ]);
     call(operation, operands, span)
+}
+
+/// The binding of the depth taken when the owner `n` was bound.
+fn home(n: &str) -> String {
+    format!("{n}$home")
 }
 
 /// Ends the frames from the depth `frame` holds, keeping the block `kept`

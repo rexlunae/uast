@@ -3083,6 +3083,25 @@ fn a_vector_keeps_what_refers_into_it() {
     );
 }
 
+/// A push within what reserve() asked for keeps the elements where they
+/// are: a reference taken before it still reads the element after.
+#[test]
+fn a_vector_grows_in_place_within_its_capacity() {
+    evaluated_both(
+        "std_vector_reserved",
+        "#include <vector>\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.reserve(8);\n\
+           for (int i = 0; i < 7; ++i) v.push_back(7 - i);\n\
+           int& first = v.front();\n\
+           if (v.size() < v.capacity()) v.push_back(1);\n\
+           v.reserve(4);\n\
+           return first * 10 + (int)v.size() + (v.capacity() >= 8) * 100;\n\
+         }\n",
+    );
+}
+
 /// uast's vector copies its elements as bytes and never destroys them,
 /// so one of elements with a destructor is refused where it is made: by
 /// a call nothing defines, which the evaluator stops at and Rust

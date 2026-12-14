@@ -108,8 +108,14 @@ public:
         }
     }
     void clear() noexcept { __run = static_cast<T *>(__uast_run_resize(__run, 0)); }
+    /* The run grows to what is wanted and is cut back to its elements:
+       its storage keeps the room, so pushes within it stay where they
+       are, as a reference to an element expects (a Vec's capacity). */
     void reserve(size_type wanted) {
-        if (wanted > __reserved) {
+        if (wanted > capacity()) {
+            size_type count = size();
+            __run = static_cast<T *>(__uast_run_resize(__run, wanted * sizeof(T)));
+            __run = static_cast<T *>(__uast_run_resize(__run, count * sizeof(T)));
             __reserved = wanted;
         }
     }
