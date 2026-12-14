@@ -637,9 +637,20 @@ impl<'p> Lowering<'p> {
                         vec![scalar(Scalar::Pointer), name(&at, span)],
                         span,
                     );
+                    // The first block of an empty run is held by the
+                    // slot's block once written there, not by a frame.
+                    let lasting = Expression::new(K::Literal(Literal::Boolean(true)), span);
                     let moved = call(
                         O::Resize,
-                        vec![held, count, int(size), int(align), piece(kind), each],
+                        vec![
+                            held,
+                            count,
+                            int(size),
+                            int(align),
+                            piece(kind),
+                            each,
+                            lasting,
+                        ],
                         span,
                     );
                     return vec![
@@ -649,12 +660,10 @@ impl<'p> Lowering<'p> {
                             value: slot,
                             span,
                         },
+                        // Written as an owner is, so the slot's block holds
+                        // the run's.
                         S::Evaluate {
-                            value: call(
-                                O::Store,
-                                vec![scalar(Scalar::Pointer), name(&at, span), moved],
-                                span,
-                            ),
+                            value: call(O::Replace, vec![name(&at, span), moved], span),
                         },
                     ];
                 }

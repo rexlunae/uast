@@ -1067,6 +1067,10 @@ impl Lowerer<'_> {
         if matches!(self.access(ty)?, Some((_, _, true))) {
             return Ok(S::leaf("identifier", "None"));
         }
+        // An owner of a run that is never null: the empty `Vec`.
+        if matches!(self.access(ty)?, Some((_, Hold::Owned, false))) && self.run_of(ty)?.is_some() {
+            return Ok(call(scoped(&["std", "vec", "Vec", "new"]), vec![]));
+        }
         Ok(match ty {
             ValueType::Fixed { bits, signedness } => integer("0", &primitive(bits, signedness)?),
             ValueType::Boolean => S::node("boolean_literal", vec![tok("false")]),

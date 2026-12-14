@@ -1,7 +1,9 @@
 //! The fields of records that own what they hold: found by what every
 //! use of them in the program does, once the pointers that are references
 //! have been made references.
-use super::slots::{Owning, Part, allocated_bytes, literal, place_of, read, slot_of};
+use super::slots::{
+    Owning, Part, allocated_bytes, allocated_run, literal, place_of, read, slot_of,
+};
 use super::{FunctionFacts, children_mut, is_null, reordered, resolve};
 use crate::{
     BinaryOp, Claims, Expression, ExpressionKind as K, FallbackReason, Hold, Literal, MemoryRole,
@@ -120,10 +122,15 @@ pub(crate) fn candidates(
 /// are references have been made references: every read and write of
 /// each becomes what an owner allows. Gives the fields a use refutes,
 /// with why; when there are any, `program` is left in no state to keep.
+///
+/// A field that is not yet taken to own a run, and that a use shows to
+/// hold several values (indexed, resized or counted), is put in `runs`:
+/// the program is then to be tried again with it owning a run.
 pub(crate) fn rewrite(
     program: &mut Program,
     claims: &Claims,
     owning: &Owning,
+    runs: &mut BTreeSet<Part>,
 ) -> Vec<(Part, FallbackReason)> {
     if owning.is_empty() {
         return vec![];
@@ -164,6 +171,7 @@ pub(crate) fn rewrite(
             fell: &mut fell,
             copies: &mut copies,
             seen: &mut seen,
+            runs: &mut *runs,
         };
         walk.block(&mut program.functions[index].body);
     }
@@ -177,6 +185,7 @@ pub(crate) fn rewrite(
         fell: &mut fell,
         copies: &mut copies,
         seen: &mut seen,
+        runs: &mut *runs,
     };
     // The top level's variables are not followed.
     if !shape.body.is_empty() {
@@ -227,6 +236,9 @@ struct Fields<'a> {
     copies: &'a mut HashSet<TypeId>,
     /// The fields the walk met a use of.
     seen: &'a mut BTreeSet<Part>,
+    /// The fields not taken to own a run that a use shows to hold
+    /// several values.
+    runs: &'a mut BTreeSet<Part>,
 }
 
 impl Fields<'_> {
@@ -329,6 +341,145 @@ impl Fields<'_> {
         Some((place, part, offset))
     }
 
+    /// The element type of the run the field `part` owns, when it is
+    /// taken to own a run.
+    fn run_element(&self, part: &Part) -> Option<ValueType> {
+        let ValueType::Reference(id) = *self.owning.get(part)? else {
+            return None;
+        };
+        let TypeDefinition::Access {
+            target: ValueType::Aggregate(run),
+            ..
+        } = self.program.definition(id)?
+        else {
+            return None;
+        };
+        match self.program.definition(*run)? {
+            TypeDefinition::Run { element, .. } => Some(*element),
+            _ => None,
+        }
+    }
+
+    /// The field whose pointer `address` is, plus an index times a
+    /// number of bytes, plus a constant: with the place the field is,
+    /// the index and its scale, if there is one, and the constant.
+    #[allow(clippy::type_complexity)]
+    fn held_indexed(
+        &mut self,
+        address: &Expression,
+    ) -> Option<(Place, Part, Option<(Expression, u64)>, u64)> {
+        fn terms<'e>(e: &'e Expression, out: &mut Vec<&'e Expression>) {
+            match &e.kind {
+                K::Binary {
+                    op: BinaryOp::Add,
+                    left,
+                    right,
+                } => {
+                    terms(left, out);
+                    terms(right, out);
+                }
+                _ => out.push(e),
+            }
+        }
+        let constant = |e: &Expression| match &e.kind {
+            K::Literal(Literal::Fixed { value, .. }) => value.parse::<u64>().ok(),
+            _ => None,
+        };
+        let mut parts = vec![];
+        terms(address, &mut parts);
+        if !parts
+            .iter()
+            .any(|part| matches!(part.kind, K::Field { .. }))
+        {
+            return None;
+        }
+        let mut field = None;
+        let mut index = None;
+        let mut offset = 0u64;
+        for part in parts {
+            if let Some(more) = constant(part) {
+                offset = offset.checked_add(more)?;
+                continue;
+            }
+            match &part.kind {
+                K::Binary {
+                    op: BinaryOp::Multiply,
+                    left,
+                    right,
+                } if constant(left).is_some() != constant(right).is_some() => {
+                    let (by, scale) = match (constant(left), constant(right)) {
+                        (Some(scale), _) => (right, scale),
+                        (_, Some(scale)) => (left, scale),
+                        _ => return None,
+                    };
+                    if index.replace(((**by).clone(), scale)).is_some() {
+                        return None;
+                    }
+                }
+                K::Field { .. } => {
+                    if field.replace(self.held(part)?).is_some() {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        let (place, part) = field?;
+        Some((place, part, index, offset))
+    }
+
+    /// The place of the `value_type` an element of the run the field
+    /// `part`, at `place`, owns holds, at `index` times `scale` plus
+    /// `offset` bytes in.
+    fn element(
+        &self,
+        mut place: Place,
+        part: &Part,
+        index: Option<(Expression, u64)>,
+        offset: u64,
+        value_type: ValueType,
+    ) -> Option<Place> {
+        let element = self.run_element(part)?;
+        let size = self.offsets.size(self.program, element)?;
+        if size == 0 {
+            return None;
+        }
+        let span = index
+            .as_ref()
+            .map_or(uast_core::Span::EMPTY, |(index, _)| index.span);
+        let (index, within) = match index {
+            Some((index, scale)) if scale == size => (index, offset),
+            None => (
+                Expression::new(
+                    K::Literal(Literal::Fixed {
+                        value: (offset / size).to_string(),
+                        bits: 64,
+                        signedness: crate::Signedness::Unsigned,
+                    }),
+                    span,
+                ),
+                offset % size,
+            ),
+            Some(_) => return None,
+        };
+        if within >= size {
+            return None;
+        }
+        let path = resolve(self.program, self.offsets, element, within, value_type)?;
+        place.path.push(Projection::Target);
+        place.path.push(Projection::Index(index));
+        place.path.extend(path);
+        Some(place)
+    }
+
+    /// A use of the field `part` that reaches several values: the field
+    /// is to own a run, unless it already does.
+    fn several(&mut self, part: &Part) {
+        if self.run_element(part).is_none() {
+            self.runs.insert(part.clone());
+        }
+    }
+
     /// The place `offset` bytes into what the field at `place` owns that
     /// holds exactly a `value_type`.
     fn reached(
@@ -365,6 +516,45 @@ impl Fields<'_> {
             | Statement::Spread { .. }
             | Statement::Unbind { .. }
             | Statement::Push { .. } => self.all(FallbackReason::Escapes),
+            // A store into an element of the run the field owns.
+            Statement::Store {
+                address,
+                value,
+                order,
+            } if self
+                .held_indexed(address)
+                .is_some_and(|(_, part, index, _)| {
+                    index.is_some() || self.run_element(&part).is_some()
+                }) =>
+            {
+                let Some((place, part, index, offset)) = self.held_indexed(address) else {
+                    return;
+                };
+                if self.run_element(&part).is_none() {
+                    return self.several(&part);
+                }
+                let mut index = index;
+                if let Some((index, _)) = &mut index {
+                    self.value(index, false);
+                }
+                self.value(value, false);
+                let reached = self
+                    .facts
+                    .type_of(self.program, value)
+                    .filter(|_| !reordered(*order))
+                    .and_then(|ty| self.element(place, &part, index, offset, ty));
+                match reached {
+                    Some(place) => {
+                        let span = address.span;
+                        let value = std::mem::replace(
+                            value,
+                            Expression::new(K::Zero(ValueType::Unit), span),
+                        );
+                        *statement = Statement::Set { place, value, span };
+                    }
+                    None => self.fall(&part, FallbackReason::OutsideTarget),
+                }
+            }
             // A store through what the field owns writes a part of it.
             Statement::Store {
                 address,
@@ -401,7 +591,13 @@ impl Fields<'_> {
                     }
                 }
                 match slot_of(self.program, self.offsets, self.facts, place) {
-                    Some(part) if self.owning.contains_key(&part) => self.given(&part, value),
+                    Some(part) if self.owning.contains_key(&part) => {
+                        if let Some(resize) = self.resized(place, &part, value) {
+                            *statement = resize;
+                        } else {
+                            self.given(&part, value);
+                        }
+                    }
                     _ => self.value(value, false),
                 }
             }
@@ -409,7 +605,20 @@ impl Fields<'_> {
             // field holding nothing.
             Statement::Evaluate { value } if self.released(value).is_some() => {
                 if let Some(place) = self.released(value) {
-                    value.kind = K::Move { place };
+                    let part = slot_of(self.program, self.offsets, self.facts, &place);
+                    match part.and_then(|part| Some((self.run_element(&part)?, part))) {
+                        // The field holds the empty run after.
+                        Some((_, part)) => {
+                            let span = value.span;
+                            let owner = self.owning[&part];
+                            *statement = Statement::Set {
+                                place,
+                                value: Expression::new(K::Zero(owner), span),
+                                span,
+                            };
+                        }
+                        None => value.kind = K::Move { place },
+                    }
                 }
             }
             other => {
@@ -447,6 +656,123 @@ impl Fields<'_> {
             .then_some(place)
     }
 
+    /// The resize of the run the field `part`, at `place`, owns that
+    /// storing `value` into it is, when `value` is a call that resizes
+    /// what that field holds and its other arguments are literals. A
+    /// field that does not own a run is to own one.
+    fn resized(&mut self, place: &Place, part: &Part, value: &mut Expression) -> Option<Statement> {
+        let K::Call {
+            function,
+            arguments,
+        } = &mut value.kind
+        else {
+            return None;
+        };
+        if self.facts.global.function(function).is_some() {
+            return None;
+        }
+        let Some(MemoryRole::Resizes { pointer, size }) = self.claims.roles.get(function).copied()
+        else {
+            return None;
+        };
+        let (given, _) = self.held(arguments.get(pointer)?)?;
+        if given != *place
+            || pointer == size
+            || !arguments
+                .iter()
+                .enumerate()
+                .all(|(index, argument)| index == pointer || index == size || literal(argument))
+        {
+            return None;
+        }
+        let Some(element) = self.run_element(part) else {
+            self.several(part);
+            return None;
+        };
+        let element_size = self.offsets.size(self.program, element)?;
+        let span = value.span;
+        let mut bytes = arguments.get(size)?.clone();
+        self.value(&mut bytes, false);
+        let wide = Expression::new(
+            K::Convert {
+                to: ValueType::Fixed {
+                    bits: 64,
+                    signedness: crate::Signedness::Unsigned,
+                },
+                value: Box::new(bytes),
+            },
+            span,
+        );
+        let count = if element_size == 1 {
+            wide
+        } else {
+            Expression::new(
+                K::Binary {
+                    op: BinaryOp::Divide,
+                    left: Box::new(wide),
+                    right: Box::new(Expression::new(
+                        K::Literal(Literal::Fixed {
+                            value: element_size.to_string(),
+                            bits: 64,
+                            signedness: crate::Signedness::Unsigned,
+                        }),
+                        span,
+                    )),
+                },
+                span,
+            )
+        };
+        Some(Statement::Evaluate {
+            value: Expression::new(
+                K::Resize {
+                    place: place.clone(),
+                    count: Box::new(count),
+                    value: Box::new(Expression::new(K::Zero(element), span)),
+                },
+                span,
+            ),
+        })
+    }
+
+    /// The count of the run a field owns that `e` is, when `e` is a call
+    /// that counts the elements of a size the field holds, of the size of
+    /// the run's elements, its other arguments literals. A field that
+    /// does not own a run is to own one.
+    fn counted(&mut self, e: &Expression) -> Option<Expression> {
+        let K::Call {
+            function,
+            arguments,
+        } = &e.kind
+        else {
+            return None;
+        };
+        if self.facts.global.function(function).is_some() {
+            return None;
+        }
+        let Some(MemoryRole::Counts { pointer, size }) = self.claims.roles.get(function).copied()
+        else {
+            return None;
+        };
+        let (place, part) = self.held(arguments.get(pointer)?)?;
+        let Some(element) = self.run_element(&part) else {
+            self.several(&part);
+            return None;
+        };
+        let each = match &arguments.get(size)?.kind {
+            K::Literal(Literal::Fixed { value, .. }) => value.parse::<u64>().ok()?,
+            _ => return None,
+        };
+        let others = arguments
+            .iter()
+            .enumerate()
+            .all(|(index, argument)| index == pointer || index == size || literal(argument));
+        if !others || self.offsets.size(self.program, element) != Some(each) {
+            return None;
+        }
+        let value_type = self.facts.type_of(self.program, e)?;
+        Some(Expression::new(K::Count { place, value_type }, e.span))
+    }
+
     /// Makes `value`, stored into the field `part`, what an owner is
     /// given, or refutes the field.
     fn given(&mut self, part: &Part, value: &mut Expression) {
@@ -466,6 +792,60 @@ impl Fields<'_> {
                 if place.path.is_empty()
                     && self.facts.types.get(&place.root) == Some(&owner)
                     && self.facts.bound.get(&place.root) == Some(&1) => {}
+            // A new run of its own, of as many elements as the bytes
+            // asked for hold.
+            K::Call {
+                function,
+                arguments,
+            } if self.facts.global.function(function).is_none()
+                && self.run_element(part).is_some()
+                && allocated_run(&self.claims.roles, function, arguments).is_some() =>
+            {
+                let (Some(element), Some(bytes)) = (
+                    self.run_element(part),
+                    allocated_run(&self.claims.roles, function, arguments),
+                ) else {
+                    return;
+                };
+                let Some(size) = self.offsets.size(self.program, element).filter(|s| *s > 0) else {
+                    return self.fall(part, FallbackReason::Escapes);
+                };
+                let span = value.span;
+                let mut bytes = bytes;
+                self.value(&mut bytes, false);
+                let count = Expression::new(
+                    K::Binary {
+                        op: BinaryOp::Divide,
+                        left: Box::new(bytes),
+                        right: Box::new(Expression::new(
+                            K::Literal(Literal::Fixed {
+                                value: size.to_string(),
+                                bits: 64,
+                                signedness: crate::Signedness::Unsigned,
+                            }),
+                            span,
+                        )),
+                    },
+                    span,
+                );
+                let Some(TypeDefinition::Access { target: run, .. }) = (match owner {
+                    ValueType::Reference(id) => self.program.definition(id),
+                    _ => None,
+                }) else {
+                    return;
+                };
+                value.kind = K::Own {
+                    value: Box::new(Expression::new(
+                        K::Repeat {
+                            value: Box::new(Expression::new(K::Zero(element), span)),
+                            count: Box::new(count),
+                            value_type: *run,
+                        },
+                        span,
+                    )),
+                    value_type: owner,
+                };
+            }
             K::Call {
                 function,
                 arguments,
@@ -487,6 +867,13 @@ impl Fields<'_> {
     /// `projected` when a part of `e` is what is read, not the whole.
     fn value(&mut self, e: &mut Expression, projected: bool) {
         let span = e.span;
+        // A count of the run a field owns.
+        if matches!(e.kind, K::Call { .. })
+            && let Some(count) = self.counted(e)
+        {
+            *e = count;
+            return;
+        }
         match &mut e.kind {
             K::Map { .. }
             | K::Tuple { .. }
@@ -508,6 +895,25 @@ impl Fields<'_> {
                 address,
                 order,
             } => {
+                // A read of an element of the run the field owns.
+                if let Some((place, part, mut index, offset)) = self.held_indexed(address)
+                    && (index.is_some() || self.run_element(&part).is_some())
+                {
+                    if self.run_element(&part).is_none() {
+                        return self.several(&part);
+                    }
+                    if let Some((index, _)) = &mut index {
+                        self.value(index, false);
+                    }
+                    let reached = (!reordered(*order))
+                        .then(|| self.element(place, &part, index, offset, *value_type))
+                        .flatten();
+                    match reached {
+                        Some(place) => *e = read(place, span),
+                        None => self.fall(&part, FallbackReason::OutsideTarget),
+                    }
+                    return;
+                }
                 if let Some((place, part, offset)) = self.held_at(address) {
                     let reached = (!reordered(*order))
                         .then(|| self.reached(place, &part, offset, *value_type))
@@ -534,11 +940,17 @@ impl Fields<'_> {
                 } else {
                     (right, left)
                 };
-                if let Some(owner) = self
-                    .held(field)
-                    .and_then(|(_, part)| self.owning.get(&part).copied())
-                {
-                    null.kind = K::Zero(owner);
+                match self.held(field) {
+                    // A field that owns a run holds one always.
+                    Some((_, part)) if self.run_element(&part).is_some() => {
+                        self.fall(&part, FallbackReason::Escapes)
+                    }
+                    Some((_, part)) => {
+                        if let Some(owner) = self.owning.get(&part).copied() {
+                            null.kind = K::Zero(owner);
+                        }
+                    }
+                    None => {}
                 }
             }
             // What the field owns is lent to a reference that may be
@@ -559,15 +971,31 @@ impl Fields<'_> {
                         self.value(argument, false);
                         continue;
                     };
+                    let run = self
+                        .run_element(&part)
+                        .and_then(|_| match self.owning.get(&part) {
+                            Some(ValueType::Reference(id)) => match self.program.definition(*id) {
+                                Some(TypeDefinition::Access { target, .. }) => Some(*target),
+                                _ => None,
+                            },
+                            _ => None,
+                        });
                     let lent = parameters.get(index).copied().filter(|to| {
-                        matches!(to, ValueType::Reference(id) if matches!(
-                            self.program.definition(*id),
+                        matches!(to, ValueType::Reference(id) if match self.program.definition(*id) {
+                            // The run, to one that is never null.
+                            Some(TypeDefinition::Access {
+                                target,
+                                hold: Hold::Borrowed { .. },
+                                nullable: false,
+                            }) => run == Some(*target),
+                            // The one value, to one that may be.
                             Some(TypeDefinition::Access {
                                 target,
                                 hold: Hold::Borrowed { .. },
                                 nullable: true,
-                            }) if Some(*target) == self.target(&part)
-                        ))
+                            }) => run.is_none() && Some(*target) == self.target(&part),
+                            _ => false,
+                        })
                     });
                     match lent {
                         Some(value_type) => {

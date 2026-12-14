@@ -693,6 +693,16 @@ impl<'a> Checker<'a> {
         }
     }
     /// Whether `ty` is a reference that owns what it reaches.
+    /// Whether `ty` owns a run and is never null: its zero is the empty
+    /// run.
+    fn owns_a_run(&self, ty: ValueType) -> bool {
+        matches!(ty, ValueType::Reference(id) if matches!(
+            self.program.definition(id),
+            Some(TypeDefinition::Access { target, hold: Hold::Owned, nullable: false })
+                if self.run(*target).is_some()
+        ))
+    }
+
     fn owned(&self, ty: ValueType) -> bool {
         matches!(ty, ValueType::Reference(id) if matches!(
             self.program.definition(id),
@@ -1781,6 +1791,9 @@ impl<'a> Checker<'a> {
                 Some(*value_type)
             }
             ExpressionKind::Zero(value_type) if self.nullable(*value_type) => Some(*value_type),
+            // The zero of an owner of a run that is never null is the
+            // empty run.
+            ExpressionKind::Zero(value_type) if self.owns_a_run(*value_type) => Some(*value_type),
             ExpressionKind::Zero(value_type) => {
                 self.check_type(*value_type, expression.span);
                 if self.layout(*value_type).is_none() && *value_type != T::Boolean {
