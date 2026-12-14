@@ -3546,3 +3546,46 @@ fn other_character_strings_compare_by_their_values() {
          }\n",
     );
 }
+
+/// A named `std::initializer_list` whose elements are computed with
+/// temporaries keeps only the elements; one of static duration, whose
+/// array a frame would free, is refused by name.
+#[test]
+fn a_named_initializer_list_keeps_scalars_and_refuses_static_ones() {
+    evaluated_both(
+        "named_initializer_list_temporaries",
+        "#include <initializer_list>\n#include <string>\n\
+         int main() {\n\
+           std::initializer_list<unsigned long> lengths{std::string(\"hi\").size(), 5};\n\
+           return (int)*lengths.begin() * 10 + (int)lengths.size();\n\
+         }\n",
+    );
+    for source in [
+        "#include <initializer_list>\n\
+         int f(int n) { static std::initializer_list<int> xs{n}; return *xs.begin(); }\n\
+         int main() { return f(6) + f(7); }\n",
+        "#include <initializer_list>\n\
+         std::initializer_list<int> xs{4, 5};\n\
+         int main() { return *xs.begin(); }\n",
+    ] {
+        let mut files = Memory(HashMap::from([(
+            PathBuf::from("main.cc"),
+            source.to_string(),
+        )]));
+        let config = Config {
+            cplusplus: true,
+            standard_headers: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let error = match uast_cxx::lower::lower_classes(&mut sema, "main") {
+            Ok(_) => panic!("a static list was lowered"),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            error.contains("a global or static `initializer_list`"),
+            "{error}"
+        );
+    }
+}
