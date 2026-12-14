@@ -15,13 +15,12 @@ size_t __uast_run_count(const void *run, size_t size);
 }
 namespace std {
 /* The order of characters as char_traits gives it: a char by its
-   unsigned value, wider characters by their own. */
+   unsigned value, every other character type by its own. */
 inline long __uast_char_order(char c) { return (unsigned char)c; }
-inline long __uast_char_order(signed char c) { return (unsigned char)c; }
-inline long __uast_char_order(unsigned char c) { return c; }
-inline long __uast_char_order(wchar_t c) { return c; }
-inline long __uast_char_order(char16_t c) { return c; }
-inline long __uast_char_order(char32_t c) { return c; }
+template <class C>
+inline long __uast_char_order(C c) {
+    return (long)c;
+}
 
 template <class CharT>
 class basic_string {

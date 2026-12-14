@@ -59,8 +59,10 @@ public:
         __uast_elements();
         const T *first = list.begin();
         size_type count = list.size();
+        __run = static_cast<T *>(__uast_run_resize(__run, count * sizeof(T)));
+        __grew(count);
         for (size_type i = 0; i < count; ++i) {
-            push_back(first[i]);
+            __run[i] = first[i];
         }
     }
     vector(const vector &other) : __run(nullptr) {
