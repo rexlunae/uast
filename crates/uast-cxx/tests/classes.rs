@@ -3079,6 +3079,96 @@ fn a_vector_element_is_assigned_another() {
     has(&main, &["pub __run : Vec < i32 >"]);
 }
 
+/// An element written only by a helper it is passed to is a mutable
+/// borrow: the helper's writing parameter makes the lent borrow one.
+#[test]
+fn a_vector_element_a_helper_writes_is_lent_mutably() {
+    let (main, reports) = translated(
+        "std_vector_helper_writes",
+        "#include <vector>\n\
+         void set(int& x) { x = 7; }\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.push_back(1); v.push_back(2);\n\
+           set(v[0]);\n\
+           return v[0] * 10 + v[1];\n\
+         }\n",
+    );
+    assert_eq!(reports, Vec::<String>::new());
+    has(
+        &main,
+        &["pub __run : Vec < i32 >", "fn set ( mut x__1 : & mut i32 )"],
+    );
+}
+
+/// A member function that returns a pointer, not a reference, may give
+/// one past the end, so it lends nothing: the run it reaches stays an
+/// address, and a caller that never reads that end runs as it does in
+/// C++.
+#[test]
+fn a_pointer_one_past_the_end_is_not_lent() {
+    let (_, reports) = translated(
+        "end_pointer_not_lent",
+        "#include <cstdlib>\n#include <cstddef>\n\
+         struct IntVec {\n\
+           int* data; size_t len;\n\
+           IntVec() : data(nullptr), len(0) {}\n\
+           ~IntVec() { free(data); }\n\
+           void push(int v) { data = (int*)realloc(data, (len + 1) * sizeof(int)); data[len] = v; len++; }\n\
+           int* position(size_t i) { return &data[i]; }\n\
+         };\n\
+         int main() {\n\
+           IntVec v; v.push(5);\n\
+           int* p = v.position(1);\n\
+           if (v.len == 1) return 3;\n\
+           return *p;\n\
+         }\n",
+    );
+    assert_eq!(
+        reports,
+        ["`data` in `IntVec` stays an address: it is used as an address in its own right"]
+    );
+}
+
+/// Temporaries of both sides of a built-in assignment end in the
+/// reverse of the order they were made: the right side's, made first,
+/// end last.
+#[test]
+fn an_assignment_s_temporaries_end_in_reverse() {
+    evaluated_both(
+        "assignment_temporaries",
+        "int next = 0;\n\
+         int log = 0;\n\
+         struct Ticket {\n\
+           int id;\n\
+           Ticket() : id(++next) {}\n\
+           ~Ticket() { log = log * 10 + id; }\n\
+           int index() const { return 0; }\n\
+         };\n\
+         int main() {\n\
+           int a[2] = {0, 0};\n\
+           a[Ticket{}.index()] = Ticket{}.index() + 3;\n\
+           return log * 10 + a[0];\n\
+         }\n",
+    );
+}
+
+/// An array assigned to a pointer an assignment's left side finds by
+/// evaluating something is its first element's address.
+#[test]
+fn an_array_assigned_to_a_found_pointer_decays() {
+    evaluated_both(
+        "array_assigned_decays",
+        "int main() {\n\
+           int items[3] = {4, 5, 6};\n\
+           int* slots[2] = {nullptr, nullptr};\n\
+           int i = 0;\n\
+           slots[i++] = items;\n\
+           return slots[0][2] + i * 10;\n\
+         }\n",
+    );
+}
+
 /// C++17 reads the right side of an assignment before it finds the
 /// left: `a[i++] = i` writes the `i` from before the increment. (A
 /// compound assignment is ordered the same way by the standard, which

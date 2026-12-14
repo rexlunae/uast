@@ -795,8 +795,12 @@ fn infer_with(
                         }
                         continue;
                     }
-                    let parameter =
-                        matches!(candidates[number].kind, CandidateKind::Parameter { .. });
+                    // A parameter, or a borrow lent, passed to one that
+                    // writes through it is written through.
+                    let parameter = matches!(
+                        candidates[number].kind,
+                        CandidateKind::Parameter { .. } | CandidateKind::Lent { .. }
+                    );
                     if !parameter {
                         continue;
                     }

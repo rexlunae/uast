@@ -546,6 +546,12 @@ impl Fields<'_> {
         function: &crate::Function,
         body: &[Statement],
     ) -> Option<(usize, super::Lending)> {
+        // Only a result the source declares a reference names an element
+        // that is there: a pointer may be one past the end, which a
+        // borrow of an element cannot be.
+        if !self.claims.referring.contains(&function.name) {
+            return None;
+        }
         let at = body
             .iter()
             .position(|s| matches!(s, Statement::Return { .. }))?;
