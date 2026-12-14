@@ -14,7 +14,23 @@ use std::collections::{BTreeSet, HashMap};
 /// such function, which is then made as a statement. A function that is
 /// exported, whose address is taken, or that gives back anything that
 /// may do something when read is left as it is.
+///
+/// The program is changed only where it still checks after: a rewrite
+/// the checker refuses leaves it as it was.
 pub(crate) fn drop_unused_returns(program: &mut Program, claims: &Claims) {
+    let dropping = unread_returns(program, claims);
+    if dropping.is_empty() {
+        return;
+    }
+    let mut trial = program.clone();
+    give_nothing(&mut trial, &dropping);
+    if trial.check().is_ok() {
+        *program = trial;
+    }
+}
+
+/// The functions [`drop_unused_returns`] makes give nothing.
+fn unread_returns(program: &Program, claims: &Claims) -> BTreeSet<String> {
     let mut addressed = BTreeSet::new();
     let mut calls: HashMap<String, usize> = HashMap::new();
     let mut count = |e: &Expression| {
@@ -109,19 +125,24 @@ pub(crate) fn drop_unused_returns(program: &mut Program, claims: &Claims) {
             !keeps.contains(name) && made > 0 && made == dropped.get(name).copied().unwrap_or(0)
         });
         if dropping.len() == before {
-            break;
+            return dropping;
         }
     }
+}
+
+/// `program` with each function of `dropping` giving nothing, and each
+/// call of one made as a statement.
+fn give_nothing(program: &mut Program, dropping: &BTreeSet<String>) {
     for function in &mut program.functions {
         if dropping.contains(&function.name) {
             function.return_type = ValueType::Unit;
             let returned = returned_names(&function.body, &reads_of(&function.body));
             unbound(&mut function.body, &returned);
-            nothing_given(&mut function.body, &dropping);
+            nothing_given(&mut function.body, dropping);
         }
-        calls_made(&mut function.body, &dropping);
+        calls_made(&mut function.body, dropping);
     }
-    calls_made(&mut program.body, &dropping);
+    calls_made(&mut program.body, dropping);
 }
 
 /// How many times each name is read in `body`.
@@ -139,10 +160,31 @@ fn reads_of(body: &[Statement]) -> HashMap<String, usize> {
     reads
 }
 
+/// How many times each name of `body` is bound or given a new value:
+/// by `Let`, `Assign`, or a `Set` of the variable itself.
+fn bindings_of(body: &[Statement]) -> HashMap<String, usize> {
+    let mut bound = HashMap::new();
+    crate::names::each_statement(body, &mut |statement| match statement {
+        Statement::Let { name, .. } | Statement::Assign { name, .. } => {
+            *bound.entry(name.clone()).or_default() += 1;
+        }
+        Statement::Set { place, .. } if place.path.is_empty() => {
+            *bound.entry(place.root.clone()).or_default() += 1;
+        }
+        _ => {}
+    });
+    bound
+}
+
 /// The names of `body` read only to be given back: by a `Return`, or
-/// by binding another such name (`let t3 = t2; return t3;`).
+/// by binding another such name (`let t3 = t2; return t3;`). Each is
+/// bound once and given no other value, so what it gives back is what
+/// it was bound to.
 fn returned_names(body: &[Statement], reads: &HashMap<String, usize>) -> BTreeSet<String> {
-    let once = |name: &String| reads.get(name).copied() == Some(1);
+    let bound = bindings_of(body);
+    let once = |name: &String| {
+        reads.get(name).copied() == Some(1) && bound.get(name).copied().unwrap_or(0) <= 1
+    };
     let mut names = BTreeSet::new();
     crate::names::each_statement(body, &mut |statement| {
         if let Statement::Return { value } = statement
@@ -254,12 +296,7 @@ fn calls_given_back(
 /// (`let t = this;`).
 fn passed_on(body: &[Statement], given: &[&str]) -> BTreeSet<String> {
     let mut names: BTreeSet<String> = given.iter().map(|g| g.to_string()).collect();
-    let mut bound: HashMap<String, usize> = HashMap::new();
-    crate::names::each_statement(body, &mut |statement| {
-        if let Statement::Let { name, .. } | Statement::Assign { name, .. } = statement {
-            *bound.entry(name.clone()).or_default() += 1;
-        }
-    });
+    let bound = bindings_of(body);
     names.retain(|name| !bound.contains_key(name));
     loop {
         let before = names.len();

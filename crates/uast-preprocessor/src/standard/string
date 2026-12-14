@@ -7,12 +7,22 @@
 #define __UAST_STRING
 #include <cstddef>
 #include <cstdlib>
+#include <initializer_list>
 extern "C" {
 void *__uast_run_resize(void *run, size_t bytes);
 void __uast_run_release(void *run);
 size_t __uast_run_count(const void *run, size_t size);
 }
 namespace std {
+/* The order of characters as char_traits gives it: a char by its
+   unsigned value, wider characters by their own. */
+inline long __uast_char_order(char c) { return (unsigned char)c; }
+inline long __uast_char_order(signed char c) { return (unsigned char)c; }
+inline long __uast_char_order(unsigned char c) { return c; }
+inline long __uast_char_order(wchar_t c) { return c; }
+inline long __uast_char_order(char16_t c) { return c; }
+inline long __uast_char_order(char32_t c) { return c; }
+
 template <class CharT>
 class basic_string {
     /* The characters, then a zero: never empty once made, so c_str()
@@ -41,13 +51,6 @@ class basic_string {
             __run[i] = text[i];
         }
     }
-    void __append(const CharT *text, size_t count) {
-        size_t had = size();
-        __made(had + count);
-        for (size_t i = 0; i < count; ++i) {
-            __run[had + i] = text[i];
-        }
-    }
 
 public:
     using value_type = CharT;
@@ -60,6 +63,10 @@ public:
     basic_string() : __run(nullptr) { __made(0); }
     basic_string(const CharT *text) : __run(nullptr) { __assign(text, __length(text)); }
     basic_string(const CharT *text, size_type count) : __run(nullptr) { __assign(text, count); }
+    /* A braced list is the characters, not a count and a character. */
+    basic_string(initializer_list<CharT> list) : __run(nullptr) {
+        __assign(list.begin(), list.size());
+    }
     basic_string(size_type count, CharT c) : __run(nullptr) {
         __made(count);
         for (size_type i = 0; i < count; ++i) {
@@ -98,7 +105,14 @@ public:
         return *this;
     }
     basic_string &operator=(const CharT *text) {
-        __assign(text, __length(text));
+        /* Copied first: text may be inside this string, which the
+           resize moves or cuts. */
+        basic_string copy(text);
+        size_type count = copy.size();
+        __made(count);
+        for (size_type i = 0; i < count; ++i) {
+            __run[i] = copy.__run[i];
+        }
         return *this;
     }
     size_type size() const noexcept { return __uast_run_count(__run, sizeof(CharT)) - 1; }
@@ -160,12 +174,16 @@ public:
         }
         return *this;
     }
+    /* Copied first: text may be inside this string, which the resize
+       moves. */
     basic_string &append(const CharT *text) {
-        __append(text, __length(text));
+        basic_string copy(text);
+        append(copy);
         return *this;
     }
     basic_string &append(const CharT *text, size_type count) {
-        __append(text, count);
+        basic_string copy(text, count);
+        append(copy);
         return *this;
     }
     basic_string &append(size_type count, CharT c) {
@@ -195,8 +213,13 @@ public:
             shorter = mine;
         }
         for (size_type i = 0; i < shorter; ++i) {
-            if (__run[i] != other.__run[i]) {
-                return __run[i] < other.__run[i] ? -1 : 1;
+            long mine_at = __uast_char_order(__run[i]);
+            long theirs_at = __uast_char_order(other.__run[i]);
+            if (mine_at != theirs_at) {
+                if (mine_at < theirs_at) {
+                    return -1;
+                }
+                return 1;
             }
         }
         return mine < theirs ? -1 : (mine > theirs ? 1 : 0);
