@@ -27,8 +27,15 @@ class vector {
         }
     }
     T *__run;
-    /* What reserve() was asked for: capacity() is at least it. */
+    /* The most elements the storage has held or been reserved for: it
+       keeps that room when cut back (the evaluator's memory does), so
+       this is capacity(), as a Vec's capacity never shrinks on its own. */
     size_t __reserved = 0;
+    void __grew(size_t count) {
+        if (count > __reserved) {
+            __reserved = count;
+        }
+    }
 
 public:
     using value_type = T;
@@ -50,6 +57,7 @@ public:
         __uast_elements();
         size_type count = other.size();
         __run = static_cast<T *>(__uast_run_resize(__run, count * sizeof(T)));
+        __grew(count);
         for (size_type i = 0; i < count; ++i) {
             __run[i] = other.__run[i];
         }
@@ -59,6 +67,7 @@ public:
     vector &operator=(const vector &other) {
         size_type count = other.size();
         __run = static_cast<T *>(__uast_run_resize(__run, count * sizeof(T)));
+        __grew(count);
         for (size_type i = 0; i < count; ++i) {
             __run[i] = other.__run[i];
         }
@@ -92,6 +101,7 @@ public:
         T copy = value;
         size_type count = size();
         __run = static_cast<T *>(__uast_run_resize(__run, (count + 1) * sizeof(T)));
+        __grew(count + 1);
         __run[count] = copy;
     }
     void pop_back() {
@@ -103,6 +113,7 @@ public:
         T fill = value;
         size_type had = size();
         __run = static_cast<T *>(__uast_run_resize(__run, count * sizeof(T)));
+        __grew(count);
         for (size_type i = had; i < count; ++i) {
             __run[i] = fill;
         }
@@ -112,17 +123,14 @@ public:
        its storage keeps the room, so pushes within it stay where they
        are, as a reference to an element expects (a Vec's capacity). */
     void reserve(size_type wanted) {
-        if (wanted > capacity()) {
+        if (wanted > __reserved) {
             size_type count = size();
             __run = static_cast<T *>(__uast_run_resize(__run, wanted * sizeof(T)));
             __run = static_cast<T *>(__uast_run_resize(__run, count * sizeof(T)));
             __reserved = wanted;
         }
     }
-    size_type capacity() const noexcept {
-        size_type count = size();
-        return count > __reserved ? count : __reserved;
-    }
+    size_type capacity() const noexcept { return __reserved; }
 };
 }
 #endif

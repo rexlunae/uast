@@ -3097,7 +3097,13 @@ fn a_vector_grows_in_place_within_its_capacity() {
            int& first = v.front();\n\
            if (v.size() < v.capacity()) v.push_back(1);\n\
            v.reserve(4);\n\
-           return first * 10 + (int)v.size() + (v.capacity() >= 8) * 100;\n\
+           std::vector<int> w(10);\n\
+           w.reserve(5);\n\
+           w.clear();\n\
+           int& kept = v[1];\n\
+           for (int i = 0; i < 10; ++i) w.push_back(i);\n\
+           return first * 10 + (int)v.size() + (v.capacity() >= 8) * 100\n\
+             + (w.capacity() >= 10) * 200 + kept;\n\
          }\n",
     );
 }
