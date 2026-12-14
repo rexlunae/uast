@@ -1338,7 +1338,9 @@ int main() { return EXIT_FAILURE; }
     };
     let error = bridged_with(&bridge, &kept).unwrap_err().to_string();
     assert!(
-        error.contains("uast has no model of the C++ library header <regex> yet, which the cxx bridge"),
+        error.contains(
+            "uast has no model of the C++ library header <regex> yet, which the cxx bridge"
+        ),
         "{error}"
     );
     assert_eq!(

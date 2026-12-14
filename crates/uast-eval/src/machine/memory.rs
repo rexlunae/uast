@@ -369,7 +369,10 @@ mod tests {
         let run = memory.allocate(16, 8).unwrap();
         let first = memory.allocate(8, 8).unwrap();
         let second = memory.allocate(8, 8).unwrap();
-        memory.write(run, 8).unwrap().copy_from_slice(&first.to_le_bytes());
+        memory
+            .write(run, 8)
+            .unwrap()
+            .copy_from_slice(&first.to_le_bytes());
         memory
             .write(run + 8, 8)
             .unwrap()

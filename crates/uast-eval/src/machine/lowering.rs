@@ -1752,9 +1752,7 @@ impl<'p> Lowering<'p> {
                         let mut out = call(operation, vec![address, int(measure)], span);
                         // A count is of its type's width, as Rust's cast
                         // of the length makes it.
-                        if !duplicate
-                            && let ValueType::Fixed { bits, signedness } = *value_type
-                        {
+                        if !duplicate && let ValueType::Fixed { bits, signedness } = *value_type {
                             out = wrap(out, bits, signedness, span);
                         }
                         (out, Some(*value_type), false)
