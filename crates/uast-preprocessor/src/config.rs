@@ -51,4 +51,7 @@ pub struct Config {
     /// reaches the model too). The model declares the standard's types,
     /// macros and functions; no system header is read.
     pub standard_headers: bool,
+    /// Where the C++ standard library's headers come from: the configured
+    /// directories, or always uast's models ([`CxxLibrary::Models`]).
+    pub cxx_library: crate::CxxLibrary,
 }

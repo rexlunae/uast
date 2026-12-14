@@ -1,0 +1,152 @@
+# UAST Specification 0006 — The C++ Standard Library as Rust's
+
+| | |
+|---|---|
+| **Number** | 0006 |
+| **Title** | The C++ standard library as Rust's |
+| **Status** | Draft — tranche 1 implemented (`Config::cxx_library`, `CxxLibraryHeader`); the rest proposed |
+| **Spec version** | 1.0.0-draft.1 |
+| **Requires** | [0005](0005-references-text-and-types-with-methods.md) |
+| **Obsoletes** | — |
+| **Obsoleted by** | — |
+
+## 0. Summary
+
+A C++ program reaches its standard library through headers (`<vector>`,
+`<string>`, `<memory>`, `<iostream>`) that a toolchain supplies. Chromium
+supplies its own copy of LLVM's libc++ (`third_party/libc++/src`), and
+that copy assumes a C library under it (glibc or musl headers, locale
+tables, `features.h`). Translating it means translating a C library the
+tree does not hold, and its output would be a hand-built vector inside
+every translated crate, where Rust already has `Vec`.
+
+Decision (Erica, 2026-12-14, on a card): **map `std::` to Rust's std**.
+A translated program's `std::vector<T>` is a Rust `Vec<T>`, its
+`std::unique_ptr<T>` a `Box<T>`, its `std::map<K, V>` a `BTreeMap<K, V>`.
+libc++'s own sources are not translated.
+
+The rules of [0005 §0](0005-references-text-and-types-with-methods.md)
+hold throughout: the meaning is in the semantic layer, as intents any
+frontend can lower to; nothing is decided by guessing; behavior is kept,
+not calls; and what cannot be kept is refused loudly.
+
+## 1. Headers: uast's models come first
+
+`uast-preprocessor` already models the C headers and their `<c...>`
+forms (`StandardHeader`, `Config::standard_headers`), read only where no
+searched directory holds the header.
+
+For C++ library headers that order is reversed. A new setting,
+`Config::cxx_library: CxxLibrary`, says where they come from:
+
+- `CxxLibrary::Directories` (the default): as today, searched like any
+  header.
+- `CxxLibrary::Models`: every header the C++ standard names (`<vector>`,
+  `<string>`, `<utility>`, `<memory>`, `<map>`, `<iostream>` and the rest;
+  `StandardHeader::from_name` knows the list) is uast's model, before any
+  directory is searched. A directory's copy (Chromium's libc++) is never
+  read, nor its `__config_site` or `__assertion_handler`. A header the
+  model set does not have yet is refused by name ("<regex> has no model
+  yet"), never read from the tree.
+
+translate sets `Models`. The C headers and their models are unchanged.
+
+## 2. Intents
+
+Each library type becomes a semantic intent, so rustgen, the evaluator
+and the analyses see what it means and not a class with pointers in it.
+
+| C++ | Intent | Rust |
+|---|---|---|
+| `std::vector<T>` | `TypeDefinition::Sequence { element }` | `Vec<T>` |
+| `std::string`, `std::basic_string<char>` | `Sequence` of 8-bit `Fixed` with `text: true` | `Vec<u8>`; `String` where UTF-8 is proven (0005 §1.4) |
+| `std::string_view`, `std::span<T>` | `Access` of a `Run` (0005, exists) | `&[T]`, `&[u8]`, `&str` |
+| `std::array<T, N>` | `Array` (exists) | `[T; N]` |
+| `std::unique_ptr<T>` | `Access { hold: Owned, nullable: true }` (exists) | `Option<Box<T>>` |
+| `std::shared_ptr<T>`, `weak_ptr` | `Access { hold: Shared }` (0005 tranche 6) | `Rc`/`Arc`, `Weak` |
+| `std::optional<T>` | `TypeDefinition::Optional { value }` | `Option<T>` |
+| `std::pair`, `std::tuple` | `Record` (exists) | tuple struct |
+| `std::map`, `std::set` | `TypeDefinition::Mapping { key, value, ordered: true }` | `BTreeMap`, `BTreeSet` |
+| `std::unordered_map`, `unordered_set` | `Mapping { ordered: false }` | `HashMap`, `HashSet` |
+| `std::function<R(A...)>` | `Access` of a callable (0005 tranche 6) | `Box<dyn Fn>` |
+| `std::cout`, `std::cerr`, `std::ostream` | an output stream (§5, tranche 5) | `std::io::Write` |
+
+A `Sequence` holds its elements as a value: assigning or passing one
+copies every element (a Rust `clone`), and a move (`std::move`, a
+returned local) hands them over (a Rust move). Its operations are
+expressions and statements of their own: new (empty, of a count, of a
+list), length, element place (`Projection::Index`, which stops the program
+outside the length, as `at` does and as `operator[]` may), push, pop,
+insert, erase, resize, clear, swap and a borrow of all of it as a `Run`
+(`data()`, a range-for, a `span`). `capacity` and `reserve` keep only
+what the standard promises: a capacity is at least the length, and
+`reserve` never changes what a program reads.
+
+An iterator is an index into its sequence, or a position in a mapping.
+An iterator that is only compared, advanced and read through (the forms
+loops and `<algorithm>` use) stays an index. One that the analyses cannot
+follow (stored in a field, kept past a push that may move the elements)
+is refused by name, never turned into an address.
+
+## 3. How the models carry the intents
+
+The models are C++ headers in `uast-preprocessor/src/standard/`, small
+enough to read. Each library class is declared with its members, and each
+member is defined through a builtin that `uast-cxx` lowers to the intent:
+
+```cpp
+namespace std {
+template <class T, class Allocator = allocator<T>>
+class [[uast::sequence]] vector {
+public:
+    using size_type = size_t;
+    size_type size() const noexcept { return __uast_sequence_length(*this); }
+    void push_back(const T& value) { __uast_sequence_push(*this, value); }
+    T& operator[](size_type i) { return __uast_sequence_element(*this, i); }
+    ...
+};
+}
+```
+
+`[[uast::sequence]]` tells `uast-cxx` that the class is a `Sequence` of
+its first template argument, so no field of it is ever laid out. The
+builtins are spelled with a reserved prefix, so no program can collide
+with them. The models compile only under `uast-cxx`.
+
+## 4. Evaluation
+
+`uast-eval` runs each intent directly (a sequence is a `Vec<Value>` with
+value semantics), so host tools that use `std::vector` or `std::cerr` run
+without libc++, and the comparison tests (g++ against the evaluator
+against the compiled Rust) cover every operation.
+
+## 5. Tranches
+
+1. This spec, `Config::cxx_library`, the list of C++ header names, and a
+   refusal for every header without a model.
+2. `Sequence` in the semantic layer, the evaluator and rustgen, and the
+   `<vector>` model (with `<initializer_list>`, `<utility>`, `<cstddef>`
+   parts it needs). Range-for and index iterators.
+3. Text: `std::string`, `std::string_view`, `<cstring>` interplay
+   (`c_str` as a terminated borrow), `std::to_string`, comparisons.
+4. Ownership: `unique_ptr`, `make_unique`, `optional`, `pair`, `tuple`;
+   then `shared_ptr` with 0005 tranche 6.
+5. Streams: `<iostream>`, `<ostream>`, `<sstream>` output of numbers and
+   text as Rust `std::io::Write` and `format!`. This unblocks the
+   protobuf-javascript host tool (`std::cerr`).
+6. Mappings: `map`, `set`, `unordered_map`, `unordered_set`.
+7. `<algorithm>` and `<numeric>` over index iterators (`sort`, `find`,
+   `copy`, `fill`, `accumulate`), as slice methods.
+
+Each tranche is its own PR, with fixtures checked against g++.
+
+## 6. What stays refused
+
+- Custom allocators: a `vector` with an allocator other than
+  `std::allocator` is refused.
+- Addresses of elements kept across an operation that may reallocate.
+- `std::locale`, `<regex>`, `<thread>`, `<filesystem>` until each has a
+  model; each refusal names the header.
+- Exceptions: Chromium builds with `-fno-exceptions`, so a library call
+  that would throw (`at` out of range, `bad_alloc`) stops the program, as
+  Chromium's libc++ does in that mode.

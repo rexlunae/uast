@@ -1242,3 +1242,61 @@ fn standard_headers_are_read_from_uast_s_models() {
         "{error}"
     );
 }
+
+/// With `cxx_library: Models`, a C++ library header is uast's model even
+/// where a directory holds a copy (as Chromium's libc++ does), and the copy
+/// is never read. One with no model yet is refused by name, and
+/// `__has_include` of it is false. C headers are searched for as before.
+#[test]
+fn the_cxx_library_comes_from_uast_s_models_first() {
+    let files = [
+        (
+            "main.cc",
+            "#include <cstdint>\n#include <stdio.h>\n\
+             #if __has_include(<regex>)\nint has_regex;\n#endif\n\
+             #if __has_include(<cstring>)\nint has_cstring;\n#endif\n",
+        ),
+        ("libcxx/cstdint", "#error the tree copy was read\n"),
+        ("libcxx/cstring", "#error the tree copy was read\n"),
+        ("libcxx/stdio.h", "int tree_stdio;\n"),
+    ];
+    let config = Config {
+        cplusplus: true,
+        system_dirs: vec![PathBuf::from("libcxx")],
+        cxx_library: crate::CxxLibrary::Models,
+        ..Config::default()
+    };
+    let unit = run_with(&files, &config).unwrap();
+    for declared in [
+        "typedef int int32_t;",
+        "int tree_stdio;",
+        "int has_cstring;",
+    ] {
+        assert!(
+            unit.text.contains(declared),
+            "no `{declared}` in:\n{}",
+            unit.text
+        );
+    }
+    assert!(!unit.text.contains("has_regex"), "{}", unit.text);
+    let error = run_with(&[("main.cc", "#include <vector>\n")], &config)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("uast has no model of the C++ library header <vector> yet"),
+        "{error}"
+    );
+    // Searched in directories by default.
+    let default = Config {
+        cplusplus: true,
+        system_dirs: vec![PathBuf::from("libcxx")],
+        ..Config::default()
+    };
+    let error = run_with(&files, &default).unwrap_err().to_string();
+    assert!(error.contains("the tree copy was read"), "{error}");
+    assert_eq!(
+        crate::CxxLibraryHeader::from_name("string_view"),
+        Some(crate::CxxLibraryHeader::StringView)
+    );
+    assert_eq!(crate::CxxLibraryHeader::from_name("stdio.h"), None);
+}
