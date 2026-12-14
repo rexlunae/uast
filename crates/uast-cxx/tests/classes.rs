@@ -2992,43 +2992,6 @@ fn a_class_field_owns_a_run() {
     assert!(!main.contains("unsafe fn"), "{main}");
 }
 
-/// The program `source` lowered with classes kept, checked to give what
-/// the C++ compiler's build of it gives in the evaluator, before and
-/// after its references are inferred: with what the inference reports.
-fn evaluated_both(name: &str, source: &str) -> (Program, String, Vec<String>) {
-    let expected = built(name, source);
-    let mut files = Memory(HashMap::from([(
-        PathBuf::from("main.cc"),
-        source.to_string(),
-    )]));
-    let config = Config {
-        cplusplus: true,
-        standard_headers: true,
-        ..Default::default()
-    };
-    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
-    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
-    let mut sema = uast_cxx::sema::Sema::new(unit);
-    let lowered =
-        uast_cxx::lower::lower_classes(&mut sema, "main").unwrap_or_else(|e| panic!("{name}: {e}"));
-    let mut program = lowered.program;
-    program
-        .check()
-        .unwrap_or_else(|e| panic!("{name} checks: {e:?}"));
-    assert_eq!(evaluated(&program, &lowered.entry), expected, "{name}");
-    let fallbacks = program.infer_references();
-    program
-        .check()
-        .unwrap_or_else(|e| panic!("{name} checks with references: {e:?}"));
-    assert_eq!(
-        evaluated(&program, &lowered.entry),
-        expected,
-        "{name} with references"
-    );
-    let reports = fallbacks.iter().map(ToString::to_string).collect();
-    (program, lowered.entry, reports)
-}
-
 /// A `std::vector` of uast's model is pushed to, indexed, counted,
 /// popped, resized and copied as the C++ compiler's own library does it,
 /// and is a `Vec`: `operator[]` and `back()` lend an element of the run,
