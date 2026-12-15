@@ -431,7 +431,28 @@ impl Body<'_, '_> {
                 Operand::Value(unit(), void)
             }
             _ if name.starts_with("__c11_atomic_") => {
-                return self.c11_atomic(&name["__c11_atomic_".len()..], args, at, out);
+                return self.c11_atomic(&name["__c11_atomic_".len()..], false, args, at, out);
+            }
+            // GCC's atomic builtins, which libc++abi uses: the same
+            // operations, named apart. `_n` passes values; the generic
+            // forms (`__atomic_load`, `__atomic_store`, `__atomic_exchange`,
+            // `__atomic_compare_exchange`) pass them, and take results,
+            // through pointers. A compare-exchange's extra `weak` operand
+            // is evaluated like the orders.
+            _ if name.starts_with("__atomic_") => {
+                let (op, generic) = match &name["__atomic_".len()..] {
+                    "load_n" => ("load", false),
+                    "store_n" => ("store", false),
+                    "exchange_n" => ("exchange", false),
+                    "compare_exchange_n" => ("compare_exchange_strong", false),
+                    "load" => ("load", true),
+                    "store" => ("store", true),
+                    "exchange" => ("exchange", true),
+                    "compare_exchange" => ("compare_exchange_strong", true),
+                    "always_lock_free" | "is_lock_free" => ("is_lock_free", false),
+                    other => (other, false),
+                };
+                return self.c11_atomic(op, generic, args, at, out);
             }
             _ => return Ok(None),
         };
@@ -516,6 +537,7 @@ impl Body<'_, '_> {
     fn c11_atomic(
         &mut self,
         op: &str,
+        generic: bool,
         args: Vec<Operand>,
         at: usize,
         out: &mut Vec<Statement>,
@@ -567,34 +589,72 @@ impl Body<'_, '_> {
             };
             this.value_as(o, to, at, out)
         };
+        let pointer_t = self.p.sema.intern(Type::Pointer(t));
+        // An operand that passes the object's value: GCC's generic forms
+        // pass a pointer to it, read here.
+        let input = |this: &mut Self, i: usize, out: &mut Vec<Statement>| -> Result<Expression> {
+            if !generic {
+                let v = arg(this, i, t, out)?;
+                return Ok(this.kept(v, vt, out));
+            }
+            let from = arg(this, i, pointer_t, out)?;
+            let from = this.kept(from, ValueType::Pointer, out);
+            let v = this.load(&super::Lvalue::Memory(from), t, at)?;
+            Ok(this.kept(v, vt, out))
+        };
+        // How many operands come before the orders: the generic forms of
+        // load and exchange take a pointer the result is written to.
+        let outputs = usize::from(generic && matches!(op, "load" | "exchange"));
         let result = match op {
             "init" | "store" => {
-                let v = arg(self, 0, t, out)?;
-                let v = self.kept(v, vt, out);
+                let v = input(self, 0, out)?;
                 self.for_effects(rest.iter().skip(1).cloned(), at, out)?;
                 self.store(&place, t, v, at, out)?;
                 Operand::Value(unit(), void)
             }
             "load" => {
-                self.for_effects(rest.iter().cloned(), at, out)?;
+                // The result pointer is read before the orders, as written.
+                let to = if generic {
+                    let to = arg(self, 0, pointer_t, out)?;
+                    Some(self.kept(to, ValueType::Pointer, out))
+                } else {
+                    None
+                };
+                self.for_effects(rest.iter().skip(outputs).cloned(), at, out)?;
                 let v = self.load(&place, t, at)?;
-                Operand::Value(self.kept(v, vt, out), t)
+                let v = self.kept(v, vt, out);
+                match to {
+                    Some(to) => {
+                        self.store(&super::Lvalue::Memory(to), t, v, at, out)?;
+                        Operand::Value(unit(), void)
+                    }
+                    None => Operand::Value(v, t),
+                }
             }
             "exchange" => {
-                let v = arg(self, 0, t, out)?;
-                let v = self.kept(v, vt, out);
-                self.for_effects(rest.iter().skip(1).cloned(), at, out)?;
+                let v = input(self, 0, out)?;
+                let to = if generic {
+                    let to = arg(self, 1, pointer_t, out)?;
+                    Some(self.kept(to, ValueType::Pointer, out))
+                } else {
+                    None
+                };
+                self.for_effects(rest.iter().skip(1 + outputs).cloned(), at, out)?;
                 let old = self.load(&place, t, at)?;
                 let old = self.kept(old, vt, out);
                 self.store(&place, t, v, at, out)?;
-                Operand::Value(old, t)
+                match to {
+                    Some(to) => {
+                        self.store(&super::Lvalue::Memory(to), t, old, at, out)?;
+                        Operand::Value(unit(), void)
+                    }
+                    None => Operand::Value(old, t),
+                }
             }
             "compare_exchange_strong" | "compare_exchange_weak" => {
-                let pointer_t = self.p.sema.intern(Type::Pointer(t));
                 let expected = arg(self, 0, pointer_t, out)?;
                 let expected = self.kept(expected, ValueType::Pointer, out);
-                let desired = arg(self, 1, t, out)?;
-                let desired = self.kept(desired, vt, out);
+                let desired = input(self, 1, out)?;
                 self.for_effects(rest.iter().skip(2).cloned(), at, out)?;
                 let expected_place = super::Lvalue::Memory(expected.clone());
                 let current = self.load(&place, t, at)?;
@@ -639,7 +699,18 @@ impl Body<'_, '_> {
                 Operand::Value(equal, bool_t)
             }
             "fetch_add" | "fetch_sub" | "fetch_and" | "fetch_or" | "fetch_xor" | "fetch_max"
-            | "fetch_min" => {
+            | "fetch_min" | "add_fetch" | "sub_fetch" | "and_fetch" | "or_fetch" | "xor_fetch" => {
+                // `fetch_add` gives the value before; GCC's `add_fetch`,
+                // the value after.
+                let after = op.ends_with("_fetch");
+                let op = match op {
+                    "add_fetch" => "fetch_add",
+                    "sub_fetch" => "fetch_sub",
+                    "and_fetch" => "fetch_and",
+                    "or_fetch" => "fetch_or",
+                    "xor_fetch" => "fetch_xor",
+                    other => other,
+                };
                 if !matches!(vt, ValueType::Fixed { .. }) {
                     return Err(
                         self.unsupported(at, &format!("`__c11_atomic_{op}` of a non-integer"))
@@ -681,8 +752,14 @@ impl Body<'_, '_> {
                         super::conversions::name(&r)
                     }
                 };
-                self.store(&place, t, new, at, out)?;
-                Operand::Value(old, t)
+                if after {
+                    let new = self.kept(new, vt, out);
+                    self.store(&place, t, new.clone(), at, out)?;
+                    Operand::Value(new, t)
+                } else {
+                    self.store(&place, t, new, at, out)?;
+                    Operand::Value(old, t)
+                }
             }
             _ => return Ok(None),
         };

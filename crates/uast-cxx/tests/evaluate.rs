@@ -6581,3 +6581,299 @@ int main() {
 "#,
     );
 }
+
+/// A using-declaration in a function brings a name into its block from
+/// there on: libc++ writes `using __adl_only::make_error_code;` before an
+/// unqualified call that argument-dependent lookup may answer instead, and
+/// `using std::swap; swap(a, b);` is the common form.
+#[test]
+fn using_declarations_in_functions_name_from_there_on() {
+    same(
+        "local_using",
+        r#"
+namespace util {
+int twice(int x) { return x * 2; }
+void swap(int& a, int& b) { int t = a; a = b; b = t; }
+struct Kind { int v; };
+}
+namespace adl {
+void make(); // the poison pill: never chosen
+struct E { int v; };
+int make(E e) { return e.v + 1; }
+}
+int make(int x) { return x + 100; }
+namespace lib { int count = 2; }
+namespace A { int f(int) { return 1; } }
+namespace B { int f(double) { return 2; } }
+// An outer local is hidden by a block's using-declaration of its name;
+// two using-declarations in one block both give overloads.
+int hidden() {
+    int count = 1;
+    int seen;
+    {
+        using lib::count;
+        count += 1;
+        seen = count;
+    }
+    using A::f;
+    using B::f;
+    return seen * 1000 + count * 100 + f(1) * 10 + f(1.0);
+}
+int use(adl::E e) {
+    using adl::make;
+    return make(e);
+}
+int main() {
+    int a = 1, b = 9;
+    {
+        using util::swap;
+        swap(a, b);
+    }
+    using util::twice;
+    using typename util::Kind;
+    Kind k{4};
+    return twice(a) + b * 10 + use(adl::E{5}) + make(1) * 0 + k.v + hidden();
+}
+"#,
+    );
+}
+
+/// A class defined in a function is seen from there on in its block, with
+/// its members, constructors and destructor; libc++'s
+/// `iostream_category()` defines a union so to keep its object alive.
+#[test]
+fn classes_defined_in_functions() {
+    same(
+        "local_classes",
+        r#"
+struct Counter { int n; int next() { return ++n; } };
+// A class a function template defines is laid out for each
+// specialization.
+template <class T> int size() { struct S { T value; }; return sizeof(S); }
+int category() {
+    union Keep {
+        Counter counter;
+        constexpr explicit Keep() : counter() {}
+        ~Keep() {}
+    };
+    static Keep keep;
+    return keep.counter.next();
+}
+int main() {
+    struct Point {
+        int x, y;
+        int sum() const { return x + y; }
+    };
+    Point p{3, 4};
+    category();
+    struct Twice : Point { int doubled() const { return sum() * 2; } };
+    Twice t{};
+    t.x = 1;
+    t.y = 2;
+    return p.sum() + category() * 10 + t.doubled() * 100 + size<char>() + size<long long>() * 2;
+}
+"#,
+    );
+}
+
+/// A variable is declared from its declarator on: its initializer may
+/// name it in an unevaluated operand, as libc++'s `__libcpp_refstring`
+/// sizes an allocation by `sizeof(*rep)`.
+#[test]
+fn an_initializer_may_take_the_size_of_its_variable() {
+    same(
+        "self_sizeof",
+        r#"
+extern "C" void* malloc(unsigned long);
+extern "C" void free(void*);
+struct Rep { long len; long cap; int count; };
+int main() {
+    Rep* rep = static_cast<Rep*>(malloc(sizeof(*rep) + 8));
+    rep->count = 3;
+    int n = (int)sizeof(n) + rep->count;
+    free(rep);
+    // The variable being declared hides an outer local and an outer type
+    // of its name in its initializer.
+    long long m = 0;
+    typedef char T;
+    {
+        int m = (int)sizeof(m);
+        int T = (int)sizeof(T) + 10;
+        int a[2] = {(int)sizeof(a)[0], 3};
+        n += m * 10 + T * 100 + a[0] * 1000 + a[1];
+    }
+    return n + (int)m;
+}
+"#,
+    );
+}
+
+/// GCC's atomic builtins, which libc++abi uses, are the C11 ones under
+/// other names: on one thread, plain reads and writes.
+#[test]
+fn gcc_atomic_builtins_read_and_write() {
+    same(
+        "gcc_atomics",
+        r#"
+#ifndef __ATOMIC_RELAXED
+#define __ATOMIC_RELAXED 0
+#define __ATOMIC_ACQ_REL 4
+#define __ATOMIC_SEQ_CST 5
+#endif
+template <class T> T load(const T* p) { return __atomic_load_n(p, __ATOMIC_SEQ_CST); }
+int main() {
+    long n = 5;
+    __atomic_store_n(&n, 7, __ATOMIC_RELAXED);
+    long old = __atomic_exchange_n(&n, 9, __ATOMIC_ACQ_REL);
+    long added = __atomic_add_fetch(&n, 2, __ATOMIC_SEQ_CST);
+    long before = __atomic_fetch_sub(&n, 1, __ATOMIC_SEQ_CST);
+    long expected = 10;
+    bool swapped = __atomic_compare_exchange_n(&n, &expected, 20, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    long expected2 = 3;
+    bool failed = __atomic_compare_exchange_n(&n, &expected2, 30, true, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    // The generic forms pass values and take results through pointers.
+    long source = 42, result = 0, put = 6, swapped_out = 0, want = 6, next = 8;
+    __atomic_load(&source, &result, __ATOMIC_SEQ_CST);
+    __atomic_store(&source, &put, __ATOMIC_SEQ_CST);
+    __atomic_exchange(&source, &result, &swapped_out, __ATOMIC_SEQ_CST);
+    bool generic = __atomic_compare_exchange(&source, &want, &next, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    long generic_sum = result + source * 3 + swapped_out * 5 + generic * 7 + want;
+    return (int)(load(&n) + old * 2 + added * 3 + before + swapped * 100 + failed * 50 + expected2 + generic_sum);
+}
+"#,
+    );
+}
+
+/// A call through a class template's specialization sees that
+/// specialization's members only, not the primary template's.
+#[test]
+fn qualified_names_see_only_what_was_visible() {
+    same(
+        "qualified_visibility",
+        r#"
+namespace N {
+struct X {};
+inline namespace I { int operator+(X, long) { return 1; } }
+}
+namespace A = N;
+namespace S { int g(N::X, long) { return 1; } }
+namespace T { int g(N::X, int) { return 2; } }
+namespace Q { using namespace S; }
+namespace a { int f(double) { return 1; } }
+namespace b { int f(long) { return 2; } }
+namespace api { using a::f; using b::f; }
+// Through an alias, a directive written before a later one, and two
+// using-declarations: each sees only what was declared before it.
+int through_alias(N::X x) { return A::operator+(x, 0); }
+int before_directive(N::X x) { return Q::g(x, 0); }
+int through_usings() { return api::f(1.0f); }
+namespace N { inline namespace J { int operator+(X, int) { return 2; } } }
+namespace Q { using namespace T; }
+namespace b { int f(float) { return 3; } }
+int after_directive(N::X x) { return Q::g(x, 0); }
+int main() {
+    N::X x;
+    return through_alias(x) + before_directive(x) * 10 + through_usings() * 100
+        + after_directive(x) * 3;
+}
+"#,
+    );
+}
+
+#[test]
+fn imported_functions_take_later_default_arguments() {
+    same(
+        "imported_defaults",
+        r#"
+namespace b { int f(int, int); }
+namespace api {
+int f(long) { return 1; }
+using b::f;
+}
+// Before the default is declared, the call cannot omit it.
+int early() { return api::f(0); }
+namespace b { int f(int, int x = 7) { return x; } }
+// A function of the same type in another namespace is another function.
+namespace old { int g(int, int); }
+namespace c { using namespace old; }
+namespace api2 {
+int g(long) { return 1; }
+using c::g;
+}
+namespace c { int g(int, int x = 7) { return x; } }
+int main() { return api::f(0) * 10 + api2::g(0) + early() * 100; }
+"#,
+    );
+}
+
+#[test]
+fn a_return_type_may_call_an_earlier_overload() {
+    same(
+        "decltype_earlier_overload",
+        r#"
+namespace N {
+int f(int x) { return x; }
+decltype(N::f(1)) f(int x, int y) { return x + y; }
+}
+int main() { return N::f(1, 2) + N::f(4); }
+"#,
+    );
+}
+
+#[test]
+fn qualified_operators_see_every_inline_namespace() {
+    same(
+        "qualified_operators",
+        r#"
+namespace N {
+struct X {};
+inline namespace I { int operator+(X, long) { return 1; } }
+inline namespace J { char operator+(X, int) { return 2; } }
+}
+N::X value() { return N::X(); }
+int main() {
+    return (int)sizeof(decltype(N::operator+(value(), 0))) * 10 + N::operator+(value(), 0);
+}
+"#,
+    );
+}
+
+#[test]
+fn specializations_overload_on_their_own_members() {
+    same(
+        "specialized_overloads",
+        r#"
+template <class T> struct Pick { static double f(double) { return 1; } };
+template <> struct Pick<int> { static int f(int) { return 2; } };
+template <class T> struct C { static int f(int) { return 1; } };
+template <> struct C<double> { static int f(double) { return 2; } };
+int f(double) { return 1; }
+namespace api {
+using ::f;
+int f(float) { return 2; }
+}
+int g(double) { return 1; }
+namespace late { using ::g; }
+namespace client {
+int api;
+int late;
+// The qualifier names the namespace, past a nearer variable.
+int call() { return api::f(1.0f); }
+// Only what the namespace declares before the call is seen.
+int call_late() { return late::g(1.0f); }
+}
+namespace late { int g(float) { return 2; } }
+namespace la { struct A { static int f(int) { return 1; } }; }
+namespace lb { struct B { static int f(double) { return 2; } }; }
+// A class's using-declarations give a qualified call both overloads.
+int local_overloads() {
+    struct Local : la::A, lb::B { using la::A::f; using lb::B::f; };
+    return Local::f(1) * 10 + Local::f(1.0);
+}
+int main() {
+    return (int)Pick<int>::f(1.5) * 10 + C<double>::f(1) + (int)Pick<char>::f(1) * 100
+        + client::call() * 3 + client::call_late() * 50 + local_overloads() * 7;
+}
+"#,
+    );
+}

@@ -1,0 +1,54 @@
+# Spanish: the corpus for `es`.
+#
+# Spanish's corner cases are its inverted marks, which open a question or an
+# exclamation before the sentence starts, its tilde and diaeresis, its
+# abbreviation for a number, and the fact that a question mark alone ends a
+# sentence -- the opening one does not begin one.
+
+# A plain declarative.
+El niño juega en el parque.
+
+# An inverted question mark opens where the question begins, and the closing
+# one ends the sentence.
+¿Cómo estás? Muy bien.
+
+# An inverted exclamation mark, and a sentence that holds both question and
+# exclamation.
+¡Qué bonito! ¿No te parece؟
+
+# The tilde on a vowel, and the diaeresis on a u.
+El pingüino vio a la cigüeña.
+
+# The eñe, which is a letter of the alphabet and not an n with a mark.
+El año pasado el niño cumplió diez años.
+
+# A grouped number: Spanish groups with a point and fractions with a comma.
+Costó 3.775,56 euros.
+
+# An abbreviation with its own full stop.
+El Sr. Gómez llegó tarde.
+
+# A sentence that ends with an abbreviation's period is a sentence with no
+# special full stop of its own: the period is the one that ends it.
+Le dije que no.
+
+# A dash that opens a line of dialogue, and a guillemet quotation.
+—Ven aquí —dijo ella—. Ya voy.
+
+# An accented capital letter: the accent survives the capitalization.
+ÁNGELA y ÉL comieron allí.
+
+# An inverted mark in the middle of a sentence: the question starts there.
+Si vienes, ¿qué traes?
+
+# Two paragraphs, with the break a token of the discourse.
+Mañana iremos al mar.
+
+Después volveremos a casa.
+
+# A paragraph separator, which is its own break.
+Uno es nada. Dos son todo.
+
+# A sentence written without its opening mark: a typographic loss, not a
+# reading loss, and the tree still gets the sentence out of it.
+Ya terminaste?
