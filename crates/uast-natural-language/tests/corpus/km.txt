@@ -1,0 +1,22 @@
+# Khmer: the corpus for `km`, a reference language.
+#
+# Khmer is written without spaces between words, in a script whose vowels
+# surround their consonant and whose subscripts hang below it. ICU4X segments
+# it with a dictionary. This file is read, not supported.
+
+# A sentence of two words.
+ខ្ញុំទៅសាលារៀន
+
+# A question mark of Khmer's own.
+អ្នកសុខសប្បាយទេ?
+
+# A subscript consonant, which hangs below the one before it.
+ខ្មែរ
+
+# Digits from the Khmer range.
+តម្លៃ ១២៣ រៀល
+
+# Two paragraphs, with the break a token of the discourse.
+កថាខណ្ឌទីមួយ
+
+កថាខណ្ឌទីពីរ

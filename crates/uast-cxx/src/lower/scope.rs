@@ -20,6 +20,11 @@ pub(crate) struct Scope {
     pub(crate) named: RefCell<HashMap<Rc<str>, usize>>,
     /// How many of `locals` are read into `named`.
     pub(crate) read: Cell<usize>,
+    /// The names this block's using-declarations bring in (`using
+    /// lib::count;`), each with the scope its declaration made: they hide
+    /// an outer block's locals of the name, and two of one name in a
+    /// block give their overloads together.
+    pub(crate) imported: Vec<(Rc<str>, EntityId)>,
 }
 
 impl Scope {

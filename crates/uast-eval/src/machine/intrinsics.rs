@@ -154,6 +154,52 @@ impl Interpreter {
                         self.scalar_bytes(kind, &value)?
                     }
                 };
+                // An owner that holds the empty run holds no block: the
+                // run's first block is a new one, held where the owner
+                // is (an owner in memory holds it once written there).
+                if old == 0 {
+                    let lasting = matches!(values.get(6), Some(Value::Bool(true)));
+                    let Some(total) = count.checked_mul(size) else {
+                        return Err(self.error(ErrorKind::Memory, "out of addresses"));
+                    };
+                    let at = if lasting {
+                        match self.memory.allocate_lasting(total, align) {
+                            Some(at) => at,
+                            None => return Err(self.error(ErrorKind::Memory, "out of addresses")),
+                        }
+                    } else {
+                        self.machine_allocate(total, align)?
+                    };
+                    if each.iter().any(|byte| *byte != 0) {
+                        for i in 0..count {
+                            self.put(at + i * size, &each)?;
+                        }
+                    }
+                    return Ok(Value::Int(i128::from(at)));
+                }
+                // A run cut shorter stays where it is: what refers to the
+                // elements it keeps still does (`Vec::truncate`).
+                if let Some(total) = count.checked_mul(size)
+                    && self.memory.block_size(old).is_some_and(|had| total <= had)
+                    && self.memory.shrink(old, total)
+                {
+                    return Ok(Value::Int(i128::from(old)));
+                }
+                // A run grown within what its block once had (reserved,
+                // then cut back) stays where it is, as a `Vec` does within
+                // its capacity.
+                let had = self.memory.block_size(old);
+                if let (Some(total), Some(had)) = (count.checked_mul(size), had)
+                    && total > had
+                    && self.memory.grow(old, total)
+                {
+                    if size > 0 && each.iter().any(|byte| *byte != 0) {
+                        for i in had.div_ceil(size)..count {
+                            self.put(old + i * size, &each)?;
+                        }
+                    }
+                    return Ok(Value::Int(i128::from(old)));
+                }
                 let moved = count
                     .checked_mul(size)
                     .and_then(|total| self.memory.replace(old, total, align));
@@ -174,6 +220,11 @@ impl Interpreter {
                 let count = address(self, 1)?;
                 let size = address(self, 2)?;
                 let align = address(self, 3)?;
+                // The empty run: a block of no bytes, whose value is never
+                // read.
+                if count == 0 {
+                    return Ok(Value::Int(i128::from(self.machine_allocate(0, align)?)));
+                }
                 let each = match piece(self, 4)? {
                     Piece::Bytes(_) => {
                         let from = address(self, 0)?;
@@ -341,6 +392,14 @@ impl Interpreter {
                 self.memory.persist(at);
                 Value::Int(i128::from(at))
             }
+            O::Settle => {
+                let at = address(self, 0)?;
+                let depth = usize::try_from(int(self, 1)?).unwrap_or(0);
+                if at != 0 {
+                    self.memory.settle(at, depth.saturating_sub(1));
+                }
+                Value::Int(i128::from(at))
+            }
             O::Adopt => {
                 let at = address(self, 0)?;
                 self.memory.adopt(at);
@@ -431,6 +490,52 @@ impl Interpreter {
                     }
                 }
             }
+            O::Count => {
+                let run = address(self, 0)?;
+                let size = address(self, 1)?;
+                if run == 0 {
+                    return Ok(Value::Int(0));
+                }
+                let Some(held) = self.memory.block_size(run) else {
+                    return Err(self.error(
+                        ErrorKind::Memory,
+                        &format!("counting {run:#x}, which is not the start of a live block"),
+                    ));
+                };
+                Value::Int(i128::from(held.checked_div(size).unwrap_or(0)))
+            }
+            O::RunCount => {
+                let run = address(self, 0)?;
+                let size = address(self, 1)?;
+                if run == 0 {
+                    Value::Int(0)
+                } else {
+                    let Some(held) = self.memory.block_size(run) else {
+                        return Err(self.error(
+                            ErrorKind::Memory,
+                            &format!("counting {run:#x}, which is not the start of a live block"),
+                        ));
+                    };
+                    Value::Int(i128::from(held.checked_div(size).unwrap_or(0)))
+                }
+            }
+            O::Duplicate => {
+                let run = address(self, 0)?;
+                let align = address(self, 1)?;
+                if run == 0 {
+                    return Ok(Value::Int(0));
+                }
+                let Some(held) = self.memory.block_size(run) else {
+                    return Err(self.error(
+                        ErrorKind::Memory,
+                        &format!("duplicating {run:#x}, which is not the start of a live block"),
+                    ));
+                };
+                let bytes = self.bytes(run, held)?;
+                let at = self.machine_allocate(held, align)?;
+                self.put(at, &bytes)?;
+                Value::Int(i128::from(at))
+            }
             O::Measure => {
                 let run = address(self, 0)?;
                 let size = address(self, 1)?;
@@ -494,6 +599,18 @@ impl Interpreter {
                         )
                     })?
                 };
+                // Made shorter, the memory stays where it is, as C allows
+                // and allocators do: an address into what it keeps stays
+                // good (`pop_back` of a vector keeps references to the
+                // elements before the last).
+                if from != 0 && size <= old && self.memory.shrink(from, size) {
+                    return Ok(Value::Int(i128::from(from)));
+                }
+                // Made longer within what it once had, it grows where it
+                // is, as a vector does within its capacity.
+                if from != 0 && size > old && self.memory.grow(from, size) {
+                    return Ok(Value::Int(i128::from(from)));
+                }
                 let Some(to) = self.lasting(size) else {
                     return Ok(Value::Int(0));
                 };

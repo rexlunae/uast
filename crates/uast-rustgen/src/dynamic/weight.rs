@@ -103,6 +103,8 @@ pub(crate) fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
         | K::Address(_)
         | K::Text { .. }
         | K::Measure { .. }
+        | K::Count { .. }
+        | K::Duplicate { .. }
         | K::Move { .. }
         | K::Borrow { .. }
         | K::Function { .. }

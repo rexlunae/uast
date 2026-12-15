@@ -52,6 +52,8 @@ fn keeps(e: &Expression, name: &str) -> bool {
         } => place_keeps(place, name) && all(&[value, count]),
         K::Address(place)
         | K::Measure { place, .. }
+        | K::Count { place, .. }
+        | K::Duplicate { place, .. }
         | K::Move { place }
         | K::Borrow { place, .. } => place_keeps(place, name),
         // `check` rejects dynamic expressions before lowering.
@@ -338,7 +340,9 @@ impl Lowerer<'_> {
                     || indices(place)?
             }
             K::Move { place } | K::Address(place) => holds(place) || indices(place)?,
-            K::Measure { place, .. } => indices(place)?,
+            K::Measure { place, .. } | K::Count { place, .. } | K::Duplicate { place, .. } => {
+                indices(place)?
+            }
             // `check` rejects dynamic expressions before lowering.
             K::Map { .. }
             | K::Tuple { .. }

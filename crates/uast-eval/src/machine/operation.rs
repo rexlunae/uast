@@ -73,6 +73,15 @@ pub(crate) enum Operation {
     /// first that is zero, within the block the address lies in and
     /// within a count of elements when one is given.
     Measure,
+    /// How many elements of a size the block that starts at an address
+    /// holds.
+    Count,
+    /// How many elements of a size the block an address starts holds, or
+    /// 0 for the null address (`__uast_run_count`).
+    RunCount,
+    /// A new block holding a copy of the bytes of the block that starts
+    /// at an address.
+    Duplicate,
     /// Moves a run to a new block of a count of elements, held as the old
     /// one was, which ends: the elements both have are kept, and each new
     /// one is one value.
@@ -91,6 +100,10 @@ pub(crate) enum Operation {
     /// Moves a block to the innermost frame, which then ends it: an owner
     /// passed to the function that now holds it.
     Adopt,
+    /// Moves a block a deeper frame holds to the frame below the depth
+    /// given (an owner's binding's frame, by the depth taken when it was
+    /// bound); gives the address.
+    Settle,
     /// Has the block an address lies in hold the blocks the owners at
     /// some offsets from it reach; gives the address.
     Hold,
@@ -180,7 +193,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 72] = [
+    const ALL: [Self; 76] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -209,12 +222,16 @@ impl Operation {
         Self::Element,
         Self::Repeat,
         Self::Measure,
+        Self::Count,
+        Self::RunCount,
+        Self::Duplicate,
         Self::Resize,
         Self::Enter,
         Self::Depth,
         Self::Leave,
         Self::Persist,
         Self::Adopt,
+        Self::Settle,
         Self::Hold,
         Self::Replace,
         Self::Give,
@@ -286,12 +303,16 @@ impl Operation {
             Self::Element => "element",
             Self::Repeat => "repeat",
             Self::Measure => "measure",
+            Self::Count => "count",
+            Self::RunCount => "run_count",
+            Self::Duplicate => "duplicate",
             Self::Resize => "resize",
             Self::Enter => "enter",
             Self::Depth => "depth",
             Self::Leave => "leave",
             Self::Persist => "persist",
             Self::Adopt => "adopt",
+            Self::Settle => "settle",
             Self::Hold => "hold",
             Self::Replace => "replace",
             Self::Give => "give",
@@ -340,7 +361,9 @@ impl Operation {
             "malloc" => Self::Malloc,
             "calloc" => Self::Calloc,
             "realloc" => Self::Realloc,
-            "free" => Self::Release,
+            "free" | "__uast_run_release" => Self::Release,
+            "__uast_run_resize" => Self::Realloc,
+            "__uast_run_count" => Self::RunCount,
             "memcpy" | "memmove" => Self::Copy,
             "memset" => Self::Memset,
             "memcmp" => Self::Memcmp,

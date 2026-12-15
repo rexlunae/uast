@@ -184,3 +184,17 @@ pub fn lower_units(units: &mut [Sema], entry: &str) -> Result<Lowered, LowerErro
     }
     ProgramLowering::new(units.iter_mut().collect()).run(entry)
 }
+
+/// Lowers the translation units `units`, linked as [`lower_units`] links
+/// them, as a library rather than a program: every function they define
+/// with external linkage in their own source files (not in a header they
+/// include, and not a template) is lowered, with every function it may
+/// call, and named in [`Lowered::exported`]. There is no entry. Classes
+/// are not kept, as in [`lower_units`]. A library whose globals need code
+/// run before its first call is refused.
+pub fn lower_library(units: &mut [Sema]) -> Result<Lowered, LowerError> {
+    if units.is_empty() {
+        return Err(LowerError::new("no translation unit to lower"));
+    }
+    ProgramLowering::new(units.iter_mut().collect()).run_library()
+}
