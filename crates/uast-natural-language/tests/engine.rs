@@ -349,12 +349,37 @@ fn engine_review_regressions_english_do_support_spanish_null_subject_korean_part
     let ko = tag("ko");
 
     // 1. Russian negated lexical verb (`Собака не видит дом.`) into English
-    // must be refused (needs English do-support) instead of writing "Dog not sees house.".
+    // realizes with English do-support (`Dog does not see house.`), and still
+    // refuses if a custom English catalog lacks `do`.
     let ru_neg_verb =
         SentenceAnalysis::read("Собака не видит дом.", &ru).expect("reads Russian verbal negation");
+    assert_eq!(
+        ru_neg_verb
+            .realize(&ru, &en, &[])
+            .expect("English verbal negation uses do-support"),
+        "Dog does not see house."
+    );
+    let mut en_no_do = Catalog::seed_english();
+    en_no_do.lexicon.retain(|entry| entry.headword != "do");
+    let ru_profile = LanguageProfile::russian();
+    let en_profile = LanguageProfile::english();
     assert!(
-        ru_neg_verb.realize(&ru, &en, &[]).is_err(),
-        "must refuse English verbal negation lacking do-support"
+        ru_neg_verb
+            .realize_with_language_data(
+                uast_natural_language::LanguageResources {
+                    language: &ru,
+                    catalog: &Catalog::seed_russian(),
+                    profile: &ru_profile,
+                },
+                uast_natural_language::LanguageResources {
+                    language: &en,
+                    catalog: &en_no_do,
+                    profile: &en_profile,
+                },
+                &[],
+            )
+            .is_err(),
+        "must still refuse English verbal negation when target catalog lacks do-support"
     );
 
     // 2. Spanish null-subject negated clause (`No duerme.`, `No es grande.`) parses cleanly.

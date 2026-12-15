@@ -8,6 +8,7 @@
 #define __UAST_STREAMS
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 extern "C" {
 long write(int fd, const void *bytes, size_t count);
@@ -31,10 +32,14 @@ public:
        numbers them. */
     static constexpr int __read_only = 0;
     static constexpr int __write_only = 01;
+    static constexpr int __read_write = 02;
     static constexpr int __create = 0100;
     static constexpr int __truncate = 01000;
     static constexpr int __append = 02000;
 };
+
+/* `std::ios`, the name programs spell the mode flags through. */
+using ios = ios_base;
 
 /* What a stream reads from: the characters not yet read, after __at. */
 class streambuf {
@@ -73,11 +78,11 @@ public:
             __failed = true;
             return *this;
         }
-        word.clear();
+        size_t first = __at;
         while (__at < __text.size() && !__space(__text[__at])) {
-            word.push_back(__text[__at]);
             __at += 1;
         }
+        word = string(__text.c_str() + first, __at - first);
         if (__at >= __text.size()) {
             __ended = true;
         }
@@ -141,11 +146,11 @@ inline istream &getline(istream &from, string &line, char delimiter = '\n') {
         from.__failed = true;
         return from;
     }
-    line.clear();
+    size_t first = from.__at;
     while (from.__at < from.__text.size() && from.__text[from.__at] != delimiter) {
-        line.push_back(from.__text[from.__at]);
         from.__at += 1;
     }
+    line = string(from.__text.c_str() + first, from.__at - first);
     if (from.__at < from.__text.size()) {
         from.__at += 1;
     } else {
@@ -163,7 +168,12 @@ public:
 
     explicit ostream(int fd) : __fd(fd) {}
 
+    /* A stream that failed writes nothing more, as the standard's
+       sentry has it. */
     void __put(const char *bytes, size_t count) {
+        if (__failed) {
+            return;
+        }
         if (__fd < 0) {
             __text.append(bytes, count);
         } else if (count > 0 && ::write(__fd, bytes, count) != static_cast<long>(count)) {
@@ -181,9 +191,7 @@ public:
         return *this;
     }
     ostream &operator<<(const string &text) {
-        for (size_t i = 0; i < text.size(); ++i) {
-            __put(text[i]);
-        }
+        __put(text.c_str(), text.size());
         return *this;
     }
     ostream &operator<<(char c) {
@@ -204,9 +212,11 @@ public:
     ostream &operator<<(ostream &(*manipulator)(ostream &)) { return manipulator(*this); }
     /* What is left to read of what a stream reads from, all of it. */
     ostream &operator<<(streambuf *from) {
-        for (size_t i = from->__at; i < from->__text.size(); ++i) {
-            __put(from->__text[i]);
+        if (__failed) {
+            return *this;
         }
+        size_t left = from->__text.size() - from->__at;
+        __put(from->__text.c_str() + from->__at, left);
         from->__at = from->__text.size();
         return *this;
     }
@@ -281,38 +291,93 @@ public:
     ifstream() {}
     explicit ifstream(const char *path, openmode = in) { open(path); }
     explicit ifstream(const string &path, openmode = in) { open(path.c_str()); }
+    /* Reads the whole file: a stream already open fails and keeps its
+       file; one opened afresh reads from the new file's start. */
     void open(const char *path, openmode = in) {
+        if (__open) {
+            __failed = true;
+            return;
+        }
         int fd = ::open(path, __read_only);
         if (fd < 0) {
             __failed = true;
             return;
         }
+        string read;
         char chunk[4096];
         long count = ::read(fd, chunk, sizeof chunk);
         while (count > 0) {
-            __text.append(chunk, static_cast<size_t>(count));
+            read.append(chunk, static_cast<size_t>(count));
             count = ::read(fd, chunk, sizeof chunk);
         }
         ::close(fd);
+        __text = read;
+        __at = 0;
+        __failed = false;
+        __ended = false;
         __open = true;
     }
+    void open(const string &path, openmode mode = in) { open(path.c_str(), mode); }
     bool is_open() const { return __open; }
-    void close() { __open = false; }
+    void close() {
+        if (!__open) {
+            __failed = true;
+            return;
+        }
+        __open = false;
+        __text.clear();
+        __at = 0;
+    }
 };
 
 class ofstream : public ostream {
 public:
-    ofstream() : ostream(-1) { __failed = true; }
+    ofstream() : ostream(-1) {}
     explicit ofstream(const char *path, openmode mode = out) : ostream(-1) { open(path, mode); }
     explicit ofstream(const string &path, openmode mode = out) : ostream(-1) {
         open(path.c_str(), mode);
     }
     ~ofstream() { close(); }
+    /* The open() flags of a mode, as the C++ library's file buffer
+       takes them (out is always in it), or -1 for one it refuses. */
+    static int __flags(openmode mode) {
+        openmode m = (mode | out) & (in | out | trunc | app);
+        if (m == out || m == (out | trunc)) {
+            return __write_only | __create | __truncate;
+        }
+        if (m == (out | app) || m == app) {
+            return __write_only | __create | __append;
+        }
+        if (m == (in | out)) {
+            return __read_write;
+        }
+        if (m == (in | out | trunc)) {
+            return __read_write | __create | __truncate;
+        }
+        if (m == (in | out | app) || m == (in | app)) {
+            return __read_write | __create | __append;
+        }
+        return -1;
+    }
+    /* A stream already open fails and keeps its file. `ate` would need
+       a seek, which the model does not have: it stops the program. */
     void open(const char *path, openmode mode = out) {
-        int flags = __write_only | __create | ((mode & app) ? __append : __truncate);
+        if (__fd >= 0) {
+            __failed = true;
+            return;
+        }
+        if (mode & ate) {
+            abort();
+        }
+        int flags = __flags(mode);
+        if (flags < 0) {
+            __failed = true;
+            return;
+        }
         __fd = ::open(path, flags, 0666);
         __failed = __fd < 0;
     }
+    void open(const string &path, openmode mode = out) { open(path.c_str(), mode); }
     bool is_open() const { return __fd >= 0; }
     void close() {
         if (__fd >= 0) {
