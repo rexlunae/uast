@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use uast_core::{Dialect, LanguageError, LanguageTag, Spelling};
+use uast_core::{Dialect, LanguageError, LanguageTag, Spelling, UPos};
 
 use super::LanguagePack;
 use super::language_pack::{coalesce_tier_lexemes, merge_lexemes, merge_lower_tier_lexemes};
 use crate::{
-    Catalog, JapaneseMorphology, KoreanMorphology, LanguageProfile, LanguageResources,
-    NaturalLanguageParser, SentenceAnalysis,
+    AffixMorphology, AffixRule, Catalog, JapaneseMorphology, KoreanMorphology, LanguageProfile,
+    LanguageResources, LexiconMorphology, NaturalLanguageParser, SentenceAnalysis,
 };
 
 type CachedResources = Option<Arc<(Catalog, LanguageProfile, Vec<u16>)>>;
@@ -506,6 +506,15 @@ impl PackStore {
             SentenceAnalysis::read_with_morphology(text, resources, &morphology)
         } else if base_tag(from).as_str() == "ko" {
             let morphology = KoreanMorphology::new(catalog, &profile.case_marking);
+            SentenceAnalysis::read_with_morphology(text, resources, &morphology)
+        } else if base_tag(from).as_str() == "ar" {
+            let morphology =
+                AffixMorphology::from_profile(base_tag(from), catalog, profile).with_prefix(
+                    AffixRule::prefix(&[UPos::Noun, UPos::Adj], "ال", &["Definite=Def"]),
+                );
+            SentenceAnalysis::read_with_morphology(text, resources, &morphology)
+        } else if !profile.orthography.separates() {
+            let morphology = LexiconMorphology::new(base_tag(from), catalog);
             SentenceAnalysis::read_with_morphology(text, resources, &morphology)
         } else {
             SentenceAnalysis::read_with_language_data(text, resources)

@@ -6,8 +6,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::company_part::CompanyPart;
 use crate::{
-    Catalog, Chunker, JapaneseMorphology, KoreanMorphology, LanguageProfile, LanguageResources,
-    Morphology, RealizationAssumption, Realizer, Translator,
+    AffixMorphology, AffixRule, Catalog, Chunker, JapaneseMorphology, KoreanMorphology,
+    LanguageProfile, LanguageResources, LexiconMorphology, Morphology, RealizationAssumption,
+    Realizer, Translator,
 };
 
 /// A seed-backed sentence's dependency representation and terminal punctuation.
@@ -51,6 +52,31 @@ impl SentenceAnalysis {
             )
         } else if source.as_str() == "ko" {
             let morphology = KoreanMorphology::new(&catalog, &profile.case_marking);
+            Self::read_with_morphology(
+                text,
+                LanguageResources {
+                    language: &source,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+                &morphology,
+            )
+        } else if source.as_str() == "ar" {
+            let morphology =
+                AffixMorphology::from_profile(source.clone(), &catalog, &profile).with_prefix(
+                    AffixRule::prefix(&[UPos::Noun, UPos::Adj], "ال", &["Definite=Def"]),
+                );
+            Self::read_with_morphology(
+                text,
+                LanguageResources {
+                    language: &source,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+                &morphology,
+            )
+        } else if !profile.orthography.separates() {
+            let morphology = LexiconMorphology::new(source.clone(), &catalog);
             Self::read_with_morphology(
                 text,
                 LanguageResources {
