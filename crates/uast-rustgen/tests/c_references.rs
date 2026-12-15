@@ -814,3 +814,33 @@ fn text_is_utf8_unless_stated_to_be_bytes() {
         assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
     }
 }
+
+/// A field that owns a run its record grows, indexes and frees: a `Vec`
+/// field of the struct.
+#[test]
+fn a_field_owns_a_run() {
+    let main = same_exit_status("owned_run_fields", include_str!("c/owned_run_fields.c"));
+    for expected in [
+        "pub struct bag { pub items : Vec < i32 > , pub len : u64 }",
+        "fn push ( mut b : & mut bag , mut v : i32 ) { b . items . resize (",
+        "b . items [ ( b . len as i64 ) as usize ] = v ;",
+        "fn at ( mut b : & bag , mut i : u64 ) -> i32 { return b . items [ ( i as i64 ) as usize ] ; }",
+        "let mut b : bag = bag { items : std :: vec :: Vec :: new ( ) , len : 0u64 } ;",
+        // Freed, the field holds the empty run.
+        "b . items = std :: vec :: Vec :: new ( ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    for safe in ["push", "at", "c_main"] {
+        assert!(!main.contains(&format!("unsafe fn {safe}")), "{main}");
+    }
+    // Zeroed whole, the record is still built field by field, its run
+    // empty: never zeroed bytewise, which no `Vec` may be.
+    let whole = include_str!("c/owned_run_fields.c").replace("{NULL, 0}", "{}");
+    let main = same_exit_status("owned_run_fields_zeroed", &whole);
+    assert!(
+        main.contains("bag { items : std :: vec :: Vec :: new ( ) , len : 0u64 }"),
+        "{main}"
+    );
+    assert!(!main.contains("zeroed"), "{main}");
+}
