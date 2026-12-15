@@ -5894,3 +5894,317 @@ print(p.communicate()[0])
         "True\nundecodable\n0 0 1\n4\n'caf\u{e9}'\n['e9']\n['ef', 'bb', 'bf', '61', '62', 'ef', 'bb', 'bf', '63']\n[]\n3\n0\nunencodable\nok\n"
     );
 }
+
+/// An index object's `__index__` runs while the index is converted, so it
+/// may change the sequence being indexed. The position is checked against
+/// the length the sequence has afterwards, as CPython does, rather than
+/// against one read before the callback ran.
+#[test]
+fn an_index_that_shrinks_its_list_is_checked_against_the_new_length() {
+    let root = directory("index-shrinks-list");
+    std::fs::write(
+        root.join("main.py"),
+        r##"items = [10]
+
+
+class Shrink:
+    def __index__(self):
+        items.clear()
+        return 0
+
+
+for op in ('read', 'slice', 'set', 'del'):
+    items = [10]
+    try:
+        if op == 'read':
+            print('read', items[Shrink()])
+        elif op == 'slice':
+            print('slice', items[Shrink():])
+        elif op == 'set':
+            items[Shrink()] = 5
+            print('set', items)
+        else:
+            del items[Shrink()]
+            print('del', items)
+    except Exception as e:
+        print(op, type(e).__name__, e)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"read IndexError list index out of range
+slice []
+set IndexError list assignment index out of range
+del IndexError list assignment index out of range
+"##
+    );
+}
+
+/// A typed enum's member takes the value its member type makes of the
+/// declaration: `A = '2'` in an `IntEnum` has the value 2, is what
+/// `Code(2)` finds, and is what another member declared as `2` aliases.
+#[test]
+fn a_typed_enum_members_value_is_the_converted_one() {
+    let root = directory("enum-converted-value");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import enum
+
+
+class Code(enum.IntEnum):
+    A = '2'
+
+
+print(repr(Code.A.value), type(Code.A.value).__name__)
+print(Code(2) is Code.A)
+print(str(Code.A), format(Code.A))
+
+
+class Aliased(enum.IntEnum):
+    A = '2'
+    B = 2
+
+
+print(Aliased.B is Aliased.A, list(Aliased))
+
+
+class Plain(enum.Enum):
+    A = '2'
+
+
+print(repr(Plain.A.value))
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r##"2 int
+True
+2 2
+True [<Aliased.A: 2>]
+'2'
+"##
+    );
+}
+
+/// A step that is an object giving 1 through `__index__` steps by one, as
+/// `1` does: the assignment splices, so the replacement need not be the
+/// same length as the range it covers.
+#[test]
+fn a_unit_step_given_by_index_object_splices() {
+    let root = directory("index-unit-step");
+    std::fs::write(
+        root.join("main.py"),
+        r##"import enum
+
+
+class Step(enum.IntEnum):
+    ONE = 1
+
+
+xs = [1, 2]
+xs[::Step.ONE] = [9]
+print(xs)
+xs[::Step.ONE] = [4, 5, 6]
+print(xs)
+del xs[::Step.ONE]
+print(xs)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "[9]\n[4, 5, 6]\n[]\n");
+}
+
+/// `__index__` is a special method, bound as Python binds one: a plain
+/// method takes the instance, a `@classmethod` the class, a
+/// `@property` is read.
+#[test]
+fn an_index_member_is_bound_as_a_special_method_is() {
+    let root = directory("index-bound-member");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class FromClass:
+    @classmethod
+    def __index__(cls):
+        return 0
+
+
+class FromProperty:
+    @property
+    def __index__(self):
+        return 1
+
+
+class FromMethod:
+    def __index__(self):
+        return -1
+
+
+lst = [7, 8]
+try:
+    lst[FromProperty()]
+except TypeError as e:
+    print('property', e)
+print(lst[FromClass()], lst[FromMethod()])
+print('abc'[FromClass()], (1, 2)[FromMethod()])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "property 'int' object is not callable\n7 8\na 2\n"
+    );
+}
+
+#[test]
+fn a_list_subclass_slice_converts_each_bound_once() {
+    let root = directory("list-subclass-slice-once");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Sub(list):
+    pass
+
+
+items = Sub([10, 20, 30])
+calls = []
+
+
+class Start:
+    def __index__(self):
+        calls.append('start')
+        items.pop()
+        return 0
+
+
+print(items[Start():], list(items), calls)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "[10, 20] [10, 20] ['start']\n");
+}
+
+#[test]
+fn a_custom_container_receives_raw_slice_bounds() {
+    let root = directory("custom-raw-slice");
+    std::fs::write(
+        root.join("main.py"),
+        r##"class Custom:
+    def __getitem__(self, key):
+        return (key.start, key.stop, key.step)
+
+
+c = Custom()
+print(c['first':'last'], c[::0])
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "('first', 'last', None) (None, None, 0)\n");
+}
+
+#[test]
+fn slice_writes_and_deletes_convert_step_before_start_and_stop() {
+    let root = directory("slice-step-before-bounds");
+    std::fs::write(
+        root.join("main.py"),
+        r##"def run_case(kind):
+    log = []
+    begin = 0
+
+    class Start:
+        def __index__(self):
+            log.append(('start', begin))
+            return begin
+
+    class Step:
+        def __index__(self):
+            nonlocal begin
+            log.append(('step', begin))
+            begin = 1
+            return 1
+
+    def gen():
+        log.append(('rhs', begin))
+        yield 99
+
+    xs = [10, 20, 30]
+    if kind == 'del_slice':
+        del xs[slice(Start(), 2, Step())]
+    elif kind == 'del_colon':
+        del xs[Start():2:Step()]
+    elif kind == 'set_slice':
+        xs[slice(Start(), 2, Step())] = gen()
+    elif kind == 'set_colon':
+        xs[Start():2:Step()] = gen()
+    print(kind, xs, log)
+
+
+for k in ('del_slice', 'del_colon', 'set_slice', 'set_colon'):
+    run_case(k)
+"##,
+    )
+    .unwrap();
+    let run = ScriptRun::of(
+        &root.join("main.py").to_string_lossy(),
+        &[],
+        &root.to_string_lossy(),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let run = run.unwrap();
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "del_slice [10, 30] [('step', 0), ('start', 1)]\n\
+         del_colon [10, 30] [('step', 0), ('start', 1)]\n\
+         set_slice [10, 99, 30] [('step', 0), ('start', 1), ('rhs', 1)]\n\
+         set_colon [10, 99, 30] [('step', 0), ('start', 1), ('rhs', 1)]\n"
+    );
+}

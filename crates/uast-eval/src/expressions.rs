@@ -141,6 +141,8 @@ impl Interpreter {
             | K::Resize { .. }
             | K::Text { .. }
             | K::Measure { .. }
+            | K::Count { .. }
+            | K::Duplicate { .. }
             | K::Move { .. }
             | K::Borrow { .. } => {
                 return Err(self.error(

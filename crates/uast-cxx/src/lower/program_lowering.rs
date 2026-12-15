@@ -245,6 +245,258 @@ impl<'s> ProgramLowering<'s> {
         let (unit, def) =
             found.ok_or_else(|| LowerError::new(format!("no function `{entry}` is defined")))?;
         let name = self.in_unit(unit, |p| p.function(def, None))?;
+        Ok(self.finish(name)?.0)
+    }
+
+    /// Lowers a library: every function its units define with external
+    /// linkage in their own source files, and every function those may
+    /// call. Each such function is one of the library's
+    /// [`Lowered::exported`], under the name it was given; there is no
+    /// entry. A library whose globals need code run before its first
+    /// call (a dynamic initializer) is refused: no Rust code runs before
+    /// a function of the library is called.
+    pub(crate) fn run_library(self) -> Result<Lowered> {
+        let unit = self.unit;
+        self.lower_library().map_err(|e| e.in_unit(unit))
+    }
+
+    fn lower_library(mut self) -> Result<Lowered> {
+        let mut exported = vec![];
+        for unit in 0..self.parked.len() {
+            let roots = self.in_unit(unit, |p| Ok(p.library_roots()))?;
+            for def in roots {
+                let name = self.in_unit(unit, |p| p.function(def, None))?;
+                exported.push(name);
+            }
+        }
+        if exported.is_empty() {
+            return Err(LowerError::new(
+                "the library defines no function with external linkage in its own sources",
+            ));
+        }
+        for unit in 0..self.parked.len() {
+            self.in_unit(unit, Self::refuse_startup_work)?;
+        }
+        let mut lowered = self.finish(String::new())?;
+        if let Some((_, _, _, initializer)) = lowered.1.first() {
+            return Err(LowerError::new(format!(
+                "a library global needs code run before the library is first called \
+                 (`{initializer}`), which Rust does not run"
+            )));
+        }
+        // What calls into the library is outside the program: an exported
+        // function keeps the signature it has.
+        lowered.0.program.claims.exported = exported.iter().cloned().collect();
+        lowered.0.exported = exported;
+        Ok(lowered.0)
+    }
+
+    /// The functions this unit defines that a library exports: each with a
+    /// body written in the unit's own source file (not a header it
+    /// includes, whose functions every unit including it defines), at
+    /// namespace scope, with external linkage (not `static`, not in an
+    /// unnamed namespace), and not a template, whose specializations are
+    /// made only where they are used.
+    ///
+    /// A function declared in one place and defined in another (`int
+    /// n::f() {...}` after `namespace n { int f(); }`) is one function: the
+    /// declaration, which has the definition's body, and is the library's
+    /// when the definition is written in the unit's own file.
+    fn library_roots(&mut self) -> Vec<EntityId> {
+        let mut roots = vec![];
+        let written_at: HashMap<EntityId, EntityId> = self
+            .sema
+            .attached
+            .iter()
+            .map(|(&def, &decl)| (decl, def))
+            .collect();
+        for i in 0..self.sema.entities.len() {
+            let e = EntityId(i as u32);
+            let EntityKind::Function(f) = &self.sema.entity(e).kind else {
+                continue;
+            };
+            if self.sema.attached.contains_key(&e)
+                || f.is_static
+                || f.parameters.is_some()
+                || !matches!(f.definition, crate::syntax::Definition::Body(_))
+                || self.sema.in_template_pattern(e)
+                || self.sema.entity(e).name.is_empty()
+            {
+                continue;
+            }
+            let written = written_at.get(&e).copied().unwrap_or(e);
+            let in_own_file = self
+                .sema
+                .entity(written)
+                .at
+                .and_then(|at| self.sema.tokens.get(at))
+                .is_some_and(|t| Some(t.file) == self.sema.main_file);
+            if !in_own_file || !self.at_namespace_scope_with_linkage(e) {
+                continue;
+            }
+            roots.push(e);
+        }
+        roots
+    }
+
+    /// Refuses a library a global of which needs code run before the
+    /// library is first called that no initializer written for it shows:
+    /// one defined without an initializer whose type (or element type) has
+    /// a default constructor that does something, and a reference bound
+    /// at startup, whose initializer may call a function for its effects.
+    /// The globals with initializers are refused by `lower_library` once
+    /// lowering has queued their initializers.
+    fn refuse_startup_work(&mut self) -> Result<()> {
+        for i in 0..self.sema.entities.len() {
+            let e = EntityId(i as u32);
+            let EntityKind::Variable(v) = self.sema.entity(e).kind.clone() else {
+                continue;
+            };
+            if v.parameters.is_some() || v.constexpr || self.sema.in_template_pattern(e) {
+                continue;
+            }
+            let Some(parent) = self.sema.entity(e).parent else {
+                continue;
+            };
+            // A definition: at namespace scope, one not declared `extern`
+            // (or `extern` with an initializer); a static data member, one
+            // defined outside its class or `inline`.
+            let defined = match &self.sema.entity(parent).kind {
+                EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_) => {
+                    !v.is_extern || v.initializer.is_some()
+                }
+                EntityKind::Record(r) => {
+                    v.is_static
+                        && r.template.is_none()
+                        && r.parameters.is_none()
+                        && (v.defined_outside.is_some() || v.is_inline)
+                }
+                _ => false,
+            };
+            if !defined {
+                continue;
+            }
+            let at = self.sema.entity(e).at.unwrap_or(0);
+            let ctx = self.sema.context_of(e);
+            let ty = self.variable_type(e, &ctx, at)?;
+            let mut c = self.sema.canonical(ty);
+            let spelled = self.sema.qualified_spelling(e);
+            if matches!(
+                self.sema.ty(c),
+                Type::LValueReference(_) | Type::RValueReference(_)
+            ) {
+                if let Some(tokens) = v.initializer.clone()
+                    && !self.binds_static_object(tokens, &ctx, c)
+                {
+                    return Err(LowerError::at(
+                        at,
+                        format!(
+                            "a library global reference `{spelled}` is bound when the program \
+                             starts, which may call code Rust does not run before the library \
+                             is first called"
+                        ),
+                    ));
+                }
+                continue;
+            }
+            if v.initializer.is_some() {
+                continue;
+            }
+            while let Type::ConstantArray { element, .. } | Type::IncompleteArray(element) =
+                self.sema.ty(self.sema.unqualified(c)).clone()
+            {
+                c = self.sema.canonical(element);
+            }
+            if !self.sema.trivially_constructible(c, &[]) && !self.sema.zero_constructed(c) {
+                return Err(LowerError::at(
+                    at,
+                    format!(
+                        "a library global `{spelled}` is constructed by a default constructor \
+                         that runs code before the library is first called, which Rust does \
+                         not run"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the initializer `tokens` of a reference of type `reference`
+    /// names, alone, a variable of the type it refers to (no conversion,
+    /// no temporary) that is not a reference and has static storage:
+    /// binding to it runs no code (`static int& alias = value;`).
+    fn binds_static_object(
+        &mut self,
+        tokens: crate::syntax::Tokens,
+        ctx: &crate::sema::Context,
+        reference: TypeId,
+    ) -> bool {
+        let (Type::LValueReference(referred) | Type::RValueReference(referred)) =
+            self.sema.ty(reference).clone()
+        else {
+            return false;
+        };
+        let tokens = self.sema.unbraced(tokens);
+        let Some(crate::syntax::TypeName::Named(name)) =
+            crate::Parser::type_in(&self.sema.tokens, tokens)
+        else {
+            return false;
+        };
+        let Some((crate::sema::Found::Entity(e), _)) = self.sema.resolve_name(&name, ctx) else {
+            return false;
+        };
+        let EntityKind::Variable(v) = self.sema.entity(e).kind.clone() else {
+            return false;
+        };
+        let Some(parent) = self.sema.entity(e).parent else {
+            return false;
+        };
+        let static_storage = match &self.sema.entity(parent).kind {
+            EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_) => true,
+            EntityKind::Record(_) => v.is_static,
+            _ => false,
+        };
+        if !static_storage {
+            return false;
+        }
+        let at = self.sema.entity(e).at.unwrap_or(0);
+        let target_ctx = self.sema.context_of(e);
+        let Ok(ty) = self.variable_type(e, &target_ctx, at) else {
+            return false;
+        };
+        let c = self.sema.canonical(ty);
+        if matches!(
+            self.sema.ty(c),
+            Type::LValueReference(_) | Type::RValueReference(_)
+        ) {
+            return false;
+        }
+        let referred = self.sema.canonical(referred);
+        self.sema.unqualified(referred) == self.sema.unqualified(c)
+    }
+
+    /// Whether every scope around `e` is a namespace with a name (or the
+    /// unit, or a linkage specification): what is declared there has
+    /// external linkage unless declared `static`.
+    fn at_namespace_scope_with_linkage(&self, e: EntityId) -> bool {
+        let mut scope = self.sema.entity(e).parent;
+        while let Some(s) = scope {
+            match &self.sema.entity(s).kind {
+                EntityKind::Unit => return true,
+                EntityKind::Linkage(_) => {}
+                EntityKind::Namespace { .. } if !self.sema.entity(s).name.is_empty() => {}
+                _ => return false,
+            }
+            scope = self.sema.entity(s).parent;
+        }
+        true
+    }
+
+    /// Lowers what is queued after the entry `name` (empty for a library)
+    /// and every global initializer, and gives the program with the
+    /// initializers that were not run from an entry.
+    #[allow(clippy::type_complexity)]
+    fn finish(mut self, name: String) -> Result<(Lowered, Vec<(bool, usize, usize, String)>)> {
         // Every global with an initializer runs it, used or not: it may
         // have effects.
         for unit in 0..self.parked.len() {
@@ -271,15 +523,63 @@ impl<'s> ProgramLowering<'s> {
                 break;
             }
         }
-        let entry = self.run_initializers_first(&name);
+        let (entry, left) = if name.is_empty() {
+            (name, std::mem::take(&mut self.initializers))
+        } else {
+            (self.run_initializers_first(&name), vec![])
+        };
         // A variable was named before every function there would be was
         // known: one that has the name of something called gets its own.
         self.program.name_variables_apart();
-        Ok(Lowered {
-            program: self.program,
-            entry,
-            declined: vec![],
-        })
+        // The C library's functions that give and take back memory, and
+        // the models' own names for them, where the program calls them
+        // and does not define them: for the inference to check.
+        if self.typed {
+            use uast_semantic::MemoryRole;
+            for (name, role) in [
+                ("malloc", MemoryRole::Allocates { size: 0 }),
+                ("calloc", MemoryRole::AllocatesZeroed { count: 0, size: 1 }),
+                ("free", MemoryRole::Releases { pointer: 0 }),
+                (
+                    "realloc",
+                    MemoryRole::Resizes {
+                        pointer: 0,
+                        size: 1,
+                    },
+                ),
+                ("strlen", MemoryRole::Measures { pointer: 0 }),
+                ("__uast_run_release", MemoryRole::Releases { pointer: 0 }),
+                (
+                    "__uast_run_resize",
+                    MemoryRole::Resizes {
+                        pointer: 0,
+                        size: 1,
+                    },
+                ),
+                (
+                    "__uast_run_count",
+                    MemoryRole::Counts {
+                        pointer: 0,
+                        size: 1,
+                    },
+                ),
+            ] {
+                if self.program.declarations.iter().any(|d| d.name == name)
+                    && !self.program.functions.iter().any(|f| f.name == name)
+                {
+                    self.program.claims.roles.insert(name.to_string(), role);
+                }
+            }
+        }
+        Ok((
+            Lowered {
+                program: self.program,
+                entry,
+                declined: vec![],
+                exported: vec![],
+            },
+            left,
+        ))
     }
 
     /// Makes the global of every variable at namespace scope with an

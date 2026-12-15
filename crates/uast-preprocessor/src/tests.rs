@@ -1096,10 +1096,14 @@ fn bridged(files: &[(&str, &'static str)], include_dirs: &[&str]) -> Result<Prep
         cplusplus: true,
         ..Config::default()
     };
+    bridged_with(files, &config)
+}
+
+fn bridged_with(files: &[(&str, &'static str)], config: &Config) -> Result<Preprocessed, Error> {
     let mut host = Bridges(Memory(
         files.iter().map(|(p, s)| (PathBuf::from(p), *s)).collect(),
     ));
-    preprocess(Path::new(files[0].0), &config, &mut host)
+    preprocess(Path::new(files[0].0), config, &mut host)
 }
 
 /// A bridge's headers are found as its unwritten header would find them:
@@ -1181,4 +1185,167 @@ fn a_bridge_named_by_a_bridge_is_found_on_the_search_path() {
     );
     let sources: Vec<&Path> = unit.bridged.iter().map(|b| b.source.as_path()).collect();
     assert_eq!(sources, [Path::new("src/glue.rs"), Path::new("src/b.rs")]);
+}
+
+/// With `standard_headers`, an `#include` of a C or C++ standard header that
+/// no searched directory holds reads uast's own model of it: the unit sees
+/// the standard's types and functions declared, its constants as macros, and
+/// `__has_include` finds it. A header the tree holds is still read first,
+/// and its `#include_next` reaches the model.
+#[test]
+fn standard_headers_are_read_from_uast_s_models() {
+    let files = [
+        (
+            "main.cc",
+            "#include <cstdio>\n#include <stdint.h>\n#include \"wrap/string.h\"\n\
+             #if __has_include(<stdlib.h>)\nint has_stdlib;\n#endif\n\
+             int32_t x = EOF; size_t n = INT32_MAX;\n",
+        ),
+        ("wrap/string.h", "#include_next <string.h>\nint wrapped;\n"),
+    ];
+    let config = Config {
+        cplusplus: true,
+        include_dirs: vec![PathBuf::from("wrap")],
+        standard_headers: true,
+        ..Config::default()
+    };
+    let unit = run_with(&files, &config).unwrap();
+    for declared in [
+        "int printf(const char *, ...);",
+        "using ::printf;",
+        "typedef int int32_t;",
+        "typedef unsigned long size_t;",
+        "size_t strlen(const char *);",
+        "int wrapped;",
+        "int has_stdlib;",
+        // C++'s forms, though `__cplusplus` is not defined here.
+        "extern \"C\" {",
+        "int32_t x = (-1); size_t n = (2147483647);",
+    ] {
+        assert!(
+            unit.text.contains(declared),
+            "no `{declared}` in:\n{}",
+            unit.text
+        );
+    }
+    assert!(unit.unexpanded.is_empty(), "{:?}", unit.unexpanded);
+    // A header the standard does not have is still missing.
+    let error = run_with(&[("main.c", "#include <unistd.h>\n")], &config)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("cannot find the included file unistd.h"),
+        "{error}"
+    );
+    // Without the flag nothing is modelled.
+    let error = run_with(&[("main.c", "#include <stdio.h>\n")], &Config::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("cannot find the included file stdio.h"),
+        "{error}"
+    );
+}
+
+/// With `cxx_library: Models`, a C++ library header is uast's model even
+/// where a directory holds a copy (as Chromium's libc++ does), and the copy
+/// is never read. One with no model yet is refused by name, and
+/// `__has_include` of it is false. C headers are searched for as before.
+#[test]
+fn the_cxx_library_comes_from_uast_s_models_first() {
+    let files = [
+        (
+            "main.cc",
+            "#include <cstdint>\n#include <stdio.h>\n\
+             #if __has_include(<regex>)\nint has_regex;\n#endif\n\
+             #if __has_include(<cstring>)\nint has_cstring;\n#endif\n",
+        ),
+        ("libcxx/cstdint", "#error the tree copy was read\n"),
+        ("libcxx/cstring", "#error the tree copy was read\n"),
+        ("libcxx/stdio.h", "int tree_stdio;\n"),
+    ];
+    let config = Config {
+        cplusplus: true,
+        system_dirs: vec![PathBuf::from("libcxx")],
+        cxx_library: crate::CxxLibrary::Models,
+        ..Config::default()
+    };
+    let unit = run_with(&files, &config).unwrap();
+    for declared in [
+        "typedef int int32_t;",
+        "int tree_stdio;",
+        "int has_cstring;",
+    ] {
+        assert!(
+            unit.text.contains(declared),
+            "no `{declared}` in:\n{}",
+            unit.text
+        );
+    }
+    assert!(!unit.text.contains("has_regex"), "{}", unit.text);
+    let error = run_with(&[("main.cc", "#include <regex>\n")], &config)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("uast has no model of the C++ library header <regex> yet"),
+        "{error}"
+    );
+    // Searched in directories by default.
+    let default = Config {
+        cplusplus: true,
+        system_dirs: vec![PathBuf::from("libcxx")],
+        ..Config::default()
+    };
+    let error = run_with(&files, &default).unwrap_err().to_string();
+    assert!(error.contains("the tree copy was read"), "{error}");
+    // A C++ library's `<stdlib.h>` wrapper comes first on the search path
+    // and includes `<cstdlib>` back: the model of `<cstdlib>` still reads
+    // the model of `<stdlib.h>`, never the wrapper, so the C names are
+    // declared.
+    let wrapped = [
+        (
+            "main.cc",
+            "#include <cstdlib>
+int main() { return EXIT_FAILURE; }
+",
+        ),
+        (
+            "libcxx/stdlib.h",
+            "#ifndef WRAPPER
+#define WRAPPER
+#include <cstdlib>
+#endif
+",
+        ),
+    ];
+    let unit = run_with(&wrapped, &config).unwrap();
+    assert!(unit.text.contains("void *malloc"), "{}", unit.text);
+    assert!(unit.text.contains("return 1;"), "{}", unit.text);
+    // A cxx bridge's include of a C++ library header with no model is
+    // refused by name too, even where missing includes are kept.
+    let bridge = [
+        ("main.cc", "#include \"glue.rs.h\"\n"),
+        (
+            "glue.rs",
+            "#[cxx::bridge]\nmod ffi {\n    unsafe extern \"C++\" {\n        include!(<regex>);\n    }\n}\n",
+        ),
+        ("rust/cxx.h", "#pragma once\nint cxx;\n"),
+    ];
+    let kept = Config {
+        include_dirs: vec![PathBuf::from(".")],
+        keep_missing_includes: true,
+        ..config.clone()
+    };
+    let error = bridged_with(&bridge, &kept).unwrap_err().to_string();
+    assert!(
+        error.contains(
+            "uast has no model of the C++ library header <regex> yet, which the cxx bridge"
+        ),
+        "{error}"
+    );
+    assert_eq!(
+        crate::CxxLibraryHeader::from_name("string_view"),
+        Some(crate::CxxLibraryHeader::StringView)
+    );
+    assert_eq!(crate::CxxLibraryHeader::from_name("stdio.h"), None);
 }
