@@ -1,0 +1,2 @@
+/* uast's model of <fstream>: see __uast_streams. */
+#include <__uast_streams>

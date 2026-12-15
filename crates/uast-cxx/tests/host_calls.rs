@@ -1,11 +1,13 @@
 //! C++ programs that call the C library for their arguments, files,
 //! formatted output and `exit` run in the evaluator as the C++ compiler's
 //! build of them runs: the same exit status and the same standard output.
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::{fs, process::Command};
 
-use uast_eval::{Descriptors, Host, Interpreter};
+use uast_eval::{Descriptor, Descriptors, Host, Interpreter};
 use uast_preprocessor::{Config, Files, preprocess};
 
 struct Memory(HashMap<PathBuf, String>);
@@ -35,12 +37,40 @@ fn evaluated(source: &str, arguments: &[&str]) -> (i32, Vec<u8>) {
 /// As [`evaluated`], with relative paths opened from `directory` when one
 /// is given.
 fn evaluated_in(source: &str, arguments: &[&str], directory: Option<&str>) -> (i32, Vec<u8>) {
+    let (mut descriptors, out) = Descriptors::captured();
+    if let Some(directory) = directory {
+        descriptors = descriptors.in_directory(directory);
+    }
+    let status = run(source, arguments, descriptors);
+    let out = out.borrow().clone();
+    (status, out)
+}
+
+/// The exit status, standard output and standard error of `source` run
+/// in the evaluator with `arguments` after its name.
+fn evaluated_apart(source: &str, arguments: &[&str]) -> (i32, Vec<u8>, Vec<u8>) {
+    let out = Rc::new(RefCell::new(vec![]));
+    let error = Rc::new(RefCell::new(vec![]));
+    let descriptors = Descriptors::with_standard(
+        Descriptor::Empty,
+        Descriptor::Captured(out.clone()),
+        Descriptor::Captured(error.clone()),
+    );
+    let status = run(source, arguments, descriptors);
+    let (out, error) = (out.borrow().clone(), error.borrow().clone());
+    (status, out, error)
+}
+
+/// The low byte of the exit status of `source` run in the evaluator with
+/// `descriptors` and `arguments` after its name.
+fn run(source: &str, arguments: &[&str], descriptors: Descriptors) -> i32 {
     let mut files = Memory(HashMap::from([(
         PathBuf::from("main.cc"),
         source.to_string(),
     )]));
     let config = Config {
         cplusplus: true,
+        standard_headers: true,
         ..Default::default()
     };
     let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
@@ -51,18 +81,13 @@ fn evaluated_in(source: &str, arguments: &[&str], directory: Option<&str>) -> (i
     if let Err(errors) = program.check() {
         panic!("{errors:?}");
     }
-    let (mut descriptors, out) = Descriptors::captured();
-    if let Some(directory) = directory {
-        descriptors = descriptors.in_directory(directory);
-    }
     let mut interpreter = Interpreter::new(Captured(descriptors));
     let mut all = vec![b"main".to_vec()];
     all.extend(arguments.iter().map(|a| a.as_bytes().to_vec()));
     let status = interpreter
         .run_main(program, &lowered.entry, &all)
         .unwrap_or_else(|e| panic!("{}: {:?}", e.message, e.value));
-    let out = out.borrow().clone();
-    ((status & 0xff) as i32, out)
+    (status & 0xff) as i32
 }
 
 /// The exit status and standard output of `source` built by the C++
@@ -101,6 +126,36 @@ fn compiled_in(
     }
     let ran = command.output().unwrap();
     (ran.status.code().expect("an exit status"), ran.stdout)
+}
+
+/// The exit status, standard output and standard error of `source`
+/// built by the C++ compiler and run with `arguments`.
+fn compiled_apart(name: &str, source: &str, arguments: &[&str]) -> (i32, Vec<u8>, Vec<u8>) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("uast-cxx-host-calls")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("main.cc"), source).unwrap();
+    let built = Command::new("c++")
+        .args(["-std=c++17", "main.cc", "-o", "main"])
+        .current_dir(&dir)
+        .output()
+        .expect("c++ runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(dir.join("main"))
+        .args(arguments)
+        .output()
+        .unwrap();
+    (
+        ran.status.code().expect("an exit status"),
+        ran.stdout,
+        ran.stderr,
+    )
 }
 
 /// A directory of its own for one run's files.
@@ -324,4 +379,159 @@ int main(int argc, char** argv) {
     };
     let (kept_c, kept_e) = (kept(&dir_c), kept(&dir_e));
     assert_eq!(kept_e, kept_c);
+}
+
+/// The standard library's streams (spec 0006 tranche 5) over the C
+/// library: `cout` and `cerr` write descriptors 1 and 2, an `ofstream`
+/// creates, truncates and appends to a file, and an `ifstream` reads it
+/// back, line by line and word by word, as g++'s build does.
+#[test]
+fn file_and_standard_streams_are_the_c_library_s() {
+    let source = r#"
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+int main(int argc, char** argv) {
+    std::string path = std::string(argv[1]) + "/out.txt";
+    {
+        std::ofstream out(path);
+        if (!out.is_open()) return 10;
+        out << "first " << 1 << "\n" << "second " << 2.5 << std::endl;
+    }
+    {
+        std::ofstream more(path, std::ios_base::app);
+        more << "third " << -3 << '\n';
+    }
+    std::ifstream in(path);
+    if (!in) return 11;
+    std::string line;
+    int lines = 0;
+    while (std::getline(in, line)) {
+        std::cout << lines << ": " << line << std::endl;
+        lines++;
+    }
+    std::ifstream words(path);
+    std::string word;
+    int count = 0;
+    while (words >> word) count++;
+    std::ifstream missing(std::string(argv[1]) + "/none.txt");
+    if (missing.is_open()) return 12;
+    std::stringstream all;
+    std::ifstream again(path);
+    all << again.rdbuf();
+    std::cerr << "not on standard output\n";
+    std::cout << "words " << count << ", bytes " << all.str().size() << "\n";
+    return lines;
+}
+"#;
+    let dir_c = scratch("streams-compiled");
+    let dir_e = scratch("streams-evaluated");
+    let (status_c, out_c, error_c) = compiled_apart("streams", source, &[&dir_c]);
+    let (status_e, out_e, error_e) = evaluated_apart(source, &[&dir_e]);
+    assert_eq!(
+        (status_e, String::from_utf8(out_e).unwrap()),
+        (status_c, String::from_utf8(out_c).unwrap())
+    );
+    assert_eq!(
+        String::from_utf8(error_e).unwrap(),
+        String::from_utf8(error_c).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(Path::new(&dir_e).join("out.txt")).unwrap(),
+        fs::read_to_string(Path::new(&dir_c).join("out.txt")).unwrap()
+    );
+}
+
+/// File streams opened, reopened and opened for update as the C++
+/// library's are: `in | out` keeps what the file holds, `open` on a
+/// stream already open fails and keeps its file, and an input stream
+/// reopened after a partial or a failed read reads the new file from
+/// its start. A large file is copied through `rdbuf()` in time near
+/// linear in its size.
+#[test]
+fn file_streams_reopen_and_update_as_the_library_does() {
+    let source = r##"
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+int main(int argc, char** argv) {
+    std::string dir = argv[1];
+    { std::ofstream a(dir + "/update.txt"); a << "abcdef"; }
+    { std::ofstream u(dir + "/update.txt", std::ios::in | std::ios::out); u << "X"; }
+    { std::ofstream b(dir + "/backup.txt"); b << "keep"; }
+    {
+        std::ofstream current(dir + "/current.txt");
+        current.open(dir + "/backup.txt");
+        std::cout << "second open failed " << current.fail() << "\n";
+        current.write("c", 1);
+    }
+    { std::ofstream t(dir + "/two.txt"); t << "cd"; }
+    std::ifstream in(dir + "/update.txt");
+    int first = in.get();
+    in.close();
+    in.open(dir + "/two.txt");
+    int reopened = in.get();
+    std::string word;
+    while (in >> word) {}
+    in.close();
+    in.open(dir + "/update.txt");
+    std::cout << (char)first << (char)reopened << " " << in.good() << (char)in.get() << "\n";
+    {
+        std::ofstream none;
+        none.write("x", 0);
+        none << "" << std::string();
+        std::cout << "empty " << none.fail() << "\n";
+        std::istringstream nothing("");
+        std::ostringstream into;
+        into << nothing.rdbuf();
+        std::cout << "copied nothing " << into.fail() << "\n";
+        none << "lost";
+        std::cout << "unopened " << none.fail() << "\n";
+        std::ifstream twice(dir + "/two.txt");
+        twice.open(dir + "/update.txt");
+        int after = twice.get();
+        std::string kept = "kept";
+        twice >> kept;
+        std::getline(twice, kept);
+        std::cout << "after " << after << " " << kept << " " << twice.fail() << "\n";
+    }
+    {
+        std::ofstream big(dir + "/big.txt");
+        std::string line(99, 'x');
+        for (int i = 0; i < 2000; i++) big << line << "\n";
+    }
+    std::ifstream big(dir + "/big.txt");
+    std::stringstream copy;
+    copy << big.rdbuf();
+    std::string all = copy.str();
+    std::istringstream lines(all);
+    std::string line;
+    int count = 0;
+    while (std::getline(lines, line)) count++;
+    std::cout << all.size() << " " << count << "\n";
+    return 0;
+}
+"##;
+    let mut runs = vec![];
+    for name in ["reopen-compiled", "reopen-evaluated"] {
+        let dir = scratch(name);
+        let (status, out, error) = if name == "reopen-compiled" {
+            compiled_apart("reopen", source, &[&dir])
+        } else {
+            evaluated_apart(source, &[&dir])
+        };
+        let read = |file: &str| fs::read_to_string(Path::new(&dir).join(file)).unwrap();
+        runs.push((
+            status,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(error).unwrap(),
+            read("update.txt"),
+            read("backup.txt"),
+            read("current.txt"),
+        ));
+    }
+    assert_eq!(runs[1], runs[0]);
+    assert_eq!(runs[1].3, "Xbcdef");
 }
