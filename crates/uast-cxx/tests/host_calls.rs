@@ -479,6 +479,18 @@ int main(int argc, char** argv) {
     in.open(dir + "/update.txt");
     std::cout << (char)first << (char)reopened << " " << in.good() << (char)in.get() << "\n";
     {
+        std::ofstream none;
+        none << "lost";
+        std::cout << "unopened " << none.fail() << "\n";
+        std::ifstream twice(dir + "/two.txt");
+        twice.open(dir + "/update.txt");
+        int after = twice.get();
+        std::string kept = "kept";
+        twice >> kept;
+        std::getline(twice, kept);
+        std::cout << "after " << after << " " << kept << " " << twice.fail() << "\n";
+    }
+    {
         std::ofstream big(dir + "/big.txt");
         std::string line(99, 'x');
         for (int i = 0; i < 2000; i++) big << line << "\n";
