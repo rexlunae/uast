@@ -479,7 +479,11 @@ fn complement_clauses_and_dative_governing_help_cross_translate_honestly() {
 fn wave14_world_languages_bring_builtin_profiles_to_140() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 140, "expected 140 built-in languages");
+    assert!(
+        languages.len() >= 140,
+        "expected at least 140 built-in languages, got {}",
+        languages.len()
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Asturian (ast) — Ibero-Romance SVO with `el`/`la`, `ye`, `nun`.

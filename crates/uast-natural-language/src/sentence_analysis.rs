@@ -744,9 +744,12 @@ impl SentenceAnalysis {
                                 });
                             h.concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:fear")
+                                .is_some_and(|c| matches!(c.as_str(), "uast:fear" | "uast:like"))
                                 || is_ru_exist_have
-                                || matches!(h.lemma.as_deref(), Some("бояться" | "есть"))
+                                || matches!(
+                                    h.lemma.as_deref(),
+                                    Some("бояться" | "есть" | "нравиться")
+                                )
                         });
                 let is_ru_have_subj = (to_base == "ru" || from_base == "ru")
                     && to_base != from_base
@@ -756,14 +759,18 @@ impl SentenceAnalysis {
                         .head
                         .is_some_and(|clause_head| {
                             let h = &translated.analysis.words[clause_head];
-                            h.concept
+                            (h.concept
                                 .as_ref()
                                 .is_some_and(|c| c.as_str() == "uast:have")
                                 && h.lemma.as_deref() != Some("иметь")
                                 && !h.features.iter().any(|f| {
                                     f.name == FeatureName::VERB_FORM
                                         && f.values.iter().any(|v| v.as_str() == "Inf")
-                                })
+                                }))
+                                || h.concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:like")
+                                || h.lemma.as_deref() == Some("нравиться")
                         });
                 let is_dat_help_obj = (matches!(to_base, "ru" | "de")
                     || matches!(from_base, "ru" | "de"))
@@ -969,6 +976,17 @@ impl SentenceAnalysis {
                     || (feature.name == FeatureName::TENSE
                         && (has_aux_or_cop_tense[word_idx] || is_cnd_word || under_modal_aux))
                     || (feature.name == FeatureName::MOOD && under_modal_aux)
+                    || (matches!(feature.name.as_str(), "Person" | "Number" | "Gender")
+                        && word.upos == UPos::Verb
+                        && (target_tag.as_str().split('-').next() == Some("ru")
+                            || source_tag.as_str().split('-').next() == Some("ru"))
+                        && target_tag.as_str().split('-').next()
+                            != source_tag.as_str().split('-').next()
+                        && (word
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| matches!(c.as_str(), "uast:have" | "uast:like"))
+                            || word.lemma.as_deref() == Some("нравиться")))
                     || (feature.name == FeatureName::VOICE && word.upos == UPos::Aux)
                     || (word.upos == UPos::Pron
                         && word
