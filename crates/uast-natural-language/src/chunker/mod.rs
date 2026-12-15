@@ -85,6 +85,7 @@ fn is_non_copula_aux(word: &Word) -> bool {
                 | "uast:prohibit_modal"
                 | "uast:do_aux"
                 | "uast:have_aux"
+                | "uast:subj_concord"
         )
     })
 }
@@ -3336,6 +3337,75 @@ impl<'a> Chunker<'a> {
                 *at = saved_at;
                 nodes.clone_from_slice(&saved_nodes);
             }
+            // Shape 3: inverted `wh-adv + intransitive Verb + Nsubj` (`Куда
+            // идёт собака?`, `Où va le chien?`, `¿Adónde va el perro?`).
+            if !self.profile.order.verb_second
+                && words.get(*at).is_some_and(|w| {
+                    w.upos == UPos::Verb && self.valency_of(w, language) == Some(false)
+                })
+                && self.starts_noun_phrase(words, *at + 1)
+            {
+                let saved_at = *at;
+                let saved_nodes = nodes.to_vec();
+                let verb_idx = *at;
+                *at += 1;
+                if let Ok(subject) = self.noun_phrase_inner(words, nodes, at, language, true, false)
+                    && ends_clause(words, *at)
+                {
+                    nodes[verb_idx].head = None;
+                    nodes[verb_idx].relation = "root".parse().expect("a relation");
+                    self.attach(nodes, subject, verb_idx, UniversalRelation::Nsubj);
+                    for &adv in &leading_int_advs {
+                        self.attach(nodes, adv, verb_idx, UniversalRelation::Advmod);
+                    }
+                    add_mood_int(&mut nodes[verb_idx].features);
+                    return Ok(verb_idx);
+                }
+                *at = saved_at;
+                nodes.clone_from_slice(&saved_nodes);
+            }
+        }
+        // Also handle non-`where` directional `whither` inverted questions
+        // (`Куда идёт собака?`, `¿Adónde va el perro?`).
+        if with_subject
+            && !self.profile.order.verb_second
+            && leading_int_advs.len() == 1
+            && words[leading_int_advs[0]]
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:whither")
+            && words.get(*at).is_some_and(|w| {
+                w.upos == UPos::Verb && self.valency_of(w, language) == Some(false)
+            })
+            && self.starts_noun_phrase(words, *at + 1)
+        {
+            let saved_at = *at;
+            let saved_nodes = nodes.to_vec();
+            let verb_idx = *at;
+            *at += 1;
+            let ends_clause = words
+                .get(*at)
+                .is_none_or(|w| matches!(w.upos, UPos::Punct | UPos::Cconj | UPos::Sconj));
+            if let Ok(subject) = self.noun_phrase_inner(words, nodes, at, language, true, false)
+                && (ends_clause
+                    || words
+                        .get(*at)
+                        .is_none_or(|w| matches!(w.upos, UPos::Punct | UPos::Cconj | UPos::Sconj)))
+            {
+                nodes[verb_idx].head = None;
+                nodes[verb_idx].relation = "root".parse().expect("a relation");
+                self.attach(nodes, subject, verb_idx, UniversalRelation::Nsubj);
+                self.attach(
+                    nodes,
+                    leading_int_advs[0],
+                    verb_idx,
+                    UniversalRelation::Advmod,
+                );
+                add_mood_int(&mut nodes[verb_idx].features);
+                return Ok(verb_idx);
+            }
+            *at = saved_at;
+            nodes.clone_from_slice(&saved_nodes);
         }
         // Fronted interrogative object pronouns (`What does the dog see?`,
         // `Was kann der Hund sehen?`, `Что собака видит?`, `Kion la hundo vidas?`).
@@ -7038,6 +7108,126 @@ impl<'a> Chunker<'a> {
             add_mood_int(&mut nodes[root].features);
         }
         self.case_from_relation(&words, &mut nodes, language)?;
+        // Disambiguate two-way directional vs stative prepositions (`ru` `в`,
+        // `de` `in`, `eo` `en`, `fr` `dans`, `es` `a`) and directional `where`
+        // (`uast:where` modifying `uast:go` -> `uast:whither`) from resolved
+        // nominal case and motion-verb semantics.
+        {
+            let lang_base = language.as_str().split('-').next().unwrap_or("");
+            let into_concept: uast_core::ConceptId = "uast:into".parse().expect("uast:into");
+            let in_concept: uast_core::ConceptId = "uast:in".parse().expect("uast:in");
+            let whither_concept: uast_core::ConceptId =
+                "uast:whither".parse().expect("uast:whither");
+            let subj_concord_concept: uast_core::ConceptId =
+                "uast:subj_concord".parse().expect("uast:subj_concord");
+            let source_has_subj_concord = self.catalog.lexicon.iter().any(|entry| {
+                entry.language.is_compatible_with(language)
+                    && entry.concepts.contains(&subj_concord_concept)
+            });
+            let source_has_whither = self.catalog.lexicon.iter().any(|entry| {
+                entry.language.is_compatible_with(language)
+                    && entry.concepts.contains(&whither_concept)
+            });
+            for idx in 0..nodes.len() {
+                if source_has_subj_concord
+                    && nodes[idx].upos == UPos::Aux
+                    && nodes[idx].concept.is_none()
+                {
+                    if nodes[idx].relation.relation == UniversalRelation::Cop {
+                        nodes[idx].concept = Some(uast_core::ConceptId::COPULA);
+                    } else if nodes[idx].relation.relation == UniversalRelation::Aux {
+                        nodes[idx].concept = Some(subj_concord_concept.clone());
+                    }
+                }
+                if !source_has_whither
+                    && nodes[idx].upos == UPos::Adv
+                    && nodes[idx]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:where")
+                    && nodes[idx].relation.relation == UniversalRelation::Advmod
+                    && nodes[idx].head.is_some_and(|h| {
+                        nodes[h]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:go")
+                    })
+                {
+                    nodes[idx].concept = Some(whither_concept.clone());
+                }
+                if nodes[idx].relation.relation != UniversalRelation::Case
+                    || nodes[idx].upos != UPos::Adp
+                {
+                    continue;
+                }
+                let Some(owner) = nodes[idx].head else {
+                    continue;
+                };
+                let adp_lemma = nodes[idx]
+                    .lemma
+                    .as_deref()
+                    .unwrap_or(&nodes[idx].form)
+                    .to_lowercase();
+                let is_two_way_case = (lang_base == "ru"
+                    && matches!(adp_lemma.as_str(), "в" | "во"))
+                    || (lang_base == "de" && adp_lemma == "in")
+                    || (lang_base == "eo" && adp_lemma == "en");
+                if is_two_way_case {
+                    let static_val = match lang_base {
+                        "ru" => "Loc",
+                        "de" => "Dat",
+                        "eo" => "Nom",
+                        _ => "",
+                    };
+                    let mut acc_possible = true;
+                    let mut static_possible = true;
+                    let mut saw_case = false;
+                    for (j, dep) in nodes.iter().enumerate() {
+                        let in_np = j == owner
+                            || (dep.head == Some(owner)
+                                && matches!(
+                                    dep.relation.relation,
+                                    UniversalRelation::Det | UniversalRelation::Amod
+                                ));
+                        if !in_np {
+                            continue;
+                        }
+                        if let Some(cf) = dep.features.iter().find(|f| f.name == FeatureName::CASE)
+                        {
+                            saw_case = true;
+                            if !cf.values.iter().any(|v| v.as_str() == "Acc") {
+                                acc_possible = false;
+                            }
+                            if !cf.values.iter().any(|v| v.as_str() == static_val) {
+                                static_possible = false;
+                            }
+                        }
+                    }
+                    if saw_case && acc_possible && !static_possible {
+                        nodes[idx].concept = Some(into_concept.clone());
+                    } else if saw_case && static_possible && !acc_possible {
+                        nodes[idx].concept = Some(in_concept.clone());
+                    }
+                } else if lang_base == "fr" && adp_lemma == "dans" {
+                    let on_go = nodes[owner].head.is_some_and(|h| {
+                        nodes[h]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:go")
+                    });
+                    nodes[idx].concept = Some(if on_go {
+                        into_concept.clone()
+                    } else {
+                        in_concept.clone()
+                    });
+                } else if lang_base == "es"
+                    && adp_lemma == "a"
+                    && nodes[owner].relation.relation == UniversalRelation::Obl
+                {
+                    nodes[idx].concept = Some("uast:to".parse().expect("uast:to"));
+                }
+            }
+        }
         self.resolve_reflexive_binding(&mut nodes)?;
         self.normalize_modal_negation_semantics(&mut nodes, language);
         self.finish(

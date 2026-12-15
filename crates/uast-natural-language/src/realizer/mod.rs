@@ -1108,6 +1108,24 @@ impl<'a> Realizer<'a> {
             Some(word.upos),
             word.concept.as_ref(),
         )
+        .or_else(|| {
+            if word
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:whither")
+            {
+                let where_concept: uast_core::ConceptId = "uast:where".parse().expect("uast:where");
+                lexicon_entry_for_word(
+                    &self.catalog.lexicon,
+                    language,
+                    lemma,
+                    Some(word.upos),
+                    Some(&where_concept),
+                )
+            } else {
+                None
+            }
+        })
         .ok_or_else(|| {
             LanguageError::new(format!(
                 "the lexicon has no {lemma:?} in {language}, so it cannot be written"
@@ -3702,8 +3720,31 @@ pub(crate) fn adposition_allowed_cases(
         "ru" if matches!(adp_lemma, "в" | "во" | "на") => {
             Some("Case=Acc,Loc".parse().expect("Case=Acc,Loc"))
         }
+        "eo" if adp_lemma == "en" => Some("Case=Acc,Nom".parse().expect("Case=Acc,Nom")),
         _ => adposition_governed_case(lang_base, adp_lemma),
     }
+}
+
+pub(crate) fn adposition_governed_case_for_concept(
+    lang_base: &str,
+    adp_lemma: &str,
+    adp_concept: Option<&str>,
+) -> Option<uast_core::Feature> {
+    if adp_concept == Some("uast:into") {
+        match lang_base {
+            "ru" if matches!(adp_lemma, "в" | "во") => {
+                return Some("Case=Acc".parse().expect("Case=Acc"));
+            }
+            "de" if adp_lemma == "in" => {
+                return Some("Case=Acc".parse().expect("Case=Acc"));
+            }
+            "eo" if adp_lemma == "en" => {
+                return Some("Case=Acc".parse().expect("Case=Acc"));
+            }
+            _ => {}
+        }
+    }
+    adposition_governed_case(lang_base, adp_lemma)
 }
 
 pub(crate) fn adposition_governed_case(
@@ -3741,6 +3782,7 @@ pub(crate) fn adposition_governed_case(
         "pl" if matches!(adp_lemma, "bez" | "od" | "do") => {
             Some("Case=Gen".parse().expect("Case=Gen"))
         }
+        "eo" if adp_lemma == "en" => Some("Case=Nom".parse().expect("Case=Nom")),
         _ => None,
     }
 }
@@ -4037,7 +4079,11 @@ fn assign_case(
                     && dep.upos == UPos::Adp
             })?;
             let adp_lemma = adp.lemma.as_deref().unwrap_or(&adp.form).to_lowercase();
-            adposition_governed_case(lang_base, &adp_lemma)
+            adposition_governed_case_for_concept(
+                lang_base,
+                &adp_lemma,
+                adp.concept.as_ref().map(|c| c.as_str()),
+            )
         })
         .collect();
     // Walk up any `Conj` chain on coordinated nominals so the second conjunct

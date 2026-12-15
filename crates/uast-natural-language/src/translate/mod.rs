@@ -633,6 +633,22 @@ impl Translator {
         // 2. Analytic negation (`not`/`no`/`nicht`/`не`) modifying a verb or
         //    i-adjective folds into Japanese inflectional `Polarity=Neg` when
         //    targeting Japanese.
+        let subj_concord_concept: ConceptId =
+            "uast:subj_concord".parse().expect("uast:subj_concord");
+        let target_has_subj_concord = lexicon.iter().any(|lex| {
+            lex.language.is_compatible_with(to) && lex.concepts.contains(&subj_concord_concept)
+        });
+        let mut drop_subj_concord = std::collections::HashSet::new();
+        if !target_has_subj_concord {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation == UniversalRelation::Aux
+                    && word.concept.as_ref() == Some(&subj_concord_concept)
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
+                {
+                    drop_subj_concord.insert(idx);
+                }
+            }
+        }
         let mut drop_dummy_do = std::collections::HashSet::new();
         let mut carried_from_do: std::collections::HashMap<usize, Vec<Feature>> =
             std::collections::HashMap::new();
@@ -1867,6 +1883,21 @@ impl Translator {
                 rewritten_cop_indices.insert(idx);
             }
         }
+        // Directional interrogative `uast:whither` (`куда`/`wohin`/`adónde`/`kien`)
+        // lowers to `uast:where` (`where`/`où`) when the target language has no
+        // dedicated directional `whither` adverb in its catalog.
+        let whither_concept: ConceptId = "uast:whither".parse().expect("uast:whither");
+        let where_concept: ConceptId = "uast:where".parse().expect("uast:where");
+        let target_has_whither = lexicon.iter().any(|lex| {
+            lex.language.is_compatible_with(to) && lex.concepts.contains(&whither_concept)
+        });
+        if !target_has_whither {
+            for word in &mut out.words {
+                if word.concept.as_ref() == Some(&whither_concept) {
+                    word.concept = Some(where_concept.clone());
+                }
+            }
+        }
         // Preserve semantic deontic negation scope concepts (`uast:prohibit_modal`,
         // `uast:lack_obligation_modal`, `uast:may_not_ambiguous`) on the
         // transferred words across chained hops, bypassing untyped phrase
@@ -2323,6 +2354,7 @@ impl Translator {
         let mut drop_mask = vec![false; out.words.len()];
         for (at, dropped) in drop_mask.iter_mut().enumerate() {
             if drop_dummy_do.contains(&at)
+                || drop_subj_concord.contains(&at)
                 || drop_progressive_be.contains(&at)
                 || drop_quotative_marks.contains(&at)
                 || drop_modal_can.contains(&at)
@@ -6956,6 +6988,98 @@ impl Translator {
             }
         }
 
+        // Structural insertion: disjunctive Bantu subject concord auxiliaries
+        // (`uast:subj_concord`, e.g. Tswana/Southern Sotho `e`/`o`, Venda
+        // `i`/`u`) before finite verbs, agreeing in `NounClass` with the subject.
+        if target_has_subj_concord {
+            let need_concord: Vec<(usize, Option<usize>)> = (0..out.words.len())
+                .filter_map(|idx| {
+                    if out.words[idx].upos != UPos::Verb {
+                        return None;
+                    }
+                    let already_has_concord = out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Aux
+                            && dep.concept.as_ref() == Some(&subj_concord_concept)
+                    });
+                    if already_has_concord {
+                        return None;
+                    }
+                    let subj = out.words.iter().position(|dep| {
+                        dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Nsubj
+                    });
+                    Some((idx, subj))
+                })
+                .collect();
+            for (verb_idx, subj_opt) in need_concord {
+                let mut concord_feats: Vec<Feature> = Vec::new();
+                if let Some(subj_idx) = subj_opt {
+                    if let Some(nc) = out.words[subj_idx]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::NOUN_CLASS)
+                    {
+                        concord_feats.push(nc.clone());
+                    } else if let Some(subj_lemma) = out.words[subj_idx].lemma.as_deref()
+                        && let Some(lex) = lexicon_entry_for_word(
+                            lexicon,
+                            to,
+                            subj_lemma,
+                            Some(out.words[subj_idx].upos),
+                            out.words[subj_idx].concept.as_ref(),
+                        )
+                        && let Some(nc) = lex.inflections.iter().find_map(|inf| {
+                            inf.features
+                                .iter()
+                                .find(|f| f.name == FeatureName::NOUN_CLASS)
+                        })
+                    {
+                        concord_feats.push(nc.clone());
+                    }
+                }
+                if let Some(tense) = out.words[verb_idx]
+                    .features
+                    .iter()
+                    .find(|f| f.name == FeatureName::TENSE)
+                {
+                    concord_feats.push(tense.clone());
+                } else {
+                    concord_feats.push(pres_feature.clone());
+                }
+                if let Some(expr) = self.choose_concept(
+                    to,
+                    &subj_concord_concept,
+                    UPos::Aux,
+                    UniversalRelation::Aux,
+                    &concord_feats,
+                    lexicon,
+                ) {
+                    let mut features = expr.features;
+                    for feat in concord_feats {
+                        if !features.iter().any(|f| f.name == feat.name) {
+                            features.push(feat);
+                        }
+                    }
+                    out.words.push(SyntacticWord {
+                        form: expr.lemma.clone(),
+                        lemma: Some(expr.lemma),
+                        upos: UPos::Aux,
+                        xpos: None,
+                        features,
+                        head: Some(verb_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Aux,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(subj_concord_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
+        }
         // Structural insertion: English infinitive marker `to` (`uast:inf_to`)
         // on infinitival `Xcomp` complements of control verbs (`want to see`,
         // `want to be big`).
