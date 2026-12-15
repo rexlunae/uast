@@ -128,7 +128,7 @@ fn a_language_the_catalog_names_is_offered_for_its_script_and_one_it_does_not_na
     // the analysis names: a cluster the character classifier cannot split, such
     // as Devanagari's े over a virama-joined pair, leaves the passage with no
     // character it can attribute, and a passage with none is no evidence.
-    for code in ["el", "he", "hi", "km", "my", "ru", "th"] {
+    for code in ["el", "he", "hi", "km", "lo", "my", "ru", "th"] {
         let entry = entry(code);
         assert!(entry.named(), "{code} is named in the manifest");
         let named = texts(entry.file)
@@ -145,24 +145,5 @@ fn a_language_the_catalog_names_is_offered_for_its_script_and_one_it_does_not_na
             named > 0,
             "{code}'s file is offered {code} by no line of it"
         );
-    }
-    // Lao has no language in the built-in catalog, so a passage of its letters
-    // is not offered a language at all rather than guessed at.
-    for code in ["lo"] {
-        let entry = entry(code);
-        assert!(!entry.named(), "{code} is not named in the manifest");
-        for text in texts(entry.file) {
-            let analysis = uast_natural_language::NaturalLanguageParser::parse(text);
-            assert!(
-                analysis.hypotheses.is_empty(),
-                "{code} named a language for {text:?}: {:?}",
-                analysis
-                    .hypotheses
-                    .iter()
-                    .map(|hypothesis| hypothesis.tag().as_str().to_string())
-                    .collect::<Vec<_>>()
-            );
-            assert!(!analysis.is_decided());
-        }
     }
 }
