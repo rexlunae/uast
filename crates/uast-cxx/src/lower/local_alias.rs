@@ -88,6 +88,85 @@ impl Body<'_, '_> {
         Ok(())
     }
 
+    /// `using Q::name;` (or `using typename Q::name;`) from the `using`:
+    /// `name` is looked up as what `Q` declares by it in the function from
+    /// here on, as libc++ writes `using __adl_only::make_error_code;`
+    /// before an unqualified call.
+    pub(crate) fn local_using(&mut self, at: usize) -> Result<()> {
+        let semi = self.find_from(";", at, self.end)?;
+        let typename = self.text(at + 1) == "typename";
+        let start = at + 1 + usize::from(typename);
+        if (start..semi).any(|k| matches!(self.text(k), "," | "...")) {
+            return Err(self.unsupported(at, "a `using` declaration of more than one name"));
+        }
+        let Some(crate::syntax::TypeName::Named(name)) =
+            Parser::type_in(&self.p.sema.tokens, start..semi)
+        else {
+            return Err(self.error("expected a qualified name"));
+        };
+        if name.parts.len() < 2 && !name.global {
+            return Err(self.error("expected a qualified name"));
+        }
+        let imported = match &name.last().name {
+            crate::syntax::UnqualifiedName::Identifier(i) => Some(i.clone()),
+            _ => None,
+        };
+        let scope = self.ctx.scope;
+        let declarator = crate::syntax::UsingDeclarator {
+            name,
+            typename,
+            pack: false,
+        };
+        let id = self.p.sema.local_using(semi - 1, declarator, scope);
+        if let Some(imported) = imported {
+            let block = self.scopes.last_mut().expect("a function has a scope");
+            // An earlier using-declaration of the name in this block is
+            // found with this one: `using A::f; using B::f;` gives both
+            // sets of overloads.
+            let earlier: Vec<_> = block
+                .imported
+                .iter()
+                .filter(|(n, _)| *n == imported)
+                .map(|&(_, e)| e)
+                .collect();
+            block.imported.push((imported.clone(), id));
+            for e in earlier {
+                self.p.sema.join_local_using(id, &imported, e);
+            }
+        }
+        self.ctx.scope = id;
+        self.pos = semi + 1;
+        Ok(())
+    }
+
+    /// Whether the statement at `at` (`struct`, `class` or `union`)
+    /// defines a named class: the name, maybe `final` or bases, then `{`.
+    pub(crate) fn defines_local_class(&self, at: usize) -> bool {
+        if !self.p.sema.tokens[at + 1].is_identifier() {
+            return false;
+        }
+        matches!(self.text(at + 2), "{" | ":" | "final")
+    }
+
+    /// `struct S { ... };` from the `struct`: the class `S` is defined in
+    /// the function from here on. A declarator after the class
+    /// (`struct S { ... } s;`) has no lowering yet.
+    pub(crate) fn local_class(&mut self, at: usize) -> Result<()> {
+        let open = self.find_from("{", at, self.end)?;
+        let close = self.matching(open)?;
+        if self.text(close + 1) != ";" {
+            return Err(self.unsupported(at, "a variable declared with a class it defines"));
+        }
+        let ctx = self.ctx.clone();
+        self.ctx.scope = self
+            .p
+            .sema
+            .local_class(at, close + 2, &ctx)
+            .ok_or_else(|| self.error("expected a class definition"))?;
+        self.pos = close + 2;
+        Ok(())
+    }
+
     /// `typedef T A;` from the `typedef`: `A` names `T` in the function
     /// from here on. A declarator other than a name after the type, such
     /// as an array's or a function's, has no lowering yet.

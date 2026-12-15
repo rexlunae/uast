@@ -1,0 +1,15 @@
+# Indonesian, read and written back: `id-rt.txt`.
+#
+# Nothing inflects, and the demonstrative stands after its noun rather than
+# before it, which is the one order Indonesian states that English does not.
+
+# A subject and an intransitive verb.
+Kucing tidur.
+
+# The demonstrative after its noun.
+Kucing itu tidur.
+
+# A predicate adjective after its subject is refused: the reader wants a verb
+# or a copula after the subject, and Indonesian writes none in an adjectival
+# predicate. The profile states `rumah besar` as the order; the reader does
+# not read it yet.

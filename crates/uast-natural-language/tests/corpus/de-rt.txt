@@ -1,0 +1,19 @@
+# German, read and written back: `de-rt.txt`.
+#
+# A determiner takes the case the relation assigns -- *der Hund* as a subject
+# and *den Mann* as an object -- and a noun carries the gender and number of
+# its class.
+
+# A masculine noun with the nominative determiner.
+Der Hund läuft.
+
+# The same noun as an object, with the accusative determiner.
+Der Hund sieht den Mann.
+
+# Another masculine noun, so that the determiner's case is what changes and
+# not the noun's.
+Der Mann sieht den Hund.
+
+# A subject dropped, which German allows in an imperative and this reader
+# reads as a verb with no subject.
+Der Mann läuft.
