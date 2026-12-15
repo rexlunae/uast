@@ -1257,7 +1257,7 @@ fn the_cxx_library_comes_from_uast_s_models_first() {
         (
             "main.cc",
             "#include <cstdint>\n#include <stdio.h>\n\
-             #if __has_include(<thread>)\nint has_thread;\n#endif\n\
+             #if __has_include(<regex>)\nint has_regex;\n#endif\n\
              #if __has_include(<cstring>)\nint has_cstring;\n#endif\n",
         ),
         ("libcxx/cstdint", "#error the tree copy was read\n"),
@@ -1282,12 +1282,12 @@ fn the_cxx_library_comes_from_uast_s_models_first() {
             unit.text
         );
     }
-    assert!(!unit.text.contains("has_thread"), "{}", unit.text);
-    let error = run_with(&[("main.cc", "#include <thread>\n")], &config)
+    assert!(!unit.text.contains("has_regex"), "{}", unit.text);
+    let error = run_with(&[("main.cc", "#include <regex>\n")], &config)
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("uast has no model of the C++ library header <thread> yet"),
+        error.contains("uast has no model of the C++ library header <regex> yet"),
         "{error}"
     );
     // Searched in directories by default.
@@ -1327,7 +1327,7 @@ int main() { return EXIT_FAILURE; }
         ("main.cc", "#include \"glue.rs.h\"\n"),
         (
             "glue.rs",
-            "#[cxx::bridge]\nmod ffi {\n    unsafe extern \"C++\" {\n        include!(<thread>);\n    }\n}\n",
+            "#[cxx::bridge]\nmod ffi {\n    unsafe extern \"C++\" {\n        include!(<regex>);\n    }\n}\n",
         ),
         ("rust/cxx.h", "#pragma once\nint cxx;\n"),
     ];
@@ -1339,7 +1339,7 @@ int main() { return EXIT_FAILURE; }
     let error = bridged_with(&bridge, &kept).unwrap_err().to_string();
     assert!(
         error.contains(
-            "uast has no model of the C++ library header <thread> yet, which the cxx bridge"
+            "uast has no model of the C++ library header <regex> yet, which the cxx bridge"
         ),
         "{error}"
     );

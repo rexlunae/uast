@@ -516,10 +516,43 @@ impl Linearization {
                 )
             })
             .collect();
-        for kids in &mut children {
+        for (head_idx, kids) in children.iter_mut().enumerate() {
+            // On a nominal predicate head (a noun/proper noun governing a
+            // clause-level `Nsubj`/`Csubj` or `Cop`), clause-level `Before`
+            // dependents (`Nsubj`, `Aux`, `Cop`, `Advmod`) must wrap outside
+            // NP-internal pre-modifiers (`Case`, `Det`, `Clf`, `Nummod`,
+            // `Amod`, `Compound`) so `The child will be a big man.` does not
+            // emit `*A big the child will be man.`.
+            let is_nominal_predicate =
+                matches!(analysis.words[head_idx].upos, UPos::Noun | UPos::Propn)
+                    && kids.iter().any(|&kid| {
+                        matches!(
+                            analysis.words[kid].relation.relation,
+                            UniversalRelation::Nsubj
+                                | UniversalRelation::Csubj
+                                | UniversalRelation::Cop
+                        )
+                    });
             kids.sort_by_key(|&kid| {
                 let (side, rank, phrase_final) = keys[kid];
-                (side == Side::After, phrase_final, rank, kid)
+                let inner_np_before = is_nominal_predicate
+                    && side == Side::Before
+                    && matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Case
+                            | UniversalRelation::Det
+                            | UniversalRelation::Clf
+                            | UniversalRelation::Nummod
+                            | UniversalRelation::Amod
+                            | UniversalRelation::Compound
+                    );
+                (
+                    side == Side::After,
+                    phrase_final,
+                    inner_np_before,
+                    rank,
+                    kid,
+                )
             });
         }
 
@@ -530,6 +563,7 @@ impl Linearization {
             (&children, &keys),
             roots[0],
             true,
+            None,
             &mut seen,
             &mut out,
         )?;
@@ -542,15 +576,20 @@ impl Linearization {
     }
 
     /// Writes the subtree at `at` into `out`, before-dependents first.
+    #[allow(clippy::too_many_arguments)]
     fn emit(
         &self,
         analysis: &DependencyAnalysis,
         ordering: OrderedChildren<'_>,
         at: usize,
         root: bool,
+        skip: Option<usize>,
         seen: &mut [bool],
         out: &mut Vec<usize>,
     ) -> Result<(), LanguageError> {
+        if skip == Some(at) {
+            return Ok(());
+        }
         if std::mem::replace(&mut seen[at], true) {
             return Err(LanguageError::new(format!(
                 "word {} is reached twice: the heads form a cycle",
@@ -568,18 +607,27 @@ impl Linearization {
             .iter()
             .take_while(|&&kid| is_opening_punct(&analysis.words[kid]))
             .count();
-        let pre_constituents = &kids[opening_punct_count..split];
-        // A verb-second language fronts the finite verb in matrix clauses and
-        // direct-quoted clauses (framed by matching quotation marks without a
-        // subordinating complementizer `mark`), while keeping embedded indirect
-        // or parenthesized subordinate clauses in subordinate order:
-        // - polar interrogative (`Mood=Int` without a fronted `PronType=Int`
-        //   constituent): verb-first (*Sieht der Hund den Mann?*).
-        // - declarative or wh-interrogative with >1 pre-verbal constituent:
-        //   verb-second (*Warum sieht der Hund den Mann?*).
         let has_mark = kids
             .iter()
             .any(|&kid| analysis.words[kid].relation.relation == UniversalRelation::Mark);
+        let is_coordinated_main = word.relation.relation == UniversalRelation::Conj
+            && !has_mark
+            && matches!(word.upos, UPos::Verb | UPos::Adj | UPos::Noun | UPos::Propn)
+            && kids.iter().any(|&kid| {
+                matches!(
+                    analysis.words[kid].relation.relation,
+                    UniversalRelation::Nsubj | UniversalRelation::Cop | UniversalRelation::Aux
+                )
+            });
+        let cc_count = if is_coordinated_main {
+            kids[opening_punct_count..split]
+                .iter()
+                .take_while(|&&kid| analysis.words[kid].relation.relation == UniversalRelation::Cc)
+                .count()
+        } else {
+            0
+        };
+        let pre_constituents = &kids[opening_punct_count + cc_count..split];
         let is_direct_quote = word.relation.relation == UniversalRelation::Ccomp
             && !has_mark
             && kids
@@ -588,38 +636,375 @@ impl Linearization {
             && kids
                 .iter()
                 .any(|&kid| is_closing_quote(&analysis.words[kid]));
-        let is_v2_clause = (root || is_direct_quote) && self.verb_second && finite_verb(word);
+        let is_v2_clause = (root || is_direct_quote || is_coordinated_main)
+            && self.verb_second
+            && finite_verb(word);
+        let finite_aux_kid = (self.verb_second && !finite_verb(word) && word.upos == UPos::Verb)
+            .then(|| {
+                pre_constituents.iter().copied().find(|&kid| {
+                    analysis.words[kid].relation.relation == UniversalRelation::Aux
+                        && finite_verb(&analysis.words[kid])
+                })
+            })
+            .flatten();
+        let is_v2_aux_clause =
+            (root || is_direct_quote || is_coordinated_main) && finite_aux_kid.is_some();
         let is_interrogative = word.features.iter().any(|feature| {
             feature.name == FeatureName::MOOD
                 && feature.values.iter().any(|value| value.as_str() == "Int")
         });
-        let has_wh_opener = pre_constituents.first().is_some_and(|&kid| {
+        let pre_has_wh_opener = pre_constituents.first().is_some_and(|&kid| {
             subtree_has_feature(analysis, children, kid, &FeatureName::PRON_TYPE, "Int")
         });
+        // Long-distance `wh`-extraction out of an infinitival `Xcomp` (`Who does
+        // the dog want to help?`, `The child knows who the dog wants to help.`,
+        // `Das Kind weiß, wem der Hund helfen will.`, `Ребёнок знает, кому
+        // собака хочет помогать.`): when a `wh`-fronting language places an
+        // interrogative dependent before its `Xcomp` verb, lift it to the front
+        // of the enclosing control clause.
+        let extracted_wh = (!has_mark && !pre_has_wh_opener)
+            .then(|| {
+                kids.iter().find_map(|&kid| {
+                    if analysis.words[kid].relation.relation != UniversalRelation::Xcomp {
+                        return None;
+                    }
+                    children[kid].iter().copied().find(|&xkid| {
+                        keys[xkid].0 == Side::Before
+                            && subtree_has_feature(
+                                analysis,
+                                children,
+                                xkid,
+                                &FeatureName::PRON_TYPE,
+                                "Int",
+                            )
+                    })
+                })
+            })
+            .flatten();
+        let has_wh_opener = pre_has_wh_opener || extracted_wh.is_some();
         let verb_first = is_v2_clause && is_interrogative && !has_wh_opener;
         let second = is_v2_clause && !verb_first && pre_constituents.len() > 1;
-        for &kid in &kids[..opening_punct_count] {
-            self.emit(analysis, ordering, kid, false, seen, out)?;
+        // In a verb-second language (German), an embedded subordinate clause
+        // introduced by a subordinating `mark` (`weil`, `wenn`, `dass`, `ob`)
+        // places the finite verb, copula, or auxiliary after its non-clausal
+        // arguments (`weil der Hund den Mann sieht`, `weil das Haus groß ist`,
+        // `weil der Hund den Mann sehen kann`) and before any trailing
+        // punctuation or nested clauses.
+        let is_v2_subordinate = !is_v2_clause
+            && !is_v2_aux_clause
+            && self.verb_second
+            && (has_mark
+                || word.relation.relation == UniversalRelation::Acl
+                || (has_wh_opener && word.relation.relation == UniversalRelation::Ccomp));
+        let verb_final_subordinate = is_v2_subordinate && finite_verb(word);
+        let aux_final_subordinate = is_v2_subordinate && finite_aux_kid.is_some();
+        let cop_final_subordinate = is_v2_subordinate
+            && !finite_verb(word)
+            && !aux_final_subordinate
+            && pre_constituents.iter().any(|&kid| {
+                analysis.words[kid].relation.relation == UniversalRelation::Cop
+                    && finite_verb(&analysis.words[kid])
+            });
+        let is_wh_adv_pred = word.upos == UPos::Adv
+            && word.features.iter().any(|feature| {
+                feature.name == FeatureName::PRON_TYPE
+                    && feature.values.iter().any(|value| value.as_str() == "Int")
+            });
+        for &kid in &kids[..opening_punct_count + cc_count] {
+            self.emit(analysis, ordering, kid, false, skip, seen, out)?;
         }
-        if verb_first {
+        if let Some(wh_kid) = extracted_wh {
+            self.emit(analysis, ordering, wh_kid, false, None, seen, out)?;
+        }
+        let child_skip = extracted_wh.or(skip);
+        if is_wh_adv_pred {
+            // Interrogative adverbial predicates (`Where is the house?`, `Wo ist
+            // das Haus?`, `Где дом?`, `Dónde está la casa?`, `Kie estas la
+            // domo?`, `The child knows where the house is.`, `Das Kind weiß, wo
+            // das Haus ist.`): emit the interrogative adverb first, followed by
+            // `Cop + Nsubj` in matrix questions and profile order (`Nsubj + Cop`)
+            // in embedded clauses.
+            let has_question_mark = kids.iter().any(|&kid| {
+                analysis.words[kid].upos == UPos::Punct
+                    && matches!(analysis.words[kid].form.as_str(), "?" | "？" | "؟")
+            });
+            out.push(at);
+            if is_interrogative || has_question_mark {
+                for &kid in pre_constituents {
+                    if matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Cop | UniversalRelation::Advmod
+                    ) {
+                        self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+                    }
+                }
+                for &kid in pre_constituents {
+                    if !matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Cop | UniversalRelation::Advmod
+                    ) {
+                        self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+                    }
+                }
+            } else {
+                for &kid in pre_constituents {
+                    self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+                }
+            }
+            for &kid in &kids[split..] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+        } else if is_v2_aux_clause && let Some(aux_kid) = finite_aux_kid {
+            let mut other_pre = Vec::new();
+            let mut neg_pre = Vec::new();
+            for &kid in pre_constituents {
+                if kid == aux_kid {
+                    continue;
+                }
+                let is_neg = analysis.words[kid].relation.relation == UniversalRelation::Advmod
+                    && analysis.words[kid]
+                        .features
+                        .iter()
+                        .any(|f| f.name == FeatureName::POLARITY);
+                if is_neg {
+                    neg_pre.push(kid);
+                } else {
+                    other_pre.push(kid);
+                }
+            }
+            let after_kids = &kids[split..];
+            let post_verb_start = after_kids
+                .iter()
+                .position(|&kid| {
+                    matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Punct
+                            | UniversalRelation::Ccomp
+                            | UniversalRelation::Advcl
+                            | UniversalRelation::Conj
+                    )
+                })
+                .unwrap_or(after_kids.len());
+            if extracted_wh.is_some() || (is_interrogative && !has_wh_opener) {
+                self.emit(analysis, ordering, aux_kid, false, child_skip, seen, out)?;
+                for kid in other_pre {
+                    self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+                }
+            } else if !other_pre.is_empty() {
+                self.emit(
+                    analysis,
+                    ordering,
+                    other_pre[0],
+                    false,
+                    child_skip,
+                    seen,
+                    out,
+                )?;
+                self.emit(analysis, ordering, aux_kid, false, child_skip, seen, out)?;
+                for &kid in &other_pre[1..] {
+                    self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+                }
+            } else {
+                self.emit(analysis, ordering, aux_kid, false, child_skip, seen, out)?;
+            }
+            for &kid in &after_kids[..post_verb_start] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+            for kid in neg_pre {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+            out.push(at);
+            for &kid in &after_kids[post_verb_start..] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+        } else if verb_first || (is_v2_clause && extracted_wh.is_some()) {
             out.push(at);
             for &kid in pre_constituents {
-                self.emit(analysis, ordering, kid, false, seen, out)?;
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+            for &kid in &kids[split..] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
             }
         } else if second {
-            self.emit(analysis, ordering, pre_constituents[0], false, seen, out)?;
+            self.emit(
+                analysis,
+                ordering,
+                pre_constituents[0],
+                false,
+                child_skip,
+                seen,
+                out,
+            )?;
             out.push(at);
             for &kid in &pre_constituents[1..] {
-                self.emit(analysis, ordering, kid, false, seen, out)?;
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+            for &kid in &kids[split..] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+        } else if verb_final_subordinate {
+            for &kid in pre_constituents {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+            let after_kids = &kids[split..];
+            let post_verb_start = after_kids
+                .iter()
+                .position(|&kid| {
+                    matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Punct
+                            | UniversalRelation::Ccomp
+                            | UniversalRelation::Advcl
+                            | UniversalRelation::Conj
+                    )
+                })
+                .unwrap_or(after_kids.len());
+            // When a German verb-final control verb (`will`) governs an
+            // infinitival `Xcomp` (`fragen`) that itself takes an extraposed
+            // `Ccomp`/`Advcl` (`Das Kind weiß, dass der Mann fragen will, wen
+            // der Hund sieht.`), emit the infinitive before `will` and emit its
+            // clausal complement after `will`.
+            let mut deferred_xcomp_clauses: Vec<usize> = Vec::new();
+            for &kid in &after_kids[..post_verb_start] {
+                if analysis.words[kid].relation.relation == UniversalRelation::Xcomp {
+                    let xcomp_clause = children[kid].iter().copied().find(|&xkid| {
+                        matches!(
+                            analysis.words[xkid].relation.relation,
+                            UniversalRelation::Ccomp | UniversalRelation::Advcl
+                        )
+                    });
+                    if let Some(clause_kid) = xcomp_clause {
+                        deferred_xcomp_clauses.push(clause_kid);
+                        // Emit `kid` while skipping `clause_kid` (and keeping
+                        // any `child_skip` from `wh`-extraction).
+                        let effective_skip = Some(clause_kid);
+                        if child_skip.is_none() {
+                            self.emit(analysis, ordering, kid, false, effective_skip, seen, out)?;
+                        } else {
+                            // Emit `kid`'s non-skipped children and `kid` directly.
+                            if !std::mem::replace(&mut seen[kid], true) {
+                                for &xkid in &children[kid] {
+                                    if Some(xkid) == child_skip || xkid == clause_kid {
+                                        continue;
+                                    }
+                                    if keys[xkid].0 == Side::Before {
+                                        self.emit(
+                                            analysis, ordering, xkid, false, None, seen, out,
+                                        )?;
+                                    }
+                                }
+                                out.push(kid);
+                                for &xkid in &children[kid] {
+                                    if Some(xkid) == child_skip || xkid == clause_kid {
+                                        continue;
+                                    }
+                                    if keys[xkid].0 == Side::After {
+                                        self.emit(
+                                            analysis, ordering, xkid, false, None, seen, out,
+                                        )?;
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+            out.push(at);
+            for clause_kid in deferred_xcomp_clauses {
+                self.emit(analysis, ordering, clause_kid, false, None, seen, out)?;
+            }
+            for &kid in &after_kids[post_verb_start..] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+        } else if aux_final_subordinate && let Some(aux_kid) = finite_aux_kid {
+            let mut other_pre = Vec::new();
+            let mut neg_pre = Vec::new();
+            for &kid in pre_constituents {
+                if kid == aux_kid {
+                    continue;
+                }
+                let is_neg = analysis.words[kid].relation.relation == UniversalRelation::Advmod
+                    && analysis.words[kid]
+                        .features
+                        .iter()
+                        .any(|f| f.name == FeatureName::POLARITY);
+                if is_neg {
+                    neg_pre.push(kid);
+                } else {
+                    other_pre.push(kid);
+                }
+            }
+            for kid in other_pre {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+            let after_kids = &kids[split..];
+            let post_verb_start = after_kids
+                .iter()
+                .position(|&kid| {
+                    matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Punct
+                            | UniversalRelation::Ccomp
+                            | UniversalRelation::Advcl
+                            | UniversalRelation::Conj
+                    )
+                })
+                .unwrap_or(after_kids.len());
+            for &kid in &after_kids[..post_verb_start] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+            for kid in neg_pre {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+            out.push(at);
+            self.emit(analysis, ordering, aux_kid, false, child_skip, seen, out)?;
+            for &kid in &after_kids[post_verb_start..] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+        } else if cop_final_subordinate {
+            let mut deferred_cops = Vec::new();
+            for &kid in pre_constituents {
+                if analysis.words[kid].relation.relation == UniversalRelation::Cop
+                    && finite_verb(&analysis.words[kid])
+                {
+                    deferred_cops.push(kid);
+                } else {
+                    self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+                }
+            }
+            out.push(at);
+            let after_kids = &kids[split..];
+            let post_verb_start = after_kids
+                .iter()
+                .position(|&kid| {
+                    matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Punct
+                            | UniversalRelation::Ccomp
+                            | UniversalRelation::Advcl
+                            | UniversalRelation::Conj
+                    )
+                })
+                .unwrap_or(after_kids.len());
+            for &kid in &after_kids[..post_verb_start] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+            for cop in deferred_cops {
+                self.emit(analysis, ordering, cop, false, child_skip, seen, out)?;
+            }
+            for &kid in &after_kids[post_verb_start..] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
             }
         } else {
             for &kid in pre_constituents {
-                self.emit(analysis, ordering, kid, false, seen, out)?;
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
             }
             out.push(at);
-        }
-        for &kid in &kids[split..] {
-            self.emit(analysis, ordering, kid, false, seen, out)?;
+            for &kid in &kids[split..] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
         }
         Ok(())
     }

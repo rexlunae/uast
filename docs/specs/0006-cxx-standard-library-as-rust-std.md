@@ -219,21 +219,6 @@ against the compiled Rust) cover every operation.
    inside a record is reached by address), so Rust generation refuses
    them by the name of the model's storage builtin; `std::io::Write`
    and `format!` come with those.
-   `<regex>` follows, for the same host tool: ECMAScript patterns (the
-   default grammar) compiled to a small program that a backtracking
-   machine runs in ECMAScript's order (alternatives left first, greedy
-   and lazy repetition, `{n,m}`, groups and `(?:)`, classes and their
-   ranges, `\d \w \s` and their complements, `\b`, back references,
-   `^ $ .`, `icase`), with `regex_search`, `regex_match`, `smatch` and
-   its groups. A repeated group's captures are cleared as each
-   iteration starts, and an iteration that matches nothing ends the
-   repetition, as ECMAScript and libc++ do (the GNU library does not).
-   Lookahead, Unicode escapes, class names and the other grammars stop
-   the program, as a `regex_error` does with exceptions off. Tested
-   against g++ and, where the GNU library departs, against ECMAScript;
-   `a_version_header_host_tool_runs_as_its_build_does` runs a tool
-   shaped as protobuf-javascript's `generate-version-header` as its
-   build does. Rust generation: as for streams.
 6. Mappings: `map`, `set`, `unordered_map`, `unordered_set`.
 7. `<algorithm>` and `<numeric>` over index iterators (`sort`, `find`,
    `copy`, `fill`, `accumulate`), as slice methods.
@@ -245,8 +230,8 @@ Each tranche is its own PR, with fixtures checked against g++.
 - Custom allocators: a `vector` with an allocator other than
   `std::allocator` is refused.
 - Addresses of elements kept across an operation that may reallocate.
-- `std::locale`, `<thread>`, `<filesystem>` until each has a model;
-  each refusal names the header.
+- `std::locale`, `<regex>`, `<thread>`, `<filesystem>` until each has a
+  model; each refusal names the header.
 - Exceptions: Chromium builds with `-fno-exceptions`, so a library call
   that would throw (`at` out of range, `bad_alloc`) stops the program, as
   Chromium's libc++ does in that mode.

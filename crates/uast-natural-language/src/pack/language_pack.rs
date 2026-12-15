@@ -536,6 +536,10 @@ fn merge_into_lexeme(existing: &mut Lexeme, incoming: Lexeme, prefer_existing_co
     if existing.valency == uast_core::Valency::Unknown {
         existing.valency = incoming.valency;
     }
+    let concepts_replaced = prefer_existing_concepts
+        && !existing.concepts.is_empty()
+        && !incoming.concepts.is_empty()
+        && existing.concepts != incoming.concepts;
     if !(prefer_existing_concepts && !existing.concepts.is_empty()) {
         for concept in incoming.concepts {
             if !existing.concepts.contains(&concept) {
@@ -549,11 +553,21 @@ fn merge_into_lexeme(existing: &mut Lexeme, incoming: Lexeme, prefer_existing_co
         }
     }
     for inflection in incoming.inflections {
-        if !existing
-            .inflections
-            .iter()
-            .any(|seen| seen.form == inflection.form && seen.features == inflection.features)
-        {
+        let already_covered = existing.inflections.iter().any(|seen| {
+            seen.form == inflection.form
+                && (seen.features == inflection.features
+                    || (concepts_replaced
+                        && !seen.features.is_empty()
+                        && seen.features.len() == inflection.features.len()
+                        && seen.features.iter().all(|sf| {
+                            inflection
+                                .features
+                                .iter()
+                                .find(|inf_f| inf_f.name == sf.name)
+                                .is_some_and(|inf_f| inf_f.covers(sf))
+                        })))
+        });
+        if !already_covered {
             if !inflection.features.is_empty() {
                 // Append the incoming marked form so existing marked forms keep
                 // their precedence, then move any bare copies of the same

@@ -9,6 +9,9 @@ pub(super) struct Phrase {
     /// The particle that follows it, if one does: where it is, and what it
     /// says.
     pub(super) marker: Option<(usize, CaseMarker)>,
+    /// Whether the phrase carries an additive focus particle (`も`) that
+    /// suppresses core nominative/accusative case particles (`が`/`を`).
+    pub(super) focus_also: bool,
 }
 
 /// What a particle says a phrase is, when the particle names a relation: が is
