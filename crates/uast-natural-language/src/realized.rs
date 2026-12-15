@@ -18,9 +18,14 @@ pub struct Realized {
 
 impl Realized {
     /// The words of the text, in the order they were written.
+    ///
+    /// Elided words (such as a trailing matrix period absorbed after a quoted
+    /// `?` or `!`) keep a zero-width alignment entry in [`Self::spans`] and
+    /// are omitted from the written token stream.
     pub fn words(&self) -> impl Iterator<Item = &str> {
         self.spans
             .iter()
             .map(|span| &self.text[span.start as usize..span.end as usize])
+            .filter(|word| !word.is_empty())
     }
 }
