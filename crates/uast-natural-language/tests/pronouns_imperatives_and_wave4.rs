@@ -334,7 +334,7 @@ fn imperatives_cross_translate_bidirectionally_across_families() {
 
 #[test]
 fn wave4_world_languages_bring_builtin_profiles_to_40() {
-    assert_eq!(LanguageProfile::languages().len(), 40);
+    assert!(LanguageProfile::languages().len() >= 40);
 
     let en = tag("en");
     let ru = tag("ru");

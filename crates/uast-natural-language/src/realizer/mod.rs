@@ -283,23 +283,45 @@ impl<'a> Realizer<'a> {
         } else {
             forms.len()
         };
-        // Identify marked `advcl` boundaries when the target orthography sets
-        // subordinate clauses off with commas (e.g. German `..., weil ...`).
-        let marked_advcl_owner: Vec<Option<usize>> =
-            if profile.orthography.separates_subordinate_clauses_with_comma {
-                let marked_advcls: std::collections::HashSet<usize> = analysis
-                    .words
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, word)| {
-                        (word.relation.relation == UniversalRelation::Advcl
-                            && analysis.words.iter().any(|dep| {
-                                dep.head == Some(idx)
-                                    && dep.relation.relation == UniversalRelation::Mark
-                            }))
-                        .then_some(idx)
-                    })
-                    .collect();
+        // Identify marked `advcl` and `acl` relative-clause boundaries when the
+        // target orthography sets subordinate clauses off with commas (e.g.
+        // German `..., weil ...`, `Der Hund, der das Haus sieht, ist groß.`,
+        // Russian `Собака, которая видит дом, большая.`), or when an `acl`
+        // carries the semantic `nonrestrictive` subtype (e.g. `The house, which
+        // the dog sees, is big.` -> `La maison, que le chien voit, est grande.`).
+        let marked_advcl_owner: Vec<Option<usize>> = {
+            let separates = profile.orthography.separates_subordinate_clauses_with_comma;
+            let marked_advcls: std::collections::HashSet<usize> = analysis
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, word)| {
+                    let is_marked_advcl = separates
+                        && word.relation.relation == UniversalRelation::Advcl
+                        && analysis.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Mark
+                        });
+                    let is_comma_rel = word.relation.relation == UniversalRelation::Acl
+                        && (separates
+                            || word
+                                .relation
+                                .subtype
+                                .as_ref()
+                                .is_some_and(|s| s.as_str() == "nonrestrictive"))
+                        && analysis.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.features.iter().any(|f| {
+                                    f.name == FeatureName::PRON_TYPE
+                                        && f.values.iter().any(|v| v.as_str() == "Rel")
+                                })
+                        });
+                    (is_marked_advcl || is_comma_rel).then_some(idx)
+                })
+                .collect();
+            if marked_advcls.is_empty() {
+                Vec::new()
+            } else {
                 (0..analysis.words.len())
                     .map(|idx| {
                         let mut curr = Some(idx);
@@ -312,14 +334,12 @@ impl<'a> Realizer<'a> {
                         None
                     })
                     .collect()
-            } else {
-                Vec::new()
-            };
+            }
+        };
         while at < emit_len {
             let needs_advcl_comma = at > 0
                 && (fronted_en_if_comma_at == Some(at)
-                    || (profile.orthography.separates_subordinate_clauses_with_comma
-                        && !marked_advcl_owner.is_empty()
+                    || (!marked_advcl_owner.is_empty()
                         && marked_advcl_owner[order[at]] != marked_advcl_owner[order[at - 1]]));
             if needs_advcl_comma
                 && !matches!(forms[at - 1].as_str(), "," | ";" | ":" | "." | "!" | "?")
@@ -361,7 +381,7 @@ impl<'a> Realizer<'a> {
                     } else {
                         forms[at].clone()
                     }
-                } else if lang_base == "lt"
+                } else if matches!(lang_base, "lt" | "lv")
                     && at + 1 < emit_len
                     && forms[at].eq_ignore_ascii_case("ne")
                     && analysis.words[order[at]].features.iter().any(|f| {
@@ -371,8 +391,10 @@ impl<'a> Realizer<'a> {
                     && matches!(analysis.words[order[at + 1]].upos, UPos::Verb | UPos::Aux)
                 {
                     width = 2;
-                    if forms[at + 1].eq_ignore_ascii_case("yra") {
+                    if lang_base == "lt" && forms[at + 1].eq_ignore_ascii_case("yra") {
                         "nėra".to_string()
+                    } else if lang_base == "lv" && forms[at + 1].eq_ignore_ascii_case("ir") {
+                        "nav".to_string()
                     } else {
                         format!("ne{}", forms[at + 1])
                     }
@@ -584,6 +606,20 @@ impl<'a> Realizer<'a> {
         {
             own_features.retain(|feature| feature.name != FeatureName::DEFINITE);
         }
+        // Invariant relative pronouns (e.g. English `which`, French `qui`/`que`,
+        // Spanish `que`) do not inflect for `Number`; strip source antecedent
+        // number when the target relative pronoun paradigm does not list `Number`.
+        if word.upos == UPos::Pron
+            && word.features.iter().any(|f| {
+                f.name == FeatureName::PRON_TYPE && f.values.iter().any(|v| v.as_str() == "Rel")
+            })
+            && !lexeme
+                .inflections
+                .iter()
+                .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::NUMBER))
+        {
+            own_features.retain(|feature| feature.name != FeatureName::NUMBER);
+        }
         let mut features = own_features.clone();
         if let Some(head) = word
             .head
@@ -676,31 +712,135 @@ impl<'a> Realizer<'a> {
                 }
             }
         }
+        // Relative pronouns (`который`/`которая`/`которую`, `der`/`die`/`das`/`den`)
+        // agree in Gender and Number (and Russian accusative Animacy) with the
+        // antecedent noun modified by their `Acl` clause, while keeping Case
+        // from their own grammatical role inside the relative clause.
+        if word.upos == UPos::Pron
+            && word.features.iter().any(|f| {
+                f.name == FeatureName::PRON_TYPE && f.values.iter().any(|v| v.as_str() == "Rel")
+            })
+            && let Some(rel_clause) = word.head
+            && analysis.words[rel_clause].relation.relation == UniversalRelation::Acl
+            && let Some(antecedent) = analysis.words[rel_clause].head
+        {
+            let mut ant_features = analysis.words[antecedent].features.clone();
+            if let Some(ant_lemma) = &analysis.words[antecedent].lemma
+                && let Some(ant_lexeme) = lexicon_entry_for_word(
+                    &self.catalog.lexicon,
+                    language,
+                    ant_lemma,
+                    Some(analysis.words[antecedent].upos),
+                    analysis.words[antecedent].concept.as_ref(),
+                )
+            {
+                for name in [
+                    FeatureName::GENDER,
+                    FeatureName::NUMBER,
+                    FeatureName::ANIMACY,
+                ] {
+                    if ant_features.iter().any(|own| own.name == name) {
+                        continue;
+                    }
+                    if let Some(feature) = ant_lexeme
+                        .inflections
+                        .iter()
+                        .flat_map(|inf| inf.features.iter())
+                        .find(|f| f.name == name)
+                    {
+                        ant_features.push(feature.clone());
+                    }
+                }
+            }
+            for name in [FeatureName::GENDER, FeatureName::NUMBER] {
+                if !features.iter().any(|own| own.name == name)
+                    && lexeme
+                        .inflections
+                        .iter()
+                        .any(|inf| inf.features.iter().any(|f| f.name == name))
+                    && let Some(feat) = ant_features.iter().find(|f| f.name == name)
+                {
+                    features.push(feat.clone());
+                }
+            }
+            if word.relation.relation == UniversalRelation::Obj
+                && !features.iter().any(|own| own.name == FeatureName::ANIMACY)
+                && lexeme
+                    .inflections
+                    .iter()
+                    .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::ANIMACY))
+                && let Some(anim) = ant_features.iter().find(|f| f.name == FeatureName::ANIMACY)
+            {
+                let has_anim_row = lexeme.inflections.iter().any(|inf| {
+                    inf.features.iter().any(|f| f.covers(anim))
+                        && features.iter().all(|req| {
+                            !lexeme
+                                .inflections
+                                .iter()
+                                .any(|i| i.features.iter().any(|f| f.name == req.name))
+                                || inf
+                                    .features
+                                    .iter()
+                                    .find(|listed| listed.name == req.name)
+                                    .is_none_or(|listed| listed.covers(req))
+                        })
+                });
+                if has_anim_row {
+                    features.push(anim.clone());
+                }
+            }
+        }
         // Agreement that runs against the tree: a predicate takes the features
         // of its subject, which hangs from it and not the other way round.
         //
-        // Only a finite form agrees. A verb's subject decides the number of a
-        // finite verb -- *the dogs are*, *the dog is* -- and of nothing else: an
-        // infinitive after a modal has no number to agree in, and giving it one
-        // made `Dogs can sit` agree itself into `Dogs can sits`, where the
-        // plural then licensed a noun's plural suffix on a verb.
-        let finite = !word.features.iter().any(|feature| {
-            feature.name == FeatureName::VERB_FORM
-                && feature.values.iter().any(|value| {
-                    [FeatureValue::INF, FeatureValue::GER, FeatureValue::PART].contains(value)
-                })
-        });
+        // Only a finite form (or an agreeing passive participle such as French
+        // `vue`/`lue` or Spanish `vista`/`leída`) agrees with its subject.
+        let is_agreeing_passive_participle = word.upos == UPos::Verb
+            && word.features.iter().any(|f| {
+                f.name == FeatureName::VOICE && f.values.iter().any(|v| v.as_str() == "Pass")
+            })
+            && word.features.iter().any(|f| {
+                f.name == FeatureName::VERB_FORM && f.values.contains(&FeatureValue::PART)
+            })
+            && lexeme.inflections.iter().any(|inf| {
+                inf.features.iter().any(|f| {
+                    f.name == FeatureName::VERB_FORM && f.values.contains(&FeatureValue::PART)
+                }) && inf
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::GENDER || f.name == FeatureName::NUMBER)
+            });
+        let finite = is_agreeing_passive_participle
+            || !word.features.iter().any(|feature| {
+                feature.name == FeatureName::VERB_FORM
+                    && feature.values.iter().any(|value| {
+                        [FeatureValue::INF, FeatureValue::GER, FeatureValue::PART].contains(value)
+                    })
+            });
         if finite {
             let mut agreement = profile.agreement.of_dependents(at, analysis);
             for (relation, upos) in &profile.agreement.from_dependent {
                 if *upos != word.upos {
                     continue;
                 }
-                for (dependent_at, dependent) in
+                for (raw_dep_at, raw_dep) in
                     analysis.words.iter().enumerate().filter(|(_, dependent)| {
                         dependent.head == Some(at) && dependent.relation.relation == *relation
                     })
                 {
+                    let (dependent_at, dependent) = if *relation == UniversalRelation::Nsubj
+                        && raw_dep.upos == UPos::Pron
+                        && raw_dep.features.iter().any(|f| {
+                            f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| v.as_str() == "Rel")
+                        })
+                        && word.relation.relation == UniversalRelation::Acl
+                        && let Some(ant_idx) = word.head
+                    {
+                        (ant_idx, &analysis.words[ant_idx])
+                    } else {
+                        (raw_dep_at, raw_dep)
+                    };
                     for name in &profile.agreement.marked {
                         if features.iter().any(|own| &own.name == name)
                             || agreement.iter().any(|own| &own.name == name)
@@ -917,7 +1057,12 @@ impl<'a> Realizer<'a> {
                     dep.head == Some(at) && dep.relation.relation == UniversalRelation::Nsubj
                 })
             {
-                let subj_person = if matches!(subj.upos, UPos::Noun | UPos::Propn) {
+                let subj_person = if matches!(subj.upos, UPos::Noun | UPos::Propn)
+                    || (subj.upos == UPos::Pron
+                        && subj.features.iter().any(|f| {
+                            f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| v.as_str() == "Rel")
+                        })) {
                     Some(uast_core::Feature::new(
                         FeatureName::PERSON,
                         FeatureValue::THIRD,
@@ -1469,8 +1614,20 @@ impl<'a> Realizer<'a> {
                         })
                     })
                 });
+            let is_georgian_past_verb = language.as_str().split('-').next() == Some("ka")
+                && word.head.is_some_and(|head| {
+                    analysis.words[head].upos == UPos::Verb
+                        && analysis.words[head].features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() == "Past")
+                        })
+                });
             if is_polish_negated_obj {
                 features.push("Case=Gen".parse().expect("Case=Gen"));
+            } else if is_georgian_past_verb && word.relation.relation == UniversalRelation::Nsubj {
+                features.push("Case=Erg".parse().expect("Case=Erg"));
+            } else if is_georgian_past_verb && word.relation.relation == UniversalRelation::Obj {
+                features.push("Case=Nom".parse().expect("Case=Nom"));
             } else if let Some((_, case)) = profile
                 .case
                 .iter()
@@ -2112,6 +2269,22 @@ fn assign_case(
             {
                 return Some("Case=Ins".parse().expect("Case=Ins"));
             }
+            if lang_base == "ka"
+                && word.head.is_some_and(|h| {
+                    analysis.words[h].upos == UPos::Verb
+                        && analysis.words[h].features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.iter().any(|v| v.as_str() == "Past")
+                        })
+                })
+            {
+                if word.relation.relation == UniversalRelation::Nsubj {
+                    return Some("Case=Erg".parse().expect("Case=Erg"));
+                }
+                if word.relation.relation == UniversalRelation::Obj {
+                    return Some("Case=Nom".parse().expect("Case=Nom"));
+                }
+            }
             if word.relation.relation != UniversalRelation::Obl {
                 return None;
             }
@@ -2308,6 +2481,7 @@ fn write(
                 | "।"
                 | "॥"
                 | "۔"
+                | "։"
                 | "）"
                 | "」"
                 | "』"

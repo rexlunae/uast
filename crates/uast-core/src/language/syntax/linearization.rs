@@ -646,7 +646,10 @@ impl Linearization {
         // arguments (`weil der Hund den Mann sieht`, `weil das Haus groß ist`,
         // `weil der Hund den Mann sehen kann`) and before any trailing
         // punctuation or nested clauses.
-        let is_v2_subordinate = !is_v2_clause && !is_v2_aux_clause && self.verb_second && has_mark;
+        let is_v2_subordinate = !is_v2_clause
+            && !is_v2_aux_clause
+            && self.verb_second
+            && (has_mark || word.relation.relation == UniversalRelation::Acl);
         let verb_final_subordinate = is_v2_subordinate && finite_verb(word);
         let aux_final_subordinate = is_v2_subordinate && finite_aux_kid.is_some();
         let cop_final_subordinate = is_v2_subordinate
