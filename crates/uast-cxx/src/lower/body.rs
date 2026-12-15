@@ -266,6 +266,9 @@ impl<'p, 's> Body<'p, 's> {
                 .claims
                 .targets
                 .insert(pending.name.clone(), targets);
+            if let Returns::Reference(_) = returns {
+                body.p.program.claims.referring.insert(pending.name.clone());
+            }
         }
         let mut statements = vec![];
         let open = if func.kind == FunctionKind::Constructor {

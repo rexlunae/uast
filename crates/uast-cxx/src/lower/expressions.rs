@@ -39,11 +39,26 @@ impl Body<'_, '_> {
         if self.at("throw") {
             return self.throw_expression(at, out);
         }
-        let left = self.binary(1, out)?;
+        // The left side's statements are kept apart until it is known
+        // whether it is assigned to: C++17 evaluates the right side of a
+        // built-in assignment first.
+        let mut left_out = vec![];
+        let left_mark = self.temporaries.len();
+        let left = self.binary(1, &mut left_out)?;
+        let op = AssignOperator::from_token(self.peek()).filter(|_| !self.at("?"));
+        let scalar = op.is_some() && !self.is_class_operand(&left);
+        // The left side's temporaries, kept apart with its statements:
+        // made after the right side's, they end before them.
+        let mut left_temporaries = vec![];
+        if scalar {
+            left_temporaries = self.temporaries.split_off(left_mark);
+        } else {
+            out.append(&mut left_out);
+        }
         if self.at("?") {
             return self.conditional(left, at, out);
         }
-        let Some(op) = AssignOperator::from_token(self.peek()) else {
+        let Some(op) = op else {
             return Ok(left);
         };
         let op_at = self.pos;
@@ -88,6 +103,41 @@ impl Body<'_, '_> {
         } else {
             self.assignment(out)?
         };
+        self.temporaries.append(&mut left_temporaries);
+        // The right side's value is read before the left side is found.
+        let right = match right {
+            Operand::Object(_, of, _) if !left_out.is_empty() && !self.p.is_class(of) => {
+                // Read as it is used: an array decays to the address of
+                // its first element.
+                let (read, of) = self.value(right, op_at)?;
+                let of = self.bare(of);
+                let kept = self.temporary();
+                out.push(Statement::Let {
+                    name: kept.clone(),
+                    value_type: Some(self.scalar_of(of, op_at)?),
+                    value: read,
+                    span: self.span(op_at),
+                });
+                Operand::Value(name(&kept), of)
+            }
+            Operand::Value(value, of)
+                if !left_out.is_empty()
+                    && !matches!(value.kind, K::Literal(_) | K::Name(_))
+                    && !self.p.is_class(of) =>
+            {
+                let of = self.bare(of);
+                let kept = self.temporary();
+                out.push(Statement::Let {
+                    name: kept.clone(),
+                    value_type: Some(self.scalar_of(of, op_at)?),
+                    value,
+                    span: self.span(op_at),
+                });
+                Operand::Value(name(&kept), of)
+            }
+            other => other,
+        };
+        out.append(&mut left_out);
         let value = match op.binary() {
             None => self.value_as(right, ty, op_at, out)?,
             Some(binary) => {

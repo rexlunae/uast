@@ -47,4 +47,9 @@ pub struct Claims {
     /// their values, by a number in their first field.
     #[serde(default)]
     pub tagged: BTreeMap<TypeId, Tagged>,
+    /// The functions, by name, whose result the source language declares
+    /// a reference (C++'s `T&`): the address of an object alive when the
+    /// function returns, never null and never one past the end of a run.
+    #[serde(default)]
+    pub referring: BTreeSet<String>,
 }
