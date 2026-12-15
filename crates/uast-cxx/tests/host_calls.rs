@@ -480,6 +480,9 @@ int main(int argc, char** argv) {
     std::cout << (char)first << (char)reopened << " " << in.good() << (char)in.get() << "\n";
     {
         std::ofstream none;
+        none.write("x", 0);
+        none << "" << std::string();
+        std::cout << "empty " << none.fail() << "\n";
         none << "lost";
         std::cout << "unopened " << none.fail() << "\n";
         std::ifstream twice(dir + "/two.txt");
