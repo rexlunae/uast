@@ -1,0 +1,9 @@
+/* uast's model of <cinttypes>: <inttypes.h>, its names also in std. */
+#ifndef __UAST_CINTTYPES
+#define __UAST_CINTTYPES
+#include <inttypes.h>
+namespace std {
+using ::strtoimax;
+using ::strtoumax;
+}
+#endif

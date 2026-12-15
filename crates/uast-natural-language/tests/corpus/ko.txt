@@ -1,0 +1,50 @@
+# Korean: the corpus for `ko`.
+#
+# Korean is written with spaces between words and no case, in Hangul, whose
+# syllables are composed of jamo. Its corner cases are the particles (josa)
+# written against their noun -- 아이가, not 아이 가 -- the fact that a particle
+# spelled like a syllable of another word (가 in 가방) is not a particle, and
+# the full-width punctuation Korean sometimes takes from Chinese and sometimes
+# leaves as the Latin one.
+
+# A plain declarative.
+나는 학생입니다.
+
+# A question, written with the Latin question mark.
+당신은 학생입니까?
+
+# A quotation written with Korean's own quotation marks.
+「안녕하세요」라고 그가 말했다.
+
+# A particle written against its noun: 가 is the subject particle here, and the
+# segmenter keeps 아이가 one token because 아이 is a word and 가 completes it.
+아이가 책을 읽는다.
+
+# The same syllable 가 inside a word that is not a noun and a particle: 가방 is
+# *bag*, one word, and 가 is not a particle of it.
+가방이 무겁습니다.
+
+# The same syllable at the end of a word where it is a particle: 아이가 is the
+# noun 아이 and the subject particle 가, written against it.
+아이가 웃는다.
+
+# A past tense written with its ending: 했습니다 is 하 + 였 + 습니다.
+어제 공부했습니다.
+
+# A full-width exclamation mark after Korean text.
+맞아요！
+
+# A full-width full stop after Korean text, which Korean uses in parallel with
+# the Latin one.
+한국어를 배웁니다。
+
+# A number and a counter.
+책 세 권을 샀습니다.
+
+# Two paragraphs, with the break a token of the discourse.
+첫째 문단입니다.
+
+둘째 문단입니다.
+
+# A paragraph separator, which is its own break.
+동쪽은 맑음. 서쪽은 비.
