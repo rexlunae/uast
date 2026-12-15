@@ -1153,7 +1153,7 @@ impl<'a> Chunker<'a> {
             // Arabic `AffixMorphology`) still extract balanced direct quotes
             // (`"..."`, `“...”`, `«...»`, `「...」`, `『...』`) and parse each
             // quoted clause recursively with the same morphology.
-            let mut outer_tokens = Vec::with_capacity(tokens.len());
+            let mut outer_tokens: Vec<Span> = Vec::with_capacity(tokens.len());
             let mut idx = 0;
             while idx < tokens.len() {
                 let piece = &text[tokens[idx].start as usize..tokens[idx].end as usize];
@@ -1191,6 +1191,16 @@ impl<'a> Chunker<'a> {
                         if let Ok(inner_analysis) =
                             self.analyse_with_tokens(inner_tokens, text, language, morphology)
                         {
+                            // Drop an immediately preceding reporting colon
+                            // (`:` / `：`) so `我说：「我喜欢猫」` reads cleanly.
+                            if let Some(&prev_span) = outer_tokens.last()
+                                && matches!(
+                                    &text[prev_span.start as usize..prev_span.end as usize],
+                                    ":" | "："
+                                )
+                            {
+                                outer_tokens.pop();
+                            }
                             quoted_ccomps.push(QuotedComplement {
                                 analysis: inner_analysis,
                                 open: (piece.to_string(), open_span),
@@ -3150,7 +3160,12 @@ impl<'a> Chunker<'a> {
                                         | UPos::Part
                                 )
                             }))));
-            if ends_the_clause {
+            let starts_next_prenominal_np = matches!(word.upos, UPos::Adj)
+                && !self.follows_its_head(UniversalRelation::Amod)
+                && words.get(*at + 1).is_some_and(|next| {
+                    matches!(next.upos, UPos::Adj | UPos::Noun | UPos::Propn | UPos::Num)
+                });
+            if ends_the_clause || starts_next_prenominal_np {
                 break;
             }
             let relation = match word.upos {
@@ -3359,16 +3374,65 @@ impl<'a> Chunker<'a> {
         nodes: &mut [SyntacticWord],
         language: &LanguageTag,
     ) -> Result<(), LanguageError> {
+        let base_lang = language.as_str().split('-').next();
+        let gen_case: Feature = "Case=Gen".parse().expect("Case=Gen");
+        let nom_case: Feature = "Case=Nom".parse().expect("Case=Nom");
+        let ind_def: Feature = "Definite=Ind".parse().expect("Definite=Ind");
         for noun in 0..nodes.len() {
             if self.profile.agreement.agrees(&nodes[noun].relation) {
                 continue;
             }
-            let case = self
-                .profile
-                .case
-                .iter()
-                .find(|(relation, _)| *relation == nodes[noun].relation.relation)
-                .map(|(_, case)| case);
+            let is_polish_negated_obj = base_lang == Some("pl")
+                && nodes[noun].relation.relation == UniversalRelation::Obj
+                && nodes[noun].head.is_some_and(|head| {
+                    nodes[head].features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            && f.values.iter().any(|v| v.as_str() == "Neg")
+                    }) || nodes.iter().any(|dep| {
+                        dep.head == Some(head)
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::POLARITY
+                                    && f.values.iter().any(|v| v.as_str() == "Neg")
+                            })
+                    })
+                });
+            // Turkish differential object marking: definite/specific objects take
+            // overt accusative (`kitabı`), while bare indefinite objects stay
+            // unmarked (`kitap`, `Case=Nom` form with `Definite=Ind`).
+            let is_turkish_unmarked_obj = base_lang == Some("tr")
+                && nodes[noun].relation.relation == UniversalRelation::Obj
+                && self
+                    .catalog
+                    .lexicon
+                    .get(words[noun].lexeme_index)
+                    .is_some_and(|entry| {
+                        let matching: Vec<_> =
+                            entry.matching_inflections(&nodes[noun].form).collect();
+                        !matching.is_empty()
+                            && !matching.iter().any(|infl| {
+                                infl.features.iter().any(|f| {
+                                    f.name == FeatureName::CASE
+                                        && f.values.iter().any(|v| v.as_str() == "Acc")
+                                })
+                            })
+                            && matching.iter().any(|infl| {
+                                infl.features.iter().any(|f| {
+                                    f.name == FeatureName::CASE
+                                        && f.values.iter().any(|v| v.as_str() == "Nom")
+                                })
+                            })
+                    });
+            let case = if is_polish_negated_obj {
+                Some(&gen_case)
+            } else if is_turkish_unmarked_obj {
+                Some(&nom_case)
+            } else {
+                self.profile
+                    .case
+                    .iter()
+                    .find(|(relation, _)| *relation == nodes[noun].relation.relation)
+                    .map(|(_, case)| case)
+            };
             if case.is_none() && !matches!(nodes[noun].upos, UPos::Noun | UPos::Propn | UPos::Pron)
             {
                 continue;
@@ -3394,6 +3458,14 @@ impl<'a> Chunker<'a> {
                 Err(error) => return Err(error),
             };
             reading.apply(nodes, words);
+            if is_turkish_unmarked_obj
+                && !nodes[noun]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::DEFINITE)
+            {
+                nodes[noun].features.push(ind_def.clone());
+            }
         }
         Ok(())
     }
@@ -3600,6 +3672,221 @@ impl<'a> Chunker<'a> {
     /// subject, the next a place, and then an object. The predicate comes last
     /// and may be a copula -- である, だ -- with a noun before it, which is the
     /// predicate nominal.
+    /// General case/positional SOV clause reader for verb-final languages that
+    /// do not require explicit Japanese/Korean-style particles on every phrase
+    /// (such as Turkish, Hindi, Persian, and other Indo-Aryan/Turkic languages).
+    fn sov_clause(
+        &self,
+        words: Vec<Word>,
+        punctuation: Vec<(String, Span)>,
+        language: &LanguageTag,
+    ) -> Result<DependencyAnalysis, LanguageError> {
+        if words.is_empty() {
+            return Err(LanguageError::new("an empty SOV clause cannot be read"));
+        }
+        let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
+        let mut nodes: Vec<SyntacticWord> = words
+            .iter()
+            .map(|word| SyntacticWord {
+                form: word.form.clone(),
+                lemma: Some(word.lemma.clone()),
+                upos: word.upos,
+                xpos: None,
+                features: word.features.clone(),
+                head: None,
+                relation: "dep".parse().expect("a relation"),
+                span: word.span,
+                misc: None,
+                concept: word.concept.clone(),
+                morphemes: word.morphemes.clone(),
+            })
+            .collect();
+
+        let mut tail = words.len();
+        let mut trailing_cop: Option<usize> = None;
+        let mut post_pred_mods: Vec<usize> = Vec::new();
+
+        // 1. Optional clause-final copula/auxiliary (e.g. Hindi `है`, `था`).
+        if tail > 1
+            && (words[tail - 1].upos == UPos::Aux
+                || (words[tail - 1].upos == UPos::Verb
+                    && words[tail - 1]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| *c == uast_core::ConceptId::COPULA)))
+        {
+            tail -= 1;
+            trailing_cop = Some(tail);
+        }
+
+        // 2. Optional negation/adverb immediately before the final copula or at
+        //    clause end after a predicate adjective (e.g. Hindi `बड़ा नहीं है`,
+        //    Turkish `büyük değil`).
+        while tail > 1
+            && words[tail - 1].upos == UPos::Part
+            && words[tail - 1]
+                .features
+                .iter()
+                .any(|f| f.name == FeatureName::POLARITY)
+        {
+            tail -= 1;
+            post_pred_mods.push(tail);
+        }
+
+        // 3. The predicate head right before any trailing copula/negator.
+        if tail == 0 {
+            return Err(LanguageError::new("the SOV clause has no predicate"));
+        }
+        let root = match words[tail - 1].upos {
+            UPos::Verb | UPos::Adj => {
+                tail -= 1;
+                tail
+            }
+            UPos::Noun | UPos::Propn if trailing_cop.is_some() || !post_pred_mods.is_empty() => {
+                tail -= 1;
+                tail
+            }
+            _ => {
+                return Err(LanguageError::new(format!(
+                    "expected a verb-final predicate in SOV clause, found {:?}",
+                    words[tail - 1].form
+                )));
+            }
+        };
+
+        // 4. Optional pre-predicate negation/adverbial modifiers (e.g. Hindi
+        //    `नहीं` before a lexical verb: `कुत्ता घर नहीं देखता है।`).
+        let mut pre_pred_mods: Vec<usize> = Vec::new();
+        while tail > 0
+            && (words[tail - 1].upos == UPos::Part
+                && words[tail - 1]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::POLARITY))
+        {
+            tail -= 1;
+            pre_pred_mods.push(tail);
+        }
+
+        // 5. Read leading adverbs, postpositional `Obl` phrases, and core NPs
+        //    from `0..tail`.
+        let mut at = 0usize;
+        let mut leading_mods: Vec<usize> = Vec::new();
+        let mut core_nps: Vec<usize> = Vec::new();
+        let mut obliques: Vec<usize> = Vec::new();
+        while at < tail {
+            if words[at].upos == UPos::Adv
+                || (words[at].upos == UPos::Part
+                    && words[at]
+                        .features
+                        .iter()
+                        .any(|f| f.name == FeatureName::POLARITY))
+            {
+                leading_mods.push(at);
+                at += 1;
+                continue;
+            }
+            if matches!(
+                words[at].upos,
+                UPos::Det | UPos::Num | UPos::Adj | UPos::Noun | UPos::Propn | UPos::Pron
+            ) {
+                let np = self.noun_phrase(&words[..tail], &mut nodes, &mut at, language)?;
+                if at < tail && words[at].upos == UPos::Adp {
+                    let adp = at;
+                    at += 1;
+                    self.attach(&mut nodes, adp, np, UniversalRelation::Case);
+                    obliques.push(np);
+                } else {
+                    core_nps.push(np);
+                }
+                continue;
+            }
+            return Err(LanguageError::new(format!(
+                "unexpected {:?} in SOV clause before predicate {:?}",
+                words[at].form, words[root].form
+            )));
+        }
+
+        // Assign Subject / Object roles from SOV order + valency.
+        match core_nps.as_slice() {
+            [] => {
+                if !self.profile.null_subject.allows(&nodes[root].features) {
+                    return Err(LanguageError::new(format!(
+                        "SOV clause {:?} requires an explicit subject",
+                        words[root].form
+                    )));
+                }
+            }
+            [only] => {
+                let is_acc_only = nodes[*only].features.iter().any(|f| {
+                    f.name == FeatureName::CASE
+                        && f.values.iter().any(|v| v.as_str() == "Acc")
+                        && !f.values.iter().any(|v| v.as_str() == "Nom")
+                });
+                if is_acc_only
+                    && words[root].upos == UPos::Verb
+                    && self.profile.null_subject.allows(&nodes[root].features)
+                {
+                    self.attach(&mut nodes, *only, root, UniversalRelation::Obj);
+                } else {
+                    self.attach(&mut nodes, *only, root, UniversalRelation::Nsubj);
+                }
+            }
+            [subj, obj] => {
+                if words[root].upos != UPos::Verb {
+                    return Err(LanguageError::new(format!(
+                        "non-verbal SOV predicate {:?} cannot take both subject and object",
+                        words[root].form
+                    )));
+                }
+                self.attach(&mut nodes, *subj, root, UniversalRelation::Nsubj);
+                self.attach(&mut nodes, *obj, root, UniversalRelation::Obj);
+            }
+            _ => {
+                return Err(LanguageError::new(
+                    "SOV clause has more core noun phrases than subject and object",
+                ));
+            }
+        }
+
+        for obl in obliques {
+            self.attach(&mut nodes, obl, root, UniversalRelation::Obl);
+        }
+        for modifier in leading_mods
+            .into_iter()
+            .chain(pre_pred_mods.into_iter().rev())
+            .chain(post_pred_mods.into_iter().rev())
+        {
+            if words[modifier].features.iter().any(|f| {
+                f.name == FeatureName::PRON_TYPE && f.values.iter().any(|v| v.as_str() == "Int")
+            }) {
+                add_mood_int(&mut nodes[root].features);
+            }
+            self.attach(&mut nodes, modifier, root, UniversalRelation::Advmod);
+        }
+        if let Some(cop) = trailing_cop {
+            let rel = if words[root].upos == UPos::Verb {
+                UniversalRelation::Aux
+            } else {
+                UniversalRelation::Cop
+            };
+            self.attach(&mut nodes, cop, root, rel);
+        }
+
+        nodes[root].relation = "root".parse().expect("a relation");
+        self.predicate_agreement(&words, &mut nodes, root, language)?;
+        self.case_from_relation(&words, &mut nodes, language)?;
+        self.finish(
+            &forms,
+            words.len(),
+            nodes,
+            words.len(),
+            root,
+            punctuation,
+            Vec::new(),
+        )
+    }
+
     fn particle_clause(
         &self,
         words: Vec<Word>,
@@ -3617,9 +3904,7 @@ impl<'a> Chunker<'a> {
         allow_bare_na_adj: bool,
     ) -> Result<DependencyAnalysis, LanguageError> {
         let CaseMarking::Particles(markers) = &self.profile.case_marking else {
-            return Err(LanguageError::new(
-                "the profile marks no phrase with a particle, so a verb-final clause has no roles to read",
-            ));
+            return self.sov_clause(words, punctuation, language);
         };
 
         // Verb-last subordinate adverbial clauses (`Advcl`):
@@ -3628,6 +3913,7 @@ impl<'a> Chunker<'a> {
         // 2. Converb clause (`VerbForm=Conv`, optionally followed by `に` for `〜ずに`,
         //    e.g. `子供は本を読まずに、家を見る。`) preceding a matrix clause.
         let is_ja = language.as_str().split('-').next() == Some("ja");
+        let is_ko = language.as_str().split('-').next() == Some("ko");
         // Scan from index 0 so sentence-initial converb clauses (`走ってから、
         // 子供は本を読む。`, `読まずに、子供は家を見る。`) match before the
         // following `から` can be misread as causal `because`.
@@ -3742,9 +4028,10 @@ impl<'a> Chunker<'a> {
                 }
                 if end > 0
                     && words[end - 1].upos == UPos::Adj
-                    && is_ja
-                    && (crate::translate::is_japanese_i_adjective(&words[end - 1].lemma)
-                        || allow_bare_na_adj)
+                    && (is_ko
+                        || (is_ja
+                            && (crate::translate::is_japanese_i_adjective(&words[end - 1].lemma)
+                                || allow_bare_na_adj)))
                 {
                     Some(end - 1)
                 } else {
@@ -3844,6 +4131,18 @@ impl<'a> Chunker<'a> {
                     at += 3;
                     continue;
                 }
+                self.attach(&mut nodes, at, clause_root, UniversalRelation::Advmod);
+                at += 1;
+                continue;
+            }
+            // Pre-verbal polarity particles in verb-last particle languages
+            // (such as Korean `안` in `아이가 책을 안 읽는다.`) attach as `advmod`.
+            if words[at].upos == UPos::Part
+                && words[at]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::POLARITY)
+            {
                 self.attach(&mut nodes, at, clause_root, UniversalRelation::Advmod);
                 at += 1;
                 continue;

@@ -142,19 +142,32 @@ pub const BUILTIN_PHRASES: &[Builtin] = &[
     ("ar", "en", &[("بيت", "house"), ("كبير", "big")]),
 ];
 
-/// Detects with the built-in catalog first, then the profiled seed lexicons.
+/// Detects with the built-in catalog and the profiled seed lexicons.
 ///
-/// A decided built-in result always wins. Undecided input remains `None`
-/// when no seed provides a decision; shared script alone is not a new guess.
+/// Built-in decisions win by default (preserving dialect distinctions such as
+/// `en-GB`), unless the full seeded catalog decides a different base language
+/// with strictly stronger multi-word lexical evidence (preventing single shared
+/// demo words in `Catalog::builtin()` such as `casa` or `猫` from hijacking
+/// Portuguese or Chinese sentences). Undecided input remains `None`.
 pub fn detected_language(text: &str) -> Option<LanguageTag> {
-    let analysis = NaturalLanguageParser::parse(text);
-    if analysis.is_decided() {
-        return analysis.best().map(|best| best.tag().clone());
+    let builtin = NaturalLanguageParser::parse(text);
+    let seeded = NaturalLanguageParser::parse_with(detection_catalog(), text);
+    if builtin.is_decided()
+        && let Some(best) = builtin.best()
+    {
+        if seeded.is_decided()
+            && let Some(sbest) = seeded.best()
+            && sbest.tag().as_str().split('-').next() != best.tag().as_str().split('-').next()
+            && sbest.lexicon_matches > best.lexicon_matches
+            && sbest.lexicon_matches >= 2
+        {
+            return Some(sbest.tag().clone());
+        }
+        return Some(best.tag().clone());
     }
-    let analysis = NaturalLanguageParser::parse_with(detection_catalog(), text);
-    analysis
+    seeded
         .best()
-        .filter(|best| analysis.is_decided() && best.lexicon_matches > 0)
+        .filter(|best| seeded.is_decided() && best.lexicon_matches > 0)
         .map(|best| best.tag().clone())
 }
 
