@@ -53,7 +53,12 @@ public:
     bool __failed = false;
     bool __ended = false;
 
+    /* A stream that failed reads nothing more, as the standard's
+       sentry has it. */
     int get() {
+        if (__failed) {
+            return -1;
+        }
         if (__at >= __text.size()) {
             __ended = true;
             __failed = true;
@@ -64,12 +69,19 @@ public:
         return c;
     }
     int peek() {
+        if (__failed) {
+            return -1;
+        }
         if (__at >= __text.size()) {
+            __ended = true;
             return -1;
         }
         return static_cast<unsigned char>(__text[__at]);
     }
     istream &operator>>(string &word) {
+        if (__failed) {
+            return *this;
+        }
         while (__at < __text.size() && __space(__text[__at])) {
             __at += 1;
         }
@@ -113,6 +125,9 @@ public:
         return c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == '\v' || c == '\f';
     }
     bool __number(long long &value) {
+        if (__failed) {
+            return false;
+        }
         while (__at < __text.size() && __space(__text[__at])) {
             __at += 1;
         }
@@ -141,6 +156,9 @@ public:
 };
 
 inline istream &getline(istream &from, string &line, char delimiter = '\n') {
+    if (from.__failed) {
+        return from;
+    }
     if (from.__at >= from.__text.size()) {
         from.__ended = true;
         from.__failed = true;
@@ -161,7 +179,8 @@ inline istream &getline(istream &from, string &line, char delimiter = '\n') {
 
 class ostream : public ios_base {
 public:
-    /* Where it writes: a file descriptor, or -1 for its own string. */
+    /* Where it writes: a file descriptor, -1 for its own string, or
+       -2 for a file stream with no file open, where writing fails. */
     int __fd;
     string __text;
     bool __failed = false;
@@ -174,7 +193,9 @@ public:
         if (__failed) {
             return;
         }
-        if (__fd < 0) {
+        if (__fd == -2) {
+            __failed = true;
+        } else if (__fd < 0) {
             __text.append(bytes, count);
         } else if (count > 0 && ::write(__fd, bytes, count) != static_cast<long>(count)) {
             __failed = true;
@@ -332,12 +353,16 @@ public:
 
 class ofstream : public ostream {
 public:
-    ofstream() : ostream(-1) {}
-    explicit ofstream(const char *path, openmode mode = out) : ostream(-1) { open(path, mode); }
-    explicit ofstream(const string &path, openmode mode = out) : ostream(-1) {
+    ofstream() : ostream(-2) {}
+    explicit ofstream(const char *path, openmode mode = out) : ostream(-2) { open(path, mode); }
+    explicit ofstream(const string &path, openmode mode = out) : ostream(-2) {
         open(path.c_str(), mode);
     }
-    ~ofstream() { close(); }
+    ~ofstream() {
+        if (__fd >= 0) {
+            close();
+        }
+    }
     /* The open() flags of a mode, as the C++ library's file buffer
        takes them (out is always in it), or -1 for one it refuses. */
     static int __flags(openmode mode) {
@@ -374,16 +399,24 @@ public:
             __failed = true;
             return;
         }
-        __fd = ::open(path, flags, 0666);
-        __failed = __fd < 0;
+        int fd = ::open(path, flags, 0666);
+        if (fd < 0) {
+            __failed = true;
+            return;
+        }
+        __fd = fd;
+        __failed = false;
     }
     void open(const string &path, openmode mode = out) { open(path.c_str(), mode); }
     bool is_open() const { return __fd >= 0; }
+    /* Closing a stream with no file open fails. */
     void close() {
-        if (__fd >= 0) {
-            ::close(__fd);
-            __fd = -1;
+        if (__fd < 0) {
+            __failed = true;
+            return;
         }
+        ::close(__fd);
+        __fd = -2;
     }
 };
 }
