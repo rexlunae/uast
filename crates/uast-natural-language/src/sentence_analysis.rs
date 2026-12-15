@@ -606,14 +606,14 @@ impl SentenceAnalysis {
                     || (feature.name == FeatureName::VERB_FORM
                         && feature.values.contains(&FeatureValue::INF)
                         && word.features.iter().any(|f| f.name == FeatureName::TENSE));
-                // Indicative mood (`Mood=Ind`) is unmarked in many lexicons
-                // (e.g. English `is` lists Tense/Person/Number without Mood=Ind,
-                // while UniMorph explicitly tags `IND`). If the target lexeme
-                // does not annotate `Mood=Ind` on any form, keep it unmarked;
-                // marked moods (`Mood=Imp`, `Mood=Sub`) and tenses remain strict.
-                let unmarked_indicative = feature.name == FeatureName::MOOD
-                    && feature.values.len() == 1
-                    && feature.values[0].as_str() == "Ind"
+                // Indicative (`Mood=Ind`) and clause-level interrogative
+                // (`Mood=Int`, expressed via punctuation, word order, or
+                // particles) are unmarked on verb paradigms in most languages.
+                let unmarked_clause_mood = feature.name == FeatureName::MOOD
+                    && feature
+                        .values
+                        .iter()
+                        .all(|value| matches!(value.as_str(), "Ind" | "Int"))
                     && word.lemma.as_ref().is_some_and(|lemma| {
                         !target_catalog.lexicon.iter().any(|entry| {
                             entry.language == target_tag
@@ -626,7 +626,7 @@ impl SentenceAnalysis {
                 if target_profile.inflects.contains(&feature.name)
                     && !nominal_gender
                     && !realized_structurally
-                    && !unmarked_indicative
+                    && !unmarked_clause_mood
                     && !word.features.iter().any(|kept| kept.name == feature.name)
                 {
                     word.features.push(feature.clone());

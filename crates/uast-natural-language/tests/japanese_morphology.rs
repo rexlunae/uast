@@ -231,8 +231,9 @@ fn review_regressions_interrogative_ambiguity_existential_punctuation_and_infini
     let ja = tag("ja");
     let en = tag("en");
 
-    // 1. Japanese question particle `か` must never be silently dropped into a
-    // declarative English statement (`子供は本を読むか。`).
+    // 1. Japanese question particle `か` preserves interrogative force into an
+    // English yes/no question (`子供は本を読むか。` -> `"Does child read book?"`),
+    // never silently flattening into a declarative statement.
     let mut ja_pack = LanguagePack::new(PackMetadata {
         name: "Japanese Review Test Pack".to_string(),
         language: ja.clone(),
@@ -240,11 +241,7 @@ fn review_regressions_interrogative_ambiguity_existential_punctuation_and_infini
         license: "MIT".to_string(),
         source: None,
     });
-    for (word, upos) in [
-        ("か", UPos::Part),
-        ("の", UPos::Part),
-        ("食べる", UPos::Verb),
-    ] {
+    for (word, upos) in [("の", UPos::Part), ("食べる", UPos::Verb)] {
         ja_pack.catalog.lexicon.push(uast_core::Lexeme {
             headword: word.to_string(),
             language: ja.clone(),
@@ -254,11 +251,11 @@ fn review_regressions_interrogative_ambiguity_existential_punctuation_and_infini
     }
     let mut store = PackStore::with_builtins();
     store.add(ja_pack);
-    assert!(
+    assert_eq!(
         store
             .translate_sentence("子供は本を読むか。", &ja, &en, &[])
-            .is_err(),
-        "question particle `か` must not be silently dropped into a statement"
+            .expect("question particle `か` lowers to an English yes/no question"),
+        "Does child read book?"
     );
 
     // 2. Ichidan `食べられる` is ambiguous between potential (`Mood=Pot`) and

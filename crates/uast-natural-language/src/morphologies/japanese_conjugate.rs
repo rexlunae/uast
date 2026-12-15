@@ -295,9 +295,9 @@ fn validate_japanese_features(features: &[Feature], allow_verb_only: bool) -> bo
                 .all(|v| matches!(v.as_str(), "Infm" | "Form")),
             "Mood" => f.values.iter().all(|v| {
                 if allow_verb_only {
-                    matches!(v.as_str(), "Ind" | "Pot" | "Cnd")
+                    matches!(v.as_str(), "Ind" | "Int" | "Pot" | "Cnd")
                 } else {
-                    matches!(v.as_str(), "Ind" | "Cnd")
+                    matches!(v.as_str(), "Ind" | "Int" | "Cnd")
                 }
             }),
             "VerbForm" => f

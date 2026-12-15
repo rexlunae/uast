@@ -121,6 +121,15 @@ impl Catalog {
                             ("was", &["Number=Sing", "Person=3", "Tense=Past"]),
                             ("were", &["Number=Plur", "Person=3", "Tense=Past"]),
                             ("am", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("was", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("are", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("were", &["Number=Plur", "Person=1", "Tense=Past"]),
+                            ("are", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("are", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("are", &["Person=2", "Tense=Pres"]),
+                            ("were", &["Number=Sing", "Person=2", "Tense=Past"]),
+                            ("were", &["Number=Plur", "Person=2", "Tense=Past"]),
+                            ("were", &["Person=2", "Tense=Past"]),
                         ],
                     ),
                     ConceptId::COPULA,
@@ -134,7 +143,10 @@ impl Catalog {
                             ("do", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             ("did", &["Tense=Past"]),
                             ("do", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("do", &["Number=Plur", "Person=1", "Tense=Pres"]),
                             ("do", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("do", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("do", &["Person=2", "Tense=Pres"]),
                         ],
                     ),
                     seed_concept("do_aux"),
@@ -266,7 +278,10 @@ impl Catalog {
                     entry(
                         UPos::Pron,
                         "I",
-                        &[("I", &["Case=Nom"]), ("me", &["Case=Acc"])],
+                        &[
+                            ("I", &["Case=Nom", "Number=Sing", "Person=1"]),
+                            ("me", &["Case=Acc", "Number=Sing", "Person=1"]),
+                        ],
                     ),
                     seed_concept("i"),
                 ),
@@ -334,6 +349,26 @@ impl Catalog {
                 concept(
                     entry(UPos::Noun, "volcano", &[("volcano", &["Number=Sing"])]),
                     seed_concept("volcano"),
+                ),
+                concept(
+                    entry(UPos::Adv, "why", &[("why", &["PronType=Int"])]),
+                    seed_concept("why"),
+                ),
+                concept(
+                    entry(UPos::Adv, "where", &[("where", &["PronType=Int"])]),
+                    seed_concept("where"),
+                ),
+                concept(
+                    entry(UPos::Adv, "when", &[("when", &["PronType=Int"])]),
+                    seed_concept("when"),
+                ),
+                concept(
+                    entry(UPos::Adv, "how", &[("how", &["PronType=Int"])]),
+                    seed_concept("how"),
+                ),
+                concept(
+                    entry(UPos::Adv, "more", &[("more", &["Degree=Cmp"])]),
+                    seed_concept("more"),
                 ),
             ],
         }
@@ -548,7 +583,12 @@ impl Catalog {
                 ),
                 // The words a hop from Chinese into Japanese needs.
                 concept(
-                    entry_in(ja, UPos::Pron, "私", &[("私", &[])]),
+                    entry_in(
+                        ja,
+                        UPos::Pron,
+                        "私",
+                        &[("私", &["Number=Sing", "Person=1"])],
+                    ),
                     seed_concept("i"),
                 ),
                 concept(
@@ -571,6 +611,30 @@ impl Catalog {
                 concept(
                     entry_in(ja, UPos::Verb, "読む", &[("読む", &["Tense=Pres"])]),
                     seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adv, "なぜ", &[("なぜ", &["PronType=Int"])]),
+                    seed_concept("why"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adv, "どこ", &[("どこ", &["PronType=Int"])]),
+                    seed_concept("where"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adv, "いつ", &[("いつ", &["PronType=Int"])]),
+                    seed_concept("when"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adv, "どう", &[("どう", &["PronType=Int"])]),
+                    seed_concept("how"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adv, "もっと", &[("もっと", &["Degree=Cmp"])]),
+                    seed_concept("more"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Part, "か", &[("か", &["PronType=Int"])]),
+                    seed_concept("q_particle"),
                 ),
             ],
         }
@@ -791,7 +855,12 @@ impl Catalog {
                 entry_in(es, UPos::Pron, "me", &[("me", &["Clitic=Yes"])]),
                 entry_in(es, UPos::Pron, "lo", &[("lo", &["Clitic=Yes"])]),
                 concept(
-                    entry_in(es, UPos::Pron, "yo", &[("yo", &[])]),
+                    entry_in(
+                        es,
+                        UPos::Pron,
+                        "yo",
+                        &[("yo", &["Case=Nom", "Number=Sing", "Person=1"])],
+                    ),
                     seed_concept("i"),
                 ),
                 // The words a hop from Indonesian into Spanish needs.
@@ -827,6 +896,22 @@ impl Catalog {
                     entry_in(es, UPos::Part, "no", &[("no", &["Polarity=Neg"])]),
                     seed_concept("not"),
                 ),
+                concept(
+                    entry_in(es, UPos::Adv, "dónde", &[("dónde", &["PronType=Int"])]),
+                    seed_concept("where"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adv, "cuándo", &[("cuándo", &["PronType=Int"])]),
+                    seed_concept("when"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adv, "cómo", &[("cómo", &["PronType=Int"])]),
+                    seed_concept("how"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adv, "más", &[("más", &["Degree=Cmp"])]),
+                    seed_concept("more"),
+                ),
             ],
         }
     }
@@ -856,7 +941,12 @@ impl Catalog {
             languages: vec![language_record(zh).expect("a recorded language")],
             lexicon: vec![
                 concept(
-                    entry_in(zh, UPos::Pron, "我", &[("我", &[])]),
+                    entry_in(
+                        zh,
+                        UPos::Pron,
+                        "我",
+                        &[("我", &["Number=Sing", "Person=1"])],
+                    ),
                     seed_concept("i"),
                 ),
                 concept(
@@ -1016,7 +1106,12 @@ impl Catalog {
             languages: vec![language_record(sw).expect("a recorded language")],
             lexicon: vec![
                 concept(
-                    entry_in(sw, UPos::Pron, "Mimi", &[("Mimi", &[])]),
+                    entry_in(
+                        sw,
+                        UPos::Pron,
+                        "Mimi",
+                        &[("Mimi", &["Number=Sing", "Person=1"])],
+                    ),
                     seed_concept("i"),
                 ),
                 transitive(entry_in(
@@ -1138,6 +1233,26 @@ impl Catalog {
                 concept(
                     entry_in(de, UPos::Part, "nicht", &[("nicht", &["Polarity=Neg"])]),
                     seed_concept("not"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adv, "warum", &[("warum", &["PronType=Int"])]),
+                    seed_concept("why"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adv, "wo", &[("wo", &["PronType=Int"])]),
+                    seed_concept("where"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adv, "wann", &[("wann", &["PronType=Int"])]),
+                    seed_concept("when"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adv, "wie", &[("wie", &["PronType=Int"])]),
+                    seed_concept("how"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adv, "mehr", &[("mehr", &["Degree=Cmp"])]),
+                    seed_concept("more"),
                 ),
             ],
         }
@@ -1487,6 +1602,26 @@ impl Catalog {
                         ],
                     )),
                     seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adv, "почему", &[("почему", &["PronType=Int"])]),
+                    seed_concept("why"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adv, "где", &[("где", &["PronType=Int"])]),
+                    seed_concept("where"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adv, "когда", &[("когда", &["PronType=Int"])]),
+                    seed_concept("when"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adv, "как", &[("как", &["PronType=Int"])]),
+                    seed_concept("how"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adv, "более", &[("более", &["Degree=Cmp"])]),
+                    seed_concept("more"),
                 ),
             ],
         }

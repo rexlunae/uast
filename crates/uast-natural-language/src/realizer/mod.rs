@@ -97,14 +97,52 @@ impl<'a> Realizer<'a> {
             forms.push(self.form(analysis, language, profile, at, trust_surface_evidence)?);
         }
 
+        // When the target orthography explicitly absorbs a trailing matrix
+        // period immediately after a direct quotation ending in `?` or `!`
+        // (English/German/Russian/French `"is house big?"` vs Spanish
+        // `«¿Vienes?».`), omit the period from the output text while keeping a
+        // zero-width alignment span in `spans` (filtered out by `Realized::words`).
+        let absorb_final_period =
+            profile.orthography.absorbs_period_after_quoted_terminal && forms.len() >= 3 && {
+                let period = &analysis.words[order[forms.len() - 1]];
+                let close_quote = &analysis.words[order[forms.len() - 2]];
+                let inner_term = &analysis.words[order[forms.len() - 3]];
+                forms[forms.len() - 1] == "."
+                    && period.upos == UPos::Punct
+                    && close_quote.upos == UPos::Punct
+                    && matches!(
+                        forms[forms.len() - 2].as_str(),
+                        "\"" | "”" | "»" | "’" | "'"
+                    )
+                    && close_quote.features.iter().any(|f| {
+                        f.name.as_str() == "PunctSide"
+                            && f.values.iter().any(|v| v.as_str() == "Fin")
+                    })
+                    && inner_term.upos == UPos::Punct
+                    && matches!(forms[forms.len() - 3].as_str(), "?" | "!")
+                    && close_quote.head.is_some()
+                    && close_quote.head == inner_term.head
+                    && close_quote.head.is_some_and(|quoted_head| {
+                        let clause = &analysis.words[quoted_head];
+                        clause.upos != UPos::Punct
+                            && clause.relation.relation == UniversalRelation::Ccomp
+                            && period.head == clause.head
+                    })
+            };
+
         let mut text = String::new();
         let mut spans = vec![Span::EMPTY; forms.len()];
         let mut multiword_tokens: Vec<MultiwordToken> = Vec::new();
         let mut previous = Edge::Start;
         let mut at = 0;
-        while at < forms.len() {
+        let emit_len = if absorb_final_period {
+            forms.len() - 1
+        } else {
+            forms.len()
+        };
+        while at < emit_len {
             // The longest run the language fuses wins; anything else is one word.
-            let width = (1..=forms.len() - at)
+            let width = (1..=emit_len - at)
                 .rev()
                 .find(|&width| {
                     profile
@@ -130,10 +168,20 @@ impl<'a> Realizer<'a> {
             if at == 0 && profile.orthography.cased {
                 token = capitalized(&token);
             }
+            let punct_side = if width == 1 {
+                analysis.words[order[at]]
+                    .features
+                    .iter()
+                    .find(|feature| feature.name.as_str() == "PunctSide")
+                    .and_then(|feature| feature.values.first())
+                    .map(|value| value.as_str())
+            } else {
+                None
+            };
             // `write` puts a space between tokens only where the language puts
             // one, so a language that writes its words together writes this
             // token against the last without the words changing at all.
-            previous = write(&mut text, &token, previous, profile.orthography);
+            previous = write(&mut text, &token, punct_side, previous, profile.orthography);
             let end = text.len() as u64;
             // A fused run's words are written as their token, so they share
             // its span rather than each claiming bytes of it.
@@ -151,6 +199,10 @@ impl<'a> Realizer<'a> {
                 });
             }
             at += width;
+        }
+        if absorb_final_period {
+            let end = text.len() as u64;
+            spans[emit_len] = Span::new(end, end).expect("empty span at end");
         }
 
         Ok(Realized {
@@ -203,7 +255,24 @@ impl<'a> Realizer<'a> {
             ))
         })?;
 
-        let mut features = word.features.clone();
+        // Clause-level interrogative mood (`Mood=Int`) drives linearization and
+        // punctuation rather than stem spelling unless the target lexeme
+        // explicitly lists an interrogative inflection.
+        let lexeme_marks_mood_int = lexeme.inflections.iter().any(|inf| {
+            inf.features.iter().any(|f| {
+                f.name == FeatureName::MOOD && f.values.iter().any(|v| v.as_str() == "Int")
+            })
+        });
+        let mut own_features = word.features.clone();
+        if !lexeme_marks_mood_int {
+            for feature in &mut own_features {
+                if feature.name == FeatureName::MOOD {
+                    feature.values.retain(|value| value.as_str() != "Int");
+                }
+            }
+            own_features.retain(|feature| !feature.values.is_empty());
+        }
+        let mut features = own_features.clone();
         if let Some(head) = word
             .head
             .filter(|_| profile.agreement.agrees(&word.relation))
@@ -665,17 +734,16 @@ impl<'a> Realizer<'a> {
         // tree left open is not that word written differently, it is a
         // different statement: `sit` became `sat` here, because `sat` carries a
         // tense nobody asked for and `sit` carries none.
-        if features != word.features
+        if features != own_features
             && lexeme.form(&features).is_none()
-            && word
-                .features
+            && own_features
                 .iter()
                 .all(|own| features.iter().any(|wanted| wanted.covers(own)))
             && let Some(inflection) = lexeme
                 .inflections
                 .iter()
                 .filter(|inflection| {
-                    word.features.iter().all(|wanted| {
+                    own_features.iter().all(|wanted| {
                         inflection
                             .features
                             .iter()
@@ -696,7 +764,7 @@ impl<'a> Realizer<'a> {
                 // the language writes when nothing is asked.
                 .filter(|inflection| {
                     inflection.features.iter().all(|listed| {
-                        word.features.iter().any(|own| own.name == listed.name)
+                        own_features.iter().any(|own| own.name == listed.name)
                             || profile.agreement.marked.contains(&listed.name)
                     })
                 })
@@ -752,7 +820,7 @@ impl<'a> Realizer<'a> {
             features
                 .iter()
                 .filter(|feature| {
-                    word.features.iter().any(|own| own == *feature)
+                    own_features.iter().any(|own| own == *feature)
                         // A category a rule for *this word's class* writes is
                         // one the word can say, whatever value its own paradigm
                         // happens to list: Spanish's *verde* lists the singular,
@@ -1208,21 +1276,46 @@ fn assign_case(analysis: &mut DependencyAnalysis, profile: &LanguageProfile) {
     }
 }
 
-fn write(text: &mut String, piece: &str, previous: Edge, orthography: Orthography) -> Edge {
+fn write(
+    text: &mut String,
+    piece: &str,
+    punct_side: Option<&str>,
+    previous: Edge,
+    orthography: Orthography,
+) -> Edge {
     let space = |text: &mut String| {
         if orthography.separates() {
             text.push(' ');
         }
     };
     let connects = matches!(piece, "-" | "/");
-    let attaches = matches!(
-        piece,
-        ")" | "]" | "," | "." | ";" | ":" | "!" | "?" | "»" | "%" | "。" | "、" | "）" | "」"
-    );
-    let opens = matches!(
-        piece,
-        "(" | "[" | "¿" | "¡" | "«" | "\"" | "'" | "（" | "「"
-    );
+    let attaches = punct_side == Some("Fin")
+        || matches!(
+            piece,
+            ")" | "]"
+                | ","
+                | "."
+                | ";"
+                | ":"
+                | "!"
+                | "?"
+                | "»"
+                | "%"
+                | "。"
+                | "、"
+                | "！"
+                | "？"
+                | "）"
+                | "」"
+                | "』"
+                | "”"
+        );
+    let opens = punct_side == Some("Ini")
+        || (!attaches
+            && matches!(
+                piece,
+                "(" | "[" | "¿" | "¡" | "«" | "\"" | "'" | "（" | "「" | "『" | "“"
+            ));
     if connects {
         text.push_str(piece);
         return Edge::Connector;

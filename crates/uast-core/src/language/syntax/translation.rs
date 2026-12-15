@@ -155,6 +155,7 @@ fn is_function(word: &SyntacticWord) -> bool {
             | UniversalRelation::Case
             | UniversalRelation::Aux
             | UniversalRelation::Discourse
+            | UniversalRelation::Mark
     ) || (word.relation.relation == UniversalRelation::Advmod
         && word.features.iter().any(|feature| {
             feature.name == crate::FeatureName::POLARITY
