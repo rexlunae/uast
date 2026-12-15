@@ -261,6 +261,14 @@ impl<'a> Lowerer<'a> {
         Ok(if self.signatures.contains_key(function) {
             self.names.ident(function)?
         } else {
+            // uast's own models of the C++ library keep their storage
+            // through these, which no system has: a call left means the
+            // storage stayed an address (spec 0006 §3).
+            if function.starts_with("__uast_run_") {
+                bail!(
+                    "`{function}` is the storage of uast's model of a C++ library container, which stayed an address: its owner was not found (see the inference's reports)"
+                );
+            }
             scoped(&["sys", &self.names.identifier(function)?])
         })
     }
@@ -395,6 +403,8 @@ impl<'a> Lowerer<'a> {
             | K::Array { value_type, .. }
             | K::Text { value_type, .. }
             | K::Measure { value_type, .. }
+            | K::Count { value_type, .. }
+            | K::Duplicate { value_type, .. }
             | K::Zero(value_type)
             | K::New { value_type, .. }
             | K::Sequence { value_type, .. }
@@ -837,6 +847,21 @@ impl<'a> Lowerer<'a> {
                     S::node("boolean_literal", vec![tok(word)])
                 }
                 Literal::Unit => S::node("unit_expression", vec![tok("("), tok(")")]),
+                // A binary64 constant: the checker holds it finite, and
+                // Rust reads the shortest spelling that round-trips as the
+                // same binary64, so the value is the source's exactly.
+                Literal::Float(spelling) => {
+                    let value: f64 = spelling.parse().unwrap_or(f64::NAN);
+                    if !value.is_finite() {
+                        bail!("the float literal `{spelling}` is not finite");
+                    }
+                    let magnitude = S::leaf("float_literal", format!("{:?}f64", value.abs()));
+                    if value.is_sign_negative() {
+                        S::node("unary_expression", vec![tok("-"), magnitude])
+                    } else {
+                        magnitude
+                    }
+                }
                 other => bail!("literal {other:?} has no Rust form in this lowering"),
             },
             // The system's constant, as the type the program reads it as.
@@ -876,6 +901,8 @@ impl<'a> Lowerer<'a> {
             | K::Resize { .. }
             | K::Text { .. }
             | K::Measure { .. }
+            | K::Count { .. }
+            | K::Duplicate { .. }
             | K::Move { .. }
             | K::Borrow { .. }
             | K::Address(_) => self.compound(e)?,
