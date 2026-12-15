@@ -1199,6 +1199,8 @@ impl<'p> Renderer<'p> {
             | K::Resize { .. }
             | K::Text { .. }
             | K::Measure { .. }
+            | K::Count { .. }
+            | K::Duplicate { .. }
             | K::Move { .. }
             | K::Borrow { .. } => failure(
                 "Unsupported",

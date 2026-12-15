@@ -22,6 +22,11 @@ pub enum MemoryRole {
     /// Reads the elements of 8 bits at `pointer` up to the first that is
     /// zero and returns how many came before it, and does nothing else.
     Measures { pointer: usize },
+    /// Returns how many elements of `size` bytes the memory `pointer` is
+    /// the address of holds, which one of the allocating functions
+    /// returned: all of it, from its start; 0 for a null `pointer`. It
+    /// does nothing else.
+    Counts { pointer: usize, size: usize },
     /// Ends the life of the memory `pointer` is the address of, which one
     /// of the allocating functions returned; a null `pointer` does nothing.
     Releases { pointer: usize },

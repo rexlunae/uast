@@ -71,6 +71,9 @@ impl ProgramLowering<'_> {
         };
         let mut fields = vec![];
         let mut offsets = vec![];
+        // The fields that are pointers, with their types: what each
+        // points at is stated once the record is made.
+        let mut pointers = vec![];
         for m in self.sema.entity(def).children.clone() {
             let EntityKind::Field(f) = self.sema.entity(m).kind.clone() else {
                 continue;
@@ -86,6 +89,9 @@ impl ProgramLowering<'_> {
                 return None;
             };
             offsets.push((name.clone(), *layout.fields.get(&m)?));
+            if value_type == ValueType::Pointer {
+                pointers.push((name.clone(), ty));
+            }
             fields.push(Field { name, value_type });
         }
         // A class with no data of its own is no record, but one that
@@ -138,6 +144,15 @@ impl ProgramLowering<'_> {
             return None;
         }
         self.take_type_name(name, base, number);
+        // What each pointer field is declared to point at, for the
+        // inference to check: one value, or a run of them.
+        let targets: std::collections::BTreeMap<String, ValueType> = pointers
+            .into_iter()
+            .filter_map(|(field, ty)| Some((field, self.pointee(ty)?)))
+            .collect();
+        if !targets.is_empty() {
+            self.program.claims.fields.insert(id, targets);
+        }
         if let Some(interface) = interface {
             self.implemented.insert(id, def);
             self.implementing.insert(
