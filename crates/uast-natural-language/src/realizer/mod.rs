@@ -338,6 +338,90 @@ impl<'a> Realizer<'a> {
             }
         }
 
+        // In French and Spanish object `wh`-questions (`Que voit le chien ?`,
+        // `¿Qué ve el perro?`, `¿A quién ve el perro?`), invert the finite verb
+        // before its subject immediately after the fronted interrogative `Obj`.
+        if matches!(language.as_str().split('-').next(), Some("fr" | "es")) {
+            let wh_obj_verbs: Vec<(usize, usize)> = analysis
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(v_idx, w)| {
+                    if w.upos != UPos::Verb {
+                        return None;
+                    }
+                    let has_wh_obj = analysis.words.iter().any(|dep| {
+                        dep.head == Some(v_idx)
+                            && dep.relation.relation == UniversalRelation::Obj
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::PRON_TYPE
+                                    && f.values.iter().any(|v| v.as_str() == "Int")
+                            })
+                    });
+                    let has_aux = analysis.words.iter().any(|dep| {
+                        dep.head == Some(v_idx) && dep.relation.relation == UniversalRelation::Aux
+                    });
+                    if !has_wh_obj || has_aux {
+                        return None;
+                    }
+                    let subj_idx = analysis.words.iter().position(|dep| {
+                        dep.head == Some(v_idx) && dep.relation.relation == UniversalRelation::Nsubj
+                    })?;
+                    Some((v_idx, subj_idx))
+                })
+                .collect();
+            for (v_idx, subj_idx) in wh_obj_verbs {
+                let in_subj = |idx: usize| -> bool {
+                    let mut curr = idx;
+                    let mut steps = 0;
+                    while steps < analysis.words.len() {
+                        if curr == subj_idx {
+                            return true;
+                        }
+                        let Some(h) = analysis.words[curr].head else {
+                            return false;
+                        };
+                        curr = h;
+                        steps += 1;
+                    }
+                    false
+                };
+                if let (Some(subj_start), Some(v_pos)) = (
+                    order.iter().position(|&idx| in_subj(idx)),
+                    order.iter().position(|&idx| idx == v_idx),
+                ) && subj_start < v_pos
+                {
+                    let subj_tokens: Vec<usize> =
+                        order.iter().copied().filter(|&idx| in_subj(idx)).collect();
+                    order.retain(|&idx| !in_subj(idx));
+                    // Place the subject subtree after the finite verb and any
+                    // post-verbal negator (`pas`), keeping preverbal `ne`/`no`
+                    // attached directly before the verb (`Que ne voit pas le
+                    // chien?`, `Qué no ve el perro?`).
+                    if let Some(new_v_pos) = order.iter().position(|&idx| idx == v_idx) {
+                        let mut insert_at = new_v_pos + 1;
+                        while let Some(&tok) = order.get(insert_at) {
+                            let w = &analysis.words[tok];
+                            if w.head == Some(v_idx)
+                                && w.relation.relation == UniversalRelation::Advmod
+                                && w.features.iter().any(|f| {
+                                    f.name == FeatureName::POLARITY
+                                        && f.values.iter().any(|v| v.as_str() == "Neg")
+                                })
+                            {
+                                insert_at += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        for (offset, tok) in subj_tokens.into_iter().enumerate() {
+                            order.insert(insert_at + offset, tok);
+                        }
+                    }
+                }
+            }
+        }
+
         // In German V2 clauses with an infinitival `Xcomp` (`Der Hund will das
         // Haus nicht sehen.`), place sentence negation `nicht` directly before
         // the final infinitive verb rather than before the object.
@@ -837,7 +921,14 @@ impl<'a> Realizer<'a> {
             // known: a fused run is one token, and its first word may not be
             // the one that opens it ("da me lo" is "dámelo"). A script without
             // case has no capital to put there.
-            if at == 0 && profile.orthography.cased {
+            let first_word_at = order
+                .iter()
+                .position(|&idx| {
+                    !(analysis.words[idx].upos == UPos::Punct
+                        && matches!(analysis.words[idx].form.as_str(), "¿" | "¡"))
+                })
+                .unwrap_or(0);
+            if at == first_word_at && profile.orthography.cased {
                 token = capitalized_for(&token, lang_base);
             }
             let punct_side = if width == 1 {
@@ -1215,7 +1306,23 @@ impl<'a> Realizer<'a> {
                                         .as_ref()
                                         .is_some_and(|c| c.as_str() == "uast:help"))
                         });
-                    if head_governed_by_ru_dat_verb {
+                    let head_governed_by_ru_ins_verb =
+                        analysis.words[role_head].head.is_some_and(|v_idx| {
+                            let v = &analysis.words[v_idx];
+                            v.upos == UPos::Verb
+                                && (v.lemma.as_deref() == Some("управлять")
+                                    || v.concept
+                                        .as_ref()
+                                        .is_some_and(|c| c.as_str() == "uast:manage"))
+                        });
+                    if head_governed_by_ru_ins_verb {
+                        features.retain(|f| {
+                            f.name != FeatureName::CASE
+                                && f.name != FeatureName::GENDER
+                                && f.name != FeatureName::ANIMACY
+                        });
+                        features.push("Case=Ins".parse().expect("Case=Ins"));
+                    } else if head_governed_by_ru_dat_verb {
                         features.retain(|f| {
                             f.name != FeatureName::CASE
                                 && f.name != FeatureName::GENDER
@@ -1714,9 +1821,13 @@ impl<'a> Realizer<'a> {
                         };
                         if name.as_str() != "Number"
                             && let Some(lemma) = dependent.lemma.as_ref()
-                            && let Some(subject) = self.catalog.lexicon.iter().find(|entry| {
-                                entry.language == *language && &entry.headword == lemma
-                            })
+                            && let Some(subject) = lexicon_entry_for_word(
+                                &self.catalog.lexicon,
+                                language,
+                                lemma,
+                                Some(dependent.upos),
+                                dependent.concept.as_ref(),
+                            )
                         {
                             let surface_readings: Vec<_> = if trust_surface_evidence {
                                 subject.matching_inflections(&dependent.form).collect()
@@ -3727,6 +3838,17 @@ fn assign_case(
                 {
                     return Some("Case=Dat".parse().expect("Case=Dat"));
                 }
+                if analysis.words[role_node].relation.relation == UniversalRelation::Obj
+                    && analysis.words[role_node].head.is_some_and(|h| {
+                        analysis.words[h].lemma.as_deref() == Some("управлять")
+                            || analysis.words[h]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:manage")
+                    })
+                {
+                    return Some("Case=Ins".parse().expect("Case=Ins"));
+                }
             }
             if lang_base == "de" {
                 let mut role_node = idx;
@@ -3755,23 +3877,25 @@ fn assign_case(
                     return Some("Case=Dat".parse().expect("Case=Dat"));
                 }
             }
-            if lang_base == "ce"
+            if matches!(lang_base, "ce" | "inh" | "av" | "lez")
                 && word.relation.relation == UniversalRelation::Nsubj
                 && word
                     .head
                     .is_some_and(|h| analysis.words[h].upos == UPos::Verb)
             {
                 let is_see = word.head.is_some_and(|h| {
-                    analysis.words[h].lemma.as_deref() == Some("га")
-                        || analysis.words[h]
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:see")
+                    matches!(
+                        analysis.words[h].lemma.as_deref(),
+                        Some("га" | "бихьизе" | "акун")
+                    ) || analysis.words[h]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:see")
                 });
                 return Some(
                     if is_see { "Case=Dat" } else { "Case=Erg" }
                         .parse()
-                        .expect("Chechen subject case"),
+                        .expect("Nakh-Dagestanian subject case"),
                 );
             }
             if lang_base == "ru"

@@ -615,6 +615,16 @@ impl<'a> Chunker<'a> {
             Vec::new()
         };
 
+        // Leading inverted question/exclamation marks (`¿`, `¡`) in Spanish.
+        let mut leading_punctuation = Vec::new();
+        while let Some((text, kind, span)) = tokens.first() {
+            if *kind == TokenKind::Symbol && matches!(text.as_str(), "¿" | "¡") {
+                leading_punctuation.push((text.clone(), *span));
+                tokens.remove(0);
+            } else {
+                break;
+            }
+        }
         // Punctuation goes after the clause and hangs from its root.
         let mut punctuation = Vec::new();
         while let Some((text, kind, span)) = tokens.last() {
@@ -726,6 +736,26 @@ impl<'a> Chunker<'a> {
                 keep
             });
         }
+        // In questions (`?`), prioritize a clause-opening interrogative pronoun
+        // candidate (`PronType=Int`, e.g. Russian `Что`, French `Qui`/`Que`,
+        // Esperanto `Kiu`) ahead of homographic relative/subordinator readings.
+        let has_question_cue = punctuation
+            .iter()
+            .any(|(mark, _)| matches!(mark.as_str(), "?" | "？" | "¿"));
+        if has_question_cue
+            && !word_candidates.is_empty()
+            && let Some(int_pos) = word_candidates[0].iter().position(|w| {
+                w.upos == UPos::Pron
+                    && w.features.iter().any(|f| {
+                        f.name == FeatureName::PRON_TYPE
+                            && f.values.iter().any(|v| v.as_str() == "Int")
+                    })
+            })
+            && int_pos > 0
+        {
+            let int_word = word_candidates[0].remove(int_pos);
+            word_candidates[0].insert(0, int_word);
+        }
         // The clause shape decides the reader, whatever the language's
         // segmentation: a verb-final language whose text is already tokenized --
         // Korean, whose particles are words of their own -- reads its phrases by
@@ -756,6 +786,25 @@ impl<'a> Chunker<'a> {
             }
         })?;
         attach_quoted_ccomps(&mut analysis, quoted_ccomps, false, self.catalog, language)?;
+        if !leading_punctuation.is_empty()
+            && let Some(root_idx) = analysis.words.iter().position(|w| w.head.is_none())
+        {
+            for (text, span) in leading_punctuation {
+                analysis.words.push(SyntacticWord {
+                    form: text.clone(),
+                    lemma: Some(text),
+                    upos: UPos::Punct,
+                    xpos: None,
+                    features: vec!["PunctSide=Ini".parse().expect("PunctSide=Ini")],
+                    head: Some(root_idx),
+                    relation: "punct".parse().expect("punct"),
+                    span: Some(span),
+                    misc: None,
+                    concept: None,
+                    morphemes: Vec::new(),
+                });
+            }
+        }
         if !supplementary_rel_spans.is_empty() {
             let nonrestrictive_heads: Vec<usize> = analysis
                 .words
@@ -3074,6 +3123,41 @@ impl<'a> Chunker<'a> {
                 *at += 1;
             }
         }
+        // Fronted interrogative object pronouns (`What does the dog see?`,
+        // `Was kann der Hund sehen?`, `Что собака видит?`, `Kion la hundo vidas?`).
+        let is_int_pron_word = |word: &Word| {
+            word.upos == UPos::Pron
+                && word.features.iter().any(|f| {
+                    f.name == FeatureName::PRON_TYPE && f.values.iter().any(|v| v.as_str() == "Int")
+                })
+        };
+        let is_modal_or_do_aux = |word: &Word| {
+            word.upos == UPos::Aux
+                && !self.profile.null_subject.allows(&word.features)
+                && (is_non_copula_aux(word)
+                    || matches!(
+                        word.lemma.as_str(),
+                        "do" | "can"
+                            | "could"
+                            | "will"
+                            | "would"
+                            | "shall"
+                            | "should"
+                            | "may"
+                            | "might"
+                            | "must"
+                    ))
+        };
+        let mut leading_int_obj: Option<usize> = None;
+        if with_subject
+            && leading_int_advs.is_empty()
+            && words.get(*at).is_some_and(is_int_pron_word)
+            && (words.get(*at + 1).is_some_and(is_modal_or_do_aux)
+                && self.starts_noun_phrase(words, *at + 2))
+        {
+            leading_int_obj = Some(*at);
+            *at += 1;
+        }
         // Subject-auxiliary inversion for yes/no and wh-questions in
         // non-null-subject languages (such as English and German):
         // *Is the house big?*, *Why is the house not big?*, *Does the child read
@@ -3194,6 +3278,17 @@ impl<'a> Chunker<'a> {
             for adv in leading_int_advs {
                 self.attach(nodes, adv, root, UniversalRelation::Advmod);
             }
+            if let Some(wh_obj) = leading_int_obj {
+                if nodes.iter().any(|dep| {
+                    dep.head == Some(root) && dep.relation.relation == UniversalRelation::Obj
+                }) {
+                    return Err(LanguageError::new(format!(
+                        "fronted interrogative object {:?} duplicates an explicit object",
+                        words[wh_obj].form
+                    )));
+                }
+                self.attach(nodes, wh_obj, root, UniversalRelation::Obj);
+            }
             return Ok(root);
         }
         // Verb-first polar questions in V2 languages (e.g. German
@@ -3234,6 +3329,17 @@ impl<'a> Chunker<'a> {
             for adv in leading_int_advs {
                 self.attach(nodes, adv, root, UniversalRelation::Advmod);
             }
+            if let Some(wh_obj) = leading_int_obj {
+                if nodes.iter().any(|dep| {
+                    dep.head == Some(root) && dep.relation.relation == UniversalRelation::Obj
+                }) {
+                    return Err(LanguageError::new(format!(
+                        "fronted interrogative object {:?} duplicates an explicit object",
+                        words[wh_obj].form
+                    )));
+                }
+                self.attach(nodes, wh_obj, root, UniversalRelation::Obj);
+            }
             return Ok(root);
         }
         let starts_clitic_only = words.get(*at).is_some_and(|word| {
@@ -3251,6 +3357,169 @@ impl<'a> Chunker<'a> {
         });
         let mut opening = None;
         let mut ru_poss_root = None;
+        // Inverted object `wh`-questions (`Was sieht der Hund?`, `Wen sieht der
+        // Hund?`, `Wem hilft das Kind?`, `Что видит собака?`, `Кого видит
+        // собака?`, `Кому помогает ребёнок?`, `Кем управляет человек?`,
+        // `Que voit le chien ?`, `¿Qué ve el perro?`, `¿A quién ve el perro?`).
+        if with_subject && leading_int_obj.is_none() && leading_int_advs.is_empty() {
+            let lang_base = language.as_str().split('-').next().unwrap_or("");
+            let es_personal_a_wh = lang_base == "es"
+                && words
+                    .get(*at)
+                    .is_some_and(|w| w.upos == UPos::Adp && w.lemma.eq_ignore_ascii_case("a"))
+                && words.get(*at + 1).is_some_and(is_int_pron_word)
+                && words.get(*at + 2).is_some_and(|w| w.upos == UPos::Verb)
+                && self.starts_noun_phrase(words, *at + 3);
+            let bare_wh_verb_np = !es_personal_a_wh
+                && words.get(*at).is_some_and(is_int_pron_word)
+                && words.get(*at + 1).is_some_and(|w| w.upos == UPos::Verb)
+                && self.starts_noun_phrase(words, *at + 2);
+            if es_personal_a_wh || bare_wh_verb_np {
+                let saved_at = *at;
+                let saved_nodes = nodes.to_vec();
+                let (adp_opt, wh_idx, verb_idx) = if es_personal_a_wh {
+                    (Some(*at), *at + 1, *at + 2)
+                } else {
+                    (None, *at, *at + 1)
+                };
+                let is_ru_like_verb = lang_base == "ru"
+                    && (words[verb_idx].lemma.as_str() == "нравиться"
+                        || words[verb_idx]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:like"));
+                if !is_ru_like_verb {
+                    *at = verb_idx + 1;
+                    if let Ok(post_np) =
+                        self.noun_phrase_after_predicate(words, nodes, at, language)
+                    {
+                        let verb_requires_plur = self
+                            .catalog
+                            .lexicon
+                            .get(words[verb_idx].lexeme_index)
+                            .is_some_and(|entry| {
+                                let matching: Vec<_> = entry
+                                    .matching_inflections(&words[verb_idx].form)
+                                    .filter(|inf| {
+                                        !inf.features.iter().any(|f| {
+                                            f.name == FeatureName::VERB_FORM
+                                                && f.values.iter().any(|v| v.as_str() == "Inf")
+                                        })
+                                    })
+                                    .collect();
+                                !matching.is_empty()
+                                    && matching.iter().all(|inf| {
+                                        inf.features.iter().any(|f| {
+                                            f.name == FeatureName::NUMBER
+                                                && f.values.contains(&FeatureValue::PLUR)
+                                                && !f.values.contains(&FeatureValue::SING)
+                                        })
+                                    })
+                            });
+                        let wh_is_sing_only = words[wh_idx].features.iter().any(|f| {
+                            f.name == FeatureName::NUMBER
+                                && f.values.contains(&FeatureValue::SING)
+                                && !f.values.contains(&FeatureValue::PLUR)
+                        });
+                        let agreement_forces_obj = verb_requires_plur && wh_is_sing_only;
+                        let wh_is_obj = if adp_opt.is_some() || agreement_forces_obj {
+                            true
+                        } else if matches!(lang_base, "fr" | "es") {
+                            words[wh_idx]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:what")
+                        } else if matches!(lang_base, "de" | "ru" | "eo") {
+                            let wh_cannot_be_subj = self
+                                .nominal_case(
+                                    words,
+                                    nodes,
+                                    wh_idx,
+                                    UniversalRelation::Nsubj,
+                                    language,
+                                )
+                                .ok()
+                                .flatten()
+                                == Some(false);
+                            let post_is_nom_only = self
+                                .nominal_case(
+                                    words,
+                                    nodes,
+                                    post_np,
+                                    UniversalRelation::Nsubj,
+                                    language,
+                                )
+                                .ok()
+                                .flatten()
+                                != Some(false)
+                                && self
+                                    .nominal_case(
+                                        words,
+                                        nodes,
+                                        post_np,
+                                        UniversalRelation::Obj,
+                                        language,
+                                    )
+                                    .ok()
+                                    .flatten()
+                                    == Some(false);
+                            wh_cannot_be_subj || post_is_nom_only
+                        } else {
+                            false
+                        };
+                        if wh_is_obj {
+                            nodes[verb_idx].head = None;
+                            nodes[verb_idx].relation = "root".parse().expect("a relation");
+                            if let Some(adp_idx) = adp_opt {
+                                nodes[adp_idx].concept =
+                                    Some("uast:personal_a".parse().expect("uast:personal_a"));
+                                self.attach(nodes, adp_idx, wh_idx, UniversalRelation::Case);
+                            }
+                            self.attach(nodes, wh_idx, verb_idx, UniversalRelation::Obj);
+                            self.attach(nodes, post_np, verb_idx, UniversalRelation::Nsubj);
+                            while *at < words.len() {
+                                if words[*at].upos == UPos::Adp {
+                                    let obl = self.adpositional_phrase_after_predicate(
+                                        words, nodes, at, language,
+                                    )?;
+                                    self.attach(nodes, obl, verb_idx, UniversalRelation::Obl);
+                                } else if words[*at].upos == UPos::Adv {
+                                    let adv = *at;
+                                    *at += 1;
+                                    self.attach(nodes, adv, verb_idx, UniversalRelation::Advmod);
+                                } else {
+                                    break;
+                                }
+                            }
+                            add_mood_int(&mut nodes[verb_idx].features);
+                            ru_poss_root = Some(verb_idx);
+                        }
+                    }
+                }
+                if ru_poss_root.is_none() {
+                    *at = saved_at;
+                    nodes.clone_from_slice(&saved_nodes);
+                }
+            }
+        }
+        // Non-inverted fronted object `wh`-questions (`Kion la hundo vidas?`,
+        // `Kiun la hundo vidas?`, `Что собака видит?`, `Кого собака видит?`).
+        if with_subject
+            && ru_poss_root.is_none()
+            && leading_int_obj.is_none()
+            && !self.profile.order.verb_second
+            && words.get(*at).is_some_and(is_int_pron_word)
+            && match words.get(*at + 1).map(|w| w.upos) {
+                Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => true,
+                Some(UPos::Adj) => words
+                    .get(*at + 2)
+                    .is_some_and(|w| matches!(w.upos, UPos::Noun | UPos::Propn)),
+                _ => false,
+            }
+        {
+            leading_int_obj = Some(*at);
+            *at += 1;
+        }
         // Russian locative-existential possession (`У собаки есть дом.`,
         // `У собаки нет дома.`, `У ребёнка была книга.`, `У ребёнка не было
         // книги.`, `У собаки будет дом.`, `У меня есть книга.`): analyzes
@@ -3626,6 +3895,18 @@ impl<'a> Chunker<'a> {
         }
         for adv in leading_int_advs {
             self.attach(nodes, adv, root, UniversalRelation::Advmod);
+            add_mood_int(&mut nodes[root].features);
+        }
+        if let Some(wh_obj) = leading_int_obj {
+            if nodes.iter().any(|dep| {
+                dep.head == Some(root) && dep.relation.relation == UniversalRelation::Obj
+            }) {
+                return Err(LanguageError::new(format!(
+                    "fronted interrogative object {:?} duplicates an explicit object",
+                    words[wh_obj].form
+                )));
+            }
+            self.attach(nodes, wh_obj, root, UniversalRelation::Obj);
             add_mood_int(&mut nodes[root].features);
         }
         let also_concept: uast_core::ConceptId = "uast:also".parse().expect("uast:also");
@@ -5857,8 +6138,10 @@ impl<'a> Chunker<'a> {
             // A relative clause narrows the noun: the marker is the subject of
             // the clause when none follows it, and its object when one does.
             if words.get(*at).is_some_and(|word| {
-                self.profile.relatives.contains(&word.lemma)
-                    || self.profile.relatives.contains(&word.form.to_lowercase())
+                !word.features.iter().any(|f| {
+                    f.name == FeatureName::PRON_TYPE && f.values.iter().any(|v| v.as_str() == "Int")
+                }) && (self.profile.relatives.contains(&word.lemma)
+                    || self.profile.relatives.contains(&word.form.to_lowercase()))
             }) {
                 let saved_at = *at;
                 let saved_nodes = nodes.to_vec();
@@ -6350,6 +6633,7 @@ impl<'a> Chunker<'a> {
         let base_lang = language.as_str().split('-').next();
         let gen_case: Feature = "Case=Gen".parse().expect("Case=Gen");
         let dat_case: Feature = "Case=Dat".parse().expect("Case=Dat");
+        let ins_case: Feature = "Case=Ins".parse().expect("Case=Ins");
         let par_case: Feature = "Case=Par".parse().expect("Case=Par");
         let nom_case: Feature = "Case=Nom".parse().expect("Case=Nom");
         let erg_case: Feature = "Case=Erg".parse().expect("Case=Erg");
@@ -6532,7 +6816,16 @@ impl<'a> Chunker<'a> {
                         .is_some_and(|c| c.as_str() == "uast:help")
                         || matches!(nodes[head].lemma.as_deref(), Some("помогать" | "helfen"))
                 });
-            let is_ce_dat_subj = base_lang == Some("ce")
+            let is_ru_ins_obj_verb = base_lang == Some("ru")
+                && nodes[role_node].relation.relation == UniversalRelation::Obj
+                && nodes[role_node].head.is_some_and(|head| {
+                    nodes[head]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:manage")
+                        || nodes[head].lemma.as_deref() == Some("управлять")
+                });
+            let is_ce_dat_subj = matches!(base_lang, Some("ce" | "inh" | "av" | "lez"))
                 && nodes[noun].relation.relation == UniversalRelation::Nsubj
                 && nodes[noun].head.is_some_and(|head| {
                     nodes[head].upos == UPos::Verb
@@ -6540,9 +6833,12 @@ impl<'a> Chunker<'a> {
                             .concept
                             .as_ref()
                             .is_some_and(|c| c.as_str() == "uast:see")
-                            || nodes[head].lemma.as_deref() == Some("га"))
+                            || matches!(
+                                nodes[head].lemma.as_deref(),
+                                Some("га" | "бихьизе" | "акун")
+                            ))
                 });
-            let is_ce_erg_subj = base_lang == Some("ce")
+            let is_ce_erg_subj = matches!(base_lang, Some("ce" | "inh" | "av" | "lez"))
                 && !is_ce_dat_subj
                 && nodes[noun].relation.relation == UniversalRelation::Nsubj
                 && nodes[noun]
@@ -6609,6 +6905,7 @@ impl<'a> Chunker<'a> {
                 && !is_ru_gen_obj_verb
                 && !is_ru_have_neg_obj
                 && !is_dat_obj_verb
+                && !is_ru_ins_obj_verb
                 && matches!(
                     nodes[noun].relation.relation,
                     UniversalRelation::Nsubj | UniversalRelation::Obj
@@ -6649,6 +6946,8 @@ impl<'a> Chunker<'a> {
                 || is_ru_have_neg_obj
             {
                 Some(&gen_case)
+            } else if is_ru_ins_obj_verb {
+                Some(&ins_case)
             } else if is_ru_dative_experiencer_subj
                 || is_ru_like_subj
                 || is_dat_obj_verb
