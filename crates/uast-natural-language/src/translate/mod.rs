@@ -588,6 +588,7 @@ impl Translator {
             .parse()
             .expect("uast:direct_object_marker");
         let by_agent_concept: ConceptId = "uast:by_agent".parse().expect("uast:by_agent");
+        let loc_copula_concept: ConceptId = "uast:loc_copula".parse().expect("uast:loc_copula");
         let pass_aux_concept: ConceptId = "uast:pass_aux".parse().expect("uast:pass_aux");
         let have_aux_concept: ConceptId = "uast:have_aux".parse().expect("uast:have_aux");
         let voice_pass_feature: Feature = "Voice=Pass".parse().expect("Voice=Pass");
@@ -1440,6 +1441,40 @@ impl Translator {
                 }
             }
         }
+        // Spanish locative copula (`estar`) alignment:
+        // - Lowering from Spanish `estar` (`uast:loc_copula`) into non-Spanish
+        //   targets maps back to `ConceptId::COPULA` (`is`/`ist`/`est`/`estas`).
+        // - Lowering into Spanish maps a copula whose predicate head carries a
+        //   `Case` adposition (`en la casa`) to `uast:loc_copula` (`está`/`están`).
+        let mut rewritten_cop_indices = std::collections::HashSet::new();
+        for idx in 0..out.words.len() {
+            if out.words[idx].relation.relation != UniversalRelation::Cop {
+                continue;
+            }
+            if from_base == "es"
+                && to_base != "es"
+                && out.words[idx].concept.as_ref() == Some(&loc_copula_concept)
+            {
+                out.words[idx].concept = Some(ConceptId::COPULA);
+                rewritten_cop_indices.insert(idx);
+            } else if to_base == "es"
+                && out.words[idx].concept.as_ref() == Some(&ConceptId::COPULA)
+                && out.words[idx].head.is_some_and(|head| {
+                    out.words.iter().any(|dep| {
+                        dep.head == Some(head)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep.upos == UPos::Adp
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
+                    })
+                })
+            {
+                out.words[idx].concept = Some(loc_copula_concept.clone());
+                rewritten_cop_indices.insert(idx);
+            }
+        }
         let mut rewritten_pass_aux_indices = std::collections::HashSet::new();
         for (aux_idx, new_concept) in rewrite_pass_aux_to {
             rewritten_pass_aux_indices.insert(aux_idx);
@@ -1871,8 +1906,9 @@ impl Translator {
                 });
                 out.words[at].features.extend(carried.iter().cloned());
             }
-            if out.words[at].upos == UPos::Adv
-                && out.words[at].concept.as_ref() == Some(&most_concept)
+            if ((out.words[at].upos == UPos::Adv
+                && out.words[at].concept.as_ref() == Some(&most_concept))
+                || out.words[at].upos == UPos::Num)
                 && to_base != "ru"
             {
                 out.words[at].features.retain(|f| {
@@ -1948,35 +1984,36 @@ impl Translator {
             if word_features.contains(&past_feature) {
                 source_past_origins.insert(at);
             }
-            let entry = (!rewritten_pass_aux_indices.contains(&at))
-                .then(|| self.choose(from, to, &lemma, &word_features, lexicon))
-                .flatten()
-                .filter(|(_, _, phrase)| {
-                    // Do not let an untyped phrase override (such as `de->en`
-                    // `("der", "the")` or `fr->en` `("le", "the")`) clobber a
-                    // different part of speech (e.g. relative/object pronoun
-                    // `UPos::Pron`) when the target lexicon knows `phrase.to`
-                    // exclusively under another UPos and the word carries a
-                    // semantic concept.
-                    if phrase.upos.is_some() || out.words[at].concept.is_none() {
-                        return true;
-                    }
-                    let word_upos = out.words[at].upos;
-                    let mut saw_any = false;
-                    let mut saw_matching_upos = false;
-                    for lex in lexicon {
-                        if lex.language.is_compatible_with(to)
-                            && lex.headword.eq_ignore_ascii_case(&phrase.to)
-                        {
-                            saw_any = true;
-                            if lex.upos.is_none() || lex.upos == Some(word_upos) {
-                                saw_matching_upos = true;
-                                break;
-                            }
+            let entry = (!rewritten_pass_aux_indices.contains(&at)
+                && !rewritten_cop_indices.contains(&at))
+            .then(|| self.choose(from, to, &lemma, &word_features, lexicon))
+            .flatten()
+            .filter(|(_, _, phrase)| {
+                // Do not let an untyped phrase override (such as `de->en`
+                // `("der", "the")` or `fr->en` `("le", "the")`) clobber a
+                // different part of speech (e.g. relative/object pronoun
+                // `UPos::Pron`) when the target lexicon knows `phrase.to`
+                // exclusively under another UPos and the word carries a
+                // semantic concept.
+                if phrase.upos.is_some() || out.words[at].concept.is_none() {
+                    return true;
+                }
+                let word_upos = out.words[at].upos;
+                let mut saw_any = false;
+                let mut saw_matching_upos = false;
+                for lex in lexicon {
+                    if lex.language.is_compatible_with(to)
+                        && lex.headword.eq_ignore_ascii_case(&phrase.to)
+                    {
+                        saw_any = true;
+                        if lex.upos.is_none() || lex.upos == Some(word_upos) {
+                            saw_matching_upos = true;
+                            break;
                         }
                     }
-                    !saw_any || saw_matching_upos
-                });
+                }
+                !saw_any || saw_matching_upos
+            });
             let mut resolved_lexically = false;
             let mut drop_nara_copula = false;
             let mut drop_i_adj_copula = false;
@@ -2458,28 +2495,27 @@ impl Translator {
             if inherits_noun_gender {
                 carried.retain(|feature| feature.name != FeatureName::GENDER);
             }
-            // Oblique nominal case is governed by the target adposition
-            // (`with me` Acc in English vs `mit mir` Dat in German), not the
-            // source adposition — unless the oblique is a bare instrumental
-            // passive agent (`Дом видится собакой.`).
-            let is_adp_governed_obl = out.words[at].relation.relation == UniversalRelation::Obl
-                && out.words.iter().any(|dep| {
-                    dep.head == Some(at)
-                        && dep.relation.relation == UniversalRelation::Case
-                        && dep.upos == UPos::Adp
-                        && !drop_by_agent.contains(
-                            &out.words
-                                .iter()
-                                .position(|w| std::ptr::eq(w, dep))
-                                .unwrap_or(usize::MAX),
-                        )
-                        && !drop_than_adp.contains(
-                            &out.words
-                                .iter()
-                                .position(|w| std::ptr::eq(w, dep))
-                                .unwrap_or(usize::MAX),
-                        )
-                });
+            // Adposition-governed nominal case (both obliques like `mit mir` and
+            // locative predicates like `im Haus` / `в доме`) is governed by the
+            // target adposition, not the source adposition — unless the oblique
+            // is a bare instrumental passive agent (`Дом видится собакой.`).
+            let is_adp_governed_obl = out.words.iter().any(|dep| {
+                dep.head == Some(at)
+                    && dep.relation.relation == UniversalRelation::Case
+                    && dep.upos == UPos::Adp
+                    && !drop_by_agent.contains(
+                        &out.words
+                            .iter()
+                            .position(|w| std::ptr::eq(w, dep))
+                            .unwrap_or(usize::MAX),
+                    )
+                    && !drop_than_adp.contains(
+                        &out.words
+                            .iter()
+                            .position(|w| std::ptr::eq(w, dep))
+                            .unwrap_or(usize::MAX),
+                    )
+            });
             if is_adp_governed_obl {
                 carried.retain(|feature| feature.name != FeatureName::CASE);
             }
@@ -2642,7 +2678,7 @@ impl Translator {
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
                     }
-                } else if to_base == "ur" {
+                } else if matches!(to_base, "ur" | "ps") {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
@@ -2666,7 +2702,7 @@ impl Translator {
                         ("？" | "?", _) => Some("؟"),
                         _ => None,
                     }
-                } else if matches!(to_base, "hi" | "bn" | "pa" | "ne") {
+                } else if matches!(to_base, "hi" | "bn" | "pa" | "ne" | "or") {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
@@ -2860,9 +2896,24 @@ impl Translator {
                     }
                     cop_features
                 };
+                let is_locative_pred = to_base == "es"
+                    && out.words.iter().any(|dep| {
+                        dep.head == Some(root_idx)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep.upos == UPos::Adp
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
+                    });
+                let cop_concept = if is_locative_pred {
+                    &loc_copula_concept
+                } else {
+                    &ConceptId::COPULA
+                };
                 let Some(target_expr) = self.choose_concept(
                     to,
-                    &ConceptId::COPULA,
+                    cop_concept,
                     UPos::Aux,
                     UniversalRelation::Cop,
                     &cop_features,
@@ -2884,7 +2935,7 @@ impl Translator {
                     language: to,
                     lemma: &target_expr.lemma,
                     upos: target_expr.upos.or(Some(UPos::Aux)),
-                    concept: Some(&ConceptId::COPULA),
+                    concept: Some(cop_concept),
                     entry: None,
                 };
                 let writeable = says.writeable(&features);
@@ -2912,7 +2963,7 @@ impl Translator {
                     },
                     span: None,
                     misc: None,
-                    concept: Some(ConceptId::COPULA),
+                    concept: Some(cop_concept.clone()),
                     morphemes: Vec::new(),
                 });
                 origins.push(None);

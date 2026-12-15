@@ -103,7 +103,7 @@ fn arabic_shares_its_script_with_persian_and_urdu_so_a_letter_names_no_language(
         .iter()
         .map(|hypothesis| hypothesis.tag().as_str())
         .collect();
-    assert_eq!(tags, ["ar", "fa", "ur"], "one script, three claimants");
+    assert_eq!(tags, ["ar", "fa", "ps", "ur"], "one script, four claimants");
     // One Arabic headword decides it: `كتاب` is Arabic's word.
     let analysis = uast_natural_language::NaturalLanguageParser::parse("كتاب");
     assert!(analysis.is_decided());
