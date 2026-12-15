@@ -3393,8 +3393,12 @@ fn regex_edges_are_as_the_standard_library_has_them() {
 int main() {
     int r = 0;
     std::regex not_digit("[\\D_]");
+    std::regex trailing("[\\D-]");
+    std::regex escaped("[\\D\\-0]");
     if (std::regex_match("x", not_digit) && std::regex_match("_", not_digit) &&
-        !std::regex_match("5", not_digit)) r |= 1;
+        !std::regex_match("5", not_digit) && std::regex_match("-", trailing) &&
+        !std::regex_match("5", trailing) && std::regex_match("0", escaped) &&
+        std::regex_match("-", escaped) && !std::regex_match("5", escaped)) r |= 1;
     std::regex word("[^\\W]");
     if (std::regex_match("_", word) && !std::regex_match(" ", word)) r |= 2;
     std::regex not_space("[\\S]");
@@ -3414,6 +3418,44 @@ int main() {
 }
 "##,
     );
+}
+
+/// A range that starts with a class escape, as `[\D-0]` or `[\w-z]`,
+/// is not a pattern: the C++ library throws `regex_error`, and the model
+/// refuses it where the regex is made.
+#[test]
+fn a_range_from_a_class_escape_is_refused() {
+    for pattern in ["[\\\\D-0]", "[\\\\w-z]"] {
+        let source =
+            format!("#include <regex>\nint main() {{ std::regex r(\"{pattern}\"); return 0; }}\n");
+        let mut files = Memory(HashMap::from([(PathBuf::from("main.cc"), source)]));
+        let config = Config {
+            cplusplus: true,
+            standard_headers: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+        let mut program = lowered.program;
+        program.body.push(Statement::Evaluate {
+            value: Expression::new(
+                ExpressionKind::Call {
+                    function: lowered.entry.clone(),
+                    arguments: vec![],
+                },
+                Span::EMPTY,
+            ),
+        });
+        let error = uast_eval::Interpreter::new(uast_eval::BareHost)
+            .run(program)
+            .expect_err(pattern);
+        assert!(
+            format!("{:?}", error.value).contains("abort"),
+            "{pattern}: {:?}",
+            error.value
+        );
+    }
 }
 
 /// uast's `<regex>` model finds what the C++ library finds: the first
