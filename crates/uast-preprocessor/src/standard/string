@@ -31,11 +31,19 @@ class basic_string {
     size_t __reserved = 0;
 
     void __made(size_t count) {
+        /* Past what it has held, the storage grows to twice that first
+           and is cut back, so a string built a character at a time is
+           grown in place (amortized), as a library's capacity does. */
+        if (count > __reserved) {
+            size_t room = __reserved * 2;
+            if (room < count) {
+                room = count;
+            }
+            __run = static_cast<CharT *>(__uast_run_resize(__run, (room + 1) * sizeof(CharT)));
+            __reserved = room;
+        }
         __run = static_cast<CharT *>(__uast_run_resize(__run, (count + 1) * sizeof(CharT)));
         __run[count] = CharT();
-        if (count > __reserved) {
-            __reserved = count;
-        }
     }
     static size_t __length(const CharT *text) {
         size_t count = 0;

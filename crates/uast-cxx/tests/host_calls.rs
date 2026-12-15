@@ -442,3 +442,77 @@ int main(int argc, char** argv) {
         fs::read_to_string(Path::new(&dir_c).join("out.txt")).unwrap()
     );
 }
+
+/// File streams opened, reopened and opened for update as the C++
+/// library's are: `in | out` keeps what the file holds, `open` on a
+/// stream already open fails and keeps its file, and an input stream
+/// reopened after a partial or a failed read reads the new file from
+/// its start. A large file is copied through `rdbuf()` in time near
+/// linear in its size.
+#[test]
+fn file_streams_reopen_and_update_as_the_library_does() {
+    let source = r##"
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+int main(int argc, char** argv) {
+    std::string dir = argv[1];
+    { std::ofstream a(dir + "/update.txt"); a << "abcdef"; }
+    { std::ofstream u(dir + "/update.txt", std::ios::in | std::ios::out); u << "X"; }
+    { std::ofstream b(dir + "/backup.txt"); b << "keep"; }
+    {
+        std::ofstream current(dir + "/current.txt");
+        current.open(dir + "/backup.txt");
+        std::cout << "second open failed " << current.fail() << "\n";
+        current.write("c", 1);
+    }
+    { std::ofstream t(dir + "/two.txt"); t << "cd"; }
+    std::ifstream in(dir + "/update.txt");
+    int first = in.get();
+    in.close();
+    in.open(dir + "/two.txt");
+    int reopened = in.get();
+    std::string word;
+    while (in >> word) {}
+    in.close();
+    in.open(dir + "/update.txt");
+    std::cout << (char)first << (char)reopened << " " << in.good() << (char)in.get() << "\n";
+    {
+        std::ofstream big(dir + "/big.txt");
+        std::string line(99, 'x');
+        for (int i = 0; i < 2000; i++) big << line << "\n";
+    }
+    std::ifstream big(dir + "/big.txt");
+    std::stringstream copy;
+    copy << big.rdbuf();
+    std::string all = copy.str();
+    std::istringstream lines(all);
+    std::string line;
+    int count = 0;
+    while (std::getline(lines, line)) count++;
+    std::cout << all.size() << " " << count << "\n";
+    return 0;
+}
+"##;
+    let mut runs = vec![];
+    for name in ["reopen-compiled", "reopen-evaluated"] {
+        let dir = scratch(name);
+        let (status, out, error) = if name == "reopen-compiled" {
+            compiled_apart("reopen", source, &[&dir])
+        } else {
+            evaluated_apart(source, &[&dir])
+        };
+        let read = |file: &str| fs::read_to_string(Path::new(&dir).join(file)).unwrap();
+        runs.push((
+            status,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(error).unwrap(),
+            read("update.txt"),
+            read("backup.txt"),
+            read("current.txt"),
+        ));
+    }
+    assert_eq!(runs[1], runs[0]);
+    assert_eq!(runs[1].3, "Xbcdef");
+}
