@@ -1,0 +1,2 @@
+/* uast's model of <cassert>. */
+#include <assert.h>

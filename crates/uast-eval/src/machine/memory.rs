@@ -28,6 +28,10 @@ pub(crate) struct Memory {
     /// The blocks each block has held. One held by something else since
     /// stays listed, which [`owner`](Self::owner) tells apart.
     held: HashMap<u64, Vec<u64>>,
+    /// How many bytes from each live block's start no other block takes:
+    /// what it was made with, which a shrink leaves it, so that it grows
+    /// back in place as far as that (a `Vec` within its capacity).
+    room: HashMap<u64, u64>,
     /// Where `errno` is, once the program has asked.
     pub(crate) errno: Option<u64>,
     /// The program's arguments, its name first, for a C `main`.
@@ -44,6 +48,7 @@ impl Default for Memory {
             frames: vec![vec![]],
             owner: HashMap::new(),
             held: HashMap::new(),
+            room: HashMap::new(),
             errno: None,
             arguments: vec![],
             argv: None,
@@ -68,6 +73,7 @@ impl Memory {
         // pointer one past this block from naming the next one.
         self.next = start.checked_add(size)?.checked_add(1)?;
         self.blocks.insert(start, vec![0; length]);
+        self.room.insert(start, size);
         let frame = self.frames.len() - 1;
         self.frames[frame].push(start);
         self.owner.insert(start, Holder::Frame(frame));
@@ -94,6 +100,11 @@ impl Memory {
         self.blocks.get(&address).map(|b| b.len() as u64)
     }
 
+    /// The size of the live block that starts at `address`.
+    pub(crate) fn block_size(&self, address: u64) -> Option<u64> {
+        self.blocks.get(&address).map(|b| b.len() as u64)
+    }
+
     /// The bytes from `address` to the end of its block.
     pub(crate) fn rest(&self, address: u64) -> Option<&[u8]> {
         let (start, at) = self.locate(address, 0)?;
@@ -104,6 +115,7 @@ impl Memory {
     /// whether there was one.
     pub(crate) fn free(&mut self, address: u64) -> bool {
         self.owner.remove(&address);
+        self.room.remove(&address);
         if self.blocks.remove(&address).is_none() {
             return false;
         }
@@ -113,6 +125,7 @@ impl Memory {
                 if self.owner.get(&at) == Some(&Holder::Block(holder)) {
                     self.owner.remove(&at);
                     self.blocks.remove(&at);
+                    self.room.remove(&at);
                     ending.push(at);
                 }
             }
@@ -157,18 +170,100 @@ impl Memory {
             }
             None => {}
         }
-        // What the old block held goes with its bytes.
+        // What the old block held goes with its bytes, but what only the
+        // bytes cut off held (an owner in an element a shrink removed)
+        // ends with them, as a `Vec`'s truncated elements drop.
+        let mut ended = vec![];
         if let Some(held) = self.held.remove(&address) {
-            for child in &held {
-                if self.owner.get(child) == Some(&Holder::Block(address)) {
-                    self.owner.insert(*child, Holder::Block(at));
+            let mut kept_held = vec![];
+            for child in held {
+                if self.owner.get(&child) != Some(&Holder::Block(address)) {
+                    continue;
+                }
+                if holds(&old, kept.., child) && !holds(&old, ..kept, child) {
+                    ended.push(child);
+                } else {
+                    self.owner.insert(child, Holder::Block(at));
+                    kept_held.push(child);
                 }
             }
-            self.held.insert(at, held);
+            self.held.insert(at, kept_held);
         }
         self.owner.remove(&address);
         self.blocks.remove(&address);
+        self.room.remove(&address);
+        for child in ended {
+            self.free(child);
+        }
         Some((at, kept as u64))
+    }
+
+    /// Cuts the block that starts at `address` to its first `size` bytes,
+    /// where it is: what is in them stays where it was, as a `Vec`'s
+    /// elements do when it is truncated, and what only the bytes cut off
+    /// held ends with them. Whether there is such a block, no shorter.
+    pub(crate) fn shrink(&mut self, address: u64, size: u64) -> bool {
+        let Ok(size) = usize::try_from(size) else {
+            return false;
+        };
+        let Some(block) = self.blocks.get_mut(&address) else {
+            return false;
+        };
+        if size > block.len() {
+            return false;
+        }
+        let old = std::mem::take(block);
+        block.extend_from_slice(&old[..size]);
+        let mut ended = vec![];
+        if let Some(held) = self.held.get_mut(&address) {
+            held.retain(|child| {
+                let cut = holds(&old, size.., *child) && !holds(&old, ..size, *child);
+                if cut {
+                    ended.push(*child);
+                }
+                !cut
+            });
+        }
+        for child in ended {
+            if self.owner.get(&child) == Some(&Holder::Block(address)) {
+                self.free(child);
+            }
+        }
+        true
+    }
+
+    /// Lengthens the block that starts at `address` to `size` bytes where
+    /// it is, the new bytes zero, when no other block takes them: a block
+    /// that was once that long (a run reserved, then cut back). Whether it
+    /// did.
+    pub(crate) fn grow(&mut self, address: u64, size: u64) -> bool {
+        let Ok(length) = usize::try_from(size) else {
+            return false;
+        };
+        if self.room.get(&address).is_none_or(|room| size > *room) {
+            return false;
+        }
+        match self.blocks.get_mut(&address) {
+            Some(block) if length >= block.len() => {
+                block.resize(length, 0);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves the block that starts at `address` to the frame `frame` when a
+    /// frame deeper than it holds the block: an owner made in a loop or a
+    /// call and written to a binding of an outer frame lives as long as
+    /// that binding does.
+    pub(crate) fn settle(&mut self, address: u64, frame: usize) {
+        if let Some(Holder::Frame(held)) = self.owner.get(&address).copied()
+            && held > frame
+            && frame < self.frames.len()
+        {
+            self.owner.insert(address, Holder::Frame(frame));
+            self.frames[frame].push(address);
+        }
     }
 
     /// Ends the block that starts at `address` when the block `part`
@@ -291,6 +386,17 @@ impl Memory {
     }
 }
 
+/// Whether the pointer-sized slots of `block` (counted from its start)
+/// that lie in `range` hold the address `at`: where an owner in them keeps
+/// the block it holds.
+fn holds(block: &[u8], range: impl std::ops::RangeBounds<usize>, at: u64) -> bool {
+    let at = at.to_le_bytes();
+    block
+        .chunks_exact(at.len())
+        .enumerate()
+        .any(|(i, slot)| range.contains(&(i * at.len())) && slot == at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +438,28 @@ mod tests {
         assert!(memory.read(inner, 1).is_none(), "ended with its holder");
         assert!(memory.read(innermost, 1).is_some(), "taken out before");
         assert_eq!(memory.live(), 1);
+    }
+
+    #[test]
+    fn a_shrink_ends_what_only_the_cut_bytes_held() {
+        let mut memory = Memory::default();
+        let run = memory.allocate(16, 8).unwrap();
+        let first = memory.allocate(8, 8).unwrap();
+        let second = memory.allocate(8, 8).unwrap();
+        memory
+            .write(run, 8)
+            .unwrap()
+            .copy_from_slice(&first.to_le_bytes());
+        memory
+            .write(run + 8, 8)
+            .unwrap()
+            .copy_from_slice(&second.to_le_bytes());
+        assert!(memory.hold(run, first) && memory.hold(run + 8, second));
+        let (moved, kept) = memory.replace(run, 8, 8).unwrap();
+        assert_eq!(kept, 8);
+        assert_eq!(memory.holder(first), Some(moved), "kept with its slot");
+        assert!(memory.read(second, 1).is_none(), "ended with its slot");
+        assert_eq!(memory.live(), 2);
     }
 
     #[test]
