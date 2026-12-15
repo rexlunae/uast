@@ -1109,6 +1109,20 @@ fn detection_only_language(code: &LanguageTag) -> Option<Language> {
             ScriptKind::Abugida,
             "ក",
         ),
+        "lo" => (
+            "Lao",
+            LanguageFamily::Family("taik1256".parse().ok()?),
+            WritingSystem::Lao,
+            ScriptKind::Abugida,
+            "ກ",
+        ),
+        "ha" => (
+            "Hausa",
+            LanguageFamily::AfroAsiatic,
+            WritingSystem::Latin,
+            ScriptKind::Alphabet,
+            "a",
+        ),
         "tk" => (
             "Turkmen",
             LanguageFamily::Turkic,
