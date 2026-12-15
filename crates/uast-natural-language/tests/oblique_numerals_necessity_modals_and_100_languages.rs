@@ -285,7 +285,11 @@ fn necessity_modal_must_cross_translates_with_russian_gender_and_v2_brackets() {
 fn wave10_world_languages_bring_builtin_profiles_to_100() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 100, "expected 100 built-in languages");
+    assert!(
+        languages.len() >= 100,
+        "expected at least 100 built-in languages, got {}",
+        languages.len()
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Turkmen (tk) — Turkic Latin SOV with `däl` negation & Acc `-i`/`-y`.

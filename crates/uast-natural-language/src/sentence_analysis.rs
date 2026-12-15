@@ -628,7 +628,16 @@ impl SentenceAnalysis {
                     dep.head == Some(idx)
                         && dep.relation.relation == UniversalRelation::Aux
                         && dep.concept.as_ref().is_some_and(|c| {
-                            matches!(c.as_str(), "uast:can_modal" | "uast:must_modal")
+                            matches!(
+                                c.as_str(),
+                                "uast:can_modal"
+                                    | "uast:must_modal"
+                                    | "uast:may_modal"
+                                    | "uast:prohibit_modal"
+                                    | "uast:lack_obligation_modal"
+                                    | "uast:would_aux"
+                                    | "uast:cnd_part"
+                            )
                         })
                 })
             })
@@ -777,12 +786,16 @@ impl SentenceAnalysis {
                             .is_some_and(|entry| {
                                 let word_tense =
                                     word.features.iter().find(|f| f.name == FeatureName::TENSE);
+                                let word_mood =
+                                    word.features.iter().find(|f| f.name == FeatureName::MOOD);
                                 let matching_infls: Vec<_> = entry
                                     .inflections
                                     .iter()
                                     .filter(|infl| {
                                         word_tense.is_none_or(|t| {
                                             infl.features.iter().any(|f| f.covers(t))
+                                        }) && word_mood.is_none_or(|m| {
+                                            infl.features.iter().any(|f| f.covers(m))
                                         })
                                     })
                                     .collect();
@@ -817,6 +830,12 @@ impl SentenceAnalysis {
                 // Features structurally transferred onto an inserted auxiliary,
                 // copula, modal, subordinator (`without`), or converb/finite
                 // rewrite must not be restored onto the rewritten verb.
+                let is_cnd_word = word.features.iter().any(|f| {
+                    f.name == FeatureName::MOOD && f.values.iter().any(|v| v.as_str() == "Cnd")
+                });
+                let under_modal_aux = has_modal_aux[word_idx]
+                    || (word.relation.relation == UniversalRelation::Cop
+                        && word.head.is_some_and(|h| has_modal_aux[h]));
                 let realized_structurally = (is_nonfinite_target
                     && matches!(
                         feature.name.as_str(),
@@ -824,8 +843,9 @@ impl SentenceAnalysis {
                     ))
                     || (feature.name == FeatureName::POLARITY
                         && (has_neg_advmod[word_idx] || has_without_mark[word_idx]))
-                    || (feature.name == FeatureName::TENSE && has_aux_or_cop_tense[word_idx])
-                    || (feature.name == FeatureName::MOOD && has_modal_aux[word_idx])
+                    || (feature.name == FeatureName::TENSE
+                        && (has_aux_or_cop_tense[word_idx] || is_cnd_word || under_modal_aux))
+                    || (feature.name == FeatureName::MOOD && under_modal_aux)
                     || (feature.name == FeatureName::VOICE && word.upos == UPos::Aux)
                     || (word.upos == UPos::Pron
                         && word
@@ -854,7 +874,8 @@ impl SentenceAnalysis {
                         && word.relation.relation == UniversalRelation::Xcomp)
                     || (feature.name == FeatureName::VERB_FORM
                         && ((feature.values.iter().any(|v| v.as_str() == "Inf")
-                            && word.features.iter().any(|f| f.name == FeatureName::TENSE))
+                            && (word.features.iter().any(|f| f.name == FeatureName::TENSE)
+                                || is_cnd_word))
                             || (feature.values.iter().any(|v| v.as_str() == "Part")
                                 && (word.relation.relation == UniversalRelation::Advcl
                                     || word
