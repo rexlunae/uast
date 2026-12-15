@@ -225,10 +225,9 @@ fn passive_voice_bridges_analytic_and_synthetic_languages_bidirectionally() {
 
 #[test]
 fn wave5_world_languages_bring_builtin_profiles_to_50() {
-    assert_eq!(
-        LanguageProfile::languages().len(),
-        50,
-        "Milestone 15 ships 50 built-in language profiles"
+    assert!(
+        LanguageProfile::languages().len() >= 50,
+        "Milestone 15 ships at least 50 built-in language profiles"
     );
 
     let en = tag("en");

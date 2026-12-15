@@ -643,6 +643,35 @@ impl SentenceAnalysis {
                 })
             })
             .collect();
+        let has_cmp_more: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && (dep
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:more")
+                            || dep.features.iter().any(|f| {
+                                f.name == FeatureName::DEGREE
+                                    && f.values.iter().any(|v| v.as_str() == "Cmp")
+                            }))
+                })
+            })
+            .collect();
+        let is_cmp_obl: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words[idx].relation.relation == UniversalRelation::Obl
+                    && translated.analysis.words[idx].head.is_some_and(|h| {
+                        translated.analysis.words[h].upos == UPos::Adj
+                            && (has_cmp_more[h]
+                                || translated.analysis.words[h].features.iter().any(|f| {
+                                    f.name == FeatureName::DEGREE
+                                        && f.values.iter().any(|v| v.as_str() == "Cmp")
+                                }))
+                    })
+            })
+            .collect();
         let is_adp_governed_obl: Vec<bool> = (0..translated.analysis.words.len())
             .map(|idx| {
                 translated.analysis.words[idx].relation.relation == UniversalRelation::Obl
@@ -786,8 +815,22 @@ impl SentenceAnalysis {
                     || (feature.name == FeatureName::TENSE && has_aux_or_cop_tense[word_idx])
                     || (feature.name == FeatureName::MOOD && has_modal_aux[word_idx])
                     || (feature.name == FeatureName::VOICE && word.upos == UPos::Aux)
+                    || (word.upos == UPos::Pron
+                        && word
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:you_formal")
+                        && matches!(feature.name.as_str(), "Person" | "Number" | "Polite"))
+                    || (feature.name == FeatureName::DEGREE && has_cmp_more[word_idx])
+                    || (matches!(feature.name.as_str(), "Gender" | "Number" | "Case")
+                        && word.upos == UPos::Adj
+                        && word.features.iter().any(|f| {
+                            f.name == FeatureName::DEGREE
+                                && f.values.iter().any(|v| v.as_str() == "Cmp")
+                        }))
                     || (feature.name == FeatureName::CASE
                         && (is_adp_governed_obl[word_idx]
+                            || is_cmp_obl[word_idx]
                             || word.relation.relation == UniversalRelation::Xcomp))
                     || (feature.name == FeatureName::VERB_FORM
                         && source.upos == UPos::Adj

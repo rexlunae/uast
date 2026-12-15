@@ -569,14 +569,41 @@ fn milestone14_pass2_linguistic_edge_cases() {
         de_she.realize(&de, &ru, &[]).expect("de->ru she"),
         "Она читает книгу."
     );
-    let de_they = SentenceAnalysis::read("Sie lesen das Buch.", &de).expect("reads German 3pl sie");
+    // Sentence-initial `Sie lesen das Buch.` is genuinely ambiguous between
+    // formal 2nd-person `Sie` (`You read the book.`) and 3pl `sie` (`They read
+    // the book.`); mid-sentence capitalization disambiguates both cleanly.
+    let de_ambig_subj = SentenceAnalysis::read("Sie lesen das Buch.", &de);
+    assert!(
+        de_ambig_subj
+            .and_then(|a| a.realize(&de, &en, &[]))
+            .is_err(),
+        "sentence-initial `Sie lesen das Buch.` must preserve ambiguity between formal Sie and 3pl sie"
+    );
+    let de_they_q = SentenceAnalysis::read("Lesen sie das Buch?", &de)
+        .expect("reads mid-sentence lowercase 3pl sie");
     assert_eq!(
-        de_they.realize(&de, &en, &[]).expect("de->en they"),
-        "They read the book."
+        de_they_q.realize(&de, &en, &[]).expect("de->en they q"),
+        "Do they read the book?"
     );
     assert_eq!(
-        de_they.realize(&de, &ru, &[]).expect("de->ru they"),
-        "Они читают книгу."
+        de_they_q.realize(&de, &ru, &[]).expect("de->ru they q"),
+        "Они читают книгу?"
+    );
+    let de_formal_q = SentenceAnalysis::read("Lesen Sie das Buch?", &de)
+        .expect("reads mid-sentence capitalized formal Sie");
+    assert_eq!(
+        de_formal_q
+            .realize(&de, &en, &[])
+            .expect("de->en formal Sie q"),
+        "Do you read the book?"
+    );
+    let de_formal_obj = SentenceAnalysis::read("Der Hund sieht Sie.", &de)
+        .expect("reads mid-sentence capitalized formal object Sie");
+    assert_eq!(
+        de_formal_obj
+            .realize(&de, &en, &[])
+            .expect("de->en formal Sie obj"),
+        "The dog sees you."
     );
     let de_ambig = SentenceAnalysis::read("Der Hund sieht sie.", &de)
         .expect("reads German object sie with ambiguity preserved");
@@ -593,14 +620,14 @@ fn milestone14_pass2_linguistic_edge_cases() {
         "Spanish `No lee el libro!` is 3sg indicative (not imperative `no leas`) and must not become `Lies das Buch nicht!`"
     );
 
-    // 3. Finnish connegative verb and past copula forms (`ei näe`, `ei ollut`),
-    //    never falling back to affirmative `ei näkee` / `ei oli`.
+    // 3. Finnish connegative verb and past copula forms (`ei näe`, `ei ollut`)
+    //    with partitive direct objects (`taloa`) under negation.
     assert_eq!(
         SentenceAnalysis::read("The dog does not see the house.", &en)
             .unwrap()
             .realize(&en, &fi, &[])
             .expect("en->fi pres neg verb"),
-        "Koira ei näe talon."
+        "Koira ei näe taloa."
     );
     assert_eq!(
         SentenceAnalysis::read("The house was not big.", &en)
@@ -614,7 +641,7 @@ fn milestone14_pass2_linguistic_edge_cases() {
             .unwrap()
             .realize(&en, &fi, &[])
             .expect("en->fi past neg verb"),
-        "Koira ei nähnyt talon."
+        "Koira ei nähnyt taloa."
     );
 
     // 4. German future nominal predicate takes nominative (`ein Mann`), rejecting accusative (`einen Mann`).
@@ -667,7 +694,8 @@ fn milestone14_pass2_linguistic_edge_cases() {
         "Il voit la maison."
     );
 
-    // 6. Lithuanian verbal negation fuses `ne-` (`nėra`, `nemato`) bidirectionally.
+    // 6. Lithuanian verbal negation fuses `ne-` (`nėra`, `nemato`) with genitive
+    //    direct objects (`namo`) bidirectionally.
     assert_eq!(
         SentenceAnalysis::read("The house is not big.", &en)
             .unwrap()
@@ -680,7 +708,7 @@ fn milestone14_pass2_linguistic_edge_cases() {
             .unwrap()
             .realize(&en, &lt, &[])
             .expect("en->lt neg verb"),
-        "Šuo nemato namą."
+        "Šuo nemato namo."
     );
     assert_eq!(
         SentenceAnalysis::read("Namas nėra didelis.", &lt)
@@ -690,7 +718,7 @@ fn milestone14_pass2_linguistic_edge_cases() {
         "House is not big."
     );
     assert_eq!(
-        SentenceAnalysis::read("Šuo nemato namą.", &lt)
+        SentenceAnalysis::read("Šuo nemato namo.", &lt)
             .unwrap()
             .realize(&lt, &en, &[])
             .expect("lt->en neg verb"),
