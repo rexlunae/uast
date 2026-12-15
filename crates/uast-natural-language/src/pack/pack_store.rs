@@ -512,11 +512,11 @@ impl PackStore {
         }
     }
 
-    /// Reads, transfers via shared concepts (plus any explicit lemma overrides),
-    /// and realizes one sentence from `from` into `into`.
-    pub fn translate_sentence(
+    /// Realizes a previously analyzed sentence into `into` using the store's
+    /// loaded packs and tier preferences, without reparsing the source text.
+    pub fn realize_analysis(
         &self,
-        text: &str,
+        analysis: &SentenceAnalysis,
         from: &LanguageTag,
         into: &LanguageTag,
         words: &[(String, String)],
@@ -529,33 +529,6 @@ impl PackStore {
         })?;
         let (source_catalog, source_profile, _) = source.as_ref();
         let (target_catalog, target_profile, target_tiers) = target.as_ref();
-        let analysis = if self.use_builtins
-            && let Some(company) = SentenceAnalysis::read_company(text, from)
-        {
-            company
-        } else if self.use_builtins
-            && !self.contains_language_pack(from)
-            && !self.contains_language_pack(&base_tag(from))
-        {
-            SentenceAnalysis::read(text, from)?
-        } else {
-            let source_resources = LanguageResources {
-                language: from,
-                catalog: source_catalog,
-                profile: source_profile,
-            };
-            if base_tag(from).as_str() == "ja" {
-                let morphology =
-                    JapaneseMorphology::new(source_catalog, &source_profile.case_marking);
-                SentenceAnalysis::read_with_morphology(text, source_resources, &morphology)?
-            } else if base_tag(from).as_str() == "ko" {
-                let morphology =
-                    KoreanMorphology::new(source_catalog, &source_profile.case_marking);
-                SentenceAnalysis::read_with_morphology(text, source_resources, &morphology)?
-            } else {
-                SentenceAnalysis::read_with_language_data(text, source_resources)?
-            }
-        };
         analysis.realize_with_language_data_and_tiers(
             LanguageResources {
                 language: from,
@@ -570,6 +543,19 @@ impl PackStore {
             words,
             target_tiers,
         )
+    }
+
+    /// Reads, transfers via shared concepts (plus any explicit lemma overrides),
+    /// and realizes one sentence from `from` into `into`.
+    pub fn translate_sentence(
+        &self,
+        text: &str,
+        from: &LanguageTag,
+        into: &LanguageTag,
+        words: &[(String, String)],
+    ) -> Result<String, LanguageError> {
+        let analysis = self.read_sentence(text, from)?;
+        self.realize_analysis(&analysis, from, into, words)
     }
 }
 

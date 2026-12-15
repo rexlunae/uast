@@ -304,7 +304,12 @@ fn validate_japanese_features(features: &[Feature], allow_verb_only: bool) -> bo
                 .values
                 .iter()
                 .all(|v| matches!(v.as_str(), "Fin" | "Conv")),
-            "Aspect" => allow_verb_only && f.values.iter().all(|v| v.as_str() == "Perf"),
+            "Aspect" => {
+                allow_verb_only
+                    && f.values
+                        .iter()
+                        .all(|v| matches!(v.as_str(), "Perf" | "Prog"))
+            }
             "Voice" => {
                 allow_verb_only
                     && f.values
@@ -393,16 +398,17 @@ fn inflect_verb(lemma: &str, features: &[Feature]) -> Option<String> {
     let cnd = feature_has(features, "Mood", "Cnd");
     let conv = feature_has(features, "VerbForm", "Conv");
     let perf = feature_has(features, "Aspect", "Perf");
+    let prog = feature_has(features, "Aspect", "Prog");
     let pass = feature_has(features, "Voice", "Pass");
     let cau = feature_has(features, "Voice", "Cau");
 
     // Plain non-past citation form.
-    if !neg && !past && !polite && !pot && !cnd && !conv && !perf && !pass && !cau {
+    if !neg && !past && !polite && !pot && !cnd && !conv && !perf && !prog && !pass && !cau {
         return Some(lemma.to_string());
     }
 
     // Special case: `ある` plain negative (`ない`/`なかった`/`なくて`/`なければ`).
-    if lemma == "ある" && neg && !polite && !pot && !perf && !pass && !cau {
+    if lemma == "ある" && neg && !polite && !pot && !perf && !prog && !pass && !cau {
         return match (cnd, conv, past) {
             (true, false, false) => Some("なければ".to_string()),
             (false, true, false) => Some("なくて".to_string()),
@@ -415,7 +421,7 @@ fn inflect_verb(lemma: &str, features: &[Feature]) -> Option<String> {
     // Potential mood conjugates like an Ichidan verb (`読める` -> `読めない`/`読めた`).
     // Never fall through to another branch if an unsupported combination is requested.
     if pot {
-        if cnd || perf || pass || cau {
+        if cnd || perf || prog || pass || cau {
             return None;
         }
         let pot_stem = match class {
@@ -436,7 +442,7 @@ fn inflect_verb(lemma: &str, features: &[Feature]) -> Option<String> {
 
     // Passive / Causative conjugate like Ichidan verbs.
     if pass || cau {
-        if (pass && cau) || cnd || perf {
+        if (pass && cau) || cnd || perf || prog {
             return None;
         }
         let derived_stem = if pass {
@@ -473,7 +479,7 @@ fn inflect_verb(lemma: &str, features: &[Feature]) -> Option<String> {
 
     // Conditional (`〜ば` affirmative, `〜なければ` negative).
     if cnd {
-        if past || polite || conv || perf {
+        if past || polite || conv || perf || prog {
             return None;
         }
         if neg {
@@ -498,7 +504,7 @@ fn inflect_verb(lemma: &str, features: &[Feature]) -> Option<String> {
 
     // Colloquial perfective `〜ちゃう` / `〜じゃう` (`〜てしまう`).
     if perf {
-        if neg || polite || conv {
+        if prog || neg || polite || conv {
             return None;
         }
         let (te_stem, voiced) = verb_te_stem(lemma, class, stem);
@@ -509,6 +515,13 @@ fn inflect_verb(lemma: &str, features: &[Feature]) -> Option<String> {
             (true, true) => "じゃった",
         };
         return Some(format!("{te_stem}{tail}"));
+    }
+
+    // Progressive / resultative aspect (`〜ている` / `〜でいる`, conjugating as Ichidan).
+    if prog {
+        let (te_stem, voiced) = verb_te_stem(lemma, class, stem);
+        let prog_stem = format!("{te_stem}{}い", if voiced { "で" } else { "て" });
+        return inflect_ichidan_stem(&prog_stem, neg, past, polite, conv);
     }
 
     // Converb (`〜て` affirmative, `〜ず` literary negative).
@@ -668,6 +681,7 @@ fn push_verified(
         && feature_has(&features, "VerbForm", "Conv");
     let verified = inflect(&lemma, upos, &features).as_deref() == Some(surface)
         || is_ranuki_potential(surface, &lemma, upos, &features)
+        || is_colloquial_progressive(surface, &lemma, upos, &features)
         || is_literary_arazu;
     if verified {
         out.push(Deinflected {
@@ -694,6 +708,30 @@ fn is_ranuki_potential(surface: &str, lemma: &str, upos: UPos, features: &[Featu
     inflect_ichidan_stem(&ranuki_stem, neg, past, polite, conv).as_deref() == Some(surface)
 }
 
+/// Verifies colloquial contracted progressive (`〜てる` / `〜でる` for `〜ている` / `〜でいる`).
+fn is_colloquial_progressive(surface: &str, lemma: &str, upos: UPos, features: &[Feature]) -> bool {
+    if upos != UPos::Verb
+        || !feature_has(features, "Aspect", "Prog")
+        || feature_has(features, "Mood", "Pot")
+        || feature_has(features, "Mood", "Cnd")
+        || feature_has(features, "Voice", "Pass")
+        || feature_has(features, "Voice", "Cau")
+        || feature_has(features, "Aspect", "Perf")
+    {
+        return false;
+    }
+    let Some((class, stem)) = classify_verb(lemma) else {
+        return false;
+    };
+    let neg = feature_has(features, "Polarity", "Neg");
+    let past = feature_has(features, "Tense", "Past");
+    let polite = feature_has(features, "Polite", "Form");
+    let conv = feature_has(features, "VerbForm", "Conv");
+    let (te_stem, voiced) = verb_te_stem(lemma, class, stem);
+    let short_stem = format!("{te_stem}{}", if voiced { "で" } else { "て" });
+    inflect_ichidan_stem(&short_stem, neg, past, polite, conv).as_deref() == Some(surface)
+}
+
 fn deinflect_irregular(surface: &str, out: &mut Vec<Deinflected>) {
     // `する` and CJK/Katakana compound `〜する`.
     const SURU_FORMS: &[(&str, &[&str])] = &[
@@ -716,6 +754,35 @@ fn deinflect_irregular(surface: &str, out: &mut Vec<Deinflected>) {
         ("すれば", &["Mood=Cnd"]),
         ("しちゃう", &["Aspect=Perf", "Tense=Pres"]),
         ("しちゃった", &["Aspect=Perf", "Tense=Past"]),
+        ("している", &["Aspect=Prog", "Tense=Pres"]),
+        ("してる", &["Aspect=Prog", "Tense=Pres"]),
+        ("していた", &["Aspect=Prog", "Tense=Past"]),
+        ("してた", &["Aspect=Prog", "Tense=Past"]),
+        ("していない", &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"]),
+        ("してない", &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"]),
+        (
+            "していなかった",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Past"],
+        ),
+        (
+            "してなかった",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Past"],
+        ),
+        ("しています", &["Aspect=Prog", "Polite=Form", "Tense=Pres"]),
+        ("してます", &["Aspect=Prog", "Polite=Form", "Tense=Pres"]),
+        (
+            "していました",
+            &["Aspect=Prog", "Polite=Form", "Tense=Past"],
+        ),
+        ("してました", &["Aspect=Prog", "Polite=Form", "Tense=Past"]),
+        (
+            "していません",
+            &["Aspect=Prog", "Polite=Form", "Polarity=Neg", "Tense=Pres"],
+        ),
+        (
+            "してません",
+            &["Aspect=Prog", "Polite=Form", "Polarity=Neg", "Tense=Pres"],
+        ),
         ("される", &["Voice=Pass", "Tense=Pres"]),
         ("された", &["Voice=Pass", "Tense=Past"]),
         ("させる", &["Voice=Cau", "Tense=Pres"]),
@@ -759,6 +826,20 @@ fn deinflect_irregular(surface: &str, out: &mut Vec<Deinflected>) {
         ("来れば", "来る", &["Mood=Cnd"]),
         ("来ちゃう", "来る", &["Aspect=Perf", "Tense=Pres"]),
         ("来ちゃった", "来る", &["Aspect=Perf", "Tense=Past"]),
+        ("来ている", "来る", &["Aspect=Prog", "Tense=Pres"]),
+        ("来てる", "来る", &["Aspect=Prog", "Tense=Pres"]),
+        ("来ていた", "来る", &["Aspect=Prog", "Tense=Past"]),
+        ("来てた", "来る", &["Aspect=Prog", "Tense=Past"]),
+        (
+            "来ていない",
+            "来る",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"],
+        ),
+        (
+            "来てない",
+            "来る",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"],
+        ),
         ("こない", "くる", &["Polarity=Neg", "Tense=Pres"]),
         ("こなかった", "くる", &["Polarity=Neg", "Tense=Past"]),
         ("こず", "くる", &["Polarity=Neg", "VerbForm=Conv"]),
@@ -785,6 +866,20 @@ fn deinflect_irregular(surface: &str, out: &mut Vec<Deinflected>) {
         ("くれば", "くる", &["Mood=Cnd"]),
         ("きちゃう", "くる", &["Aspect=Perf", "Tense=Pres"]),
         ("きちゃった", "くる", &["Aspect=Perf", "Tense=Past"]),
+        ("きている", "くる", &["Aspect=Prog", "Tense=Pres"]),
+        ("きてる", "くる", &["Aspect=Prog", "Tense=Pres"]),
+        ("きていた", "くる", &["Aspect=Prog", "Tense=Past"]),
+        ("きてた", "くる", &["Aspect=Prog", "Tense=Past"]),
+        (
+            "きていない",
+            "くる",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"],
+        ),
+        (
+            "きてない",
+            "くる",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"],
+        ),
     ];
     for &(form, lemma, specs) in KURU_FORMS {
         if surface == form {
@@ -811,10 +906,38 @@ fn deinflect_irregular(surface: &str, out: &mut Vec<Deinflected>) {
         ("行って", "行く", &["VerbForm=Conv"]),
         ("行っちゃう", "行く", &["Aspect=Perf", "Tense=Pres"]),
         ("行っちゃった", "行く", &["Aspect=Perf", "Tense=Past"]),
+        ("行っている", "行く", &["Aspect=Prog", "Tense=Pres"]),
+        ("行ってる", "行く", &["Aspect=Prog", "Tense=Pres"]),
+        ("行っていた", "行く", &["Aspect=Prog", "Tense=Past"]),
+        ("行ってた", "行く", &["Aspect=Prog", "Tense=Past"]),
+        (
+            "行っていない",
+            "行く",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"],
+        ),
+        (
+            "行ってない",
+            "行く",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"],
+        ),
         ("いった", "いく", &["Tense=Past"]),
         ("いって", "いく", &["VerbForm=Conv"]),
         ("いっちゃう", "いく", &["Aspect=Perf", "Tense=Pres"]),
         ("いっちゃった", "いく", &["Aspect=Perf", "Tense=Past"]),
+        ("いっている", "いく", &["Aspect=Prog", "Tense=Pres"]),
+        ("いってる", "いく", &["Aspect=Prog", "Tense=Pres"]),
+        ("いっていた", "いく", &["Aspect=Prog", "Tense=Past"]),
+        ("いってた", "いく", &["Aspect=Prog", "Tense=Past"]),
+        (
+            "いっていない",
+            "いく",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"],
+        ),
+        (
+            "いってない",
+            "いく",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"],
+        ),
     ];
     for &(form, lemma, specs) in IKU_FORMS {
         if surface == form {
@@ -994,8 +1117,39 @@ fn deinflect_verb(surface: &str, out: &mut Vec<Deinflected>) {
         }
     }
 
-    // 3. Plain past / te-form / colloquial `〜ちゃう` / `〜じゃう`.
+    // 3. Plain past / te-form / colloquial `〜ちゃう` / `〜じゃう` / progressive `〜ている` / `〜てる`.
     const UNVOICED_TE_ENDINGS: &[(&str, &[&str])] = &[
+        (
+            "ていませんでした",
+            &["Aspect=Prog", "Polite=Form", "Polarity=Neg", "Tense=Past"],
+        ),
+        (
+            "てませんでした",
+            &["Aspect=Prog", "Polite=Form", "Polarity=Neg", "Tense=Past"],
+        ),
+        (
+            "ていません",
+            &["Aspect=Prog", "Polite=Form", "Polarity=Neg", "Tense=Pres"],
+        ),
+        (
+            "てません",
+            &["Aspect=Prog", "Polite=Form", "Polarity=Neg", "Tense=Pres"],
+        ),
+        ("ていました", &["Aspect=Prog", "Polite=Form", "Tense=Past"]),
+        ("てました", &["Aspect=Prog", "Polite=Form", "Tense=Past"]),
+        ("ています", &["Aspect=Prog", "Polite=Form", "Tense=Pres"]),
+        ("てます", &["Aspect=Prog", "Polite=Form", "Tense=Pres"]),
+        (
+            "ていなかった",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Past"],
+        ),
+        ("てなかった", &["Aspect=Prog", "Polarity=Neg", "Tense=Past"]),
+        ("ていない", &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"]),
+        ("てない", &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"]),
+        ("ていた", &["Aspect=Prog", "Tense=Past"]),
+        ("てた", &["Aspect=Prog", "Tense=Past"]),
+        ("ている", &["Aspect=Prog", "Tense=Pres"]),
+        ("てる", &["Aspect=Prog", "Tense=Pres"]),
         ("ちゃった", &["Aspect=Perf", "Tense=Past"]),
         ("ちゃう", &["Aspect=Perf", "Tense=Pres"]),
         ("た", &["Tense=Past"]),
@@ -1061,6 +1215,37 @@ fn deinflect_verb(surface: &str, out: &mut Vec<Deinflected>) {
     }
 
     const VOICED_TE_ENDINGS: &[(&str, &[&str])] = &[
+        (
+            "でいませんでした",
+            &["Aspect=Prog", "Polite=Form", "Polarity=Neg", "Tense=Past"],
+        ),
+        (
+            "でませんでした",
+            &["Aspect=Prog", "Polite=Form", "Polarity=Neg", "Tense=Past"],
+        ),
+        (
+            "でいません",
+            &["Aspect=Prog", "Polite=Form", "Polarity=Neg", "Tense=Pres"],
+        ),
+        (
+            "でません",
+            &["Aspect=Prog", "Polite=Form", "Polarity=Neg", "Tense=Pres"],
+        ),
+        ("でいました", &["Aspect=Prog", "Polite=Form", "Tense=Past"]),
+        ("でました", &["Aspect=Prog", "Polite=Form", "Tense=Past"]),
+        ("でいます", &["Aspect=Prog", "Polite=Form", "Tense=Pres"]),
+        ("でます", &["Aspect=Prog", "Polite=Form", "Tense=Pres"]),
+        (
+            "でいなかった",
+            &["Aspect=Prog", "Polarity=Neg", "Tense=Past"],
+        ),
+        ("でなかった", &["Aspect=Prog", "Polarity=Neg", "Tense=Past"]),
+        ("でいない", &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"]),
+        ("でない", &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"]),
+        ("でいた", &["Aspect=Prog", "Tense=Past"]),
+        ("でた", &["Aspect=Prog", "Tense=Past"]),
+        ("でいる", &["Aspect=Prog", "Tense=Pres"]),
+        ("でる", &["Aspect=Prog", "Tense=Pres"]),
         ("じゃった", &["Aspect=Perf", "Tense=Past"]),
         ("じゃう", &["Aspect=Perf", "Tense=Pres"]),
         ("だ", &["Tense=Past"]),

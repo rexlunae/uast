@@ -286,23 +286,48 @@ impl Catalog {
                     seed_concept("i"),
                 ),
                 concept(
-                    intransitive(entry(UPos::Verb, "sit", &[("sat", &["Tense=Past"])])),
+                    intransitive(entry(
+                        UPos::Verb,
+                        "sit",
+                        &[
+                            ("sat", &["Tense=Past"]),
+                            ("sitting", &["Tense=Pres", "VerbForm=Part"]),
+                        ],
+                    )),
                     seed_concept("sit"),
                 ),
                 concept(
                     intransitive(entry(
                         UPos::Verb,
                         "run",
-                        &[("ran", &["Tense=Past"]), ("run", &["Mood=Imp"])],
+                        &[
+                            ("ran", &["Tense=Past"]),
+                            ("run", &["Mood=Imp"]),
+                            ("running", &["Tense=Pres", "VerbForm=Part"]),
+                        ],
                     )),
                     seed_concept("run"),
                 ),
                 concept(
-                    transitive(entry(UPos::Verb, "know", &[("know", &["Tense=Pres"])])),
+                    transitive(entry(
+                        UPos::Verb,
+                        "know",
+                        &[
+                            ("know", &["Tense=Pres"]),
+                            ("knowing", &["Tense=Pres", "VerbForm=Part"]),
+                        ],
+                    )),
                     seed_concept("know"),
                 ),
                 concept(
-                    transitive(entry(UPos::Verb, "buy", &[("bought", &["Tense=Past"])])),
+                    transitive(entry(
+                        UPos::Verb,
+                        "buy",
+                        &[
+                            ("bought", &["Tense=Past"]),
+                            ("buying", &["Tense=Pres", "VerbForm=Part"]),
+                        ],
+                    )),
                     seed_concept("buy"),
                 ),
                 concept(
@@ -312,6 +337,7 @@ impl Catalog {
                         &[
                             ("saw", &["Tense=Past"]),
                             ("sees", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("seeing", &["Tense=Pres", "VerbForm=Part"]),
                         ],
                     )),
                     seed_concept("see"),
@@ -321,7 +347,18 @@ impl Catalog {
                     seed_concept("not"),
                 ),
                 concept(
-                    transitive(entry(UPos::Verb, "read", &[("read", &["Tense=Pres"])])),
+                    transitive(entry(
+                        UPos::Verb,
+                        "read",
+                        &[
+                            ("read", &["Tense=Pres"]),
+                            ("read", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("read", &["Number=Plur", "Tense=Pres"]),
+                            ("read", &["Person=2", "Tense=Pres"]),
+                            ("reads", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("reading", &["Tense=Pres", "VerbForm=Part"]),
+                        ],
+                    )),
                     seed_concept("read"),
                 ),
                 // Words a hop into English needs for the sentences these tests
@@ -369,6 +406,19 @@ impl Catalog {
                 concept(
                     entry(UPos::Adv, "more", &[("more", &["Degree=Cmp"])]),
                     seed_concept("more"),
+                ),
+                concept(
+                    entry(UPos::Sconj, "because", &[("because", &[])]),
+                    seed_concept("because"),
+                ),
+                concept(
+                    entry(UPos::Sconj, "when", &[("when", &[])]),
+                    seed_concept("when_sconj"),
+                ),
+                concept(entry(UPos::Sconj, "if", &[("if", &[])]), seed_concept("if")),
+                concept(
+                    entry(UPos::Adv, "also", &[("also", &[])]),
+                    seed_concept("also"),
                 ),
             ],
         }
@@ -435,6 +485,22 @@ impl Catalog {
                         ],
                     ),
                     ConceptId::COPULA,
+                ),
+                concept(
+                    entry_in(fr, UPos::Sconj, "car", &[("car", &[])]),
+                    seed_concept("because"),
+                ),
+                concept(
+                    entry_in(fr, UPos::Sconj, "quand", &[("quand", &[])]),
+                    seed_concept("when_sconj"),
+                ),
+                concept(
+                    entry_in(fr, UPos::Sconj, "si", &[("si", &[])]),
+                    seed_concept("if"),
+                ),
+                concept(
+                    entry_in(fr, UPos::Adv, "aussi", &[("aussi", &[])]),
+                    seed_concept("also"),
                 ),
             ],
         }
@@ -507,6 +573,12 @@ impl Catalog {
                             ("だ", &["Tense=Pres"]),
                             ("です", &["Tense=Pres", "Polite=Form"]),
                             ("で", &["Tense=Pres", "VerbForm=Ger"]),
+                            ("だった", &["Tense=Past"]),
+                            ("でした", &["Tense=Past", "Polite=Form"]),
+                            ("ではない", &["Polarity=Neg", "Tense=Pres"]),
+                            ("じゃない", &["Polarity=Neg", "Tense=Pres"]),
+                            ("ではなかった", &["Polarity=Neg", "Tense=Past"]),
+                            ("じゃなかった", &["Polarity=Neg", "Tense=Past"]),
                         ],
                     ),
                     ConceptId::COPULA,
@@ -609,7 +681,12 @@ impl Catalog {
                     seed_concept("book"),
                 ),
                 concept(
-                    entry_in(ja, UPos::Verb, "読む", &[("読む", &["Tense=Pres"])]),
+                    transitive(entry_in(
+                        ja,
+                        UPos::Verb,
+                        "読む",
+                        &[("読む", &["Tense=Pres"])],
+                    )),
                     seed_concept("read"),
                 ),
                 concept(
@@ -635,6 +712,22 @@ impl Catalog {
                 concept(
                     entry_in(ja, UPos::Part, "か", &[("か", &["PronType=Int"])]),
                     seed_concept("q_particle"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Sconj, "から", &[("から", &[])]),
+                    seed_concept("because"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Sconj, "と", &[("と", &[])]),
+                    seed_concept("when_sconj"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Sconj, "なら", &[("なら", &[])]),
+                    seed_concept("if"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adv, "も", &[("も", &[])]),
+                    seed_concept("also"),
                 ),
             ],
         }
@@ -912,6 +1005,22 @@ impl Catalog {
                     entry_in(es, UPos::Adv, "más", &[("más", &["Degree=Cmp"])]),
                     seed_concept("more"),
                 ),
+                concept(
+                    entry_in(es, UPos::Sconj, "porque", &[("porque", &[])]),
+                    seed_concept("because"),
+                ),
+                concept(
+                    entry_in(es, UPos::Sconj, "cuando", &[("cuando", &[])]),
+                    seed_concept("when_sconj"),
+                ),
+                concept(
+                    entry_in(es, UPos::Sconj, "si", &[("si", &[])]),
+                    seed_concept("if"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adv, "también", &[("también", &[])]),
+                    seed_concept("also"),
+                ),
             ],
         }
     }
@@ -973,6 +1082,22 @@ impl Catalog {
                     ConceptId::COPULA,
                 ),
                 entry_in(zh, UPos::Det, "这", &[("这", &["PronType=Dem"])]),
+                concept(
+                    entry_in(zh, UPos::Sconj, "因为", &[("因为", &[])]),
+                    seed_concept("because"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Sconj, "当", &[("当", &[])]),
+                    seed_concept("when_sconj"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Sconj, "如果", &[("如果", &[])]),
+                    seed_concept("if"),
+                ),
+                concept(
+                    entry_in(zh, UPos::Adv, "也", &[("也", &[])]),
+                    seed_concept("also"),
+                ),
             ],
         }
     }
@@ -1253,6 +1378,22 @@ impl Catalog {
                 concept(
                     entry_in(de, UPos::Adv, "mehr", &[("mehr", &["Degree=Cmp"])]),
                     seed_concept("more"),
+                ),
+                concept(
+                    entry_in(de, UPos::Sconj, "weil", &[("weil", &[])]),
+                    seed_concept("because"),
+                ),
+                concept(
+                    entry_in(de, UPos::Sconj, "wenn", &[("wenn", &[])]),
+                    seed_concept("when_sconj"),
+                ),
+                concept(
+                    entry_in(de, UPos::Sconj, "falls", &[("falls", &[])]),
+                    seed_concept("if"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adv, "auch", &[("auch", &[])]),
+                    seed_concept("also"),
                 ),
             ],
         }
@@ -1622,6 +1763,22 @@ impl Catalog {
                 concept(
                     entry_in(ru, UPos::Adv, "более", &[("более", &["Degree=Cmp"])]),
                     seed_concept("more"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Sconj, "ибо", &[("ибо", &[])]),
+                    seed_concept("because"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Sconj, "когда", &[("когда", &[])]),
+                    seed_concept("when_sconj"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Sconj, "если", &[("если", &[])]),
+                    seed_concept("if"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adv, "тоже", &[("тоже", &[])]),
+                    seed_concept("also"),
                 ),
             ],
         }
