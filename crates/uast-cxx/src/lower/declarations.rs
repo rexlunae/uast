@@ -729,7 +729,9 @@ impl Body<'_, '_> {
             self.pos = close + 1;
         }
         self.skip_attributes()?;
+        let init_from = self.pos;
         let init = self.initializer()?;
+        let init_tokens = init_from..self.pos;
         // Where an object's storage is declared: before what `auto`'s
         // initializer makes, which may build the object in it.
         let storage_at = out.len();
@@ -780,6 +782,7 @@ impl Body<'_, '_> {
                         .sema
                         .intern(Type::ConstantArray { element: ty, size });
                 }
+                self.declaring = Some((declared.clone(), ty, init_tokens));
                 (ty, init)
             }
             None => {
@@ -1480,7 +1483,19 @@ impl Body<'_, '_> {
             Type::ConstantArray { element, size } => {
                 self.initialize_array(target, element, size, init, at, out)
             }
-            Type::Record(_) => self.construct(target, u, init, at, out),
+            Type::Record(_) => match init {
+                // `std::initializer_list<E> l{a, b}`: over an array the
+                // list makes, not a constructor's arguments.
+                Init::Braced(items) if self.p.sema.initializer_list_element(u).is_some() => {
+                    let element = self
+                        .p
+                        .sema
+                        .initializer_list_element(u)
+                        .expect("checked above");
+                    self.named_initializer_list(items, u, element, target, at, out)
+                }
+                init => self.construct(target, u, init, at, out),
+            },
             _ => {
                 let vt = self.scalar_of(u, at)?;
                 if let Init::Default = init {
