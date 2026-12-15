@@ -1,6 +1,7 @@
 use uast_semantic::Program;
 
-/// A lowered program, and the name its entry function was given.
+/// A lowered program, and the name its entry function was given, or the
+/// names of the functions a library exports.
 #[derive(Debug, Clone)]
 pub struct Lowered {
     pub program: Program,
@@ -11,4 +12,8 @@ pub struct Lowered {
     /// first, then each left so because it holds one of them, or one of
     /// these, in a member or an array.
     pub declined: Vec<String>,
+    /// For a library ([`lower_library`](super::lower_library)), the name
+    /// each function it exports was given; its [`entry`](Self::entry) is
+    /// then empty.
+    pub exported: Vec<String>,
 }

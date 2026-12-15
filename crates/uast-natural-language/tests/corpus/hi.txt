@@ -1,0 +1,29 @@
+# Hindi: the corpus for `hi`, a reference language.
+#
+# Hindi is written in Devanagari, an abugida: each consonant carries an
+# inherent vowel, a vowel that is not the inherent one is written as a mark
+# around its consonant, and a consonant with no vowel is joined to the next by
+# a virama (्). Its corner cases are those marks and the virama join, which
+# makes a cluster of two or more letters, and the danda (।) that ends a
+# sentence. This file is read, not supported.
+
+# A greeting.
+नमस्ते
+
+# A sentence whose full stop is the danda.
+यह एक वाक्य है।
+
+# A virama join: the s, the virama and the t are one cluster, and नमस्ते has
+# the vowel mark े around its last cluster.
+नमस्ते दुनिया।
+
+# A vowel written before its consonant, as ि is.
+यह किताब है।
+
+# Digits from the Devanagari range.
+कीमत १२३ रुपये
+
+# Two paragraphs, with the break a token of the discourse.
+पहला अनुच्छेद
+
+दूसरा अनुच्छेद
