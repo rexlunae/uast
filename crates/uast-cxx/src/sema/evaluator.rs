@@ -983,7 +983,8 @@ impl Evaluator<'_> {
         if self.sema.is_dependent(ty) {
             return Err(EvalError::Dependent);
         }
-        let mut bits = 0u64;
+        // Signed: GCC takes a negative array index (`items[-1]`).
+        let mut bits = 0i128;
         let mut k = designator.start;
         while k < designator.end {
             let text = self.sema.tokens[k].text.clone();
@@ -1000,7 +1001,12 @@ impl Evaluator<'_> {
                         return Err(EvalError::Unknown);
                     };
                     let (size, _) = self.sema.size_align(element).ok_or(EvalError::Unknown)?;
-                    bits += index.integer().ok_or(EvalError::Unknown)? as u64 * size * 8;
+                    bits = index
+                        .integer()
+                        .ok_or(EvalError::Unknown)?
+                        .checked_mul(i128::from(size) * 8)
+                        .and_then(|b| bits.checked_add(b))
+                        .ok_or(EvalError::Unknown)?;
                     ty = element;
                     k = close + 1;
                 }
@@ -1010,14 +1016,18 @@ impl Evaluator<'_> {
                         .sema
                         .field_offset(record, &text)
                         .ok_or(EvalError::Unknown)?;
-                    bits += offset;
+                    bits = bits
+                        .checked_add(i128::from(offset))
+                        .ok_or(EvalError::Unknown)?;
                     ty = field_ty;
                     k += 1;
                 }
             }
         }
         let t = self.sema.intern(Type::Builtin(Builtin::UnsignedLong));
-        Ok(Value::Integer((bits / 8) as i128, t))
+        // Bytes first, then wrapped to `size_t`'s 64 bits.
+        let bytes = bits.div_euclid(8).rem_euclid(1 << 64);
+        Ok(Value::Integer(bytes, t))
     }
 
     /// The index of the bracket closing the one at `open`, before `end`.

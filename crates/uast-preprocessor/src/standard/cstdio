@@ -1,0 +1,46 @@
+/* uast's model of <cstdio>: <stdio.h>, its names also in std. */
+#ifndef __UAST_CSTDIO
+#define __UAST_CSTDIO
+#include <stdio.h>
+namespace std {
+using ::FILE;
+using ::fpos_t;
+using ::printf;
+using ::fprintf;
+using ::sprintf;
+using ::snprintf;
+using ::scanf;
+using ::fscanf;
+using ::sscanf;
+using ::puts;
+using ::fputs;
+using ::putchar;
+using ::fputc;
+using ::putc;
+using ::getchar;
+using ::fgetc;
+using ::getc;
+using ::ungetc;
+using ::fgets;
+using ::fopen;
+using ::freopen;
+using ::fdopen;
+using ::fclose;
+using ::fflush;
+using ::fread;
+using ::fwrite;
+using ::fseek;
+using ::ftell;
+using ::rewind;
+using ::feof;
+using ::ferror;
+using ::clearerr;
+using ::fileno;
+using ::perror;
+using ::remove;
+using ::rename;
+using ::tmpfile;
+using ::setvbuf;
+using ::setbuf;
+}
+#endif

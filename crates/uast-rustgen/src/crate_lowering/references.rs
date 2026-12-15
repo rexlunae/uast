@@ -88,6 +88,8 @@ fn calls(e: &Expression) -> bool {
         | K::Assign { .. } => true,
         K::Address(place)
         | K::Measure { place, .. }
+        | K::Count { place, .. }
+        | K::Duplicate { place, .. }
         | K::Move { place }
         | K::Borrow { place, .. } => place.path.iter().any(|step| match step {
             Projection::Index(index) => calls(index),

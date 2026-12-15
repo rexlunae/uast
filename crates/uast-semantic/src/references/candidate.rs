@@ -70,6 +70,7 @@ impl Candidate {
         match &self.kind {
             CandidateKind::Parameter { .. } => self.several && self.target == Some(element),
             CandidateKind::Owner { .. } => self.target == Some(element),
+            CandidateKind::Lent { .. } => false,
             CandidateKind::Local { place } => match &self.spans {
                 Some((_, of)) => *of == element,
                 None => {
@@ -84,7 +85,9 @@ impl Candidate {
     pub(crate) fn root(&self) -> Option<&str> {
         match &self.kind {
             CandidateKind::Local { place } => Some(&place.root),
-            CandidateKind::Parameter { .. } | CandidateKind::Owner { .. } => None,
+            CandidateKind::Parameter { .. }
+            | CandidateKind::Owner { .. }
+            | CandidateKind::Lent { .. } => None,
         }
     }
 }
