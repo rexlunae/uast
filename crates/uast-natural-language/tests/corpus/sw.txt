@@ -1,0 +1,40 @@
+# Swahili: the corpus for `sw`.
+#
+# Swahili is written with spaces, in the Latin script, and its verbs are
+# agglutinative: ninasoma is ni- *I* + -na- *present* + -soma *read*, one word.
+# Its nouns fall into classes, and a class decides the agreement of everything
+# around the noun. Its corner cases are those prefixes, the class agreement,
+# and the numbers that take a class prefix of their own (watatu, *three
+# people*, for the human class).
+
+# A plain declarative with its verb's prefixes.
+Mimi ninasoma kitabu.
+
+# The same clause without the free pronoun, which the verb carries.
+Ninasoma kitabu.
+
+# An agglutinated negative: si- + -ku- + -soma, *I do not read*.
+Sikuzisoma.
+
+# A question.
+Hujambo, rafiki?
+
+# A polite greeting.
+Habari za asubuhi?
+
+# A noun of the human class with its agreement prefix wa-.
+Watoto wanasoma.
+
+# A number with the class prefix of the noun it counts.
+Watu watatu wamefika.
+
+# A past tense written with its infix: nilisoma is ni- + -li- + -soma.
+Nilisoma kitabu jana.
+
+# Two paragraphs, with the break a token of the discourse.
+Aya ya kwanza.
+
+Aya ya pili.
+
+# A paragraph separator, which is its own break.
+Mashariki iko wazi. Magharibi ina mvua.

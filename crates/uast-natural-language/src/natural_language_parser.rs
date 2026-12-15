@@ -281,7 +281,14 @@ fn statistical_evidence(
     systems: &[(WritingSystem, usize)],
     candidates: &mut Vec<(LanguageHypothesis, f64)>,
 ) {
-    if source.chars().filter(|c| c.is_alphabetic()).count() < 25 {
+    // A few letters are not a language, whatever the detector says about them.
+    // `whatlang` is only consulted once there is a word to consult it about;
+    // how much of its answer to believe is the confidence gate below, and that
+    // is the gate that decides. A length threshold cannot stand in for it:
+    // "The cat is on the mat." is sixteen letters and the detector is 0.81 sure
+    // of it, while a longer passage it is 0.005 sure of must not be believed
+    // either.
+    if source.chars().filter(|c| c.is_alphabetic()).count() < 8 {
         return;
     }
     let Some(info) = whatlang::detect(source) else {

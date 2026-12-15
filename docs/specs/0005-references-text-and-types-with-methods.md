@@ -535,6 +535,78 @@ eighteen;
 four times as many fields in a record copied four times as often, in
 less than eight times as long, where they took twenty-two).
 
+#### 2.3f Borrows that are returned (implemented)
+
+A function of the program **lends** when it binds the address of an
+element of a run that a field owns (§2.3e), where it reaches the record
+through one of its parameters, and returns that address and nothing
+else (`operator[]` and `back()` of a `std::vector`, spec 0006). This is
+found by the fields' walk, and the function is then taken to lend, and
+everything is found again with that. A call of the function may then
+give a borrow of the element, which the call's argument lends: the
+argument is the call's one way to the record for as long as the result
+is used, as it is for a Rust function that takes one reference and
+returns one (the lifetime that Rust's elision rule gives).
+
+The function lends where all of these hold, and otherwise the field
+stays an address (`Escapes`):
+
+- every call of the function binds a variable that is bound once, and
+  that variable is used only as a reference to one value is (§2.2);
+- the function's address is never taken, its calls are all seen, and it
+  is not in `Claims::exported`;
+- the parameter is a borrowed reference that stands, does not take, is
+  of one value and is never null; it is the only parameter that is a
+  reference;
+- from the call to the last use of the variable, nothing names what the
+  argument reaches (`Aliased`): two borrows of one record never overlap.
+- the source declares the function's result a reference
+  (`Claims::referring`, C++'s `T&`): a pointer it returns may be one
+  past the end of the run, which a borrow of an element cannot be, and
+  a borrow is made, and its index checked, where the call is.
+
+The borrow is mutable when any call's variable is written through. The
+parameter is then mutable too, so the two are one kind of borrow, and so
+is each argument passed to it. The function's return type becomes the
+borrowed access to the element that is never null. Its binding becomes
+a `Borrow` of the element's place, and nothing follows its `Return`.
+
+The C++ frontend reads the right side of an assignment before it finds
+the left (C++17 [expr.ass]), so `v[0] = v[1]` reads `v[1]` before
+`v[0]` is lent. GCC does not order compound assignments of scalars so;
+the frontend follows the standard.
+
+Tested in `uast-cxx/tests/classes.rs`:
+`a_vector_runs_as_the_standard_library_does`, where `operator[]` gives
+`&mut i32` and `back() const` gives `&i32`, and
+`a_vector_element_is_assigned_another`.
+
+#### 2.3g Addresses no call reads (implemented)
+
+A C++ member function that gives back `*this` (`operator+=`,
+`operator=`, `append`) gives the address of its object, which would
+make the object an address that escapes. Before the references are
+inferred, a function that gives an address is made to give nothing
+when no call of it reads what it gives: every call is a statement, a
+binding never read, or given back (directly or through bindings of one
+name to another) by a function made so too, found as a greatest fixed
+point; a function the program never calls is left as it is, since
+what calls it from outside may read it. Each `Return` of such a
+function then gives nothing, after
+making the call it gave back, if it gave one. A function whose address
+is taken, that is exported, or one of whose `Return`s gives anything
+but a parameter (or a name bound to one), a literal, a zero, a
+conversion of one, or what a call of another such function gave is
+left as it is: what it made may own what it reaches.
+Dropping a value no one reads changes nothing the program does.
+
+A call that reads it, as a chain does (`s.append(a).append(b)`), keeps
+the function as it is, and its object stays an address.
+
+Tested in `uast-cxx/tests/classes.rs`:
+`a_this_no_call_reads_is_not_given`, and the string model's
+`operator+=` and `append` in `a_string_runs_as_the_standard_library_does`.
+
 ### 2.4 Views (tranche 3, implemented)
 
 A pointer used to reach *several* values of one type, one after another,

@@ -2719,9 +2719,9 @@ fn an_owner_resizes_the_run_it_holds() {
         .insert(0, resize("xs", int(1, 32), int(0, 32)));
     let errors = borrowed.check().expect_err("a borrowed run resized");
     assert!(
-        errors
-            .iter()
-            .any(|d| d.message.contains("only a variable that owns a run")),
+        errors.iter().any(|d| d
+            .message
+            .contains("only a variable or a field that owns a run")),
         "{errors:?}"
     );
 }
@@ -6685,4 +6685,512 @@ fn a_record_of_many_fields_written_in_part_is_written_in_time_near_linear_in_the
         least_many < least_few * 8,
         "writing 8000 fields took {least_many:?}, 2000 {least_few:?}"
     );
+}
+
+/// A run an owner holds is counted, and duplicated into a second owner
+/// that is written apart from the first: `len` and `clone` of a `Vec` in
+/// Rust, the size of the owner's block and a copy of it in the evaluator.
+#[test]
+fn an_owner_counts_and_duplicates_its_run() {
+    let run = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let at = |root: &str| Place {
+        root: root.into(),
+        path: vec![],
+    };
+    let element = |root: &str, index: Expression| {
+        e(ExpressionKind::Index {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(name(root)),
+            })),
+            index: Box::new(index),
+        })
+    };
+    let count = |root: &str| {
+        e(ExpressionKind::Count {
+            place: at(root),
+            value_type: I32,
+        })
+    };
+    let body = vec![
+        bind(
+            "v",
+            owner,
+            e(ExpressionKind::Own {
+                value: Box::new(e(ExpressionKind::Repeat {
+                    value: Box::new(int(4, 32)),
+                    count: Box::new(name("n")),
+                    value_type: run,
+                })),
+                value_type: owner,
+            }),
+        ),
+        bind(
+            "w",
+            owner,
+            e(ExpressionKind::Duplicate {
+                place: at("v"),
+                value_type: owner,
+            }),
+        ),
+        Statement::Set {
+            place: Place {
+                root: "w".into(),
+                path: vec![Projection::Target, Projection::Index(int(0, 32))],
+            },
+            value: int(30, 32),
+            span: Span::EMPTY,
+        },
+        Statement::Evaluate {
+            value: e(ExpressionKind::Resize {
+                place: at("v"),
+                count: Box::new(add(name("n"), int(2, 32))),
+                value: Box::new(int(1, 32)),
+            }),
+        },
+        // 5 * 10 + 3 + (30 - 4) + 1
+        ret(add(
+            add(
+                add(
+                    binary(BinaryOp::Multiply, count("v"), int(10, 32)),
+                    count("w"),
+                ),
+                binary(
+                    BinaryOp::Subtract,
+                    element("w", int(0, 32)),
+                    element("v", int(0, 32)),
+                ),
+            ),
+            element("v", int(4, 32)),
+        )),
+    ];
+    let built = Program {
+        functions: vec![
+            function("counted", &[("n", I32)], I32, body),
+            function(
+                "run",
+                &[],
+                I32,
+                vec![ret(call("counted", vec![int(3, 32)]))],
+            ),
+        ],
+        types: vec![
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    built.check().expect("checks");
+    assert_eq!(evaluated(&built), 80);
+    // Both blocks end with their owners.
+    let mut running = built.clone();
+    running.body.push(Statement::Evaluate {
+        value: call("run", vec![]),
+    });
+    let before = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    interpreter
+        .run(running)
+        .unwrap_or_else(|e| panic!("{:?}", e.value));
+    assert_eq!(interpreter.live_blocks(), before.live_blocks());
+    let (status, main) = compiled(&built, "counted_run");
+    assert_eq!(status, 80, "{main}");
+    for expected in ["v . clone ( )", "v . len ( ) as i32", "w . len ( ) as i32"] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+
+    // Only an owner of a run is counted or duplicated.
+    let mut scalar = built.clone();
+    scalar.functions[0].body.insert(
+        0,
+        bind(
+            "k",
+            I32,
+            e(ExpressionKind::Count {
+                place: at("n"),
+                value_type: I32,
+            }),
+        ),
+    );
+    let errors = scalar.check().expect_err("a count of a scalar");
+    assert!(
+        errors.iter().any(|d| d.message.contains("is counted")),
+        "{errors:?}"
+    );
+
+    // A count or a duplicate reads its owner: neither follows a move.
+    for read in [
+        count("v"),
+        e(ExpressionKind::Duplicate {
+            place: at("v"),
+            value_type: owner,
+        }),
+    ] {
+        let mut moved = built.clone();
+        moved.functions[0].body = vec![
+            moved.functions[0].body[0].clone(),
+            bind("u", owner, e(ExpressionKind::Move { place: at("v") })),
+            Statement::Evaluate { value: read },
+            ret(int(0, 32)),
+        ];
+        let errors = moved.check().expect_err("a read after a move");
+        assert!(
+            errors.iter().any(|d| d.message.contains("not used after")),
+            "{errors:?}"
+        );
+    }
+}
+
+/// An empty run bound before a loop first grows inside it: the run lives
+/// as long as its owner, not as long as the iteration, and is read after
+/// the loop. Its count, of a narrow type, wraps as Rust's cast does.
+#[test]
+fn an_empty_run_grows_in_a_loop() {
+    let run = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let at = |root: &str| Place {
+        root: root.into(),
+        path: vec![],
+    };
+    let body = vec![
+        bind("v", owner, e(ExpressionKind::Zero(owner))),
+        bind("i", I32, int(0, 32)),
+        Statement::While {
+            condition: binary(BinaryOp::Less, name("i"), int(1, 32)),
+            body: vec![
+                Statement::Evaluate {
+                    value: e(ExpressionKind::Resize {
+                        place: at("v"),
+                        count: Box::new(int(130, 32)),
+                        value: Box::new(int(7, 32)),
+                    }),
+                },
+                Statement::Assign {
+                    name: "i".into(),
+                    value: add(name("i"), int(1, 32)),
+                    span: Span::EMPTY,
+                },
+            ],
+            label: None,
+        },
+        // 7 + (130 as i8 = -126)
+        ret(add(
+            e(ExpressionKind::Index {
+                value: Box::new(e(ExpressionKind::Target {
+                    reference: Box::new(name("v")),
+                })),
+                index: Box::new(int(129, 32)),
+            }),
+            e(ExpressionKind::Convert {
+                value: Box::new(e(ExpressionKind::Count {
+                    place: at("v"),
+                    value_type: ValueType::Fixed {
+                        bits: 8,
+                        signedness: Signedness::Signed,
+                    },
+                })),
+                to: I32,
+            }),
+        )),
+    ];
+    let built = Program {
+        functions: vec![function("run", &[], I32, body)],
+        types: vec![
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    built.check().expect("checks");
+    assert_eq!(evaluated(&built), -119);
+    let (status, main) = compiled(&built, "grown_run");
+    assert_eq!(status, (-119i32).rem_euclid(256), "{main}");
+}
+
+/// Empty inner runs a run of runs is filled with grow apart: one grown
+/// leaves its sibling empty. An owner bound before a loop and given an
+/// empty run inside it keeps that run after the loop, and grows it there.
+#[test]
+fn empty_runs_are_each_their_own() {
+    let inner_run = ValueType::Aggregate(TypeId(0));
+    let inner = ValueType::Reference(TypeId(1));
+    let outer_run = ValueType::Aggregate(TypeId(2));
+    let outer = ValueType::Reference(TypeId(3));
+    let at = |root: &str, path: Vec<Projection>| Place {
+        root: root.into(),
+        path,
+    };
+    let slot = |i: i64| vec![Projection::Target, Projection::Index(int(i, 32))];
+    let element = |value: Expression, i: i64| {
+        e(ExpressionKind::Index {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(value),
+            })),
+            index: Box::new(int(i, 32)),
+        })
+    };
+    let count = |place: Place| {
+        e(ExpressionKind::Count {
+            place,
+            value_type: I32,
+        })
+    };
+    let resize = |place: Place, n: i64, value: i64| Statement::Evaluate {
+        value: e(ExpressionKind::Resize {
+            place,
+            count: Box::new(int(n, 32)),
+            value: Box::new(int(value, 32)),
+        }),
+    };
+    let body = vec![
+        bind(
+            "v",
+            outer,
+            e(ExpressionKind::Own {
+                value: Box::new(e(ExpressionKind::Repeat {
+                    value: Box::new(e(ExpressionKind::Zero(inner))),
+                    count: Box::new(int(2, 32)),
+                    value_type: outer_run,
+                })),
+                value_type: outer,
+            }),
+        ),
+        resize(at("v", slot(0)), 1, 5),
+        bind("a", I32, count(at("v", slot(1)))),
+        bind("b", I32, element(element(name("v"), 0), 0)),
+        bind("w", inner, e(ExpressionKind::Zero(inner))),
+        resize(at("w", vec![]), 3, 2),
+        bind("i", I32, int(0, 32)),
+        Statement::While {
+            condition: binary(BinaryOp::Less, name("i"), int(1, 32)),
+            body: vec![
+                Statement::Assign {
+                    name: "w".into(),
+                    value: e(ExpressionKind::Zero(inner)),
+                    span: Span::EMPTY,
+                },
+                Statement::Assign {
+                    name: "i".into(),
+                    value: add(name("i"), int(1, 32)),
+                    span: Span::EMPTY,
+                },
+            ],
+            label: None,
+        },
+        bind("c", I32, count(at("w", vec![]))),
+        resize(at("w", vec![]), 2, 4),
+        bind("d", I32, add(count(at("w", vec![])), element(name("w"), 1))),
+        // 1 * 1000 + 5 * 100 + 0 * 10 + (2 + 4) with a = 0 first
+        ret(add(
+            add(
+                binary(BinaryOp::Multiply, name("a"), int(1000, 32)),
+                binary(BinaryOp::Multiply, name("b"), int(100, 32)),
+            ),
+            add(
+                binary(BinaryOp::Multiply, name("c"), int(10, 32)),
+                name("d"),
+            ),
+        )),
+    ];
+    let built = Program {
+        functions: vec![function("run", &[], I32, body)],
+        types: vec![
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Access {
+                target: inner_run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+            TypeDefinition::Run {
+                element: inner,
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Access {
+                target: outer_run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    built.check().expect("checks");
+    assert_eq!(evaluated(&built), 506);
+    let (status, main) = compiled(&built, "empty_runs");
+    assert_eq!(status, 506 % 256, "{main}");
+}
+
+/// A record holds an owner of a run in a field, which a function that
+/// borrows the record grows, writes and counts: a struct with a `Vec`
+/// field and `self.items.resize(..)` in Rust, a slot holding the block's
+/// address in the evaluator, which moves the block and writes the slot.
+#[test]
+fn a_field_owns_a_run_that_grows() {
+    let run = ValueType::Aggregate(TypeId(0));
+    let owner = ValueType::Reference(TypeId(1));
+    let bag = ValueType::Aggregate(TypeId(2));
+    let lent = ValueType::Reference(TypeId(3));
+    let items = |through: bool| Place {
+        root: if through { "b" } else { "bag" }.into(),
+        path: if through {
+            vec![Projection::Target, Projection::Field("items".into())]
+        } else {
+            vec![Projection::Field("items".into())]
+        },
+    };
+    let count = |through: bool| {
+        e(ExpressionKind::Count {
+            place: items(through),
+            value_type: I32,
+        })
+    };
+    let push = function(
+        "push",
+        &[("b", lent), ("v", I32)],
+        ValueType::Unit,
+        vec![
+            bind("n", I32, count(true)),
+            Statement::Evaluate {
+                value: e(ExpressionKind::Resize {
+                    place: items(true),
+                    count: Box::new(add(name("n"), int(1, 32))),
+                    value: Box::new(int(0, 32)),
+                }),
+            },
+            Statement::Set {
+                place: Place {
+                    root: "b".into(),
+                    path: vec![
+                        Projection::Target,
+                        Projection::Field("items".into()),
+                        Projection::Target,
+                        Projection::Index(name("n")),
+                    ],
+                },
+                value: name("v"),
+                span: Span::EMPTY,
+            },
+        ],
+    );
+    let borrow = || {
+        e(ExpressionKind::Borrow {
+            place: Place {
+                root: "bag".into(),
+                path: vec![],
+            },
+            value_type: lent,
+        })
+    };
+    let filled = function(
+        "filled",
+        &[],
+        I32,
+        vec![
+            bind(
+                "bag",
+                bag,
+                e(ExpressionKind::Record {
+                    value_type: bag,
+                    fields: vec![(
+                        "items".into(),
+                        e(ExpressionKind::Own {
+                            value: Box::new(e(ExpressionKind::Repeat {
+                                value: Box::new(int(0, 32)),
+                                count: Box::new(int(0, 32)),
+                                value_type: run,
+                            })),
+                            value_type: owner,
+                        }),
+                    )],
+                }),
+            ),
+            Statement::Evaluate {
+                value: call("push", vec![borrow(), int(5, 32)]),
+            },
+            Statement::Evaluate {
+                value: call("push", vec![borrow(), int(7, 32)]),
+            },
+            ret(add(
+                binary(BinaryOp::Multiply, count(false), int(10, 32)),
+                e(ExpressionKind::Index {
+                    value: Box::new(e(ExpressionKind::Target {
+                        reference: Box::new(e(ExpressionKind::Field {
+                            value: Box::new(name("bag")),
+                            field: "items".into(),
+                        })),
+                    })),
+                    index: Box::new(int(1, 32)),
+                }),
+            )),
+        ],
+    );
+    let built = Program {
+        functions: vec![
+            push,
+            filled,
+            function("run", &[], I32, vec![ret(call("filled", vec![]))]),
+        ],
+        types: vec![
+            TypeDefinition::Run {
+                element: I32,
+                terminated: false,
+                utf8: false,
+            },
+            TypeDefinition::Access {
+                target: run,
+                hold: Hold::Owned,
+                nullable: false,
+            },
+            TypeDefinition::Record {
+                name: "Bag".into(),
+                fields: vec![Field {
+                    name: "items".into(),
+                    value_type: owner,
+                }],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: bag,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            },
+        ],
+        ..Program::default()
+    };
+    built.check().expect("checks");
+    assert_eq!(evaluated(&built), 27);
+    let mut running = built.clone();
+    running.body.push(Statement::Evaluate {
+        value: call("run", vec![]),
+    });
+    let before = uast_eval::Interpreter::new(uast_eval::BareHost);
+    let mut interpreter = uast_eval::Interpreter::new(uast_eval::BareHost);
+    interpreter
+        .run(running)
+        .unwrap_or_else(|e| panic!("{:?}", e.value));
+    assert_eq!(interpreter.live_blocks(), before.live_blocks());
+    let (status, main) = compiled(&built, "field_run");
+    assert_eq!(status, 27, "{main}");
+    assert!(main.contains("items : Vec < i32 >"), "{main}");
 }

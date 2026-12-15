@@ -208,6 +208,8 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Measure { .. }
             | ExpressionKind::Move { .. }
             | ExpressionKind::Target { .. } => None,
+            ExpressionKind::Count { value_type, .. }
+            | ExpressionKind::Duplicate { value_type, .. } => Some(*value_type),
             ExpressionKind::Bound { .. } => Some(ValueType::Boolean),
             ExpressionKind::Assign { value, .. } => self.type_of(value),
             ExpressionKind::Map { .. }
@@ -350,6 +352,8 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Resize { .. }
             | ExpressionKind::Text { .. }
             | ExpressionKind::Measure { .. }
+            | ExpressionKind::Count { .. }
+            | ExpressionKind::Duplicate { .. }
             | ExpressionKind::Move { .. }
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }

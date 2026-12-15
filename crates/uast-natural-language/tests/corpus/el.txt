@@ -1,0 +1,24 @@
+# Greek: the corpus for `el`, a reference language.
+#
+# Greek is written with spaces, in an alphabet with case, and its corner cases
+# are the diacritics that a capital does not carry (Ά is a letter of its own,
+# not a capital with an accent), the final sigma (ς), and the Greek question
+# mark (;) that looks like a semicolon. This file is read, not supported.
+
+# A greeting.
+Γεια σου κόσμε!
+
+# A word whose last sigma is the final form.
+Ο Οδυσσέας έφτασε στην Ιθάκη.
+
+# A capital with an accent, which Greek keeps when it is stressed.
+ΆΝΘΡΩΠΟΣ και άνθρωπος.
+
+# A question, written with the Greek question mark, which is a raised
+# semicolon: ; and not ?.
+Τι κάνεις;
+
+# Two paragraphs, with the break a token of the discourse.
+Πρώτη παράγραφος
+
+Δεύτερη παράγραφος
