@@ -122,6 +122,60 @@ impl Body<'_, '_> {
         at: usize,
         out: &mut Vec<Statement>,
     ) -> Result<Operand> {
+        let list = self.temporary_object(t, Init::Default, at, out)?;
+        let Operand::Object(place, _, _) = &list else {
+            unreachable!("a temporary is an object");
+        };
+        let object = self.address(place);
+        self.fill_initializer_list(items, t, element, object, at, out)?;
+        Ok(list)
+    }
+
+    /// A named `std::initializer_list<element>` of class type `t` at
+    /// `target`, initialized from the braced list `items`: its array
+    /// lives as long as the variable does, which a frame temporary of
+    /// elements that nothing destroys does for a local. A list of
+    /// elements that are destroyed, or one of static duration, is
+    /// refused.
+    pub(crate) fn named_initializer_list(
+        &mut self,
+        items: Vec<Tokens>,
+        t: TypeId,
+        element: TypeId,
+        target: &super::Lvalue,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
+        if self.needs_cleanup(element) {
+            return Err(self.unsupported(
+                at,
+                "a named `initializer_list` of elements that are destroyed",
+            ));
+        }
+        // A global or static list outlives the frame that makes its
+        // array.
+        if let super::Lvalue::Memory(address) = target
+            && let uast_semantic::ExpressionKind::Address(place) = &address.kind
+            && place.path.is_empty()
+            && self.p.program.globals.iter().any(|g| g.name == place.root)
+        {
+            return Err(self.unsupported(at, "a global or static `initializer_list`"));
+        }
+        let object = self.address(target);
+        self.fill_initializer_list(items, t, element, object, at, out)
+    }
+
+    /// Fills the `std::initializer_list` at `object` with a temporary
+    /// array the list `items` initializes.
+    fn fill_initializer_list(
+        &mut self,
+        items: Vec<Tokens>,
+        t: TypeId,
+        element: TypeId,
+        object: uast_semantic::Expression,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<()> {
         let n = self.expanded_length(&items)? as usize;
         let pointer_t = {
             let e = self.p.sema.qualify(element, true, false);
@@ -156,18 +210,13 @@ impl Body<'_, '_> {
         let [first, second] = fields.as_slice() else {
             return Err(self.unsupported(at, "an `initializer_list` not laid out as libc++'s"));
         };
-        let list = self.temporary_object(t, Init::Default, at, out)?;
-        let Operand::Object(place, _, _) = &list else {
-            unreachable!("a temporary is an object");
-        };
-        let object = self.address(place);
         let (begin_place, _) = self.field_lvalue(def, *first, object.clone(), at)?;
         self.store(&begin_place, pointer_t, begin, at, out)?;
         let (size_place, size_t) = self.field_lvalue(def, *second, object, at)?;
         let vt = self.scalar_of(size_t, at)?;
         let size = constant(n as i128, vt, at)?;
         self.store(&size_place, size_t, size, at, out)?;
-        Ok(list)
+        Ok(())
     }
 }
 

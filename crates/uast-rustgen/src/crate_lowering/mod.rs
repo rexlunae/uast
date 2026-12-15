@@ -336,6 +336,7 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
             K::Record { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
             K::Array { elements, .. } => elements.iter().any(|(_, v)| expression(v, u)),
             K::Address(place) | K::Measure { place, .. }
+        | K::Count { place, .. } | K::Duplicate { place, .. }
         | K::Move { place } | K::Borrow { place, .. } => place.path.iter().any(|step| {
                 matches!(step, uast_semantic::Projection::Index(index) if expression(index, u))
             }),

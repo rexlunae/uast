@@ -16,4 +16,9 @@ pub(crate) struct Template {
     /// scope a template can be defined in (a file's while it runs, an
     /// import's and `BUILDCONFIG.gn`'s for the whole evaluation).
     pub closure: Weak<RefCell<ScopeData>>,
+    /// The `foreach` loop variables it was defined inside, with the values
+    /// they had: GN's closure is a copy of the scope as it was, so the
+    /// body still sees them once the loop has ended (Chromium defines
+    /// `executable` and its kin in a loop over `_target_type`).
+    pub looped: Vec<(String, crate::value::Value)>,
 }

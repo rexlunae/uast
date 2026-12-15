@@ -1,0 +1,23 @@
+# Burmese: the corpus for `my`, a reference language.
+#
+# Burmese is written without spaces between words and its script circles
+# around a consonant: vowels, tone marks and medials are all written around
+# the letter they belong to. ICU4X segments it with a dictionary. This file is
+# read, not supported.
+
+# A sentence of four words.
+ကျွန်တော်ကျောင်းသွားတယ်
+
+# A particle written against the word it follows.
+နှင့်
+
+# A question mark of Burmese's own.
+နေကောင်းလား။
+
+# A section mark, the Burmese full stop: ။
+ကျွန်တော် ကျောင်းသွားတယ်။
+
+# Two paragraphs, with the break a token of the discourse.
+ပထမပိုဒ်
+
+ဒုတိယပိုဒ်
