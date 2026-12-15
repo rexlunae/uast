@@ -438,7 +438,11 @@ fn reflexive_pronouns_and_binding_cross_translate_honestly() {
 fn wave9_world_languages_bring_builtin_profiles_to_90() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 90, "expected 90 built-in languages");
+    assert!(
+        languages.len() >= 90,
+        "expected at least 90 built-in languages, found {}",
+        languages.len()
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Javanese (jv) — Austronesian SVO with `ora` neg, `bakal` fut, `bisa` modal.

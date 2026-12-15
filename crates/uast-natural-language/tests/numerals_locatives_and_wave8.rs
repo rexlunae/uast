@@ -216,12 +216,12 @@ fn cardinal_numerals_and_russian_paucal_genitive_cross_translate_honestly() {
         SentenceAnalysis::read("Собака видит два ребёнка.", &ru).is_err(),
         "Russian animate accusative `два ребёнка` must be rejected by the parser as well as the realizer"
     );
-    assert!(
+    assert_eq!(
         SentenceAnalysis::read("The dog sees two children.", &en)
             .unwrap()
             .realize(&en, &ru, &[])
-            .is_err(),
-        "Russian animate accusative with `два` requires genitive `двух детей`, not `*два ребёнка`"
+            .expect("en->ru animate accusative paucal"),
+        "Собака видит двух детей."
     );
 }
 

@@ -578,10 +578,13 @@ impl SentenceAnalysis {
                     {
                         continue;
                     }
-                    let mapped_in_target = target_catalog
-                        .lexicon
-                        .iter()
-                        .any(|entry| entry.language == target_tag && entry.expresses(concept));
+                    let lookup_concept = crate::translate::modal_lookup_concept(
+                        target_tag.as_str().split('-').next(),
+                        concept,
+                    );
+                    let mapped_in_target = target_catalog.lexicon.iter().any(|entry| {
+                        entry.language == target_tag && entry.expresses(&lookup_concept)
+                    });
                     if !mapped_in_target {
                         return Err(LanguageError::new(format!(
                             "the target catalog has no expression for concept {concept}"
@@ -624,10 +627,9 @@ impl SentenceAnalysis {
                 translated.analysis.words.iter().any(|dep| {
                     dep.head == Some(idx)
                         && dep.relation.relation == UniversalRelation::Aux
-                        && dep
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:can_modal")
+                        && dep.concept.as_ref().is_some_and(|c| {
+                            matches!(c.as_str(), "uast:can_modal" | "uast:must_modal")
+                        })
                 })
             })
             .collect();
