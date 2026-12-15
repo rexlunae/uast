@@ -103,7 +103,14 @@ fn arabic_shares_its_script_with_persian_and_urdu_so_a_letter_names_no_language(
         .iter()
         .map(|hypothesis| hypothesis.tag().as_str())
         .collect();
-    assert_eq!(tags, ["ar", "fa", "ur"], "one script, three claimants");
+    // Every language of the catalog that writes the Arabic script claims it, and
+    // more join as the catalog grows: hold the three the test is about.
+    for tag in ["ar", "fa", "ur"] {
+        assert!(
+            tags.contains(&tag),
+            "{tag} claims the Arabic script: {tags:?}"
+        );
+    }
     // One Arabic headword decides it: `كتاب` is Arabic's word.
     let analysis = uast_natural_language::NaturalLanguageParser::parse("كتاب");
     assert!(analysis.is_decided());

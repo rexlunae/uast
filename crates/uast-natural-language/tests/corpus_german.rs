@@ -124,8 +124,9 @@ fn the_german_profile_states_what_german_does_with_a_clause() {
         .collect();
     assert!(cases.iter().any(|case| case == "Case=Acc"), "{cases:?}");
     assert!(cases.iter().any(|case| case == "Case=Nom"), "{cases:?}");
-    // German has no fusion: *de el* is not *del* in German as it is in Spanish.
-    assert!(profile.fusions.is_empty());
+    // German now states its preposition-article fusions (*zu dem* is *zum*),
+    // but not Spanish's *de el* -> *del*.
+    assert!(!profile.fusions.is_empty());
 }
 
 #[test]
