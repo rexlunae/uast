@@ -13,6 +13,11 @@ pub(crate) enum CandidateKind {
     /// what a call of `giver`, a function of the program that returns such
     /// a variable of its own, did.
     Owner { giver: Option<String> },
+    /// A variable bound once to what a call of `lender` gave: a borrow of
+    /// a part of what its parameter at `index` reaches, which the call's
+    /// argument there lends for as long as the variable is used
+    /// ([`super::Lending`]).
+    Lent { lender: String, index: usize },
 }
 
 impl CandidateKind {

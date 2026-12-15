@@ -1,0 +1,5 @@
+/* uast's model of <climits>: <limits.h>, its names also in std. */
+#ifndef __UAST_CLIMITS
+#define __UAST_CLIMITS
+#include <limits.h>
+#endif

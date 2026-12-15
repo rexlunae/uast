@@ -25,7 +25,7 @@ impl Sema {
     /// Whether two function types are the same: their results, their
     /// parameters without top-level qualifiers, and whether they take
     /// more.
-    fn same_function_type(&mut self, a: TypeId, b: TypeId) -> bool {
+    pub(crate) fn same_function_type(&mut self, a: TypeId, b: TypeId) -> bool {
         let shape = |s: &mut Sema, t: TypeId| {
             let c = s.canonical(t);
             let Type::Function {
