@@ -238,6 +238,22 @@ pub enum ExpressionKind {
         place: Place,
         value_type: ValueType,
     },
+    /// How many elements the run has that the owner or borrow in `place`
+    /// reaches, as a `value_type` (a fixed integer). It is what `size()`
+    /// is on a C++ vector or string and `len()` on a Rust `Vec` or slice.
+    Count {
+        place: Place,
+        value_type: ValueType,
+    },
+    /// A new owner, of `value_type` (the type of the owner in `place`), of
+    /// a run that holds a copy of each element of the run the owner in
+    /// `place` reaches, in order; `place` keeps its own. Its elements hold
+    /// no owners. It is what copying a C++ vector or string is, and
+    /// `clone` on a Rust `Vec`.
+    Duplicate {
+        place: Place,
+        value_type: ValueType,
+    },
     /// The owner the variable `place` holds, taken out of it: the variable
     /// holds nothing after, and is not used again. Evaluated for nothing
     /// else, it ends the life of the value there: what a release is in C
