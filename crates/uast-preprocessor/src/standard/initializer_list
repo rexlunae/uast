@@ -1,0 +1,24 @@
+/* uast's model of <initializer_list> (spec 0006): what a braced list
+   gives a constructor or function that takes one, the elements the
+   compiler lays out and how many there are. Written for the translation
+   only. */
+#ifndef __UAST_INITIALIZER_LIST
+#define __UAST_INITIALIZER_LIST
+#include <cstddef>
+namespace std {
+template <class E>
+class initializer_list {
+    const E *__first;
+    size_t __count;
+    constexpr initializer_list(const E *first, size_t count) : __first(first), __count(count) {}
+
+public:
+    using value_type = E;
+    using size_type = size_t;
+    constexpr initializer_list() noexcept : __first(nullptr), __count(0) {}
+    constexpr size_t size() const noexcept { return __count; }
+    constexpr const E *begin() const noexcept { return __first; }
+    constexpr const E *end() const noexcept { return __first + __count; }
+};
+}
+#endif

@@ -2601,15 +2601,18 @@ impl Body<'_, '_> {
             element: const_char,
             size: bytes.len() as u64,
         });
-        let storage = self.p.storage(ty, at)?;
+        // Its bytes are `char`s, signed on the targets translated, as a
+        // `char` lowers: so the inference may take the array for the
+        // constant text a `const char *` reads.
         let element = ValueType::Fixed {
             bits: 8,
-            signedness: uast_semantic::Signedness::Unsigned,
+            signedness: uast_semantic::Signedness::Signed,
         };
+        let storage = ValueType::Aggregate(self.p.array(element, bytes.len() as u64));
         let mut elements = vec![];
         for (i, b) in bytes.iter().enumerate() {
             if *b != 0 {
-                elements.push((i as u64, constant(i128::from(*b), element, at)?));
+                elements.push((i as u64, constant(i128::from(*b as i8), element, at)?));
             }
         }
         let global = self.p.fresh("string");
@@ -2626,6 +2629,9 @@ impl Body<'_, '_> {
             span: Span::EMPTY,
             constant: false,
         });
+        // A string literal's array is never written ([lex.string]): the
+        // inference may take it for constant text.
+        self.p.program.claims.constants.insert(global.clone());
         Ok(Operand::Object(
             Lvalue::Memory(address_of_binding(&global)),
             ty,

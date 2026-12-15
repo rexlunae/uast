@@ -52,13 +52,17 @@ pub enum StandardHeader {
     CxxStdlib,
     /// `<cstring>`.
     CxxString,
+    /// `<initializer_list>`.
+    CxxInitializerList,
+    /// `<string>`.
+    CxxText,
     /// `<vector>`.
     CxxVector,
 }
 
 impl StandardHeader {
     /// Every modelled header.
-    pub const ALL: [StandardHeader; 23] = [
+    pub const ALL: [StandardHeader; 25] = [
         Self::CAssert,
         Self::CCtype,
         Self::CInttypes,
@@ -81,6 +85,8 @@ impl StandardHeader {
         Self::CxxStdio,
         Self::CxxStdlib,
         Self::CxxString,
+        Self::CxxInitializerList,
+        Self::CxxText,
         Self::CxxVector,
     ];
 
@@ -114,6 +120,8 @@ impl StandardHeader {
             Self::CxxStdio => "cstdio",
             Self::CxxStdlib => "cstdlib",
             Self::CxxString => "cstring",
+            Self::CxxText => "string",
+            Self::CxxInitializerList => "initializer_list",
             Self::CxxVector => "vector",
         }
     }
@@ -143,6 +151,8 @@ impl StandardHeader {
             Self::CxxStdio => include_str!("standard/cstdio"),
             Self::CxxStdlib => include_str!("standard/cstdlib"),
             Self::CxxString => include_str!("standard/cstring"),
+            Self::CxxText => include_str!("standard/string"),
+            Self::CxxInitializerList => include_str!("standard/initializer_list"),
             Self::CxxVector => include_str!("standard/vector"),
         }
     }

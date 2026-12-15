@@ -6,6 +6,7 @@
 #define __UAST_VECTOR
 #include <cstddef>
 #include <cstdlib>
+#include <initializer_list>
 extern "C" {
 void *__uast_run_resize(void *run, size_t bytes);
 void __uast_run_release(void *run);
@@ -52,6 +53,17 @@ public:
     vector(size_type count, const T &value) : __run(nullptr) {
         __uast_elements();
         resize(count, value);
+    }
+    /* A braced list is the elements, not a count and a value. */
+    vector(initializer_list<T> list) : __run(nullptr) {
+        __uast_elements();
+        const T *first = list.begin();
+        size_type count = list.size();
+        __run = static_cast<T *>(__uast_run_resize(__run, count * sizeof(T)));
+        __grew(count);
+        for (size_type i = 0; i < count; ++i) {
+            __run[i] = first[i];
+        }
     }
     vector(const vector &other) : __run(nullptr) {
         __uast_elements();

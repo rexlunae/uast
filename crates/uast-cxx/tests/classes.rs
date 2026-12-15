@@ -352,8 +352,8 @@ fn what_is_not_seen_to_be_a_reference_stays_an_address() {
     };
     // An element of an array member at an index that is not a constant.
     assert!(stays("Stack_push", "this__"), "{fallbacks:?}");
-    // `*this` returned as a reference.
-    assert!(stays("geo_Vec3_operator_2", "this__"), "{fallbacks:?}");
+    // `*this` returned as a reference that no call reads: nothing given.
+    assert!(!stays("geo_Vec3_operator_2", "this__"), "{fallbacks:?}");
     // What needs none of these is a reference.
     for function in ["Box_int__get", "Account_total", "Stack_empty"] {
         assert!(!stays(function, "this__"), "{fallbacks:?}");
@@ -1296,8 +1296,8 @@ fn a_copy_of_an_object_with_a_bool_member_copies_its_byte() {
 /// makes none and the destructor ends none: the base has nothing but
 /// the number, which the object assigned to keeps, so the assignment
 /// reads and writes no number. The assignment gives the object assigned
-/// to, whose address it is, so it stays an address, and with it the
-/// object, which the interface then is not made for.
+/// to, which no call reads, so it gives nothing and takes the object as
+/// a borrow.
 #[test]
 fn an_assignment_member_by_member_keeps_the_number() {
     let (main, fallbacks) = translated(
@@ -1306,11 +1306,9 @@ fn an_assignment_member_by_member_keeps_the_number() {
     );
     assert!(!main.contains("that__ . tag__"), "{main}");
     assert!(
-        fallbacks.contains(
-            &"`this__` in `Square_copy_assignment` stays an address: \
-              it is used as an address in its own right"
-                .to_string()
-        ),
+        !fallbacks
+            .iter()
+            .any(|f| f.contains("Square_copy_assignment")),
         "{fallbacks:?}"
     );
 }
@@ -1359,9 +1357,9 @@ fn an_assignment_member_by_member_assigns_an_array_of_held_objects_element_by_el
     has(
         &main,
         &[
-            "unsafe fn assign ( mut this__ : * mut u8 , mut that__ : & Row ) -> * mut u8",
-            "write_unaligned ( that__ . s [ 0u64 as usize ] . side . to_le_bytes ( ) )",
-            "write_unaligned ( that__ . s [ 1u64 as usize ] . side . to_le_bytes ( ) )",
+            // The object it gives back no call reads, so it gives
+            // nothing and its object is a borrow.
+            "fn assign ( & mut self , mut that__ : & Row )",
         ],
     );
     assert!(
@@ -1373,11 +1371,7 @@ fn an_assignment_member_by_member_assigns_an_array_of_held_objects_element_by_el
         "{main}"
     );
     assert!(
-        fallbacks.contains(
-            &"`this__` in `Row_copy_assignment` stays an address: \
-              it is used as an address in its own right"
-                .to_string()
-        ),
+        !fallbacks.iter().any(|f| f.contains("Row_copy_assignment")),
         "{fallbacks:?}"
     );
     assert!(
@@ -3275,4 +3269,218 @@ fn a_vector_of_elements_with_a_destructor_is_refused() {
         "{:?}",
         error.value
     );
+}
+
+/// uast's `<string>`, run by the evaluator and translated: the same
+/// result as g++ with libstdc++. The characters are a `Vec` the string
+/// owns, the text a literal gives is a `&str` (a `const char *` given
+/// only literals), and `operator+=` and `append`, whose `*this` no call
+/// reads, give nothing.
+#[test]
+fn a_string_runs_as_the_standard_library_does() {
+    let (main, reports) = translated(
+        "std_string",
+        "#include <string>\n\
+         int main() {\n\
+           std::string s(\"ab\");\n\
+           s += \"cd\";\n\
+           s.push_back('e');\n\
+           std::string t = s + \"!\";\n\
+           std::string u = t.substr(1, 3);\n\
+           int found = (int)t.find('d') + (int)t.find(std::string(\"cd\")) * 10;\n\
+           int same = (u == std::string(\"bcd\")) + (s < t) * 2;\n\
+           return (int)t.size() * 10 + found + same * 100 + t[5] - '!';\n\
+         }\n",
+    );
+    has(
+        &main,
+        &[
+            "pub __run : Vec < i8 >",
+            "fn add_assign ( & mut self , mut text__1 : & str )",
+            "fn append ( & mut self , mut text__1 : & str )",
+            "fn compare ( & self , mut other__1 : & std__string ) -> i32",
+        ],
+    );
+    // A temporary ends where its full expression does, before its scope
+    // does, so the destructor stays a method called there and the
+    // constructor from text an initializer.
+    assert_eq!(reports.len(), 1, "{reports:#?}");
+    assert!(reports[0].contains("init_3"), "{reports:#?}");
+}
+
+/// A string whose `c_str()` is read: the run is lent as an address,
+/// which the inference does not follow yet, so its storage stays an
+/// address and Rust generation refuses the model's builtins by name. The
+/// evaluator still runs it as g++ does.
+#[test]
+fn a_string_read_as_c_text_runs() {
+    evaluated_both(
+        "std_string_c_str",
+        "#include <string>\n\
+         #include <cstring>\n\
+         int main() { std::string s(\"abc\"); return (int)strlen(s.c_str()) + s.c_str()[1]; }\n",
+    );
+}
+
+/// A member function that gives back `*this`, which no call reads, gives
+/// nothing: its object is a borrow it takes, not an address that
+/// escapes. (One whose result a call reads, as a chain does, keeps it,
+/// and its object stays an address.)
+#[test]
+fn a_this_no_call_reads_is_not_given() {
+    let (main, reports) = translated(
+        "unread_this",
+        "struct Sum {\n\
+           int n = 0;\n\
+           Sum& add(int x) { n += x; return *this; }\n\
+           Sum& more(int x) { return add(x); }\n\
+         };\n\
+         int main() { Sum s; s.add(1); s.more(2); return s.n; }\n",
+    );
+    assert_eq!(reports, Vec::<String>::new());
+    has(&main, &["fn more ( & mut self , mut x__1 : i32 ) {"]);
+    assert!(!main.contains("unsafe fn more"), "{main}");
+}
+
+/// Strings order their characters as `char_traits<char>` does, by their
+/// unsigned values, so UTF-8 text sorts after ASCII.
+#[test]
+fn strings_order_bytes_unsigned() {
+    evaluated_both(
+        "std_string_unsigned_order",
+        "#include <string>\n\
+         int main() {\n\
+           std::string e(\"\\xc3\\xa9\"), z(\"z\");\n\
+           return (e < z ? 1 : 0) + (z.compare(e) < 0 ? 10 : 0) + (e.compare(z) > 0 ? 100 : 0);\n\
+         }\n",
+    );
+}
+
+/// A braced list of characters or elements is what the string or vector
+/// holds, not a count and a value to repeat.
+#[test]
+fn braced_lists_are_the_elements() {
+    evaluated_both(
+        "std_braced_lists",
+        "#include <string>\n#include <vector>\n\
+         int main() {\n\
+           std::string s{'a', 'b'};\n\
+           std::string f(3, 'x');\n\
+           std::vector<int> v{7, 9};\n\
+           std::vector<int> w(7, 9);\n\
+           return (int)s.size() + (int)f.size() * 10 + (int)v.size() * 100 + v[1] + (int)w.size() + s[1];\n\
+         }\n",
+    );
+}
+
+/// Text from inside the same string is copied before the string is
+/// resized: assigning a suffix, appending itself, and appending with
+/// its terminator counted.
+#[test]
+fn a_string_assigned_or_appended_from_itself_keeps_the_text() {
+    evaluated_both(
+        "std_string_self_text",
+        "#include <string>\n\
+         int main() {\n\
+           std::string s(\"abcd\");\n\
+           s = s.c_str() + 1;\n\
+           std::string t(\"ab\");\n\
+           t.append(t.c_str());\n\
+           std::string u(\"xy\");\n\
+           u.append(u.c_str(), 3);\n\
+           return (s == \"bcd\" ? 1 : 0) + (t == \"abab\" ? 10 : 0) + (int)u.size() * 100 + u[0] - 'x';\n\
+         }\n",
+    );
+}
+
+/// A function whose pointer result no call reads, but whose returned
+/// local is given another value before it is returned, keeps its
+/// binding: what it returns is not what the binding was made from.
+#[test]
+fn a_returned_local_given_another_value_stays_bound() {
+    evaluated_both(
+        "returned_local_reassigned",
+        "int* id(int* p) { return p; }\n\
+         int* redirect(int* p, int* q) { int* result = id(p); result = q; return result; }\n\
+         int main() { int a = 1, b = 2; redirect(&a, &b); return a * 10 + b; }\n",
+    );
+}
+
+/// A named `std::initializer_list` made from braces is over the array
+/// the braces make, which lives as long as the variable: read in later
+/// statements, and given to a vector.
+#[test]
+fn a_named_initializer_list_holds_its_elements() {
+    evaluated_both(
+        "named_initializer_list",
+        "#include <initializer_list>\n#include <vector>\n\
+         int main() {\n\
+           std::initializer_list<int> items{7, 9};\n\
+           std::initializer_list<int> more = {1, 2, 3};\n\
+           std::vector<int> v(items);\n\
+           int s = 0;\n\
+           for (int x : more) s += x;\n\
+           return (int)items.size() * 100 + v[1] * 10 + s + (int)more.size();\n\
+         }\n",
+    );
+}
+
+/// Character types other than `char` compare by their own values:
+/// `signed char` with its sign, and `char8_t` as itself.
+#[test]
+fn other_character_strings_compare_by_their_values() {
+    evaluated_both(
+        "other_character_strings",
+        "#include <string>\n\
+         int main() {\n\
+           signed char low[] = {-5, 0}, high[] = {5, 0};\n\
+           std::basic_string<signed char> a(low), b(high);\n\
+           char8_t text[] = {1, 0};\n\
+           std::basic_string<char8_t> c(text), d(text);\n\
+           return (a.compare(b) < 0 ? 1 : 0) + (c.compare(d) == 0 ? 10 : 0);\n\
+         }\n",
+    );
+}
+
+/// A named `std::initializer_list` whose elements are computed with
+/// temporaries keeps only the elements; one of static duration, whose
+/// array a frame would free, is refused by name.
+#[test]
+fn a_named_initializer_list_keeps_scalars_and_refuses_static_ones() {
+    evaluated_both(
+        "named_initializer_list_temporaries",
+        "#include <initializer_list>\n#include <string>\n\
+         int main() {\n\
+           std::initializer_list<unsigned long> lengths{std::string(\"hi\").size(), 5};\n\
+           return (int)*lengths.begin() * 10 + (int)lengths.size();\n\
+         }\n",
+    );
+    for source in [
+        "#include <initializer_list>\n\
+         int f(int n) { static std::initializer_list<int> xs{n}; return *xs.begin(); }\n\
+         int main() { return f(6) + f(7); }\n",
+        "#include <initializer_list>\n\
+         std::initializer_list<int> xs{4, 5};\n\
+         int main() { return *xs.begin(); }\n",
+    ] {
+        let mut files = Memory(HashMap::from([(
+            PathBuf::from("main.cc"),
+            source.to_string(),
+        )]));
+        let config = Config {
+            cplusplus: true,
+            standard_headers: true,
+            ..Default::default()
+        };
+        let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+        let mut sema = uast_cxx::sema::Sema::new(unit);
+        let error = match uast_cxx::lower::lower_classes(&mut sema, "main") {
+            Ok(_) => panic!("a static list was lowered"),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            error.contains("a global or static `initializer_list`"),
+            "{error}"
+        );
+    }
 }
