@@ -127,15 +127,9 @@ impl Translation {
                 continue;
             }
             let word = &self.analysis.words[at];
-            if !matches!(
-                word.relation.relation,
-                UniversalRelation::Punct
-                    | UniversalRelation::Det
-                    | UniversalRelation::Cop
-                    | UniversalRelation::Case
-            ) {
+            if !is_function(word) {
                 return Err(LanguageError::new(format!(
-                    "{:?} came from nowhere, and only punctuation, a determiner, a copula, or a case particle may",
+                    "{:?} came from nowhere, and only grammatical function words may",
                     word.form
                 )));
             }
@@ -146,9 +140,12 @@ impl Translation {
 
 /// Whether `word` is a grammatical function word a language may add or leave
 /// out without changing what the sentence says: punctuation, an article, a
-/// copula (omitted in bare-predicate languages in the present tense), or a
-/// grammatical case particle (omitted when lowering from a particle-marking
-/// language such as Korean into a word-order/inflectional target).
+/// copula (omitted in bare-predicate languages in the present tense), an
+/// auxiliary (e.g. English `do`-support or modal `can` for synthetic mood), a
+/// grammatical case or topic/discourse particle (omitted when lowering from a
+/// particle-marking language such as Japanese or Korean into a word-order
+/// target), or a grammatical polarity particle (`not`/`no`/`nicht`/`не` when
+/// crossing between analytic and inflectional negation).
 fn is_function(word: &SyntacticWord) -> bool {
     matches!(
         word.relation.relation,
@@ -156,7 +153,13 @@ fn is_function(word: &SyntacticWord) -> bool {
             | UniversalRelation::Det
             | UniversalRelation::Cop
             | UniversalRelation::Case
-    )
+            | UniversalRelation::Aux
+            | UniversalRelation::Discourse
+    ) || (word.relation.relation == UniversalRelation::Advmod
+        && word.features.iter().any(|feature| {
+            feature.name == crate::FeatureName::POLARITY
+                && feature.values.iter().any(|value| value.as_str() == "Neg")
+        }))
 }
 
 #[cfg(test)]

@@ -118,9 +118,34 @@ impl Catalog {
                         &[
                             ("is", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("are", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("was", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("were", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("am", &["Number=Sing", "Person=1", "Tense=Pres"]),
                         ],
                     ),
                     ConceptId::COPULA,
+                ),
+                concept(
+                    entry(
+                        UPos::Aux,
+                        "do",
+                        &[
+                            ("does", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("do", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("did", &["Tense=Past"]),
+                            ("do", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("do", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                        ],
+                    ),
+                    seed_concept("do_aux"),
+                ),
+                concept(
+                    entry(
+                        UPos::Aux,
+                        "can",
+                        &[("can", &["Tense=Pres"]), ("could", &["Tense=Past"])],
+                    ),
+                    seed_concept("can_modal"),
                 ),
                 concept(
                     entry(

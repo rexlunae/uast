@@ -130,7 +130,9 @@ impl SentenceAnalysis {
                     return Err(error);
                 };
                 let analysis = if let Some(morphology) = morphology {
-                    chunker.analyse_single_word_with(word, &source, morphology)?
+                    chunker
+                        .analyse_single_word_with(word, &source, morphology)
+                        .map_err(|_| error)?
                 } else {
                     let Some(analysis) = single_word_analysis(word, &catalog) else {
                         return Err(error);
@@ -204,7 +206,18 @@ impl SentenceAnalysis {
         target: LanguageResources<'_>,
         words: &[(String, String)],
     ) -> Result<String, LanguageError> {
-        self.realize_internal(source, target, words, false)
+        self.realize_internal(source, target, words, false, None)
+            .map(|(text, _)| text)
+    }
+
+    pub(crate) fn realize_with_language_data_and_tiers(
+        &self,
+        source: LanguageResources<'_>,
+        target: LanguageResources<'_>,
+        words: &[(String, String)],
+        target_lexeme_tiers: &[u16],
+    ) -> Result<String, LanguageError> {
+        self.realize_internal(source, target, words, false, Some(target_lexeme_tiers))
             .map(|(text, _)| text)
     }
 
@@ -231,6 +244,7 @@ impl SentenceAnalysis {
             },
             words,
             true,
+            None,
         )
     }
 
@@ -240,6 +254,7 @@ impl SentenceAnalysis {
         target: LanguageResources<'_>,
         words: &[(String, String)],
         assume_it: bool,
+        target_lexeme_tiers: Option<&[u16]>,
     ) -> Result<(String, Vec<RealizationAssumption>), LanguageError> {
         let source_language = base(source.language);
         let target_language = base(target.language);
@@ -372,8 +387,22 @@ impl SentenceAnalysis {
                 )
                 .express(&target_tag, ConceptId::COMPANY_NAME, &name);
         }
+        let aligned_tiers = target_lexeme_tiers
+            .filter(|tiers| tiers.len() == target.catalog.lexicon.len())
+            .map(|tiers| {
+                let mut filtered = Vec::with_capacity(target_catalog.lexicon.len());
+                for (entry, &tier) in target.catalog.lexicon.iter().zip(tiers.iter()) {
+                    if entry.language == target_tag || entry.language == target_language {
+                        filtered.push(tier);
+                    }
+                }
+                filtered.resize(target_catalog.lexicon.len(), 0);
+                filtered
+            })
+            .unwrap_or_default();
         let (mut translated, explicit_origins) = translator
             .with_lexicon(&target_catalog)
+            .with_target_lexeme_tiers(aligned_tiers)
             .translate_recorded_with_overrides(&self.analysis, &source_tag, &target_tag)?;
         if !source_tag.is_compatible_with(&target_tag) {
             // A bare nominal/adjectival clause (subject + non-verb root without
@@ -478,11 +507,45 @@ impl SentenceAnalysis {
                 }
             }
         }
-        for (word, origin) in translated
+        let has_aux_or_cop_tense: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Aux | UniversalRelation::Cop
+                        )
+                        && dep.features.iter().any(|f| f.name == FeatureName::TENSE)
+                })
+            })
+            .collect();
+        let has_neg_advmod: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && dep.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                })
+            })
+            .collect();
+        let has_modal_aux: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Aux
+                        && dep
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:can_modal")
+                })
+            })
+            .collect();
+        for (word_idx, (word, origin)) in translated
             .analysis
             .words
             .iter_mut()
             .zip(&translated.origins)
+            .enumerate()
         {
             let Some(origin) = origin else {
                 continue;
@@ -520,11 +583,29 @@ impl SentenceAnalysis {
                     )));
                 }
             }
+            let is_infinitive = word
+                .features
+                .iter()
+                .any(|f| f.name == FeatureName::VERB_FORM && f.values.contains(&FeatureValue::INF));
             for feature in &source.features {
                 // Nominal gender belongs to the target noun and its agreement,
                 // not to the referent: masculine дом becomes feminine casa.
                 let nominal_gender = feature.name == FeatureName::GENDER
                     && matches!(source.upos, UPos::Noun | UPos::Adj | UPos::Det);
+                // Features structurally transferred onto an inserted auxiliary,
+                // copula, modal, or negation particle must not be restored onto
+                // the governed infinitive or predicate head.
+                let realized_structurally = (is_infinitive
+                    && matches!(
+                        feature.name.as_str(),
+                        "Tense" | "Person" | "Number" | "Mood" | "Polarity" | "VerbForm"
+                    ))
+                    || (feature.name == FeatureName::POLARITY && has_neg_advmod[word_idx])
+                    || (feature.name == FeatureName::TENSE && has_aux_or_cop_tense[word_idx])
+                    || (feature.name == FeatureName::MOOD && has_modal_aux[word_idx])
+                    || (feature.name == FeatureName::VERB_FORM
+                        && feature.values.contains(&FeatureValue::INF)
+                        && word.features.iter().any(|f| f.name == FeatureName::TENSE));
                 // Indicative mood (`Mood=Ind`) is unmarked in many lexicons
                 // (e.g. English `is` lists Tense/Person/Number without Mood=Ind,
                 // while UniMorph explicitly tags `IND`). If the target lexeme
@@ -544,6 +625,7 @@ impl SentenceAnalysis {
                     });
                 if target_profile.inflects.contains(&feature.name)
                     && !nominal_gender
+                    && !realized_structurally
                     && !unmarked_indicative
                     && !word.features.iter().any(|kept| kept.name == feature.name)
                 {
