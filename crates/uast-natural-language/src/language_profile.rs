@@ -606,6 +606,7 @@ impl LanguageProfile {
             ]),
             Rule::before(UniversalRelation::Advmod, 9),
             Rule::before(UniversalRelation::Obl, 9),
+            Rule::before(UniversalRelation::Xcomp, 9),
             Rule::before(UniversalRelation::Ccomp, 9),
             // What a predicate carries on -- である's で -- and what a copula
             // says of the subject -- 活火山 -- come last of all the root's

@@ -540,6 +540,28 @@ impl SentenceAnalysis {
                 })
             })
             .collect();
+        let has_without_mark: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Mark
+                        && dep
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:without")
+                })
+            })
+            .collect();
+        let is_adp_governed_obl: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words[idx].relation.relation == UniversalRelation::Obl
+                    && translated.analysis.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep.upos == UPos::Adp
+                    })
+            })
+            .collect();
         for (word_idx, (word, origin)) in translated
             .analysis
             .words
@@ -583,29 +605,63 @@ impl SentenceAnalysis {
                     )));
                 }
             }
-            let is_infinitive = word
-                .features
-                .iter()
-                .any(|f| f.name == FeatureName::VERB_FORM && f.values.contains(&FeatureValue::INF));
+            let is_nonfinite_target = word.features.iter().any(|f| {
+                f.name == FeatureName::VERB_FORM
+                    && f.values
+                        .iter()
+                        .any(|v| matches!(v.as_str(), "Inf" | "Conv"))
+            });
             for feature in &source.features {
                 // Nominal gender belongs to the target noun and its agreement,
                 // not to the referent: masculine дом becomes feminine casa.
                 let nominal_gender = feature.name == FeatureName::GENDER
                     && matches!(source.upos, UPos::Noun | UPos::Adj | UPos::Det);
+                // Adjective number agreement does not apply when the target
+                // adjective is invariant in number (neither its lexicon entry
+                // nor any target suffix rule marks `Number` on `UPos::Adj`,
+                // e.g. English UniMorph `quiet`).
+                let uninflected_adj_number = feature.name == FeatureName::NUMBER
+                    && source.upos == UPos::Adj
+                    && !target_profile.suffixes.iter().any(|rule| {
+                        rule.inflects(Some(UPos::Adj))
+                            && rule.features.iter().any(|f| f.name == FeatureName::NUMBER)
+                    })
+                    && word.lemma.as_ref().is_some_and(|lemma| {
+                        !target_catalog.lexicon.iter().any(|entry| {
+                            entry.language == target_tag
+                                && entry.headword == *lemma
+                                && entry.inflections.iter().any(|inflection| {
+                                    inflection
+                                        .features
+                                        .iter()
+                                        .any(|own| own.name == FeatureName::NUMBER)
+                                })
+                        })
+                    });
                 // Features structurally transferred onto an inserted auxiliary,
-                // copula, modal, or negation particle must not be restored onto
-                // the governed infinitive or predicate head.
-                let realized_structurally = (is_infinitive
+                // copula, modal, subordinator (`without`), or converb/finite
+                // rewrite must not be restored onto the rewritten verb.
+                let realized_structurally = (is_nonfinite_target
                     && matches!(
                         feature.name.as_str(),
                         "Tense" | "Person" | "Number" | "Mood" | "Polarity" | "VerbForm"
                     ))
-                    || (feature.name == FeatureName::POLARITY && has_neg_advmod[word_idx])
+                    || (feature.name == FeatureName::POLARITY
+                        && (has_neg_advmod[word_idx] || has_without_mark[word_idx]))
                     || (feature.name == FeatureName::TENSE && has_aux_or_cop_tense[word_idx])
                     || (feature.name == FeatureName::MOOD && has_modal_aux[word_idx])
+                    || (feature.name == FeatureName::CASE && is_adp_governed_obl[word_idx])
                     || (feature.name == FeatureName::VERB_FORM
-                        && feature.values.contains(&FeatureValue::INF)
-                        && word.features.iter().any(|f| f.name == FeatureName::TENSE));
+                        && source.upos == UPos::Adj
+                        && word.upos == UPos::Adj
+                        && word.relation.relation == UniversalRelation::Xcomp)
+                    || (feature.name == FeatureName::VERB_FORM
+                        && feature
+                            .values
+                            .iter()
+                            .any(|v| matches!(v.as_str(), "Inf" | "Part" | "Conv"))
+                        && (word.features.iter().any(|f| f.name == FeatureName::TENSE)
+                            || word.features.iter().any(|f| f.name == FeatureName::ASPECT)));
                 // Indicative (`Mood=Ind`) and clause-level interrogative
                 // (`Mood=Int`, expressed via punctuation, word order, or
                 // particles) are unmarked on verb paradigms in most languages.
@@ -625,6 +681,7 @@ impl SentenceAnalysis {
                     });
                 if target_profile.inflects.contains(&feature.name)
                     && !nominal_gender
+                    && !uninflected_adj_number
                     && !realized_structurally
                     && !unmarked_clause_mood
                     && !word.features.iter().any(|kept| kept.name == feature.name)

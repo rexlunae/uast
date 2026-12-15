@@ -85,7 +85,7 @@ impl<'a> Realizer<'a> {
         // Case belongs to the relation, and a determiner agrees in it, so it
         // is assigned before anything is ordered or inflected.
         let mut analysis = analysis.clone();
-        assign_case(&mut analysis, profile);
+        assign_case(&mut analysis, language, profile);
         let analysis = &analysis;
 
         let mut order = profile.order.order(analysis)?;
@@ -384,6 +384,16 @@ impl<'a> Realizer<'a> {
                 }
             }
             own_features.retain(|feature| !feature.values.is_empty());
+        }
+        // Analytic aspect markers (`Aspect=Prog` in English `be + V-ing`) are
+        // carried structurally on the lexical verb rather than as a verb
+        // inflection when the target profile does not inflect `Aspect`.
+        let lexeme_marks_aspect = lexeme
+            .inflections
+            .iter()
+            .any(|inf| inf.features.iter().any(|f| f.name == FeatureName::ASPECT));
+        if !profile.inflects.contains(&FeatureName::ASPECT) && !lexeme_marks_aspect {
+            own_features.retain(|feature| feature.name != FeatureName::ASPECT);
         }
         let mut features = own_features.clone();
         if let Some(head) = word
@@ -1038,8 +1048,21 @@ impl<'a> Realizer<'a> {
                         inflection.features.iter().any(|listed| listed.covers(case))
                     })
                 });
+        // German plural nouns obligatorily inflect for dative plural (`-n`:
+        // `Hunden`, `Büchern`, `Häusern`), so dropping `Case=Dat` on a German
+        // plural noun to fall back to a generic nominative plural rule (`+e`)
+        // would write an ungrammatical form (`*mit den Hunde` / `*mit den Buche`).
+        let requires_german_dative_plural = word.upos == UPos::Noun
+            && language.as_str().split('-').next() == Some("de")
+            && features.iter().any(|f| {
+                f.name == FeatureName::NUMBER && f.values.iter().any(|v| v.as_str() == "Plur")
+            })
+            && features.iter().any(|f| {
+                f.name == FeatureName::CASE && f.values.iter().any(|v| v.as_str() == "Dat")
+            });
         if caseless.len() != features.len()
             && (!marks_case || syncretises)
+            && !requires_german_dative_plural
             && let Some(form) = self.write(lexeme, lemma, &caseless, word.upos, profile)
         {
             return Ok(form);
@@ -1321,8 +1344,36 @@ pub(crate) fn select_form(
     // and its endings match the lemma, as `applies` requires. The word's class
     // is asked of the rule first, for the same reason: a part answered by the
     // wrong class's rule is still the wrong word.
+    let requests_oblique_noun_case = upos.or(lexeme.upos) == Some(UPos::Noun)
+        && lexeme.language.as_str().split('-').next() == Some("de")
+        && features.iter().any(|f| {
+            f.name == FeatureName::CASE
+                && f.values.iter().any(|v| matches!(v.as_str(), "Dat" | "Gen"))
+        });
     for rule in &profile.suffixes {
         if !rule.inflects(upos) {
+            continue;
+        }
+        // A case-unmarked German plural suffix rule (e.g. `+e` -> `Hunde`)
+        // cannot prove an oblique plural case such as dative plural (`Hunden`).
+        if requests_oblique_noun_case
+            && !rule
+                .features
+                .iter()
+                .any(|req| req.name == FeatureName::CASE)
+        {
+            continue;
+        }
+        // Never let a regular suffix rule override an explicit (possibly
+        // irregular) inflection already listed by the lexeme for `rule.features`
+        // (e.g. `mouse` -> `mice` for `Number=Plur` when `Case=Nom` is also requested).
+        let overridden_by_lexeme = !rule.features.is_empty()
+            && lexeme.inflections.iter().any(|infl| {
+                rule.features
+                    .iter()
+                    .all(|req| infl.features.iter().any(|own| own.covers(req)))
+            });
+        if overridden_by_lexeme {
             continue;
         }
         let features_match = !rule.features.is_empty()
@@ -1364,9 +1415,40 @@ pub(crate) fn select_form(
     None
 }
 
-/// Gives each word the case its relation asks for, unless it already has one.
-fn assign_case(analysis: &mut DependencyAnalysis, profile: &LanguageProfile) {
-    for word in &mut analysis.words {
+/// Gives each word the case its relation or governing adposition asks for,
+/// unless it already has one.
+fn assign_case(
+    analysis: &mut DependencyAnalysis,
+    language: &LanguageTag,
+    profile: &LanguageProfile,
+) {
+    let lang_base = language.as_str().split('-').next().unwrap_or("");
+    let adp_cases: Vec<Option<uast_core::Feature>> = (0..analysis.words.len())
+        .map(|idx| {
+            let word = &analysis.words[idx];
+            if word.relation.relation != UniversalRelation::Obl {
+                return None;
+            }
+            let adp = analysis.words.iter().find(|dep| {
+                dep.head == Some(idx)
+                    && dep.relation.relation == UniversalRelation::Case
+                    && dep.upos == UPos::Adp
+            })?;
+            let adp_lemma = adp.lemma.as_deref().unwrap_or(&adp.form).to_lowercase();
+            match lang_base {
+                "en" => Some("Case=Acc".parse().expect("Case=Acc")),
+                "de" if matches!(
+                    adp_lemma.as_str(),
+                    "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu"
+                ) =>
+                {
+                    Some("Case=Dat".parse().expect("Case=Dat"))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    for (idx, word) in analysis.words.iter_mut().enumerate() {
         // A word that carries a case of its own keeps it: an analysis written
         // out by hand says more than a relation does.
         if word
@@ -1374,6 +1456,10 @@ fn assign_case(analysis: &mut DependencyAnalysis, profile: &LanguageProfile) {
             .iter()
             .any(|feature| feature.name == FeatureName::CASE)
         {
+            continue;
+        }
+        if let Some(adp_case) = &adp_cases[idx] {
+            word.features.push(adp_case.clone());
             continue;
         }
         // Even a word whose paradigm has no case takes one, because the words

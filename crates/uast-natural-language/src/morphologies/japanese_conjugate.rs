@@ -300,10 +300,13 @@ fn validate_japanese_features(features: &[Feature], allow_verb_only: bool) -> bo
                     matches!(v.as_str(), "Ind" | "Int" | "Cnd")
                 }
             }),
-            "VerbForm" => f
-                .values
-                .iter()
-                .all(|v| matches!(v.as_str(), "Fin" | "Conv")),
+            "VerbForm" => f.values.iter().all(|v| {
+                if allow_verb_only {
+                    matches!(v.as_str(), "Fin" | "Conv")
+                } else {
+                    matches!(v.as_str(), "Fin" | "Conv" | "Inf")
+                }
+            }),
             "Aspect" => {
                 allow_verb_only
                     && f.values
@@ -337,10 +340,11 @@ fn inflect_i_adjective(lemma: &str, features: &[Feature]) -> Option<String> {
     let neg = feature_has(features, "Polarity", "Neg");
     let past = feature_has(features, "Tense", "Past");
     let conv = feature_has(features, "VerbForm", "Conv");
+    let inf = feature_has(features, "VerbForm", "Inf");
     let polite = feature_has(features, "Polite", "Form");
     let cnd = feature_has(features, "Mood", "Cnd");
 
-    if !neg && !past && !conv && !polite && !cnd {
+    if !neg && !past && !conv && !inf && !polite && !cnd {
         return Some(lemma.to_string());
     }
     let stem = if lemma == "いい" {
@@ -348,6 +352,13 @@ fn inflect_i_adjective(lemma: &str, features: &[Feature]) -> Option<String> {
     } else {
         lemma.strip_suffix('い')?
     };
+    if inf {
+        return if !neg && !past && !conv && !polite && !cnd {
+            Some(format!("{stem}く"))
+        } else {
+            None
+        };
+    }
     if cnd {
         return match (neg, past, conv, polite) {
             (false, false, false, false) => Some(format!("{stem}ければ")),
@@ -977,6 +988,7 @@ fn deinflect_irregular(surface: &str, out: &mut Vec<Deinflected>) {
         ("よくなくて", &["Polarity=Neg", "VerbForm=Conv"]),
         ("よければ", &["Mood=Cnd"]),
         ("よくなければ", &["Mood=Cnd", "Polarity=Neg"]),
+        ("よく", &["VerbForm=Inf"]),
     ];
     for &(form, specs) in II_FORMS {
         if surface == form {
@@ -1011,6 +1023,7 @@ fn deinflect_i_adjective(surface: &str, out: &mut Vec<Deinflected>) {
         ("ければ", &["Mood=Cnd"]),
         ("かった", &["Tense=Past"]),
         ("くて", &["VerbForm=Conv"]),
+        ("く", &["VerbForm=Inf"]),
         ("いです", &["Polite=Form", "Tense=Pres"]),
     ];
     for &(ending, specs) in ADJ_ENDINGS {
