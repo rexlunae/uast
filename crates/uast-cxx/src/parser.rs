@@ -193,6 +193,17 @@ impl<'t> Parser<'t> {
         whole.then_some(ty)
     }
 
+    /// Reads the tokens of `range`, all of them, as one declaration, as a
+    /// function body declares a class: names not declared before are taken
+    /// for types.
+    pub fn declaration_in(tokens: &'t [Token], range: Tokens) -> Option<Declaration> {
+        let mut p = Parser::new(&tokens[..range.end]);
+        p.pos = range.start;
+        p.alone = true;
+        let d = p.declaration().ok()?;
+        (p.pos == range.end && p.errors.is_empty()).then_some(d)
+    }
+
     /// Reads the lambda-expression starting at the `[` at `at`, within
     /// the tokens before `end`.
     pub fn lambda_in(tokens: &'t [Token], at: usize, end: usize) -> Option<Lambda> {

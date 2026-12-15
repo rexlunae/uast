@@ -135,6 +135,19 @@ impl Loader<'_> {
         args: &[NodeId],
         block: Option<NodeId>,
     ) -> Result<Value, Error> {
+        // As in GN, a template comes before the function of its name: a
+        // build may redefine a target type as a template that adds to
+        // every target of that type.
+        if TargetKind::from_name(name).is_some()
+            && !self.expanding.iter().any(|t| t == name)
+            && let Some(template) = scope.template(name)
+        {
+            self.arity(frame, id, name, args, 1, 1)?;
+            let target_name = self.eval(frame, scope, args[0])?;
+            let target_name = self.string_arg(frame, args[0], &target_name, "a target's name")?;
+            self.invoke(frame, scope, name, template, &target_name, block)?;
+            return Ok(Value::None);
+        }
         if let Some(kind) = TargetKind::from_name(name) {
             self.arity(frame, id, name, args, 1, 1)?;
             let target_name = self.eval(frame, scope, args[0])?;
@@ -150,7 +163,21 @@ impl Loader<'_> {
                 let kind_name = self.string_arg(frame, args[0], &values[0], "the target type")?;
                 let target_name = self.string_arg(frame, args[1], &values[1], "a target's name")?;
                 let block = self.need_block(frame, id, name, block)?;
-                if let Some(kind) = TargetKind::from_name(&kind_name) {
+                // As for a direct call: a template of the type's name comes
+                // first, except inside that template's own expansion.
+                let template = scope
+                    .template(&kind_name)
+                    .filter(|_| !self.expanding.contains(&kind_name));
+                if let Some(template) = template {
+                    self.invoke(
+                        frame,
+                        scope,
+                        &kind_name,
+                        template,
+                        &target_name,
+                        Some(block),
+                    )?;
+                } else if let Some(kind) = TargetKind::from_name(&kind_name) {
                     self.define_target(frame, scope, kind, &kind_name, &target_name, block)?;
                 } else if let Some(template) = scope.template(&kind_name) {
                     self.invoke(
@@ -344,10 +371,17 @@ impl Loader<'_> {
                 };
                 let block = self.need_block(frame, id, name, block)?;
                 let saved = scope.get_own(&var);
+                self.looping.push(var.clone());
+                let mut ran = Ok(());
                 for item in list.iter() {
                     scope.set(&var, item.clone());
-                    self.exec_statements(frame, scope, block)?;
+                    ran = self.exec_statements(frame, scope, block).map(|_| ());
+                    if ran.is_err() {
+                        break;
+                    }
                 }
+                self.looping.pop();
+                ran?;
                 match saved {
                     Some(v) => scope.set(&var, v),
                     None => {
@@ -420,10 +454,16 @@ impl Loader<'_> {
                 let value = self.eval(frame, scope, args[0])?;
                 let template_name = self.string_arg(frame, args[0], &value, "a template's name")?;
                 let body = self.need_block(frame, id, name, block)?;
+                let looped = self
+                    .looping
+                    .iter()
+                    .filter_map(|v| Some((v.clone(), scope.get(v)?)))
+                    .collect();
                 let template = Rc::new(Template {
                     file: frame.file.clone(),
                     body,
                     closure: Rc::downgrade(&scope.0),
+                    looped,
                 });
                 scope
                     .0
@@ -1168,6 +1208,11 @@ impl Loader<'_> {
             )
         })?;
         let body_scope = closure.child();
+        for (name, value) in &template.looped {
+            if closure.get(name).is_none() {
+                body_scope.set(name, value.clone());
+            }
+        }
         let id = self.next_invoker;
         self.next_invoker += 1;
         body_scope.set(
@@ -1181,7 +1226,9 @@ impl Loader<'_> {
             toolchain: frame.toolchain,
         };
         self.invokers.push((id, scope.clone(), frame.clone()));
+        self.expanding.push(template_name.to_string());
         let result = self.exec_statements(&body_frame, &body_scope, template.body);
+        self.expanding.pop();
         self.invokers.pop();
         result
     }

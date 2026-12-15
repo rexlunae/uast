@@ -1,0 +1,20 @@
+# Mandarin Chinese, read and written back: `zh-rt.txt`.
+#
+# Nothing inflects and nothing marks a role, so a clause is read from where its
+# words stand and written in the same order: subject, verb, object.
+
+# Subject, verb, object.
+我喜欢猫。
+
+# The same with a demonstrative before its noun.
+我喜欢这猫。
+
+# 我看 is one token: the segmenter joins two one-character verbs into a word
+# the lexicon does not list, and a word the lexicon does not list is refused
+# by name rather than guessed at.
+
+# A subject dropped: Chinese leaves it out whenever the context has it.
+喜欢猫。
+
+# A demonstrative before a plural-less noun, with the subject left out.
+喜欢这猫。
