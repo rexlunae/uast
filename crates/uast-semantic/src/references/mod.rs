@@ -30,6 +30,7 @@ mod flow;
 mod function_facts;
 mod global_names;
 mod indexed;
+mod lending;
 mod made;
 mod numbered;
 mod numbered_body;
@@ -63,6 +64,7 @@ use flow::Flow;
 use function_facts::FunctionFacts;
 use global_names::GlobalNames;
 use indexed::Indexed;
+pub(crate) use lending::Lending;
 use made::Made;
 use numbered::Numbered;
 use numbered_body::NumberedBody;
@@ -83,9 +85,18 @@ use crate::{
 use std::collections::{BTreeSet, HashMap, HashSet};
 use uast_core::Span;
 
+/// The functions taken to lend, by name ([`Lending`]).
+pub(crate) type Lendings = std::collections::BTreeMap<String, Lending>;
+
 /// Makes the references the uses allow, taking the fields in `owning` to
-/// own what they hold. The result is not checked.
-fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fallback> {
+/// own what they hold and the functions in `lending` to lend. The result
+/// is not checked.
+fn infer_with(
+    program: &mut Program,
+    claims: &Claims,
+    owning: &Owning,
+    lending: &Lendings,
+) -> Vec<Fallback> {
     // Where the fields of each record reached lie: no record is changed
     // here, though types are added.
     let offsets = Offsets::default();
@@ -147,6 +158,7 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             owning,
             constants: &constants,
             owners: &owners,
+            lending,
         };
         scanner.run(claims, &addressed);
         calls.extend(scanner.calls);
@@ -394,6 +406,49 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
             }
         }
     }
+    // What a lender gives borrows what its argument reaches for as long
+    // as it is used: the argument is not named again until its last use,
+    // as a Rust borrow returned holds its lender.
+    for number in 0..candidates.len() {
+        let CandidateKind::Lent { index, .. } = candidates[number].kind else {
+            continue;
+        };
+        let function = candidates[number].function;
+        let body = &program.functions[function].body;
+        let name = candidates[number].name.clone();
+        let lender = lent_argument(body, &name, index)
+            .and_then(|argument| facts[function].origin(argument))
+            .map(|(candidate, _)| names_of(&candidates, &facts, candidate));
+        let clear = lender.is_some_and(|lender| {
+            following(body, &name).is_some_and(|rest| {
+                let mentions = |s: &crate::Statement, of: &dyn Fn(&str) -> bool| {
+                    let mut found = false;
+                    crate::names::each_statement(std::slice::from_ref(s), &mut |inner| {
+                        for e in crate::names::expressions(inner) {
+                            crate::names::each(e, &mut |part| match &part.kind {
+                                K::Name(n) => found |= of(n),
+                                K::Address(place) | K::Borrow { place, .. } => {
+                                    found |= of(&place.root)
+                                }
+                                _ => {}
+                            });
+                        }
+                    });
+                    found
+                };
+                let last = rest
+                    .iter()
+                    .rposition(|s| mentions(s, &|n| n == name))
+                    .map_or(0, |at| at + 1);
+                !rest[..last]
+                    .iter()
+                    .any(|s| mentions(s, &|n| lender.contains(n)))
+            })
+        });
+        if !clear {
+            candidates[number].kill(FallbackReason::Aliased);
+        }
+    }
 
     // The parameters whose address is used for the length of the call and
     // no longer: the greatest set whose every use loads, stores, tests for
@@ -428,6 +483,29 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
         }
     }
 
+    // How many calls of each function taken to lend there are.
+    let mut lent_calls: HashMap<&str, usize> = HashMap::new();
+    let mut count_lent = |e: &Expression| {
+        crate::names::each(e, &mut |part| {
+            if let K::Call { function, .. } = &part.kind
+                && let Some((name, _)) = lending.get_key_value(function)
+            {
+                *lent_calls.entry(name.as_str()).or_default() += 1;
+            }
+        });
+    };
+    for function in &program.functions {
+        crate::names::each_statement(&function.body, &mut |statement| {
+            crate::names::expressions(statement)
+                .into_iter()
+                .for_each(&mut count_lent);
+        });
+    }
+    crate::names::each_statement(&program.body, &mut |statement| {
+        crate::names::expressions(statement)
+            .into_iter()
+            .for_each(&mut count_lent);
+    });
     // Where a function's callers are not known, two of its references may
     // be given one value, which only a look at how each is used can rule
     // out; what that finds wanting falls, and the rest is found again.
@@ -544,6 +622,35 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                     }
                 }
             }
+            // A function lends where every call of it is bound to what
+            // it lends, its parameter there is one value it is lent, and
+            // that is the one reference it takes, which the borrow it
+            // gives is then of (Rust's rule for a lifetime not written).
+            for (lender, lends) in lending {
+                let lent: Vec<usize> = (0..candidates.len())
+                    .filter(|n| {
+                        matches!(&candidates[*n].kind, CandidateKind::Lent { lender: of, .. } if of == lender)
+                    })
+                    .collect();
+                let from = parameter(&parameters, lender, lends.index);
+                let stands = !unseen.contains(lender.as_str())
+                    && !claims.exported.contains(lender)
+                    && from.is_some_and(|from| {
+                        let c = &candidates[from];
+                        c.live() && !c.takes && !c.several
+                    })
+                    && parameters.get(lender).is_some_and(|of| {
+                        of.iter()
+                            .all(|(at, n)| *at == lends.index || !candidates[*n].live())
+                    })
+                    && lent.len() == lent_calls.get(lender.as_str()).copied().unwrap_or(0)
+                    && lent.iter().all(|n| candidates[*n].live());
+                if !stands {
+                    for number in lent {
+                        changed |= candidates[number].kill(FallbackReason::Escapes);
+                    }
+                }
+            }
             if !changed {
                 break;
             }
@@ -638,6 +745,19 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                     candidates[number].nullable = true;
                     changed = true;
                 }
+                // A borrow lent is written through only where its lender
+                // is, and the two are one kind of borrow.
+                if let CandidateKind::Lent { lender, index } = &candidates[number].kind
+                    && let Some(from) = parameter(&parameters, lender, *index)
+                {
+                    let mutable = candidates[number].mutable || candidates[from].mutable;
+                    if candidates[number].mutable != mutable || candidates[from].mutable != mutable
+                    {
+                        candidates[number].mutable = mutable;
+                        candidates[from].mutable = mutable;
+                        changed = true;
+                    }
+                }
                 for pointer_use in candidates[number].uses.clone() {
                     // What a field owns is written only through what may
                     // write the record.
@@ -675,8 +795,12 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                         }
                         continue;
                     }
-                    let parameter =
-                        matches!(candidates[number].kind, CandidateKind::Parameter { .. });
+                    // A parameter, or a borrow lent, passed to one that
+                    // writes through it is written through.
+                    let parameter = matches!(
+                        candidates[number].kind,
+                        CandidateKind::Parameter { .. } | CandidateKind::Lent { .. }
+                    );
                     if !parameter {
                         continue;
                     }
@@ -791,6 +915,19 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                 {
                     fell |= candidates[number].kill(FallbackReason::CallerAddress);
                 }
+            }
+        }
+        // A borrow lent is of one value that is there: from a lender that
+        // may be given none, or tested for none, it is not one.
+        for number in 0..candidates.len() {
+            let CandidateKind::Lent { lender, index } = &candidates[number].kind else {
+                continue;
+            };
+            let from = parameter(&parameters, lender, *index);
+            if candidates[number].live()
+                && (candidates[number].nullable || from.is_none_or(|f| candidates[f].nullable))
+            {
+                fell |= candidates[number].kill(FallbackReason::Escapes);
             }
         }
         // What is resized always holds a run: one that may hold nothing
@@ -1039,6 +1176,9 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                 mutable: candidate.mutable,
             },
             CandidateKind::Owner { .. } => Hold::Owned,
+            CandidateKind::Lent { .. } => Hold::Borrowed {
+                mutable: candidate.mutable,
+            },
             CandidateKind::Local { .. } => continue,
         };
         let (true, Some(target)) = (candidate.live(), candidate.target) else {
@@ -1074,6 +1214,26 @@ fn infer_with(program: &mut Program, claims: &Claims, owning: &Owning) -> Vec<Fa
                 (name, made.access(program, target, Hold::Owned, nullable))
             })
             .collect();
+    // What each function that lends returns: a borrow, of the kind its
+    // parameter there is, of one value that is there.
+    let mut given = given;
+    for (lender, lends) in lending {
+        let lent_live = candidates.iter().all(|c| {
+            !matches!(&c.kind, CandidateKind::Lent { lender: of, .. } if of == lender) || c.live()
+        });
+        if let Some(from) = parameter(&parameters, lender, lends.index)
+            && candidates[from].live()
+            && lent_live
+        {
+            let hold = Hold::Borrowed {
+                mutable: candidates[from].mutable,
+            };
+            given.insert(
+                lender.clone(),
+                made.access(program, lends.target, hold, false),
+            );
+        }
+    }
     let parameter_types: HashMap<(String, usize), ValueType> = parameters
         .iter()
         .flat_map(|(name, of)| of.iter().map(move |(index, number)| (name, index, number)))
@@ -1453,6 +1613,12 @@ fn inferred(program: &mut Program, claims: &Claims, attributing: bool) -> Vec<Fa
     // each try takes those left to own, and drops the ones the program's
     // uses then refute.
     let (mut parts, mut refuted) = fields::candidates(program, claims);
+    // The fields among them whose uses show they hold several values:
+    // each owns a run, which is never null.
+    let mut runs: BTreeSet<slots::Part> = BTreeSet::new();
+    // The functions that return a part of what a field reached through a
+    // parameter owns, taken to lend it.
+    let mut lending = Lendings::new();
     // Each method written out for one record, with the function it
     // calls: a call of the one may become a call of the other.
     let direct: Vec<(String, String)> = Dispatch::read(program, claims)
@@ -1469,15 +1635,48 @@ fn inferred(program: &mut Program, claims: &Claims, attributing: bool) -> Vec<Fa
             .iter()
             .filter_map(|part| {
                 let target = *claims.fields.get(&part.0)?.get(&part.1)?;
+                if runs.contains(part) {
+                    let run = made.run(&mut tried, target, false, false);
+                    return Some((
+                        part.clone(),
+                        made.access(&mut tried, run, Hold::Owned, false),
+                    ));
+                }
                 Some((
                     part.clone(),
                     made.access(&mut tried, target, Hold::Owned, true),
                 ))
             })
             .collect();
-        let mut fallbacks = infer_with(&mut tried, claims, &owning);
-        let fell = fields::rewrite(&mut tried, claims, &owning);
+        let mut fallbacks = infer_with(&mut tried, claims, &owning, &lending);
+        let mut several = BTreeSet::new();
+        let mut lends = Lendings::new();
+        let fell = fields::rewrite(
+            &mut tried,
+            claims,
+            &owning,
+            &lending,
+            &mut several,
+            &mut lends,
+        );
+        // Tried again with the fields that hold several values owning
+        // runs.
+        several.retain(|part| parts.contains(part));
+        if !several.is_empty() {
+            runs.extend(several);
+            continue;
+        }
+        // Tried again with the functions that return what such a field
+        // owns lending it, each once.
+        lends.retain(|name, _| !lending.contains_key(name));
+        if !lends.is_empty() {
+            lending.extend(lends);
+            continue;
+        }
         if !fell.is_empty() {
+            // What a function lent from a field that falls it lends no
+            // more: what is lent is found again.
+            lending.clear();
             for (part, reason) in fell {
                 parts.remove(&part);
                 refuted.push((part, reason));
@@ -1487,7 +1686,9 @@ fn inferred(program: &mut Program, claims: &Claims, attributing: bool) -> Vec<Fa
         // What checks.
         if let Some(faults) = crate::checker::faults(&tried) {
             if !owning.is_empty() {
-                // Tried again with no field an owner.
+                // Tried again with no field an owner, and so nothing
+                // lent from one.
+                lending.clear();
                 for part in std::mem::take(&mut parts) {
                     refuted.push((part, FallbackReason::OwnerUnchecked));
                 }
@@ -1918,6 +2119,27 @@ fn null_givers(
         })
         .map(|(_, function)| function.name.clone())
         .collect()
+}
+
+/// The argument at `index` of the call `name` is bound to, wherever in
+/// `body` that is.
+fn lent_argument<'a>(
+    body: &'a [crate::Statement],
+    name: &str,
+    index: usize,
+) -> Option<&'a Expression> {
+    let mut found = None;
+    crate::names::each_statement(body, &mut |statement| {
+        if let crate::Statement::Let {
+            name: bound, value, ..
+        } = statement
+            && bound == name
+            && let K::Call { arguments, .. } = &value.kind
+        {
+            found = arguments.get(index);
+        }
+    });
+    found
 }
 
 /// The statements that follow the binding of `name` in its block, wherever

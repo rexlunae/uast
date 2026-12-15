@@ -147,6 +147,7 @@ fn translated(name: &str, source: &str) -> (String, Vec<String>) {
     )]));
     let config = Config {
         cplusplus: true,
+        standard_headers: true,
         ..Default::default()
     };
     let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
@@ -1165,7 +1166,11 @@ fn a_copy_of_an_object_writes_its_own_number() {
         "interface_copied",
         include_str!("classes/interface_copied.cc"),
     );
-    assert_eq!(fallbacks, Vec::<String>::new());
+    // The pointer member reaches a number the object does not own.
+    assert_eq!(
+        fallbacks,
+        ["`seen` in `Mixed` stays an address: it is used as an address in its own right"]
+    );
     has(
         &main,
         &[
@@ -2757,4 +2762,517 @@ fn an_object_declared_before_it_is_defined_is_one_global() {
     let (main, _) = translated("extern_global", source);
     assert_eq!(main.matches("fn g_initializer").count(), 1, "{main}");
     assert!(!main.contains("g_2"), "{main}");
+}
+
+/// A program that includes standard headers, which no file of the input
+/// holds, reads uast's models of them: `int32_t`, `size_t`, `uint8_t` and
+/// the limits are declared as the LP64 data model has them, in `std` too,
+/// and the program computes as the C++ compiler's build of it does.
+#[test]
+fn standard_headers_declare_the_standard_types() {
+    translated(
+        "standard_headers",
+        "#include <cstdint>\n#include <cstddef>\n#include <climits>\n#include <stdint.h>\n#include <wchar.h>\n\
+         static uint32_t hash(const uint8_t* d, size_t n) {\n\
+             uint32_t h = 2166136261u;\n\
+             for (size_t i = 0; i < n; i++) { h ^= d[i]; h *= 16777619u; }\n\
+             return h;\n\
+         }\n\
+         int main() {\n\
+             std::uint8_t data[4] = {1, 2, 3, 4};\n\
+             std::int64_t wide = INT64_MAX;\n\
+             std::size_t bits = sizeof(wide) * CHAR_BIT;\n\
+             wint_t end = WEOF;\n\
+             return (int)((hash(data, 4) & 0x3f) + bits + (INT32_MAX == 2147483647) + (SIZE_MAX > 0) + (end == 0xffffffffu));\n\
+         }\n",
+    );
+}
+
+/// A floating literal is the binary64 it spells, written in Rust as the
+/// shortest spelling that reads back as the same value; a `float` one is
+/// that value rounded once to binary32. Both compute as the C++ does.
+#[test]
+fn floating_literals_are_rust_floats() {
+    let (main, _) = translated(
+        "floating_literals",
+        "double half(double x) { return x * 0.5; }\n\
+         int main() {\n\
+             double d = 1.5 * 2;\n\
+             float f = 2.5f;\n\
+             double tiny = 1e-3;\n\
+             double neg = -0.25;\n\
+             return (int)(d + f * 2 + half(9.0) + tiny * 1000 + neg * 4);\n\
+         }\n",
+    );
+    has(&main, &["1.5f64", "0.5f64", "0.001f64", "0.25f64"]);
+}
+
+/// The models' C++ overloads: `float` and `long double` forms of the
+/// `<cmath>` functions, integral arguments computed as `double`, `long`
+/// forms of `std::abs`, and `max_align_t` as x86-64 Linux lays it out.
+#[test]
+fn standard_headers_overload_as_cxx_does() {
+    translated(
+        "standard_overloads",
+        "#include <cmath>\n#include <cstdlib>\n#include <cstddef>\n\
+         int main() {\n\
+             return (int)(sizeof(std::sqrt(1.0f)) + sizeof(std::sqrt(9)) + sizeof(std::pow(2.0f, 1.0f))\n\
+                 + sizeof(std::pow(2, 3)) + sizeof(std::abs(1L)) + sizeof(std::abs(1.0f))\n\
+                 + sizeof(max_align_t) + alignof(max_align_t));\n\
+         }\n",
+    );
+}
+
+/// Each header alone gives every `std::abs`, and math on a `long double`
+/// and an integer is computed in `long double`.
+#[test]
+fn each_standard_header_gives_its_overloads_alone() {
+    // Which overload a call chose, read from its result's type alone.
+    let kinds = "struct I { char c[1]; };\nstruct L { char c[2]; };\nstruct F { char c[3]; };\n\
+                 struct D { char c[4]; };\nI kind(int);\nL kind(long);\nF kind(float);\nD kind(double);\n";
+    translated(
+        "cmath_alone",
+        &format!(
+            "#include <cmath>\n{kinds}\
+             enum {{ AbsI = sizeof(kind(std::abs(-1))), AbsL = sizeof(kind(std::abs(-1L))),\n\
+                     PowLd = sizeof(std::pow(2.0L, 3)), MaxLd = sizeof(std::fmax(1, 2.0L)),\n\
+                     PowF = sizeof(kind(std::pow(2.0f, 3))) }};\n\
+             int main() {{\n\
+                 return (AbsI == 1) + (AbsL == 2) * 2 + (PowLd == 16) * 4 + (MaxLd == 16) * 8\n\
+                     + (PowF == 4) * 16;\n\
+             }}\n"
+        ),
+    );
+    translated(
+        "cstdlib_alone",
+        &format!(
+            "#include <cstdlib>\n{kinds}\
+             enum {{ AbsI = sizeof(kind(std::abs(-1))), AbsD = sizeof(kind(std::abs(1.5))),\n\
+                     AbsF = sizeof(kind(std::abs(1.5f))), AbsLd = sizeof(std::abs(1.5L)) }};\n\
+             int main() {{\n\
+                 return (AbsI == 1) + (AbsD == 4) * 2 + (AbsF == 3) * 4 + (AbsLd == 16) * 8;\n\
+             }}\n"
+        ),
+    );
+}
+
+/// Mixed floating arguments are computed in the wider type; `ldexp`,
+/// `frexp` and `modf` have `float` forms; the string searches give a
+/// const result for a const argument; `offsetof`, `HUGE_VAL`, `INFINITY`
+/// and `NAN` are values; and `assert` calls the global `abort`.
+#[test]
+fn standard_header_models_follow_cxx() {
+    translated(
+        "standard_models",
+        "#include <cmath>\n#include <cstring>\n#include <cstddef>\n#include <cassert>\n\
+         struct I { char c[1]; };\nstruct L { char c[2]; };\nstruct F { char c[3]; };\n\
+         I kind(const char*);\nL kind(char*);\nF kind(float);\n\
+         extern const char* cs;\nextern char* ms;\nextern float fi;\nextern int ex;\n\
+         enum { MaxFL = sizeof(std::fmax(1.0f, 2.0L)), MaxLF = sizeof(std::fmax(2.0L, 1.0f)),\n\
+                Ldexp = sizeof(kind(std::ldexp(1.0f, 2))), Frexp = sizeof(kind(std::frexp(1.0f, &ex))),\n\
+                Modf = sizeof(kind(std::modf(1.25f, &fi))), Const = sizeof(kind(std::strchr(cs, 'b'))),\n\
+                Mut = sizeof(kind(std::strchr(ms, 'b'))) };\n\
+         struct S { int a; int b; };\n\
+         static const double huge = HUGE_VAL;\n\
+         float limit() { return INFINITY; }\n\
+         float nan() { return NAN; }\n\
+         namespace app { void abort() {} int run() { assert(1 + 1 == 2); return 1; } }\n\
+         struct Items { int previous; int items[4]; };\nenum { Third = 2 };\nconstexpr int second = 1;\nnamespace ns { constexpr int index = 1; }\n\
+         char buf[8];\nconst char cbuf[4] = \"ab\";\n\
+         I vkind(const void*);\nL vkind(void*);\nconst char grid[2][4] = {};\nvolatile char vgrid[2][4];\n\
+         I wkind(const volatile void*);\nL wkind(void*);\n\
+         unsigned bits_of(float f) { return *(unsigned*)&f; }\n\
+         unsigned long long bits_of(double d) { return *(unsigned long long*)&d; }\n\
+         enum { BufS = sizeof(kind(std::strchr(buf, ':'))), CbufS = sizeof(kind(std::strchr(cbuf, ':'))),\n\
+                BufM = sizeof(vkind(std::memchr(buf, 0, 8))), CbufM = sizeof(vkind(std::memchr(cbuf, 0, 4))),\n\
+                Grid = sizeof(vkind(grid)), Vgrid = sizeof(wkind(vgrid)) };\n\
+         int arrays() { return (BufS == 2) + (CbufS == 1) * 2 + (BufM == 2) * 4 + (CbufM == 1) * 8 + (Grid == 1) * 16 + (Vgrid == 1) * 32; }\n\
+         int nonfinite() {\n\
+             return (bits_of(NAN) == 0x7fc00000u) + (bits_of(INFINITY) == 0x7f800000u) * 2\n\
+                 + (bits_of(HUGE_VAL) == 0x7ff0000000000000ull) * 4\n\
+                 + (bits_of(__builtin_nan(\"\")) == 0x7ff8000000000000ull) * 8;\n\
+         }\n\
+         int main() {\n\
+             float n = nan();\n\
+             return (MaxFL == 16) + (MaxLF == 16) * 2 + (Ldexp == 3) * 4 + (Frexp == 3) * 8\n\
+                 + (Modf == 3) * 16 + (Const == 1) * 32 + (Mut == 2) * 64\n\
+                 + (offsetof(S, b) == 4) + (huge > 1e300) + (limit() > 1e30f) + (n != n) + app::run()\n\
+                 + (offsetof(Items, items[-1]) == 0) + (offsetof(Items, items[Third]) == 12)\n\
+                 + (offsetof(Items, items[second]) == 8) + (offsetof(Items, items[ns::index]) == 8)\n\
+                 + (offsetof(Items, items[true]) == 8) + (offsetof(Items, items[sizeof(char)]) == 8) + arrays() + nonfinite();\n\
+         }\n",
+    );
+}
+
+/// An `offsetof` index read at run time is refused, not folded to its
+/// variable's initial value.
+#[test]
+fn offsetof_indices_read_at_run_time_are_refused() {
+    for source in [
+        "#include <cstddef>\nint i = 0;\nstruct S { int a[2]; };\n\
+         int main() { i = 1; return (int)offsetof(S, a[i]); }\n",
+        // A `const` whose initializer reads a mutable global.
+        "#include <cstddef>\nint state = 1;\nnamespace N { const int index = state; }\n\
+         struct A { char data[16]; };\nint main() { return (int)offsetof(A, data[N::index]); }\n",
+        // `sizeof` of a local that hides a global of another size.
+        "#include <cstddef>\nchar width;\nstruct A { char data[16]; };\n\
+         int main() { int width = 0; return (int)offsetof(A, data[sizeof(width)]); }\n",
+    ] {
+        refused_offsetof(Memory(HashMap::from([(
+            PathBuf::from("main.cc"),
+            source.to_string(),
+        )])));
+    }
+}
+
+fn refused_offsetof(mut files: Memory) {
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let error = uast_cxx::lower::lower_classes(&mut sema, "main")
+        .map(|_| ())
+        .unwrap_err();
+    assert!(error.to_string().contains("offsetof index"), "{error}");
+}
+
+/// The standard streams are objects of the C library that a translated
+/// program cannot name yet: a program that names one is refused, not
+/// given a null stand-in.
+#[test]
+fn the_standard_streams_are_refused() {
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        "#include <cstdio>\nint main() { return fputs(\"x\", stderr); }\n".to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let error = match uast_cxx::lower::lower_classes(&mut sema, "main") {
+        Ok(_) => panic!("stderr was lowered"),
+        Err(e) => e.to_string(),
+    };
+    assert!(error.contains("stderr"), "{error}");
+}
+
+/// A class over a buffer it grows with `realloc` and frees in its
+/// destructor: the field is a `Vec`, as it is for a C struct.
+#[test]
+fn a_class_field_owns_a_run() {
+    let (main, reports) = translated(
+        "class_owned_run",
+        "#include <cstdlib>\n#include <cstddef>\n\
+         struct IntVec {\n\
+           int* data; size_t len;\n\
+           IntVec() : data(nullptr), len(0) {}\n\
+           ~IntVec() { free(data); }\n\
+           void push(int v) { data = (int*)realloc(data, (len + 1) * sizeof(int)); data[len] = v; len++; }\n\
+           int at(size_t i) const { return data[i]; }\n\
+         };\n\
+         int main() { IntVec v; v.push(3); v.push(4); return v.at(0) + v.at(1) + (int)v.len; }\n",
+    );
+    assert!(reports.is_empty(), "{reports:?}");
+    for expected in [
+        "pub struct IntVec { pub data : Vec < i32 > , pub len : u64 }",
+        "fn push ( & mut self , mut v__1 : i32 ) { self . data . resize (",
+        "self . data [ ( self . len as i64 ) as usize ] = v__1 ;",
+        "let mut t__2 : i32 = self . data [ ( i__1 as i64 ) as usize ] ;",
+        // Freed in the destructor: the empty run.
+        "self . data = std :: vec :: Vec :: new ( ) ;",
+    ] {
+        assert!(main.contains(expected), "missing `{expected}` in:\n{main}");
+    }
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
+/// The program `source` lowered with classes kept, checked to give what
+/// the C++ compiler's build of it gives in the evaluator, before and
+/// after its references are inferred: with what the inference reports.
+fn evaluated_both(name: &str, source: &str) -> (Program, String, Vec<String>) {
+    let expected = built(name, source);
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    assert!(unit.errors.is_empty(), "{:?}", unit.errors);
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered =
+        uast_cxx::lower::lower_classes(&mut sema, "main").unwrap_or_else(|e| panic!("{name}: {e}"));
+    let mut program = lowered.program;
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{name} checks: {e:?}"));
+    assert_eq!(evaluated(&program, &lowered.entry), expected, "{name}");
+    let fallbacks = program.infer_references();
+    program
+        .check()
+        .unwrap_or_else(|e| panic!("{name} checks with references: {e:?}"));
+    assert_eq!(
+        evaluated(&program, &lowered.entry),
+        expected,
+        "{name} with references"
+    );
+    let reports = fallbacks.iter().map(ToString::to_string).collect();
+    (program, lowered.entry, reports)
+}
+
+/// A `std::vector` of uast's model is pushed to, indexed, counted,
+/// popped, resized and copied as the C++ compiler's own library does it,
+/// and is a `Vec`: `operator[]` and `back()` lend an element of the run,
+/// a Rust function that takes one reference and returns a borrow into
+/// it.
+#[test]
+fn a_vector_runs_as_the_standard_library_does() {
+    let (main, reports) = translated(
+        "std_vector",
+        "#include <vector>\n\
+         int total(const std::vector<int>& v) { int t = 0; for (size_t i = 0; i < v.size(); ++i) t += v[i]; return t; }\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.push_back(3); v.push_back(4); v.push_back(5);\n\
+           v.pop_back();\n\
+           std::vector<int> w(v);\n\
+           w.push_back(10);\n\
+           v.resize(4, 1);\n\
+           v[1] = 6;\n\
+           return total(v) * 10 + (int)w.size() + w.back();\n\
+         }\n",
+    );
+    assert_eq!(reports, Vec::<String>::new());
+    has(
+        &main,
+        &["pub __run : Vec < i32 >", "-> & mut i32", "-> & i32"],
+    );
+    assert!(!main.contains("unsafe fn"), "{main}");
+}
+
+/// One element of a vector assigned another: the element read is read
+/// before the one written is lent (C++17 orders the right side of `=`
+/// first), so no two borrows of the vector overlap.
+#[test]
+fn a_vector_element_is_assigned_another() {
+    let (main, reports) = translated(
+        "std_vector_assign",
+        "#include <vector>\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.push_back(1); v.push_back(2);\n\
+           v[0] = v[1] + v[0];\n\
+           v.back() += 4;\n\
+           return v[0] * 10 + v[1];\n\
+         }\n",
+    );
+    assert_eq!(reports, Vec::<String>::new());
+    has(&main, &["pub __run : Vec < i32 >"]);
+}
+
+/// An element written only by a helper it is passed to is a mutable
+/// borrow: the helper's writing parameter makes the lent borrow one.
+#[test]
+fn a_vector_element_a_helper_writes_is_lent_mutably() {
+    let (main, reports) = translated(
+        "std_vector_helper_writes",
+        "#include <vector>\n\
+         void set(int& x) { x = 7; }\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.push_back(1); v.push_back(2);\n\
+           set(v[0]);\n\
+           return v[0] * 10 + v[1];\n\
+         }\n",
+    );
+    assert_eq!(reports, Vec::<String>::new());
+    has(
+        &main,
+        &["pub __run : Vec < i32 >", "fn set ( mut x__1 : & mut i32 )"],
+    );
+}
+
+/// A member function that returns a pointer, not a reference, may give
+/// one past the end, so it lends nothing: the run it reaches stays an
+/// address, and a caller that never reads that end runs as it does in
+/// C++.
+#[test]
+fn a_pointer_one_past_the_end_is_not_lent() {
+    let (_, reports) = translated(
+        "end_pointer_not_lent",
+        "#include <cstdlib>\n#include <cstddef>\n\
+         struct IntVec {\n\
+           int* data; size_t len;\n\
+           IntVec() : data(nullptr), len(0) {}\n\
+           ~IntVec() { free(data); }\n\
+           void push(int v) { data = (int*)realloc(data, (len + 1) * sizeof(int)); data[len] = v; len++; }\n\
+           int* position(size_t i) { return &data[i]; }\n\
+         };\n\
+         int main() {\n\
+           IntVec v; v.push(5);\n\
+           int* p = v.position(1);\n\
+           if (v.len == 1) return 3;\n\
+           return *p;\n\
+         }\n",
+    );
+    assert_eq!(
+        reports,
+        ["`data` in `IntVec` stays an address: it is used as an address in its own right"]
+    );
+}
+
+/// Temporaries of both sides of a built-in assignment end in the
+/// reverse of the order they were made: the right side's, made first,
+/// end last.
+#[test]
+fn an_assignment_s_temporaries_end_in_reverse() {
+    evaluated_both(
+        "assignment_temporaries",
+        "int next = 0;\n\
+         int log = 0;\n\
+         struct Ticket {\n\
+           int id;\n\
+           Ticket() : id(++next) {}\n\
+           ~Ticket() { log = log * 10 + id; }\n\
+           int index() const { return 0; }\n\
+         };\n\
+         int main() {\n\
+           int a[2] = {0, 0};\n\
+           a[Ticket{}.index()] = Ticket{}.index() + 3;\n\
+           return log * 10 + a[0];\n\
+         }\n",
+    );
+}
+
+/// An array assigned to a pointer an assignment's left side finds by
+/// evaluating something is its first element's address.
+#[test]
+fn an_array_assigned_to_a_found_pointer_decays() {
+    evaluated_both(
+        "array_assigned_decays",
+        "int main() {\n\
+           int items[3] = {4, 5, 6};\n\
+           int* slots[2] = {nullptr, nullptr};\n\
+           int i = 0;\n\
+           slots[i++] = items;\n\
+           return slots[0][2] + i * 10;\n\
+         }\n",
+    );
+}
+
+/// C++17 reads the right side of an assignment before it finds the
+/// left: `a[i++] = i` writes the `i` from before the increment. (A
+/// compound assignment is ordered the same way by the standard, which
+/// GCC does not follow for scalars, so it is not compared here.)
+#[test]
+fn the_right_side_of_an_assignment_is_read_first() {
+    // g++, the evaluator and the Rust agree (the array stays memory).
+    translated(
+        "assigned_right_first",
+        "int main() {\n\
+           int a[3] = {5, 6, 7};\n\
+           int i = 0;\n\
+           a[i++] = i + 10;\n\
+           a[i++] = i;\n\
+           return a[0] * 100 + a[1] * 10 + i;\n\
+         }\n",
+    );
+}
+
+/// A vector pushed one of its own elements reads it before it grows; one
+/// cut shorter keeps its elements where they were, so a reference to
+/// one it keeps still reads it; and what `reserve` asks for, `capacity`
+/// gives at least.
+#[test]
+fn a_vector_keeps_what_refers_into_it() {
+    evaluated_both(
+        "std_vector_aliases",
+        "#include <vector>\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.push_back(7);\n\
+           v.push_back(v[0]);\n\
+           v.resize(4, v[1]);\n\
+           int& first = v.front();\n\
+           v.pop_back();\n\
+           v.resize(2);\n\
+           std::vector<int> w;\n\
+           w.reserve(8);\n\
+           int reserved = w.capacity() >= 8 && w.empty();\n\
+           return first * 10 + (int)v.size() + reserved * 100;\n\
+         }\n",
+    );
+}
+
+/// A push within what reserve() asked for keeps the elements where they
+/// are: a reference taken before it still reads the element after.
+#[test]
+fn a_vector_grows_in_place_within_its_capacity() {
+    evaluated_both(
+        "std_vector_reserved",
+        "#include <vector>\n\
+         int main() {\n\
+           std::vector<int> v;\n\
+           v.reserve(8);\n\
+           for (int i = 0; i < 7; ++i) v.push_back(7 - i);\n\
+           int& first = v.front();\n\
+           if (v.size() < v.capacity()) v.push_back(1);\n\
+           v.reserve(4);\n\
+           std::vector<int> w(10);\n\
+           w.reserve(5);\n\
+           w.clear();\n\
+           int& kept = v[1];\n\
+           for (int i = 0; i < 10; ++i) w.push_back(i);\n\
+           return first * 10 + (int)v.size() + (v.capacity() >= 8) * 100\n\
+             + (w.capacity() >= 10) * 200 + kept;\n\
+         }\n",
+    );
+}
+
+/// uast's vector copies its elements as bytes and never destroys them,
+/// so one of elements with a destructor is refused where it is made: by
+/// a call nothing defines, which the evaluator stops at and Rust
+/// generation names.
+#[test]
+fn a_vector_of_elements_with_a_destructor_is_refused() {
+    let source = "#include <vector>\nstruct D { int x; ~D() {} };\nint main() { std::vector<D> v; return (int)v.size(); }\n";
+    let mut files = Memory(HashMap::from([(
+        PathBuf::from("main.cc"),
+        source.to_string(),
+    )]));
+    let config = Config {
+        cplusplus: true,
+        standard_headers: true,
+        ..Default::default()
+    };
+    let unit = uast_cxx::parse(&preprocess(Path::new("main.cc"), &config, &mut files).unwrap());
+    let mut sema = uast_cxx::sema::Sema::new(unit);
+    let lowered = uast_cxx::lower::lower_classes(&mut sema, "main").unwrap();
+    let mut program = lowered.program;
+    program.body.push(Statement::Evaluate {
+        value: Expression::new(
+            ExpressionKind::Call {
+                function: lowered.entry.clone(),
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        ),
+    });
+    let error = uast_eval::Interpreter::new(uast_eval::BareHost)
+        .run(program)
+        .expect_err("a vector of elements with a destructor");
+    assert!(
+        format!("{:?}", error.value).contains("__uast_run_elements_not_trivial"),
+        "{:?}",
+        error.value
+    );
 }

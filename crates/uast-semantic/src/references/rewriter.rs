@@ -84,6 +84,18 @@ impl Rewriter<'_> {
                     out.push(statement);
                     continue;
                 }
+                // The borrow a lender gives is bound as it is.
+                Statement::Let {
+                    ref name,
+                    ref mut value_type,
+                    ref mut value,
+                    ..
+                } if self.lent_type(name).is_some() => {
+                    *value_type = self.lent_type(name);
+                    self.expression(value);
+                    out.push(statement);
+                    continue;
+                }
                 // The owner is bound to a new value of what it owns, in
                 // place of the memory a call gave it.
                 Statement::Let {
@@ -249,6 +261,16 @@ impl Rewriter<'_> {
             candidate.live()
                 && (candidate.name != name || matches!(candidate.kind, CandidateKind::Local { .. }))
         })
+    }
+
+    /// The type of the borrow `name` is bound to, when `name` is bound to
+    /// what a lender gives and stands.
+    fn lent_type(&self, name: &str) -> Option<ValueType> {
+        let (candidate, _) = self.facts.origins.get(name).copied()?;
+        let found = &self.candidates[candidate];
+        (found.live() && matches!(found.kind, CandidateKind::Lent { .. }) && found.name == name)
+            .then(|| self.types[candidate])
+            .flatten()
     }
 
     /// The type of the owner `name` and of what it owns, when `name` is an
@@ -501,7 +523,9 @@ impl Rewriter<'_> {
             value_type,
         )?;
         Some(match &candidate.kind {
-            CandidateKind::Parameter { .. } | CandidateKind::Owner { .. } => Place {
+            CandidateKind::Parameter { .. }
+            | CandidateKind::Owner { .. }
+            | CandidateKind::Lent { .. } => Place {
                 root: candidate.name.clone(),
                 path: std::iter::once(Projection::Target).chain(part).collect(),
             },

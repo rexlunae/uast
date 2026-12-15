@@ -1,0 +1,27 @@
+# English, read and written back: `en-rt.txt`.
+#
+# Every line is a clause the corpus's English lexicon holds, written with the
+# profile's order and agreement, and written back as it started. A line the
+# reader refuses is a word the lexicon does not list; a line written back
+# differently is an order or an agreement the profile does not state.
+
+# A subject, a copula and a predicate adjective.
+The cat is big.
+
+# A plural subject, which the copula agrees with.
+The cats are big.
+
+# An adjective before its noun.
+The big cat sat on the mat.
+
+# An object after its verb.
+The cat saw the mat.
+
+# A plural object.
+The cat saw the mats.
+
+# An object that is a prepositional phrase after its verb.
+The cat sat on the mat.
+
+# A plural subject of a plural verb, and a plural object after it.
+The cats saw the mats.

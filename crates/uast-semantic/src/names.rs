@@ -55,6 +55,8 @@ pub(crate) fn each<'e>(expression: &'e Expression, visit: &mut impl FnMut(&'e Ex
         ExpressionKind::Zero(_) | ExpressionKind::Text { .. } => {}
         ExpressionKind::Address(place)
         | ExpressionKind::Measure { place, .. }
+        | ExpressionKind::Count { place, .. }
+        | ExpressionKind::Duplicate { place, .. }
         | ExpressionKind::Move { place }
         | ExpressionKind::Borrow { place, .. } => {
             for index in indices(place) {
@@ -187,6 +189,8 @@ pub(crate) fn each_mut(expression: &mut Expression, visit: &mut impl FnMut(&mut 
         ExpressionKind::Zero(_) | ExpressionKind::Text { .. } => {}
         ExpressionKind::Address(place)
         | ExpressionKind::Measure { place, .. }
+        | ExpressionKind::Count { place, .. }
+        | ExpressionKind::Duplicate { place, .. }
         | ExpressionKind::Move { place }
         | ExpressionKind::Borrow { place, .. } => {
             for index in indices_mut(place) {
@@ -319,6 +323,8 @@ pub(crate) fn plain(body: &[Statement], globals: &std::collections::HashSet<&str
                 | ExpressionKind::Resize { .. }
                 | ExpressionKind::Text { .. }
                 | ExpressionKind::Measure { .. }
+                | ExpressionKind::Count { .. }
+                | ExpressionKind::Duplicate { .. }
                 | ExpressionKind::Move { .. }
                 | ExpressionKind::Borrow { .. }
                 | ExpressionKind::New { .. }
@@ -442,6 +448,8 @@ pub(crate) fn substitute(expression: &mut Expression, name: &str, value: &Expres
         ExpressionKind::Zero(_) | ExpressionKind::Text { .. } => {}
         ExpressionKind::Address(place)
         | ExpressionKind::Measure { place, .. }
+        | ExpressionKind::Count { place, .. }
+        | ExpressionKind::Duplicate { place, .. }
         | ExpressionKind::Move { place }
         | ExpressionKind::Borrow { place, .. } => {
             for index in indices_mut(place) {

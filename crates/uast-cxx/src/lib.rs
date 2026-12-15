@@ -49,6 +49,9 @@ pub struct Unit {
     /// The files its tokens were read from, by [`FileId`]: empty for a
     /// unit read from tokens alone.
     pub files: Rc<[SourceFile]>,
+    /// The file the unit was preprocessed from, among [`Self::files`]:
+    /// `None` for a unit read from tokens alone.
+    pub main_file: Option<FileId>,
     /// The tokens a `#line` directive or line marker moved, by index.
     pub presumed_lines: Rc<HashMap<usize, PresumedLine>>,
 }
@@ -69,6 +72,7 @@ fn source_files(preprocessed: &uast_preprocessor::Preprocessed) -> Rc<[SourceFil
 pub fn parse(preprocessed: &uast_preprocessor::Preprocessed) -> Unit {
     let mut unit = parse_tokens(tokens(&preprocessed.tree));
     unit.files = source_files(preprocessed);
+    unit.main_file = Some(FileId(preprocessed.main as u32));
     unit.presumed_lines = Rc::new(token::presumed_lines(&preprocessed.tree));
     unit
 }
@@ -85,6 +89,7 @@ pub fn parse_bridged(
 ) -> Unit {
     let mut unit = parse_tokens_with(tokens(&preprocessed.tree), by_text(bridges), None);
     unit.files = source_files(preprocessed);
+    unit.main_file = Some(FileId(preprocessed.main as u32));
     unit.presumed_lines = Rc::new(token::presumed_lines(&preprocessed.tree));
     unit
 }
@@ -100,6 +105,7 @@ pub fn parse_bridged_for(
 ) -> Unit {
     let mut unit = parse_tokens_with(tokens(&preprocessed.tree), by_text(bridges), Some(cfg));
     unit.files = source_files(preprocessed);
+    unit.main_file = Some(FileId(preprocessed.main as u32));
     unit.presumed_lines = Rc::new(token::presumed_lines(&preprocessed.tree));
     unit
 }
@@ -138,6 +144,7 @@ fn parse_tokens_with(
         declarations,
         errors,
         files: Rc::from(Vec::new()),
+        main_file: None,
         presumed_lines: Rc::default(),
     }
 }

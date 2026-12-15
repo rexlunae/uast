@@ -35,6 +35,8 @@ pub(crate) struct Scanner<'a> {
     pub(crate) constants: &'a [Constant],
     /// Which types hold an owner, read once.
     pub(crate) owners: &'a crate::Owners,
+    /// The functions taken to lend a part of what a parameter reaches.
+    pub(crate) lending: &'a super::Lendings,
 }
 
 impl Scanner<'_> {
@@ -399,6 +401,36 @@ impl Scanner<'_> {
                 takes: false,
                 several: false,
                 spans,
+            });
+            return true;
+        }
+        // What a function that lends gives: a borrow of what the call's
+        // argument there reaches.
+        if self.facts.types.get(name) == Some(&ValueType::Pointer)
+            && let K::Call { function, .. } = &value.kind
+            && let Some(lending) = self.lending.get(function)
+        {
+            self.expression(value);
+            self.facts
+                .origins
+                .insert(name.to_string(), (self.candidates.len(), 0));
+            self.candidates.push(Candidate {
+                function: self.index,
+                name: name.to_string(),
+                kind: CandidateKind::Lent {
+                    lender: function.clone(),
+                    index: lending.index,
+                },
+                target: Some(lending.target),
+                uses: vec![],
+                dead: None,
+                leaks: false,
+                base: 0,
+                mutable: false,
+                nullable: false,
+                takes: false,
+                several: false,
+                spans: None,
             });
             return true;
         }

@@ -729,7 +729,9 @@ impl Body<'_, '_> {
             self.pos = close + 1;
         }
         self.skip_attributes()?;
+        let init_from = self.pos;
         let init = self.initializer()?;
+        let init_tokens = init_from..self.pos;
         // Where an object's storage is declared: before what `auto`'s
         // initializer makes, which may build the object in it.
         let storage_at = out.len();
@@ -780,6 +782,7 @@ impl Body<'_, '_> {
                         .sema
                         .intern(Type::ConstantArray { element: ty, size });
                 }
+                self.declaring = Some((declared.clone(), ty, init_tokens));
                 (ty, init)
             }
             None => {
