@@ -64,7 +64,7 @@ impl Builder {
                     let table = sema.scopes.get_mut(&scope).expect("a scope");
                     if name.is_empty() {
                         table.names.entry(name).or_default().push(id);
-                        table.using.push(id);
+                        table.using.push((id, None));
                     } else {
                         table.add(&name, id);
                     }
@@ -272,8 +272,8 @@ impl Builder {
                 );
                 if let Some(ns) = sema.find_namespace(&name, parent) {
                     let table = sema.scopes.get_mut(&scope).expect("a scope");
-                    if !table.using.contains(&ns) {
-                        table.using.push(ns);
+                    if !table.using.iter().any(|(u, _)| *u == ns) {
+                        table.using.push((ns, Some(at)));
                     }
                 }
                 Some(id)

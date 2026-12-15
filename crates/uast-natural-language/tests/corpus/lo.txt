@@ -1,0 +1,18 @@
+# Lao: the corpus for `lo`, a reference language.
+#
+# Lao is written without spaces between words, in a script close to Thai's and
+# segmented by the same kind of dictionary. This file is read, not supported.
+
+# A sentence of two words.
+ຂ້ອຍໄປໂຮງຮຽນ
+
+# Vowel marks written before and above the consonant.
+ພາສາລາວງາມຫຼາຍ
+
+# A question written with no mark of its own.
+ທ່ານສະບາຍດີບໍ່
+
+# Two paragraphs, with the break a token of the discourse.
+ວັກທີ່ໜຶ່ງ
+
+ວັກທີ່ສອງ

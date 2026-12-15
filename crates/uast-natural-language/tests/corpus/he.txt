@@ -1,0 +1,29 @@
+# Hebrew: the corpus for `he`, a reference language.
+#
+# Hebrew is written right to left in a script that is an abjad without full
+# vowel letters: the vowel points (niqqud) are marks under and inside the
+# consonants and modern Hebrew usually leaves them out. Five letters change
+# shape at the end of a word, and the geresh and gershayim (׳ ״) are
+# punctuation written inside a word. This file is read, not supported, and it
+# is held in logical order, the order it is read in.
+
+# A greeting.
+שלום עולם
+
+# A final letter: ם is the form of מ that ends a word.
+ירושלים
+
+# A word carrying niqqud, the vowel points the line above leaves out.
+שָׁלוֹם
+
+# A question mark, written at the end of a right-to-left sentence.
+?מה שמך
+
+# Digits from the Hebrew range, which are letters with a value rather than a
+# digit set: they are read as letters, and that is what the text holds.
+תשפ״ד
+
+# A paragraph break between two Hebrew paragraphs.
+פסקה ראשונה
+
+פסקה שנייה
