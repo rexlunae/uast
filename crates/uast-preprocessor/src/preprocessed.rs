@@ -22,6 +22,9 @@ pub struct Preprocessed {
     pub text: String,
     /// Each file read, in the order first read: its path and contents.
     pub files: Vec<(PathBuf, Rc<[u8]>)>,
+    /// The place in [`Self::files`] of the file the unit was preprocessed
+    /// from (after the command line's own text and any file it forces in).
+    pub main: usize,
     /// For each token: its offset in `text`, and the file and offset it
     /// came from. In `text` order.
     pub(crate) origins: Vec<(u32, Origin)>,

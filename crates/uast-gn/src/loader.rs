@@ -76,6 +76,13 @@ pub(crate) struct Loader<'h> {
     pub invokers: Vec<(u32, Scope, Frame)>,
     /// The id the next template's `invoker` gets.
     pub next_invoker: u32,
+    /// The names of the templates running, innermost last. A template
+    /// named for a target type (Chromium's `executable`) that calls that
+    /// type gets the built-in target: in GN, a template's closure is taken
+    /// before the template is added, so it never sees itself.
+    pub expanding: Vec<String>,
+    /// The variables of the `foreach` loops running, innermost last.
+    pub looping: Vec<String>,
     /// What the evaluation went on without knowing, for a platform other
     /// than the machine's, each with where it was asked.
     pub unknown: std::cell::RefCell<std::collections::BTreeSet<String>>,
@@ -135,6 +142,8 @@ impl<'h> Loader<'h> {
             written_unknown: HashMap::new(),
             invokers: Vec::new(),
             next_invoker: 0,
+            expanding: Vec::new(),
+            looping: Vec::new(),
             unknown: Default::default(),
             given: HashMap::new(),
         }

@@ -27,6 +27,8 @@ mod bridged_include;
 mod condition_kind;
 mod condition_on_missing;
 mod config;
+mod cxx_library;
+mod cxx_library_header;
 mod directive;
 mod error;
 mod expr;
@@ -40,12 +42,15 @@ mod macro_defined;
 mod macro_definition;
 mod preprocessed;
 mod preprocessor;
+mod standard_header;
 mod syntax;
 mod unexpanded_include;
 
 pub use bridged_include::BridgedInclude;
 pub use condition_on_missing::ConditionOnMissing;
 pub use config::Config;
+pub use cxx_library::CxxLibrary;
+pub use cxx_library_header::CxxLibraryHeader;
 pub use error::Error;
 pub use file_system::FileSystem;
 pub use files::Files;
@@ -53,6 +58,7 @@ pub use kept_constant::KeptConstant;
 pub use line_mark::LineMark;
 pub use macro_defined::MacroDefined;
 pub use preprocessed::Preprocessed;
+pub use standard_header::StandardHeader;
 pub use syntax::{LANGUAGE, parse};
 pub use uast_treesitter::CFamilyLanguage;
 pub use unexpanded_include::UnexpandedInclude;
@@ -193,6 +199,11 @@ fn preprocess_keeping(
         column: 1,
         message: "no such file".into(),
     })?;
+    let main_file = p
+        .read
+        .iter()
+        .position(|(path, _)| path == main)
+        .unwrap_or(0);
     while let Some(token) = p.next_token()? {
         p.emit(token);
     }
@@ -216,6 +227,7 @@ fn preprocess_keeping(
         tree,
         text: p.out,
         files: p.read,
+        main: main_file,
         origins: p.origins,
         macros: p.defined,
         unexpanded: p.unexpanded,
