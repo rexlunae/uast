@@ -350,7 +350,7 @@ impl<'a> Realizer<'a> {
                     if w.upos != UPos::Verb {
                         return None;
                     }
-                    let has_wh_obj = analysis.words.iter().any(|dep| {
+                    let has_direct_wh_obj = analysis.words.iter().any(|dep| {
                         dep.head == Some(v_idx)
                             && dep.relation.relation == UniversalRelation::Obj
                             && dep.features.iter().any(|f| {
@@ -358,6 +358,25 @@ impl<'a> Realizer<'a> {
                                     && f.values.iter().any(|v| v.as_str() == "Int")
                             })
                     });
+                    let is_direct_question = w.relation.relation != UniversalRelation::Ccomp
+                        || w.features.iter().any(|f| {
+                            f.name == FeatureName::MOOD
+                                && f.values.iter().any(|v| v.as_str() == "Int")
+                        });
+                    let has_xcomp_wh_obj = is_direct_question
+                        && analysis.words.iter().any(|dep| {
+                            dep.relation.relation == UniversalRelation::Obj
+                                && dep.head.is_some_and(|h| {
+                                    analysis.words[h].head == Some(v_idx)
+                                        && analysis.words[h].relation.relation
+                                            == UniversalRelation::Xcomp
+                                })
+                                && dep.features.iter().any(|f| {
+                                    f.name == FeatureName::PRON_TYPE
+                                        && f.values.iter().any(|v| v.as_str() == "Int")
+                                })
+                        });
+                    let has_wh_obj = has_direct_wh_obj || has_xcomp_wh_obj;
                     let has_aux = analysis.words.iter().any(|dep| {
                         dep.head == Some(v_idx) && dep.relation.relation == UniversalRelation::Aux
                     });
@@ -402,13 +421,16 @@ impl<'a> Realizer<'a> {
                         let mut insert_at = new_v_pos + 1;
                         while let Some(&tok) = order.get(insert_at) {
                             let w = &analysis.words[tok];
-                            if w.head == Some(v_idx)
+                            let is_post_neg = w.head == Some(v_idx)
                                 && w.relation.relation == UniversalRelation::Advmod
                                 && w.features.iter().any(|f| {
                                     f.name == FeatureName::POLARITY
                                         && f.values.iter().any(|v| v.as_str() == "Neg")
-                                })
-                            {
+                                });
+                            let is_xcomp_inf = w.head == Some(v_idx)
+                                && w.relation.relation == UniversalRelation::Xcomp
+                                && w.upos == UPos::Verb;
+                            if is_post_neg || is_xcomp_inf {
                                 insert_at += 1;
                             } else {
                                 break;
@@ -654,8 +676,19 @@ impl<'a> Realizer<'a> {
                             UniversalRelation::Advcl | UniversalRelation::Ccomp
                         )
                         && analysis.words.iter().any(|dep| {
-                            dep.head == Some(idx)
-                                && dep.relation.relation == UniversalRelation::Mark
+                            let is_direct = dep.head == Some(idx);
+                            let is_xcomp_child = dep.head.is_some_and(|h| {
+                                analysis.words[h].head == Some(idx)
+                                    && analysis.words[h].relation.relation
+                                        == UniversalRelation::Xcomp
+                            });
+                            (is_direct && dep.relation.relation == UniversalRelation::Mark)
+                                || (word.relation.relation == UniversalRelation::Ccomp
+                                    && (is_direct || is_xcomp_child)
+                                    && dep.features.iter().any(|f| {
+                                        f.name == FeatureName::PRON_TYPE
+                                            && f.values.iter().any(|v| v.as_str() == "Int")
+                                    }))
                         });
                     let is_comma_rel = word.relation.relation == UniversalRelation::Acl
                         && (separates
