@@ -571,6 +571,10 @@ int main(int argc, char** argv) {
         none.write("x", 0);
         none << "" << std::string();
         std::cout << "empty " << none.fail() << "\n";
+        std::istringstream nothing("");
+        std::ostringstream into;
+        into << nothing.rdbuf();
+        std::cout << "copied nothing " << into.fail() << "\n";
         none << "lost";
         std::cout << "unopened " << none.fail() << "\n";
         std::ifstream twice(dir + "/two.txt");

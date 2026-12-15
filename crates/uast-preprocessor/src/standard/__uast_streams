@@ -237,6 +237,11 @@ public:
             return *this;
         }
         size_t left = from->__text.size() - from->__at;
+        /* Copying no characters fails, as the C++ library's does. */
+        if (left == 0) {
+            __failed = true;
+            return *this;
+        }
         __put(from->__text.c_str() + from->__at, left);
         from->__at = from->__text.size();
         return *this;
