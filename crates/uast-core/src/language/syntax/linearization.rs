@@ -516,10 +516,43 @@ impl Linearization {
                 )
             })
             .collect();
-        for kids in &mut children {
+        for (head_idx, kids) in children.iter_mut().enumerate() {
+            // On a nominal predicate head (a noun/proper noun governing a
+            // clause-level `Nsubj`/`Csubj` or `Cop`), clause-level `Before`
+            // dependents (`Nsubj`, `Aux`, `Cop`, `Advmod`) must wrap outside
+            // NP-internal pre-modifiers (`Case`, `Det`, `Clf`, `Nummod`,
+            // `Amod`, `Compound`) so `The child will be a big man.` does not
+            // emit `*A big the child will be man.`.
+            let is_nominal_predicate =
+                matches!(analysis.words[head_idx].upos, UPos::Noun | UPos::Propn)
+                    && kids.iter().any(|&kid| {
+                        matches!(
+                            analysis.words[kid].relation.relation,
+                            UniversalRelation::Nsubj
+                                | UniversalRelation::Csubj
+                                | UniversalRelation::Cop
+                        )
+                    });
             kids.sort_by_key(|&kid| {
                 let (side, rank, phrase_final) = keys[kid];
-                (side == Side::After, phrase_final, rank, kid)
+                let inner_np_before = is_nominal_predicate
+                    && side == Side::Before
+                    && matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Case
+                            | UniversalRelation::Det
+                            | UniversalRelation::Clf
+                            | UniversalRelation::Nummod
+                            | UniversalRelation::Amod
+                            | UniversalRelation::Compound
+                    );
+                (
+                    side == Side::After,
+                    phrase_final,
+                    inner_np_before,
+                    rank,
+                    kid,
+                )
             });
         }
 
