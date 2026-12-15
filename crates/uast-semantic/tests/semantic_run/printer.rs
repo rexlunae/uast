@@ -98,6 +98,8 @@ impl Printer {
             | ExpressionKind::Resize { .. }
             | ExpressionKind::Text { .. }
             | ExpressionKind::Measure { .. }
+            | ExpressionKind::Count { .. }
+            | ExpressionKind::Duplicate { .. }
             | ExpressionKind::Move { .. }
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }

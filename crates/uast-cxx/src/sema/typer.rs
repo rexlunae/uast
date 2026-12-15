@@ -1524,12 +1524,19 @@ impl Sema {
         let (target, given) = match (self.ty(pc).clone(), self.ty(ac).clone()) {
             (Type::LValueReference(r) | Type::RValueReference(r), _) => (r, ac),
             (Type::Pointer(x), Type::Pointer(y)) => (x, y),
+            // An array decays to a pointer to its elements.
+            (
+                Type::Pointer(x),
+                Type::ConstantArray { element, .. } | Type::IncompleteArray(element),
+            ) => (x, element),
             _ => return 0,
         };
         let t = self.canonical(target);
         let g = self.canonical(given);
-        let (tc, tv, _) = self.qualifiers(t);
-        let (gc, gv, _) = self.qualifiers(g);
+        // An array is as qualified as its elements: a row of a
+        // `const char[2][4]` is const.
+        let (tc, tv) = self.object_qualifiers(t);
+        let (gc, gv) = self.object_qualifiers(g);
         if (tc && !gc) || (tv && !gv) { 2 } else { 1 }
     }
 
@@ -1645,6 +1652,12 @@ impl Sema {
                 let xu = self.unqualified(xc);
                 let ec = self.canonical(*element);
                 let eu = self.unqualified(ec);
+                // The pointer keeps every qualifier of the elements.
+                let (xc_, xv) = self.object_qualifiers(xc);
+                let (ec_, ev) = self.object_qualifiers(ec);
+                if (ec_ && !xc_) || (ev && !xv) {
+                    return None;
+                }
                 if xu == eu || self.qualifies(*x, *element, true) {
                     return Some(0);
                 }
@@ -1686,7 +1699,7 @@ impl Sema {
         }
     }
 
-    fn qualifiers(&mut self, t: TypeId) -> (bool, bool, TypeId) {
+    pub(crate) fn qualifiers(&mut self, t: TypeId) -> (bool, bool, TypeId) {
         let c = self.canonical(t);
         match *self.ty(c) {
             Type::Qualified {
@@ -2798,6 +2811,20 @@ impl Typer<'_> {
                 self.ev.pos = close + 1;
                 Ok(Operand::Value(v.0, v.1))
             }
+            "__builtin_huge_val" | "__builtin_inf" | "__builtin_nan" => {
+                self.skip_call();
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::Double),
+                    Category::PRValue,
+                ))
+            }
+            "__builtin_huge_valf" | "__builtin_inff" | "__builtin_nanf" => {
+                self.skip_call();
+                Ok(Operand::Value(
+                    self.sema().builtin(Builtin::Float),
+                    Category::PRValue,
+                ))
+            }
             "__builtin_LINE" | "__builtin_COLUMN" => {
                 self.skip_call();
                 Ok(Operand::Value(
@@ -3089,7 +3116,7 @@ impl Typer<'_> {
         let spelled = super::builder::spelling(name);
         let scope_here = self.ev.ctx.scope;
         let s = self.sema();
-        let found = match s.entity(e).parent {
+        let mut found = match s.entity(e).parent {
             Some(p) => {
                 let scope = match s.entity(p).kind {
                     EntityKind::Namespace { first, .. } => first,
@@ -3103,6 +3130,15 @@ impl Typer<'_> {
             }
             None => vec![e],
         };
+        // A qualified name's overloads are those of the scope it names
+        // (`std::sqrt`: `std`'s `using ::sqrt;` beside its own
+        // `float sqrt(float)`), wherever a using-declaration among them
+        // leads.
+        if name.parts.len() > 1 {
+            let ctx = self.ev.ctx.clone();
+            let s = self.sema();
+            found.extend(s.qualified_lookup(name, &ctx));
+        }
         let s = self.sema();
         let mut out = vec![];
         for f in found {
@@ -3111,6 +3147,9 @@ impl Typer<'_> {
                     out.push(f);
                 }
             }
+        }
+        if name.parts.len() > 1 {
+            s.seen_at(&mut out, name.last().at);
         }
         if out.is_empty() {
             out.push(e);

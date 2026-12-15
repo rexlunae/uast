@@ -51,6 +51,7 @@ impl TranslationUnit {
                         declarations: vec![],
                         errors: vec![],
                         files: std::rc::Rc::from(Vec::new()),
+                        main_file: None,
                         presumed_lines: std::rc::Rc::default(),
                     },
                     vec![],
