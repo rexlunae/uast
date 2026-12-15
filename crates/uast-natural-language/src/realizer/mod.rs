@@ -836,13 +836,27 @@ impl<'a> Realizer<'a> {
                 previous = Edge::Attached;
             }
             // The longest run the language fuses wins; anything else is one word.
+            // In French, `de + le -> du` and `à + le -> au` are blocked when
+            // `le` elides onto the following vowel/mute-h word (`de l'enfant`,
+            // `de l'homme`, `à l'enfant`, `à l'homme`).
             let mut width = (1..=emit_len - at)
                 .rev()
                 .find(|&width| {
-                    profile
-                        .fusions
-                        .iter()
-                        .any(|fusion| fusion.writes(&forms[at..at + width]))
+                    let blocked_fr_contraction = lang_base == "fr"
+                        && width == 2
+                        && at + 2 < emit_len
+                        && matches!(forms[at].to_lowercase().as_str(), "de" | "à")
+                        && forms[at + 1].eq_ignore_ascii_case("le")
+                        && (starts_with_french_vowel(&forms[at + 2])
+                            || profile
+                                .fusions
+                                .iter()
+                                .any(|fusion| fusion.writes(&forms[at + 1..at + 3])));
+                    !blocked_fr_contraction
+                        && profile
+                            .fusions
+                            .iter()
+                            .any(|fusion| fusion.writes(&forms[at..at + width]))
                 })
                 .unwrap_or(1);
             let mut token = if width == 1 {
@@ -1436,10 +1450,10 @@ impl<'a> Realizer<'a> {
                                     && v.concept
                                         .as_ref()
                                         .is_some_and(|c| c.as_str() == "uast:have"))
-                                    || v.concept
-                                        .as_ref()
-                                        .is_some_and(|c| c.as_str() == "uast:like")
-                                    || v.lemma.as_deref() == Some("нравиться"))
+                                    || v.concept.as_ref().is_some_and(|c| {
+                                        matches!(c.as_str(), "uast:like" | "uast:need")
+                                    })
+                                    || matches!(v.lemma.as_deref(), Some("нравиться" | "нужен")))
                         });
                     let head_governed_by_ru_dat_verb =
                         analysis.words[role_head].head.is_some_and(|v_idx| {
@@ -1762,13 +1776,21 @@ impl<'a> Realizer<'a> {
             }
         }
         let lang_base_like = language.as_str().split('-').next().unwrap_or("");
-        let is_dative_experiencer_like_verb = matches!(lang_base_like, "ru" | "es")
+        let is_ru_short_need = lang_base_like == "ru"
             && word.upos == UPos::Verb
             && (word
                 .concept
                 .as_ref()
-                .is_some_and(|c| c.as_str() == "uast:like")
-                || matches!(word.lemma.as_deref(), Some("нравиться" | "gustar")));
+                .is_some_and(|c| c.as_str() == "uast:need")
+                || word.lemma.as_deref() == Some("нужен"));
+        let is_dative_experiencer_like_verb = is_ru_short_need
+            || (matches!(lang_base_like, "ru" | "es")
+                && word.upos == UPos::Verb
+                && (word
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:like")
+                    || matches!(word.lemma.as_deref(), Some("нравиться" | "gustar"))));
         if is_dative_experiencer_like_verb {
             features.retain(|f| !matches!(f.name.as_str(), "Person" | "Number" | "Gender"));
             let is_past = features.iter().any(|f| {
@@ -1792,7 +1814,7 @@ impl<'a> Realizer<'a> {
                 } else {
                     features.push("Number=Sing".parse().expect("Number=Sing"));
                 }
-                if lang_base_like == "ru" && is_past && !is_plur {
+                if lang_base_like == "ru" && (is_past || is_ru_short_need) && !is_plur {
                     let obj_gender = analysis.words[obj_at]
                         .features
                         .iter()
@@ -1824,7 +1846,7 @@ impl<'a> Realizer<'a> {
                         features.push(g);
                     }
                 }
-                if lang_base_like == "es" || !is_past {
+                if !is_ru_short_need && (lang_base_like == "es" || !is_past) {
                     let obj_person = analysis.words[obj_at]
                         .features
                         .iter()
@@ -2909,8 +2931,8 @@ impl<'a> Realizer<'a> {
                                 .is_some_and(|c| c.as_str() == "uast:have"))
                             || v.concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:like")
-                            || v.lemma.as_deref() == Some("нравиться"))
+                                .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
+                            || matches!(v.lemma.as_deref(), Some("нравиться" | "нужен")))
                 });
             let num_is_gen_obj = analysis.words[role_node].relation.relation
                 == UniversalRelation::Obj
@@ -3745,7 +3767,7 @@ pub(crate) fn adposition_allowed_cases(
     adp_lemma: &str,
 ) -> Option<uast_core::Feature> {
     match lang_base {
-        "de" if matches!(adp_lemma, "in" | "auf") => {
+        "de" if matches!(adp_lemma, "in" | "auf" | "über") => {
             Some("Case=Acc,Dat".parse().expect("Case=Acc,Dat"))
         }
         "ru" if matches!(adp_lemma, "в" | "во" | "на") => {
@@ -3775,6 +3797,9 @@ pub(crate) fn adposition_governed_case_for_concept(
             _ => {}
         }
     }
+    if adp_concept == Some("uast:about") && lang_base == "de" && adp_lemma == "über" {
+        return Some("Case=Acc".parse().expect("Case=Acc"));
+    }
     adposition_governed_case(lang_base, adp_lemma)
 }
 
@@ -3786,7 +3811,7 @@ pub(crate) fn adposition_governed_case(
         "en" => Some("Case=Acc".parse().expect("Case=Acc")),
         "de" if matches!(
             adp_lemma,
-            "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu" | "in" | "auf"
+            "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu" | "in" | "auf" | "über"
         ) =>
         {
             Some("Case=Dat".parse().expect("Case=Dat"))
@@ -3813,7 +3838,9 @@ pub(crate) fn adposition_governed_case(
         "pl" if matches!(adp_lemma, "bez" | "od" | "do") => {
             Some("Case=Gen".parse().expect("Case=Gen"))
         }
-        "eo" if adp_lemma == "en" => Some("Case=Nom".parse().expect("Case=Nom")),
+        "eo" if matches!(adp_lemma, "en" | "el" | "pri" | "kun") => {
+            Some("Case=Nom".parse().expect("Case=Nom"))
+        }
         _ => None,
     }
 }
@@ -3979,19 +4006,21 @@ fn assign_case(
                                 .is_some_and(|c| c.as_str() == "uast:have"))
                             || v.concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:like")
-                            || v.lemma.as_deref() == Some("нравиться")
+                                .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
+                            || matches!(v.lemma.as_deref(), Some("нравиться" | "нужен"))
                     })
                 {
                     return Some("Case=Nom".parse().expect("Case=Nom"));
                 }
                 if analysis.words[role_node].relation.relation == UniversalRelation::Nsubj
                     && analysis.words[role_node].head.is_some_and(|h| {
-                        analysis.words[h].lemma.as_deref() == Some("нравиться")
-                            || analysis.words[h]
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:like")
+                        matches!(
+                            analysis.words[h].lemma.as_deref(),
+                            Some("нравиться" | "нужен")
+                        ) || analysis.words[h]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
                     })
                 {
                     return Some("Case=Dat".parse().expect("Case=Dat"));
