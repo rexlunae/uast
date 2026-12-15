@@ -2990,7 +2990,12 @@ fn a_class_field_owns_a_run() {
 /// the C++ compiler's build of it gives in the evaluator, before and
 /// after its references are inferred: with what the inference reports.
 fn evaluated_both(name: &str, source: &str) -> (Program, String, Vec<String>) {
-    let expected = built(name, source);
+    evaluated_as(name, source, built(name, source))
+}
+
+/// As [`evaluated_both`], checked against `expected` in place of the C++
+/// compiler's build, for where its library departs from the standard.
+fn evaluated_as(name: &str, source: &str, expected: i32) -> (Program, String, Vec<String>) {
     let mut files = Memory(HashMap::from([(
         PathBuf::from("main.cc"),
         source.to_string(),
@@ -3516,4 +3521,71 @@ fn a_named_initializer_list_keeps_scalars_and_refuses_static_ones() {
             "{error}"
         );
     }
+}
+
+/// uast's `<regex>` model finds what the C++ library finds: the first
+/// match, leftmost and in ECMAScript's order of alternatives and
+/// repetitions, its groups, and whole matches.
+#[test]
+fn a_regex_matches_as_the_standard_library_does() {
+    evaluated_both(
+        "std_regex",
+        r##"#include <regex>
+#include <string>
+int score(const char *pattern, const char *text) {
+    std::regex r(pattern);
+    std::smatch m;
+    std::string t(text);
+    int s = 0;
+    if (std::regex_search(t, m, r)) {
+        s = 1;
+        for (size_t i = 0; i < m.size(); i++) {
+            s = s * 7 + (m[i].matched ? (int)m.position(i) * 3 + (int)m[i].length() : 5);
+        }
+    }
+    return (s + (std::regex_match(t, r) ? 11 : 0)) % 251;
+}
+int main() {
+    int total = 0;
+    total += score(R"#("version"\s*:\s*"([^"]+)")#", "{\n  \"version\" : \"3.21.4\",\n}");
+    total += score("(a|ab)(c|bcd)(d*)", "abcd");
+    total += score("x{2,3}", "xxxxx");
+    total += score("x{2,}?", "xxxx");
+    total += score("(\\w+)@(\\w+)\\.com", "mail bob@ex.com now");
+    total += score("(a)|(b)", "b");
+    total += score("(.*?)(\\d+)", "abc123");
+    total += score("(\\w)\\1", "abccd");
+    total += score("\\bfoo\\b", "a foo b");
+    total += score("^ab$", "ab");
+    total += score("[-a]+", "--a-b");
+    total += score("(a+|b+)*c", "aabbaac");
+    return total % 256;
+}
+"##,
+    );
+}
+
+/// Where the GNU library departs from ECMAScript, the model keeps to
+/// ECMAScript, as libc++ (Chromium's) does: a repeated group's captures
+/// are cleared as each iteration starts, and an iteration that matches
+/// nothing ends the repetition.
+#[test]
+fn a_regex_repeats_groups_as_ecmascript_does() {
+    // ECMAScript gives 3 + 10 + 20; the GNU library 0 + 100 + 100.
+    evaluated_as(
+        "std_regex_ecmascript",
+        r#"#include <regex>
+#include <string>
+int main() {
+    std::smatch m;
+    std::string a = "aaab", b = "ab", c = "zaacbbbcac";
+    int s = 0;
+    if (std::regex_search(a, m, std::regex("(a*)*b"))) s += (int)m[1].length();
+    if (std::regex_search(b, m, std::regex("((a)|b)+"))) s += m[2].matched ? 100 : 10;
+    if (std::regex_search(c, m, std::regex("(z)((a+)?(b+)?(c))*"))) s += m[4].matched ? 100 : 20;
+    return s;
+}
+"#,
+        33,
+    );
 }
