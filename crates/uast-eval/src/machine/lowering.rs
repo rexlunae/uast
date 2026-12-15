@@ -36,6 +36,10 @@ pub(crate) struct Lowering<'p> {
     libc: HashMap<String, O>,
     /// The variables in scope, innermost scope last.
     scopes: Vec<HashMap<String, Variable>>,
+    /// The owners bound in each scope, by its place in
+    /// [`scopes`](Self::scopes), whose frame's depth a binding beside them
+    /// keeps ([`home`]): what is written to one moves to that frame.
+    homed: HashSet<(usize, String)>,
     /// The scalar variables of the function being lowered whose address it
     /// takes, which live in memory.
     cells: HashSet<String>,
@@ -138,6 +142,7 @@ impl<'p> Lowering<'p> {
             returns,
             libc,
             scopes: vec![HashMap::new()],
+            homed: HashSet::new(),
             cells: HashSet::new(),
             returning: None,
             frame: None,
@@ -246,6 +251,7 @@ impl<'p> Lowering<'p> {
         let saved = (
             std::mem::replace(&mut self.cells, cells_of(&f.body)),
             self.returning.replace(f.return_type),
+            std::mem::take(&mut self.homed),
         );
         // The globals only: a function sees the module's top level, not
         // the scopes of the code that calls it.
@@ -284,12 +290,13 @@ impl<'p> Lowering<'p> {
             } else {
                 // The block of an owner passed in is this function's to
                 // end now.
+                self.bind(&p.name, Variable::Value(ty));
                 if self.owns(ty) {
                     body.push(Statement::Evaluate {
                         value: call(O::Adopt, vec![value], p.span),
                     });
+                    body.push(self.homing(&p.name, p.span));
                 }
-                self.bind(&p.name, Variable::Value(ty));
             }
         }
         for statement in std::mem::take(&mut f.body) {
@@ -329,7 +336,7 @@ impl<'p> Lowering<'p> {
         self.guarded = outer_guarded;
         self.frame = outer_frame;
         self.scopes = outer;
-        (self.cells, self.returning) = saved;
+        (self.cells, self.returning, self.homed) = saved;
         f
     }
 
@@ -351,6 +358,34 @@ impl<'p> Lowering<'p> {
     fn bind(&mut self, name: &str, variable: Variable) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string(), variable);
+        }
+    }
+
+    /// The binding of the depth of the frame the owner `n`, bound in the
+    /// innermost scope, lives in, made beside it.
+    fn homing(&mut self, n: &str, span: Span) -> Statement {
+        self.homed.insert((self.scopes.len() - 1, n.to_string()));
+        Statement::Let {
+            name: home(n),
+            value_type: Some(ValueType::Integer),
+            value: call(O::Depth, vec![], span),
+            span,
+        }
+    }
+
+    /// `value` written to the owner `n`, moved to the frame `n` lives in
+    /// when a deeper one made it (in a loop's iteration, or a run grown
+    /// there): it lives as long as `n` does.
+    fn settled(&self, n: &str, value: Expression, span: Span) -> Expression {
+        let homed = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(n))
+            .is_some_and(|at| self.homed.contains(&(at, n.to_string())));
+        if homed {
+            call(O::Settle, vec![value, name(&home(n), span)], span)
+        } else {
+            value
         }
     }
 
@@ -418,6 +453,17 @@ impl<'p> Lowering<'p> {
                     _ => {
                         if let Some(ty) = ty {
                             self.bind(&n, Variable::Value(ty));
+                            if self.owns(ty) {
+                                return vec![
+                                    self.homing(&n, span),
+                                    S::Let {
+                                        name: n,
+                                        value_type,
+                                        value,
+                                        span,
+                                    },
+                                ];
+                            }
                         }
                         S::Let {
                             name: n,
@@ -441,6 +487,11 @@ impl<'p> Lowering<'p> {
                     Some(Variable::Value(ty @ ValueType::Aggregate(_))) => {
                         self.write(name(&self.runtime(&n), span), ty, value, None, span)
                     }
+                    Some(Variable::Value(ty)) if self.owns(ty) => S::Assign {
+                        value: self.settled(&n, value, span),
+                        name: n,
+                        span,
+                    },
                     _ => S::Assign {
                         name: n,
                         value,
@@ -616,6 +667,57 @@ impl<'p> Lowering<'p> {
                     }
                     _ => None,
                 };
+                // An owner held in memory (a field of a record): the
+                // block moves, and the slot holds where it went.
+                if element.is_none()
+                    && !place.path.is_empty()
+                    && let Some(owner) = self.reached(&place.root, &place.path)
+                    && self.owns(owner)
+                    && let Some(ValueType::Aggregate(id)) = self.access_target(owner)
+                    && let Some(TypeDefinition::Run { element, .. }) = self.shape.definition(id)
+                    && let Some((slot, _)) = self.place(place, span)
+                {
+                    let element = *element;
+                    let at = self.made("slot");
+                    let (count, _, _) = self.expression(count);
+                    let (each, _, _) = self.expression(each);
+                    let (size, align) = self.layout(element);
+                    let kind = self.piece(element);
+                    let held = call(
+                        O::Load,
+                        vec![scalar(Scalar::Pointer), name(&at, span)],
+                        span,
+                    );
+                    // The first block of an empty run is held by the
+                    // slot's block once written there, not by a frame.
+                    let lasting = Expression::new(K::Literal(Literal::Boolean(true)), span);
+                    let moved = call(
+                        O::Resize,
+                        vec![
+                            held,
+                            count,
+                            int(size),
+                            int(align),
+                            piece(kind),
+                            each,
+                            lasting,
+                        ],
+                        span,
+                    );
+                    return vec![
+                        S::Let {
+                            name: at.clone(),
+                            value_type: None,
+                            value: slot,
+                            span,
+                        },
+                        // Written as an owner is, so the slot's block holds
+                        // the run's.
+                        S::Evaluate {
+                            value: call(O::Replace, vec![name(&at, span), moved], span),
+                        },
+                    ];
+                }
                 let Some(element) = element else {
                     return vec![S::Evaluate {
                         value: unsupported("a resize of what is not an owner of a run", span),
@@ -626,13 +728,14 @@ impl<'p> Lowering<'p> {
                 let (each, _, _) = self.expression(each);
                 let (size, align) = self.layout(element);
                 let kind = self.piece(element);
+                let moved = call(
+                    O::Resize,
+                    vec![held, count, int(size), int(align), piece(kind), each],
+                    span,
+                );
                 S::Assign {
                     name: self.runtime(&place.root),
-                    value: call(
-                        O::Resize,
-                        vec![held, count, int(size), int(align), piece(kind), each],
-                        span,
-                    ),
+                    value: self.settled(&place.root, moved, span),
                     span,
                 }
             }
@@ -1630,6 +1733,51 @@ impl<'p> Lowering<'p> {
                     ),
                 }
             }
+            // The run an owner reaches starts its block, which knows its
+            // size; a borrow may reach part of a block, so it is not
+            // counted here.
+            K::Count { place, value_type } | K::Duplicate { place, value_type } => {
+                let mut run = place.clone();
+                run.path.push(uast_semantic::Projection::Target);
+                let owner = self
+                    .reached(&place.root, &place.path)
+                    .is_some_and(|ty| self.owns(ty));
+                let reached = self
+                    .place(&run, span)
+                    .filter(|_| owner)
+                    .and_then(|(address, ty)| {
+                        let ValueType::Aggregate(id) = ty else {
+                            return None;
+                        };
+                        let TypeDefinition::Run { element, .. } = self.shape.definition(id)? else {
+                            return None;
+                        };
+                        Some((address, *element))
+                    });
+                let duplicate = matches!(e.kind, K::Duplicate { .. });
+                match reached {
+                    Some((address, element)) => {
+                        let (size, align) = self.layout(element);
+                        let (operation, measure) = if duplicate {
+                            (O::Duplicate, align)
+                        } else {
+                            (O::Count, size)
+                        };
+                        let mut out = call(operation, vec![address, int(measure)], span);
+                        // A count is of its type's width, as Rust's cast
+                        // of the length makes it.
+                        if !duplicate && let ValueType::Fixed { bits, signedness } = *value_type {
+                            out = wrap(out, bits, signedness, span);
+                        }
+                        (out, Some(*value_type), false)
+                    }
+                    None => (
+                        unsupported("a count or duplicate of what no owner of a run holds", span),
+                        Some(*value_type),
+                        false,
+                    ),
+                }
+            }
             K::Address(place) => match self.place(place, span) {
                 Some((address, _)) => (address, Some(ValueType::Pointer), false),
                 None => (
@@ -2075,6 +2223,8 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         K::Sequence { elements, .. } | K::Tuple { elements } => elements.iter().for_each(each),
         K::Address(place)
         | K::Measure { place, .. }
+        | K::Count { place, .. }
+        | K::Duplicate { place, .. }
         | K::Move { place }
         | K::Borrow { place, .. } => {
             for step in &place.path {
@@ -2180,6 +2330,11 @@ fn fixed(
         boolean(signedness == Signedness::Signed),
     ]);
     call(operation, operands, span)
+}
+
+/// The binding of the depth taken when the owner `n` was bound.
+fn home(n: &str) -> String {
+    format!("{n}$home")
 }
 
 /// Ends the frames from the depth `frame` holds, keeping the block `kept`
