@@ -705,6 +705,11 @@ impl Linearization {
                 analysis.words[kid].relation.relation == UniversalRelation::Cop
                     && finite_verb(&analysis.words[kid])
             });
+        let is_wh_adv_pred = word.upos == UPos::Adv
+            && word.features.iter().any(|feature| {
+                feature.name == FeatureName::PRON_TYPE
+                    && feature.values.iter().any(|value| value.as_str() == "Int")
+            });
         for &kid in &kids[..opening_punct_count + cc_count] {
             self.emit(analysis, ordering, kid, false, skip, seen, out)?;
         }
@@ -712,7 +717,44 @@ impl Linearization {
             self.emit(analysis, ordering, wh_kid, false, None, seen, out)?;
         }
         let child_skip = extracted_wh.or(skip);
-        if is_v2_aux_clause && let Some(aux_kid) = finite_aux_kid {
+        if is_wh_adv_pred {
+            // Interrogative adverbial predicates (`Where is the house?`, `Wo ist
+            // das Haus?`, `Где дом?`, `Dónde está la casa?`, `Kie estas la
+            // domo?`, `The child knows where the house is.`, `Das Kind weiß, wo
+            // das Haus ist.`): emit the interrogative adverb first, followed by
+            // `Cop + Nsubj` in matrix questions and profile order (`Nsubj + Cop`)
+            // in embedded clauses.
+            let has_question_mark = kids.iter().any(|&kid| {
+                analysis.words[kid].upos == UPos::Punct
+                    && matches!(analysis.words[kid].form.as_str(), "?" | "？" | "؟")
+            });
+            out.push(at);
+            if is_interrogative || has_question_mark {
+                for &kid in pre_constituents {
+                    if matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Cop | UniversalRelation::Advmod
+                    ) {
+                        self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+                    }
+                }
+                for &kid in pre_constituents {
+                    if !matches!(
+                        analysis.words[kid].relation.relation,
+                        UniversalRelation::Cop | UniversalRelation::Advmod
+                    ) {
+                        self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+                    }
+                }
+            } else {
+                for &kid in pre_constituents {
+                    self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+                }
+            }
+            for &kid in &kids[split..] {
+                self.emit(analysis, ordering, kid, false, child_skip, seen, out)?;
+            }
+        } else if is_v2_aux_clause && let Some(aux_kid) = finite_aux_kid {
             let mut other_pre = Vec::new();
             let mut neg_pre = Vec::new();
             for &kid in pre_constituents {

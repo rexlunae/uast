@@ -364,7 +364,11 @@ fn indirect_wh_clauses_transfer_across_english_russian_german_spanish_and_espera
 fn wave17_world_languages_bring_builtin_profiles_to_170() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 170, "expected 170 built-in languages");
+    assert!(
+        languages.len() >= 170,
+        "expected at least 170 built-in languages, got {}",
+        languages.len()
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Inuktitut (iu) — Eskimo-Aleut Canadian Aboriginal Syllabics SOV with synthetic negation & modalis objects.

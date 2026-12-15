@@ -1848,15 +1848,19 @@ impl Translator {
             } else if to_base == "es"
                 && out.words[idx].concept.as_ref() == Some(&ConceptId::COPULA)
                 && out.words[idx].head.is_some_and(|head| {
-                    out.words.iter().any(|dep| {
-                        dep.head == Some(head)
-                            && dep.relation.relation == UniversalRelation::Case
-                            && dep.upos == UPos::Adp
-                            && dep
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
-                    })
+                    out.words[head]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:where")
+                        || out.words.iter().any(|dep| {
+                            dep.head == Some(head)
+                                && dep.relation.relation == UniversalRelation::Case
+                                && dep.upos == UPos::Adp
+                                && dep
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
+                        })
                 })
             {
                 out.words[idx].concept = Some(loc_copula_concept.clone());
@@ -3465,10 +3469,14 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("\"", Some("Ini")) | ("“", _) | ("«", _) => Some("「"),
                         ("\"", Some("Fin")) | ("”", _) | ("»", _) => Some("」"),
-                        ("." | "。" | "।" | "۔" | "։" | "።" | "။" | "។", _) if head_is_question => {
+                        ("." | "。" | "।" | "۔" | "։" | "።" | "။" | "។" | "།", _)
+                            if head_is_question =>
+                        {
                             Some("？")
                         }
-                        ("." | "।" | "۔" | "։" | "።" | "။" | "។", _) => Some("。"),
+                        ("." | "।" | "۔" | "։" | "።" | "။" | "។" | "།", _) => {
+                            Some("。")
+                        }
                         ("!", _) => Some("！"),
                         ("?" | "؟", _) => Some("？"),
                         _ => None,
@@ -3477,7 +3485,9 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "።" | "။" | "។", _) if !head_is_question => {
+                        ("。" | "." | "।" | "۔" | "።" | "။" | "។" | "།", _)
+                            if !head_is_question =>
+                        {
                             Some("։")
                         }
                         ("！", _) => Some("!"),
@@ -3488,7 +3498,9 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։" | "။" | "។", _) if !head_is_question => {
+                        ("。" | "." | "।" | "۔" | "։" | "။" | "។" | "།", _)
+                            if !head_is_question =>
+                        {
                             Some("።")
                         }
                         ("！", _) => Some("!"),
@@ -3499,7 +3511,9 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։" | "።" | "។", _) if !head_is_question => {
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "។" | "།", _)
+                            if !head_is_question =>
+                        {
                             Some("။")
                         }
                         ("！", _) => Some("!"),
@@ -3510,8 +3524,23 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։" | "።" | "။", _) if !head_is_question => {
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "།", _)
+                            if !head_is_question =>
+                        {
                             Some("។")
+                        }
+                        ("！", _) => Some("!"),
+                        ("？" | "؟", _) => Some("?"),
+                        _ => None,
+                    }
+                } else if to_base == "bo" {
+                    match (out.words[at].form.as_str(), punct_side) {
+                        ("「" | "『", _) => Some("\""),
+                        ("」" | "』", _) => Some("\""),
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។", _)
+                            if !head_is_question =>
+                        {
+                            Some("།")
                         }
                         ("！", _) => Some("!"),
                         ("？" | "؟", _) => Some("?"),
@@ -3521,10 +3550,14 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។", _) if head_is_question => {
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។" | "།", _)
+                            if head_is_question =>
+                        {
                             Some("؟")
                         }
-                        ("。" | "." | "।" | "։" | "።" | "။" | "។", _) => Some("۔"),
+                        ("。" | "." | "।" | "։" | "።" | "။" | "។" | "།", _) => {
+                            Some("۔")
+                        }
                         ("！", _) => Some("!"),
                         ("？" | "?", _) => Some("؟"),
                         _ => None,
@@ -3533,10 +3566,14 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។", _) if head_is_question => {
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។" | "།", _)
+                            if head_is_question =>
+                        {
                             Some("؟")
                         }
-                        ("。" | "।" | "۔" | "։" | "።" | "။" | "។", _) => Some("."),
+                        ("。" | "।" | "۔" | "։" | "።" | "။" | "។" | "།", _) => {
+                            Some(".")
+                        }
                         ("！", _) => Some("!"),
                         ("？" | "?", _) => Some("؟"),
                         _ => None,
@@ -3545,10 +3582,12 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។", _) if head_is_question => {
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។" | "།", _)
+                            if head_is_question =>
+                        {
                             Some("?")
                         }
-                        ("。" | "." | "۔" | "։" | "።" | "။" | "។", _) => Some("।"),
+                        ("。" | "." | "۔" | "։" | "።" | "။" | "។" | "།", _) => Some("।"),
                         ("！", _) => Some("!"),
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
@@ -3557,10 +3596,14 @@ impl Translator {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
-                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។", _) if head_is_question => {
+                        ("。" | "." | "।" | "۔" | "։" | "።" | "။" | "។" | "།", _)
+                            if head_is_question =>
+                        {
                             Some("?")
                         }
-                        ("。" | "।" | "۔" | "։" | "።" | "။" | "។", _) => Some("."),
+                        ("。" | "।" | "۔" | "։" | "።" | "။" | "។" | "།", _) => {
+                            Some(".")
+                        }
                         ("！", _) => Some("!"),
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
@@ -3616,7 +3659,14 @@ impl Translator {
                                 | UniversalRelation::Advcl
                                 | UniversalRelation::Conj
                         );
-                    if !is_clause_head || !matches!(word.upos, UPos::Adj | UPos::Noun | UPos::Propn)
+                    let is_locative_wh_pred = word.upos == UPos::Adv
+                        && word
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:where");
+                    if !is_clause_head
+                        || (!matches!(word.upos, UPos::Adj | UPos::Noun | UPos::Propn)
+                            && !is_locative_wh_pred)
                     {
                         return None;
                     }
@@ -3758,15 +3808,19 @@ impl Translator {
                     cop_features
                 };
                 let is_locative_pred = to_base == "es"
-                    && out.words.iter().any(|dep| {
-                        dep.head == Some(root_idx)
-                            && dep.relation.relation == UniversalRelation::Case
-                            && dep.upos == UPos::Adp
-                            && dep
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
-                    });
+                    && (out.words[root_idx]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:where")
+                        || out.words.iter().any(|dep| {
+                            dep.head == Some(root_idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                                && dep.upos == UPos::Adp
+                                && dep
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
+                        }));
                 let cop_concept = if is_locative_pred {
                     &loc_copula_concept
                 } else {
@@ -7041,7 +7095,7 @@ impl Translator {
             } else {
                 std::collections::HashSet::new()
             };
-        let ergative_verbs: std::collections::HashSet<usize> = if to_base == "eu" {
+        let ergative_verbs: std::collections::HashSet<usize> = if matches!(to_base, "eu" | "bo") {
             (0..out.words.len())
                 .filter(|&idx| out.words[idx].upos == UPos::Verb)
                 .collect()
@@ -7289,7 +7343,7 @@ impl Translator {
                 && word.head.is_some_and(|head| negated_heads.contains(&head))
             {
                 Some(par_case.clone())
-            } else if (matches!(to_base, "eu" | "kl")
+            } else if (matches!(to_base, "eu" | "kl" | "bo")
                 && word.head.is_some_and(|head| ergative_verbs.contains(&head))
                 && word.relation.relation == UniversalRelation::Nsubj)
                 || (matches!(to_base, "ce" | "inh" | "av" | "lez")
@@ -7306,7 +7360,7 @@ impl Translator {
                 )
             {
                 Some(nom_case.clone())
-            } else if matches!(to_base, "eu" | "kl" | "ce")
+            } else if matches!(to_base, "eu" | "kl" | "bo" | "ce")
                 && matches!(
                     word.relation.relation,
                     UniversalRelation::Nsubj | UniversalRelation::Obj
