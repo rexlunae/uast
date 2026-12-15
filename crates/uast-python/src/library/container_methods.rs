@@ -38,14 +38,17 @@ pub(crate) fn list_member(list: &Rc<RefCell<Vec<Value>>>, name: &str) -> Option<
             Ok(Value::None)
         },
         "pop" => |i, l, a| {
+            // The index is worked out before the length is read: converting
+            // it may run `__index__`, which can change the list.
+            let given = match opt(&a, 0, "index") {
+                Some(v) => Some(integer(i, &v)?),
+                None => None,
+            };
             let length = l.borrow().len();
             if length == 0 {
                 return Err(fail(i, ErrorKind::Index, "pop from empty list"));
             }
-            let at = match opt(&a, 0, "index") {
-                Some(v) => integer(i, &v)?,
-                None => -1,
-            };
+            let at = given.unwrap_or(-1);
             let at = if at < 0 { at + length as i128 } else { at };
             if at < 0 || at >= length as i128 {
                 return Err(fail(i, ErrorKind::Index, "pop index out of range"));
