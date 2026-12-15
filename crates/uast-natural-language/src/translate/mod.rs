@@ -1110,6 +1110,7 @@ impl Translator {
                                 "uast:can_modal"
                                     | "uast:must_modal"
                                     | "uast:may_modal"
+                                    | "uast:need_modal"
                                     | "uast:prohibit_modal"
                                     | "uast:lack_obligation_modal"
                             )
@@ -1261,6 +1262,42 @@ impl Translator {
                         )));
                     }
                     strip_cnd_mood.insert(idx);
+                }
+            }
+        }
+        // English, French, and Spanish disallow conditional mood (`would`,
+        // `-rait`, `-ría`) directly inside an `if`/`si`-clause (requiring past
+        // subjunctive / imperfect instead); refuse honestly rather than
+        // emitting ungrammatical `*if ... would` / `*si ... lirait` / `*si ... leería`.
+        if matches!(to_base, "en" | "fr" | "es") {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation != UniversalRelation::Advcl {
+                    continue;
+                }
+                let has_if_mark = out.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Mark
+                        && (dep
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:if")
+                            || dep
+                                .lemma
+                                .as_deref()
+                                .unwrap_or(&dep.form)
+                                .eq_ignore_ascii_case("if"))
+                });
+                let advcl_is_cnd = has_cnd(&word.features)
+                    || out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && (has_cnd(&dep.features)
+                                || dep.concept.as_ref() == Some(&would_aux_concept)
+                                || dep.concept.as_ref() == Some(&cnd_part_concept))
+                    });
+                if has_if_mark && advcl_is_cnd {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot express conditional mood directly inside an if-clause"
+                    )));
                 }
             }
         }
@@ -1806,10 +1843,11 @@ impl Translator {
                     fold_neg_heads.insert(neg_target);
                 }
             }
-        } else if to_base == "tr" {
-            // Turkish inflects negation directly on finite verbs (`görüyor` ->
-            // `görmüyor`) while keeping analytic `değil` on adjectival and
-            // nominal predicates (`Ev büyük değil.`).
+        } else if matches!(to_base, "tr" | "sah") {
+            // Turkish and Yakut (Sakha) inflect negation directly on finite
+            // verbs (`görüyor` -> `görmüyor`, `көрөр` -> `көрбөт`) while
+            // keeping analytic `değil` / `буолбатах` on adjectival and nominal
+            // predicates (`Ev büyük değil.`, `Дьиэ улахан буолбатах.`).
             for (idx, word) in out.words.iter().enumerate() {
                 let is_neg = word.relation.relation == UniversalRelation::Advmod
                     && (word.concept.as_ref() == Some(&not_concept)
@@ -1853,14 +1891,16 @@ impl Translator {
                     fold_neg_heads.insert(neg_target);
                 }
             }
-        } else if !matches!(to_base, "fi" | "et" | "br") {
+        } else if !matches!(to_base, "fi" | "et" | "br" | "gd" | "se") {
             // Data-driven fused negative copula: whenever the target language's
             // copula paradigm explicitly lists a `Polarity=Neg` form for the
             // clause's tense (e.g. Gujarati `નથી`, Malayalam `അല്ല`, Kannada
             // `ಅಲ್ಲ`, Nepali `छैन`, Serbian `није`, Irish `níl`, Lithuanian
-            // `nėra`), fold analytic `not` onto the copula automatically.
-            // Uralic connegative languages (`fi` `ei ole`, `et` `ei ole`) and
-            // Breton bipartite negation (`br` `n'eo ket`) keep their negator
+            // `nėra`, Kikuyu `ti`, Akan `nyɛ`, Ossetian `нӕу`), fold analytic
+            // `not` onto the copula automatically.
+            // Uralic connegative languages (`fi` `ei ole`, `et` `ei ole`,
+            // `se` `ii leat`), Breton bipartite negation (`br` `n'eo ket`),
+            // and Scottish Gaelic (`gd` `chan eil`) keep their negator
             // alongside the dependent negative copula form.
             for (idx, word) in out.words.iter().enumerate() {
                 let is_neg = word.relation.relation == UniversalRelation::Advmod
@@ -2876,6 +2916,67 @@ impl Translator {
             if is_adp_governed_obl {
                 carried.retain(|feature| feature.name != FeatureName::CASE);
             }
+            // Strip subject case when crossing between a nominative-subject
+            // modal (`may`, `dürfen`, `müssen`, `must`) and a Russian
+            // dative-experiencer modal (`можно`, `нельзя`, `нужно`) so the
+            // target realizer assigns the target construction's case (`Case=Dat`
+            // in Russian, `Case=Nom` in nominative-subject targets).
+            let crosses_ru_dative_modal_subj = {
+                let mut np_node = at;
+                if matches!(
+                    out.words[at].relation.relation,
+                    UniversalRelation::Det | UniversalRelation::Amod | UniversalRelation::Nummod
+                ) && let Some(h) = out.words[at].head
+                {
+                    np_node = h;
+                }
+                let mut role_node = np_node;
+                let mut steps = 0;
+                while steps < out.words.len()
+                    && out.words[role_node].relation.relation == UniversalRelation::Conj
+                    && let Some(h) = out.words[role_node].head
+                    && h < out.words.len()
+                    && matches!(out.words[h].upos, UPos::Noun | UPos::Propn | UPos::Pron)
+                {
+                    role_node = h;
+                    steps += 1;
+                }
+                out.words[role_node].relation.relation == UniversalRelation::Nsubj
+                    && out.words[role_node].head.is_some_and(|clause_head| {
+                        out.words.iter().any(|dep| {
+                            dep.head == Some(clause_head)
+                                && dep.relation.relation == UniversalRelation::Aux
+                                && ((to_base == "ru"
+                                    && dep.concept.as_ref().is_some_and(|c| {
+                                        matches!(
+                                            c.as_str(),
+                                            "uast:may_modal"
+                                                | "uast:need_modal"
+                                                | "uast:lack_obligation_modal"
+                                        )
+                                    }))
+                                    || (from_base == "ru"
+                                        && to_base != "ru"
+                                        && dep.lemma.as_deref().is_some_and(|l| {
+                                            matches!(l, "можно" | "нельзя" | "нужно")
+                                        })
+                                        || (from_base == "ru"
+                                            && to_base != "ru"
+                                            && dep.concept.as_ref().is_some_and(|c| {
+                                                matches!(
+                                                    c.as_str(),
+                                                    "uast:may_modal"
+                                                        | "uast:need_modal"
+                                                        | "uast:prohibit_modal"
+                                                        | "uast:lack_obligation_modal"
+                                                )
+                                            }))))
+                        })
+                    })
+            };
+            if crosses_ru_dative_modal_subj {
+                carried.retain(|feature| feature.name != FeatureName::CASE);
+            }
             // Evaluate clause-level `Mood=Int` separately from inflectional
             // moods (`Mood=Cnd`, `Mood=Pot`) so a combined `Mood=Cnd,Int`
             // does not prevent `Says::writeable` from matching a synthetic
@@ -3265,6 +3366,7 @@ impl Translator {
                                     c.as_str(),
                                     "uast:must_modal"
                                         | "uast:may_modal"
+                                        | "uast:need_modal"
                                         | "uast:prohibit_modal"
                                         | "uast:lack_obligation_modal"
                                         | "uast:may_not_ambiguous"
@@ -3616,7 +3718,10 @@ impl Translator {
             if !origin.is_some_and(|orig| source_negated_origins.contains(&orig)) {
                 continue;
             }
-            let target_head = if out.words[idx].relation.relation == UniversalRelation::Cop {
+            let target_head = if matches!(
+                out.words[idx].relation.relation,
+                UniversalRelation::Cop | UniversalRelation::Aux
+            ) {
                 out.words[idx].head.unwrap_or(idx)
             } else {
                 idx
@@ -6481,8 +6586,52 @@ impl Translator {
         } else {
             std::collections::HashSet::new()
         };
+        let dat_case: Feature = "Case=Dat".parse().expect("Case=Dat");
+        let ru_dative_modal_heads: std::collections::HashSet<usize> = if to_base == "ru" {
+            (0..out.words.len())
+                .filter(|&idx| {
+                    out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Aux
+                            && dep
+                                .lemma
+                                .as_deref()
+                                .is_some_and(|l| matches!(l, "можно" | "нельзя" | "нужно"))
+                    })
+                })
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+        let conj_role_heads: Vec<usize> = (0..out.words.len())
+            .map(|idx| {
+                let mut curr = idx;
+                let mut steps = 0;
+                while steps < out.words.len()
+                    && out.words[curr].relation.relation == UniversalRelation::Conj
+                    && matches!(out.words[curr].upos, UPos::Noun | UPos::Propn | UPos::Pron)
+                    && let Some(h) = out.words[curr].head
+                    && h < out.words.len()
+                    && matches!(out.words[h].upos, UPos::Noun | UPos::Propn | UPos::Pron)
+                {
+                    curr = h;
+                    steps += 1;
+                }
+                curr
+            })
+            .collect();
+        let effective_roles: Vec<(UniversalRelation, Option<usize>)> = conj_role_heads
+            .iter()
+            .map(|&h| (out.words[h].relation.relation, out.words[h].head))
+            .collect();
         for (idx, word) in out.words.iter_mut().enumerate() {
-            let assigned_case: Option<Feature> = if matches!(to_base, "pl" | "lt")
+            let (eff_rel, eff_head) = effective_roles[idx];
+            let assigned_case: Option<Feature> = if to_base == "ru"
+                && eff_rel == UniversalRelation::Nsubj
+                && eff_head.is_some_and(|head| ru_dative_modal_heads.contains(&head))
+            {
+                Some(dat_case.clone())
+            } else if matches!(to_base, "pl" | "lt")
                 && word.relation.relation == UniversalRelation::Obj
                 && word.head.is_some_and(|head| negated_heads.contains(&head))
             {
@@ -7151,7 +7300,12 @@ pub(crate) fn modal_lookup_concept<'a>(
         (Some("de"), "uast:prohibit_modal") | (Some("en"), "uast:may_not_ambiguous") => {
             std::borrow::Cow::Owned("uast:may_modal".parse().expect("uast:may_modal"))
         }
-        (_, "uast:prohibit_modal") | (Some("de"), "uast:lack_obligation_modal") => {
+        (Some("ru"), "uast:need_modal") | (Some("ru"), "uast:lack_obligation_modal") => {
+            std::borrow::Cow::Owned("uast:need_modal".parse().expect("uast:need_modal"))
+        }
+        (_, "uast:prohibit_modal")
+        | (_, "uast:need_modal")
+        | (Some("de"), "uast:lack_obligation_modal") => {
             std::borrow::Cow::Owned("uast:must_modal".parse().expect("uast:must_modal"))
         }
         _ => std::borrow::Cow::Borrowed(concept),
@@ -7187,7 +7341,8 @@ pub(crate) fn lexicon_entry_for_word<'a>(
         .or_else(|| lexicon.iter().find(base))
     };
     let effective_concept = modal_lookup_concept(language.as_str().split('-').next(), concept);
-    find_matching(&|entry| entry.expresses(&effective_concept))
+    find_matching(&|entry| entry.expresses(concept))
+        .or_else(|| find_matching(&|entry| entry.expresses(&effective_concept)))
         .or_else(|| find_matching(&|entry| entry.concepts.is_empty()))
 }
 

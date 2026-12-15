@@ -216,9 +216,11 @@ fn necessity_modal_must_cross_translates_with_russian_gender_and_v2_brackets() {
         de_no_oblig.realize(&de, &en, &[]).is_err(),
         "German `muss nicht` (lack of obligation) must not become English prohibition `must not`"
     );
-    assert!(
-        de_no_oblig.realize(&de, &ru, &[]).is_err(),
-        "German `muss nicht` must not become Russian prohibition `не должна`"
+    assert_eq!(
+        de_no_oblig
+            .realize(&de, &ru, &[])
+            .expect("de->ru muss nicht realizes as Russian dative lack-of-obligation `не нужно`"),
+        "Собаке не нужно видеть дом."
     );
     assert_eq!(
         SentenceAnalysis::read("Der Hund darf das Haus sehen.", &de)

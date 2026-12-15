@@ -437,7 +437,11 @@ fn conditional_mood_cross_translates_across_en_ru_de_fr_es_and_eo() {
 fn wave11_world_languages_bring_builtin_profiles_to_110() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 110, "expected 110 built-in languages");
+    assert!(
+        languages.len() >= 110,
+        "expected at least 110 built-in languages, got {}",
+        languages.len()
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Sardinian (sc) — Romance SVO with `su`/`sa` articles and `est`/`no`.

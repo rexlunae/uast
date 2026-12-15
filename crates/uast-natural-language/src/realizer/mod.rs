@@ -219,6 +219,44 @@ impl<'a> Realizer<'a> {
             }
         }
 
+        // In Russian subordinate conditional clauses (`если бы ребёнок читал книгу`,
+        // `если бы дом был большой`), place the conditional particle `бы`
+        // immediately after the subordinator `Mark` (Wackernagel second position).
+        if language.as_str().split('-').next() == Some("ru") {
+            let pairs: Vec<(usize, usize)> = analysis
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(cnd_idx, w)| {
+                    if w.relation.relation != UniversalRelation::Aux
+                        || w.concept
+                            .as_ref()
+                            .is_none_or(|c| c.as_str() != "uast:cnd_part")
+                    {
+                        return None;
+                    }
+                    let head = w.head?;
+                    if analysis.words[head].relation.relation != UniversalRelation::Advcl {
+                        return None;
+                    }
+                    let mark_idx = analysis.words.iter().position(|dep| {
+                        dep.head == Some(head) && dep.relation.relation == UniversalRelation::Mark
+                    })?;
+                    Some((mark_idx, cnd_idx))
+                })
+                .collect();
+            for (mark_idx, cnd_idx) in pairs {
+                if let Some(cnd_pos) = order.iter().position(|&idx| idx == cnd_idx) {
+                    order.remove(cnd_pos);
+                    if let Some(mark_pos) = order.iter().position(|&idx| idx == mark_idx) {
+                        order.insert(mark_pos + 1, cnd_idx);
+                    } else {
+                        order.insert(cnd_pos, cnd_idx);
+                    }
+                }
+            }
+        }
+
         // Every word's form first: whether two of them fuse is decided on the
         // forms written, not on their lemmas ("de el" is "del", "de la" is not).
         let lang_base = language.as_str().split('-').next().unwrap_or("");
@@ -832,7 +870,11 @@ impl<'a> Realizer<'a> {
                     .concept
                     .as_ref()
                     .is_some_and(|c| matches!(c.as_str(), "uast:two" | "uast:three" | "uast:four"));
+                let head_has_dat = head_features.iter().any(|f| {
+                    f.name == FeatureName::CASE && f.values.iter().any(|v| v.as_str() == "Dat")
+                });
                 if !head_has_adp
+                    && !head_has_dat
                     && matches!(head_rel, UniversalRelation::Nsubj | UniversalRelation::Root)
                 {
                     features
@@ -1656,13 +1698,14 @@ impl<'a> Realizer<'a> {
             }
 
             // Dependent negative polarity agreement:
-            // - Finnic (`fi`, `et`) connegative verb/copula under `ei`
-            // - Celtic (`ga` lenited verb `fheiceann` under `ní`, `br` negative
-            //   copula `n'eo`/`n'oa` under `ket`) whenever the lexeme lists a
-            //   matching `Polarity=Neg` form alongside its separate negator.
+            // - Uralic (`fi`, `et`, `se`) connegative verb/copula under `ei`/`ii`
+            // - Celtic (`ga` lenited verb `fheiceann` under `ní`, `gd` `eil`/`fhaic`
+            //   under `chan`, `br` negative copula `n'eo`/`n'oa` under `ket`)
+            //   whenever the lexeme lists a matching `Polarity=Neg` form alongside
+            //   its separate negator.
             if matches!(
                 language.as_str().split('-').next(),
-                Some("fi" | "et" | "ga" | "br")
+                Some("fi" | "et" | "se" | "ga" | "gd" | "br")
             ) && is_verbal
                 && !features.iter().any(|own| own.name == FeatureName::POLARITY)
             {
@@ -2049,6 +2092,9 @@ impl<'a> Realizer<'a> {
                 analysis.words[head_idx].relation.relation,
                 UniversalRelation::Nsubj | UniversalRelation::Obj
             )
+            && !analysis.words[head_idx].features.iter().any(|f| {
+                f.name == FeatureName::CASE && f.values.iter().any(|v| v.as_str() == "Dat")
+            })
             && analysis.dependents(head_idx).any(|dep| {
                 analysis.words[dep].relation.relation == UniversalRelation::Nummod
                     && analysis.words[dep].concept.as_ref().is_some_and(|c| {
@@ -2960,6 +3006,21 @@ fn assign_case(
                 }
             }
             if lang_base == "ru"
+                && word.relation.relation == UniversalRelation::Nsubj
+                && word.head.is_some_and(|h| {
+                    analysis.words.iter().any(|dep| {
+                        dep.head == Some(h)
+                            && dep.relation.relation == UniversalRelation::Aux
+                            && dep
+                                .lemma
+                                .as_deref()
+                                .is_some_and(|l| matches!(l, "можно" | "нельзя" | "нужно"))
+                    })
+                })
+            {
+                return Some("Case=Dat".parse().expect("Case=Dat"));
+            }
+            if lang_base == "ru"
                 && word.relation.relation == UniversalRelation::Obl
                 && !analysis.words.iter().any(|dep| {
                     dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Case
@@ -3029,7 +3090,10 @@ fn assign_case(
         {
             continue;
         }
-        if let Some(adp_case) = &adp_cases[idx] {
+        if let Some(adp_case) = adp_cases[idx]
+            .as_ref()
+            .or_else(|| adp_cases[conj_heads[idx]].as_ref())
+        {
             word.features.push(adp_case.clone());
             continue;
         }
