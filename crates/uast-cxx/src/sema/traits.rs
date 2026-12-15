@@ -5,9 +5,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::{
-    Arg, Builtin, Category, EntityId, EntityKind, Env, EvalError, FunctionKind, Sema, Type, TypeId,
+    Arg, Builtin, Category, Context, EntityId, EntityKind, Env, EvalError, FunctionKind, Sema,
+    Type, TypeId,
 };
-use crate::syntax::{Access, Definition, Operator, RecordKind, RefQualifier, TypeName};
+use crate::syntax::{Access, Definition, Operator, RecordKind, RefQualifier, Tokens, TypeName};
 
 /// A class's special member functions, as it declares them.
 #[derive(Debug, Default, Clone)]
@@ -310,6 +311,229 @@ impl Sema {
             },
             None => false,
         }
+    }
+
+    /// Whether default-initializing an object of type `t` with static
+    /// storage, which C++ zeroes first, runs no code and leaves every byte
+    /// zero, as a `constinit` global of a class whose `constexpr`
+    /// constructor sets its members to zero is: proved from the default
+    /// constructor's member initializers (with an empty body) and the
+    /// default member initializers, each a constant zero. Anything else,
+    /// such as a constructor body with statements or a base initialized
+    /// with arguments, is not proved.
+    pub(crate) fn zero_constructed(&mut self, t: TypeId) -> bool {
+        let c = self.canonical(t);
+        let u = self.unqualified(c);
+        match self.ty(u).clone() {
+            Type::ConstantArray { element, .. } | Type::IncompleteArray(element) => {
+                self.zero_constructed(element)
+            }
+            Type::Record(r) => {
+                let Some(def) = self.definition(r) else {
+                    return false;
+                };
+                if self.is_dynamic(def) {
+                    return false;
+                }
+                let s = self.specials(def);
+                let (initializers, ctor_ctx) = match s.default {
+                    Some(d) if self.provided(Some(d)) => {
+                        // Called with no arguments, not with defaults that
+                        // may run code (`S(int n = bump())`).
+                        if !self.takes_no_parameters(d) {
+                            return false;
+                        }
+                        let Some(list) = self.zero_member_initializers(d) else {
+                            return false;
+                        };
+                        (list, Some(self.context_of(d)))
+                    }
+                    Some(_) => (vec![], None),
+                    None if !s.constructors.is_empty() => return false,
+                    None => (vec![], None),
+                };
+                for b in self.bases(def).to_vec() {
+                    if !self.zero_constructed(b) {
+                        return false;
+                    }
+                }
+                let mut named = 0;
+                for m in self.entity(def).children.clone() {
+                    let EntityKind::Field(f) = self.entity(m).kind.clone() else {
+                        continue;
+                    };
+                    let ctx = self.context_of(m);
+                    let ty = self.resolve_type(&f.ty, &ctx);
+                    let name = self.entity(m).name.clone();
+                    let zero = match initializers.iter().find(|(n, _)| *n == name) {
+                        Some((_, tokens)) => {
+                            named += 1;
+                            let ctx = ctor_ctx.clone().unwrap_or(ctx);
+                            self.zero_initial(ty, tokens.clone(), &ctx)
+                        }
+                        None => match f.default {
+                            Some(tokens) => self.zero_initial(ty, tokens, &ctx),
+                            None => self.zero_constructed(ty),
+                        },
+                    };
+                    if !zero {
+                        return false;
+                    }
+                }
+                // An initializer naming no member (a base's) is not proved.
+                named == initializers.len()
+            }
+            // A null data member pointer is not all zeros (Itanium's is
+            // -1), so a member pointer is not proved.
+            Type::Builtin(_) | Type::Pointer(_) | Type::Enum(_) | Type::Vector { .. } => true,
+            Type::Atomic(inner) => self.zero_constructed(inner),
+            _ => false,
+        }
+    }
+
+    /// Whether initializing an object of type `t` from `tokens` (a member
+    /// initializer's arguments, or a default member initializer) makes it
+    /// all zeros and runs no code.
+    fn zero_initial(&mut self, t: TypeId, tokens: Tokens, ctx: &Context) -> bool {
+        let tokens = self.unbraced(tokens);
+        if tokens.is_empty() {
+            return self.zero_constructed(t);
+        }
+        // Zeros written out, or an enumerator whose value is zero, and
+        // nothing computed: a computed default may read a volatile, call,
+        // or convert in ways only running it shows. A scalar or an
+        // aggregate of scalars all the way down, given only zeros:
+        // whichever element each zero lands on, braces elided or not, it
+        // is a scalar made zero. A reference holds an address and a
+        // member pointer's null is not zero bytes, so neither is a plain
+        // aggregate.
+        self.plain_aggregate(t)
+            && (self.only_zeros(tokens.clone()) || self.zero_enumerator(tokens, ctx))
+    }
+
+    /// Whether `t` is a scalar whose zero is all zero bytes (not a
+    /// reference or a member pointer), or an aggregate made of such all
+    /// the way down: no constructor declared, nothing virtual, and each
+    /// default member initializer a zero.
+    fn plain_aggregate(&mut self, t: TypeId) -> bool {
+        let c = self.canonical(t);
+        let u = self.unqualified(c);
+        match self.ty(u).clone() {
+            Type::ConstantArray { element, .. } => self.plain_aggregate(element),
+            Type::Record(r) => {
+                let Some(def) = self.definition(r) else {
+                    return false;
+                };
+                if self.is_dynamic(def) {
+                    return false;
+                }
+                let s = self.specials(def);
+                if !s.constructors.is_empty() || s.default.is_some() {
+                    return false;
+                }
+                for b in self.bases(def).to_vec() {
+                    if !self.plain_aggregate(b) {
+                        return false;
+                    }
+                }
+                for m in self.entity(def).children.clone() {
+                    let EntityKind::Field(f) = self.entity(m).kind.clone() else {
+                        continue;
+                    };
+                    let ctx = self.context_of(m);
+                    let ty = self.resolve_type(&f.ty, &ctx);
+                    if !self.plain_aggregate(ty) {
+                        return false;
+                    }
+                    // A member no zero lands on takes its default, which
+                    // must be zero too.
+                    if let Some(default) = f.default
+                        && !self.zero_initial(ty, default, &ctx)
+                    {
+                        return false;
+                    }
+                }
+                true
+            }
+            Type::Builtin(_) | Type::Pointer(_) | Type::Enum(_) | Type::Vector { .. } => true,
+            Type::Atomic(inner) => self.plain_aggregate(inner),
+            _ => false,
+        }
+    }
+
+    /// Whether `tokens` are only zero literals, braces and commas, as in
+    /// `PTHREAD_MUTEX_INITIALIZER`'s `{ { 0, 0, 0 } }`.
+    fn only_zeros(&self, tokens: Tokens) -> bool {
+        tokens.clone().all(|i| {
+            let t = &self.tokens[i];
+            t.is("{") || t.is("}") || t.is(",") || t.is("nullptr") || t.is("false") || {
+                let text = t.text.trim_end_matches(['u', 'U', 'l', 'L']);
+                !text.is_empty() && text.chars().all(|ch| ch == '0')
+            }
+        })
+    }
+
+    /// Whether function `f` is declared with no parameters at all.
+    fn takes_no_parameters(&mut self, f: EntityId) -> bool {
+        let EntityKind::Function(func) = self.entity(f).kind.clone() else {
+            return false;
+        };
+        let ctx = self.context_of(f);
+        let t = self.resolve_type(&func.ty, &ctx);
+        let c = self.canonical(t);
+        matches!(self.ty(c), Type::Function { parameters, variadic: false, .. } if parameters.is_empty())
+    }
+
+    /// A user-provided default constructor's member initializers, each a
+    /// name with its arguments' tokens, when its body is empty and every
+    /// initializer is a plain name with arguments: `: a(0), b{}`.
+    fn zero_member_initializers(&self, ctor: EntityId) -> Option<Vec<(Rc<str>, Tokens)>> {
+        let EntityKind::Function(f) = &self.entity(ctor).kind else {
+            return None;
+        };
+        let Definition::Body(tokens) = &f.definition else {
+            return None;
+        };
+        let (mut i, end) = (tokens.start, tokens.end);
+        let mut out = vec![];
+        if self.tokens.get(i)?.is(":") {
+            i += 1;
+            loop {
+                let name = self.tokens.get(i)?;
+                if !name.is_identifier() {
+                    return None;
+                }
+                let open = self.tokens.get(i + 1)?;
+                if !(open.is("(") || open.is("{")) {
+                    return None;
+                }
+                let mut depth = 0usize;
+                let mut j = i + 1;
+                loop {
+                    let t = self.tokens.get(j)?;
+                    if t.is("(") || t.is("{") || t.is("[") {
+                        depth += 1;
+                    } else if t.is(")") || t.is("}") || t.is("]") {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else if t.is("...") {
+                        return None;
+                    }
+                    j += 1;
+                }
+                out.push((name.text.clone(), i + 2..j));
+                i = j + 1;
+                if self.tokens.get(i)?.is(",") {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        // The body: `{ }` alone.
+        (i + 2 == end && self.tokens[i].is("{") && self.tokens[i + 1].is("}")).then_some(out)
     }
 
     /// The classes a class's objects hold: its bases' and its data
