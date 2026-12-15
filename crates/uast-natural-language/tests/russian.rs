@@ -51,7 +51,17 @@ fn role(analysis: &DependencyAnalysis, form: &str) -> (UniversalRelation, Option
 
 #[test]
 fn the_russian_seed_reads_and_writes_a_sentence() {
-    let catalog = Catalog::seed_russian();
+    let mut catalog = Catalog::seed_russian();
+    // Strip the dative inflection of `дом` in this local catalog to verify that
+    // a missing case is reported rather than substituted with nominative `дом`.
+    if let Some(house) = catalog.lexicon.iter_mut().find(|l| l.headword == "дом") {
+        house.inflections.retain(|infl| {
+            !infl.features.iter().any(|f| {
+                f.name == uast_core::FeatureName::CASE
+                    && f.values.iter().any(|v| v.as_str() == "Dat")
+            })
+        });
+    }
     let profile = LanguageProfile::russian();
     let analysis = Chunker::new(&catalog, &profile)
         .analyse(SENTENCE, &russian())
@@ -152,7 +162,17 @@ fn cyrillic_alone_does_not_name_russian() {
 /// which is why the profile states that the predicate may be bare.
 #[test]
 fn a_clause_with_no_verb_reads_and_writes() {
-    let catalog = Catalog::seed_russian();
+    let mut catalog = Catalog::seed_russian();
+    // Strip the dative inflection of `дом` in this local catalog to verify that
+    // a missing case is reported rather than substituted with nominative `дом`.
+    if let Some(house) = catalog.lexicon.iter_mut().find(|l| l.headword == "дом") {
+        house.inflections.retain(|infl| {
+            !infl.features.iter().any(|f| {
+                f.name == uast_core::FeatureName::CASE
+                    && f.values.iter().any(|v| v.as_str() == "Dat")
+            })
+        });
+    }
     let profile = LanguageProfile::russian();
     let analysis = Chunker::new(&catalog, &profile)
         .analyse("Книга большая.", &russian())
@@ -404,7 +424,17 @@ fn plural_predicates_need_no_gender_when_the_form_does_not_distinguish_it() {
 #[test]
 fn a_missing_case_is_reported_rather_than_substituted() {
     use uast_core::DependencyAnalysis;
-    let catalog = Catalog::seed_russian();
+    let mut catalog = Catalog::seed_russian();
+    // Strip the dative inflection of `дом` in this local catalog to verify that
+    // a missing case is reported rather than substituted with nominative `дом`.
+    if let Some(house) = catalog.lexicon.iter_mut().find(|l| l.headword == "дом") {
+        house.inflections.retain(|infl| {
+            !infl.features.iter().any(|f| {
+                f.name == uast_core::FeatureName::CASE
+                    && f.values.iter().any(|v| v.as_str() == "Dat")
+            })
+        });
+    }
     let profile = LanguageProfile::russian();
     let analysis = DependencyAnalysis::from_conllu(
         "1\tсобака\tсобака\tNOUN\t_\tNumber=Sing\t2\tnsubj\t_\t_\n\

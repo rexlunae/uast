@@ -465,7 +465,9 @@ impl PackStore {
         let analysis = NaturalLanguageParser::parse_with(&merged, text);
         analysis
             .best()
-            .filter(|best| analysis.is_decided() && best.lexicon_matches > 0)
+            .filter(|best| {
+                crate::translation::is_uniquely_decided(&analysis) && best.lexicon_matches > 0
+            })
             .map(|best| {
                 best.path
                     .dialect
@@ -507,10 +509,15 @@ impl PackStore {
         } else if base_tag(from).as_str() == "ko" {
             let morphology = KoreanMorphology::new(catalog, &profile.case_marking);
             SentenceAnalysis::read_with_morphology(text, resources, &morphology)
-        } else if base_tag(from).as_str() == "ar" {
+        } else if matches!(base_tag(from).as_str(), "ar" | "he") {
+            let prefix = if base_tag(from).as_str() == "he" {
+                "ה"
+            } else {
+                "ال"
+            };
             let morphology =
                 AffixMorphology::from_profile(base_tag(from), catalog, profile).with_prefix(
-                    AffixRule::prefix(&[UPos::Noun, UPos::Adj], "ال", &["Definite=Def"]),
+                    AffixRule::prefix(&[UPos::Noun, UPos::Adj], prefix, &["Definite=Def"]),
                 );
             SentenceAnalysis::read_with_morphology(text, resources, &morphology)
         } else if !profile.orthography.separates() {

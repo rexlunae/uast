@@ -238,10 +238,20 @@ fn japanese_na_adjective_predicates_cross_bidirectionally_with_tense_and_polarit
             .expect("ja na-adj colloquial neg -> ru masc"),
         "Кот не тихий."
     );
-    assert_eq!(
+    // `собака` now carries both singular (`собака`) and plural (`собаки`)
+    // paradigms, so numberless Japanese `犬` honestly refuses to guess number
+    // in Russian, while singular English `The dog is not quiet.` lowers to
+    // feminine singular `Собака не тихая.`.
+    assert!(
         store
             .translate_sentence("犬は静かじゃない。", &ja, &ru, &[])
-            .expect("ja na-adj colloquial neg -> ru fem"),
+            .is_err(),
+        "numberless Japanese `犬` must not guess singular vs plural for Russian `собака`/`собаки`"
+    );
+    assert_eq!(
+        store
+            .translate_sentence("The dog is not quiet.", &en, &ru, &[])
+            .expect("en singular fem neg -> ru fem"),
         "Собака не тихая."
     );
     assert_eq!(

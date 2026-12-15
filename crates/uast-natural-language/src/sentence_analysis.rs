@@ -61,10 +61,15 @@ impl SentenceAnalysis {
                 },
                 &morphology,
             )
-        } else if source.as_str() == "ar" {
+        } else if matches!(source.as_str(), "ar" | "he") {
+            let prefix = if source.as_str() == "he" {
+                "ה"
+            } else {
+                "ال"
+            };
             let morphology =
                 AffixMorphology::from_profile(source.clone(), &catalog, &profile).with_prefix(
-                    AffixRule::prefix(&[UPos::Noun, UPos::Adj], "ال", &["Definite=Def"]),
+                    AffixRule::prefix(&[UPos::Noun, UPos::Adj], prefix, &["Definite=Def"]),
                 );
             Self::read_with_morphology(
                 text,
