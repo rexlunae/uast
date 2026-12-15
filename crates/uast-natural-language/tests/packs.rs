@@ -166,12 +166,26 @@ fn pack_extends_existing_russian_language_with_unimorph_and_conllu() {
 
     let mut store = PackStore::with_builtins();
     store.add(pack);
-    // Past tense `saw` into Russian now resolves `видел` from the loaded pack!
-    assert_eq!(
+    // Bare `saw` carries no subject gender (`видел` vs `видела`), so Russian
+    // refuses rather than guessing masculine; clauses with explicit masculine
+    // or feminine subjects resolve the agreeing past verb cleanly.
+    assert!(
         store
             .translate_sentence("saw", &tag("en"), &ru, &[])
-            .expect("en past -> ru past via pack"),
-        "Видел"
+            .is_err(),
+        "bare English `saw` has no gender for Russian `видел`/`видела`"
+    );
+    assert_eq!(
+        store
+            .translate_sentence("The man saw the house.", &tag("en"), &ru, &[])
+            .expect("en masc past -> ru past via pack"),
+        "Человек видел дом."
+    );
+    assert_eq!(
+        store
+            .translate_sentence("The dog saw the house.", &tag("en"), &ru, &[])
+            .expect("en fem past -> ru past via pack"),
+        "Собака видела дом."
     );
 }
 

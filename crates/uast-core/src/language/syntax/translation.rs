@@ -154,12 +154,18 @@ fn is_function(word: &SyntacticWord) -> bool {
             | UniversalRelation::Cop
             | UniversalRelation::Case
             | UniversalRelation::Aux
+            | UniversalRelation::Expl
             | UniversalRelation::Discourse
             | UniversalRelation::Mark
     ) || (word.relation.relation == UniversalRelation::Advmod
         && word.features.iter().any(|feature| {
-            feature.name == crate::FeatureName::POLARITY
-                && feature.values.iter().any(|value| value.as_str() == "Neg")
+            (feature.name == crate::FeatureName::POLARITY
+                && feature.values.iter().any(|value| value.as_str() == "Neg"))
+                || (feature.name == crate::FeatureName::DEGREE
+                    && feature
+                        .values
+                        .iter()
+                        .any(|value| matches!(value.as_str(), "Cmp" | "Sup")))
         }))
 }
 

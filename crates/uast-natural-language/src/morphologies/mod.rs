@@ -7,11 +7,15 @@ mod affix_rule;
 mod entry;
 mod japanese_conjugate;
 mod korean;
+mod korean_conjugate;
+mod lexicon;
 
 pub use affix::AffixMorphology;
 pub use affix_rule::AffixRule;
 pub(crate) use japanese_conjugate::inflect as japanese_inflect;
 pub use korean::KoreanMorphology;
+pub(crate) use korean_conjugate::inflect as korean_inflect;
+pub use lexicon::LexiconMorphology;
 
 use crate::{CaseMarking, Catalog, Morphology, Piece, WordUnits};
 use entry::Entry;
@@ -527,8 +531,27 @@ impl JapaneseMorphology {
     /// である is *ある* written finitely, so `Tense=Pres`; に is the dative,
     /// so `Case=Dat`.
     pub fn features_of(&self, word: &WordUnits) -> Vec<Feature> {
-        if self.entry(&word.form).is_none()
-            && self.particle(&word.form).is_none()
+        if let Some(entry) = self.entry(&word.form) {
+            let mut features = entry.features.clone();
+            // A Japanese verb's dictionary citation form (`走る`, `見る`, `読む`,
+            // including bare lemmas imported from OMW or concept TSVs without
+            // an explicit inflection table) is finite plain non-past (`Tense=Pres`).
+            if entry.upos == UPos::Verb
+                && entry.form == entry.lemma
+                && !features.iter().any(|f| {
+                    f.name == uast_core::FeatureName::TENSE
+                        || f.name == uast_core::FeatureName::VERB_FORM
+                })
+                && japanese_inflect(&entry.lemma, UPos::Verb, &[]).as_deref()
+                    == Some(entry.form.as_str())
+            {
+                features.push("Tense=Pres".parse().expect("Tense=Pres"));
+            }
+            features.sort_by_key(Feature::to_string);
+            features.dedup();
+            return features;
+        }
+        if self.particle(&word.form).is_none()
             && let Some(deinflected) = self.deinflect_known(&word.form)
         {
             let mut features = deinflected.features;

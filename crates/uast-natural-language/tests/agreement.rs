@@ -722,9 +722,15 @@ fn the_feature_given_up_is_the_one_the_target_cannot_say() {
     let german: LanguageTag = "de".parse().expect("a tag");
     let spanish: LanguageTag = "es".parse().expect("a tag");
     let mut catalog = Catalog::seed_german();
-    catalog
+    let mut sparse_dar = Catalog::seed_spanish()
         .lexicon
-        .extend(Catalog::seed_spanish().lexicon.iter().cloned());
+        .into_iter()
+        .find(|entry| entry.headword == "dar")
+        .expect("Spanish seed dar");
+    sparse_dar
+        .inflections
+        .retain(|inf| matches!(inf.form.as_str(), "da" | "dar"));
+    catalog.lexicon.push(sparse_dar);
     let translator = Translator::new()
         .with_lexicon(&catalog)
         .in_profile(&german, LanguageProfile::german())

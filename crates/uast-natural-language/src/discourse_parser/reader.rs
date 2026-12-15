@@ -35,8 +35,10 @@ impl Reader<'_> {
             let segment_end = segment_start + segment.len();
             let continues_quote = segments.last().is_some_and(|last| {
                 let prior = &source[last.0..last.1];
-                has_unclosed_cjk_quote(prior)
+                let rest = &source[segment_start..end];
+                has_unclosed_quote(prior, rest)
                     || (prior.ends_with(['」', '』']) && segment.starts_with('と'))
+                    || (prior.ends_with(['"', '”', '»']) && segment.starts_with('.'))
             });
             match segments.last_mut() {
                 Some(last) if self.inside_part(last.1) || continues_quote => last.1 = segment_end,
@@ -306,19 +308,33 @@ fn clause_spans(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
     spans
 }
 
-/// Whether `text` currently has an unclosed Japanese corner-bracket quotation
-/// (`「` without a matching `」`, or `『` without a matching `』`).
-fn has_unclosed_cjk_quote(text: &str) -> bool {
-    let mut single_depth = 0usize;
-    let mut double_depth = 0usize;
-    for ch in text.chars() {
+/// Whether `prior` currently has an unclosed quotation that is closed later in
+/// `rest` (covering CJK corner brackets, curly quotes, guillemets, and balanced
+/// ASCII double quotes). Checking `rest` ensures an unmatched stray quote never
+/// merges unrelated sentences across the paragraph.
+fn has_unclosed_quote(prior: &str, rest: &str) -> bool {
+    let mut single_cjk = 0usize;
+    let mut double_cjk = 0usize;
+    let mut curly_double = 0usize;
+    let mut guillemet = 0usize;
+    let mut ascii_double_odd = false;
+    for ch in prior.chars() {
         match ch {
-            '「' => single_depth += 1,
-            '」' => single_depth = single_depth.saturating_sub(1),
-            '『' => double_depth += 1,
-            '』' => double_depth = double_depth.saturating_sub(1),
+            '「' => single_cjk += 1,
+            '」' => single_cjk = single_cjk.saturating_sub(1),
+            '『' => double_cjk += 1,
+            '』' => double_cjk = double_cjk.saturating_sub(1),
+            '“' => curly_double += 1,
+            '”' => curly_double = curly_double.saturating_sub(1),
+            '«' => guillemet += 1,
+            '»' => guillemet = guillemet.saturating_sub(1),
+            '"' => ascii_double_odd = !ascii_double_odd,
             _ => {}
         }
     }
-    single_depth > 0 || double_depth > 0
+    (single_cjk > 0 && rest.contains('」'))
+        || (double_cjk > 0 && rest.contains('』'))
+        || (curly_double > 0 && rest.contains('”'))
+        || (guillemet > 0 && rest.contains('»'))
+        || (ascii_double_odd && rest.contains('"'))
 }

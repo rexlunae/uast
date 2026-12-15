@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use uast_core::{Dialect, LanguageError, LanguageTag, Spelling};
+use uast_core::{Dialect, LanguageError, LanguageTag, Spelling, UPos};
 
 use super::LanguagePack;
 use super::language_pack::{coalesce_tier_lexemes, merge_lexemes, merge_lower_tier_lexemes};
 use crate::{
-    Catalog, JapaneseMorphology, KoreanMorphology, LanguageProfile, LanguageResources,
-    NaturalLanguageParser, SentenceAnalysis,
+    AffixMorphology, AffixRule, Catalog, JapaneseMorphology, KoreanMorphology, LanguageProfile,
+    LanguageResources, LexiconMorphology, NaturalLanguageParser, SentenceAnalysis,
 };
 
 type CachedResources = Option<Arc<(Catalog, LanguageProfile, Vec<u16>)>>;
@@ -465,7 +465,9 @@ impl PackStore {
         let analysis = NaturalLanguageParser::parse_with(&merged, text);
         analysis
             .best()
-            .filter(|best| analysis.is_decided() && best.lexicon_matches > 0)
+            .filter(|best| {
+                crate::translation::is_uniquely_decided(&analysis) && best.lexicon_matches > 0
+            })
             .map(|best| {
                 best.path
                     .dialect
@@ -507,16 +509,30 @@ impl PackStore {
         } else if base_tag(from).as_str() == "ko" {
             let morphology = KoreanMorphology::new(catalog, &profile.case_marking);
             SentenceAnalysis::read_with_morphology(text, resources, &morphology)
+        } else if matches!(base_tag(from).as_str(), "ar" | "he") {
+            let prefix = if base_tag(from).as_str() == "he" {
+                "ה"
+            } else {
+                "ال"
+            };
+            let morphology =
+                AffixMorphology::from_profile(base_tag(from), catalog, profile).with_prefix(
+                    AffixRule::prefix(&[UPos::Noun, UPos::Adj], prefix, &["Definite=Def"]),
+                );
+            SentenceAnalysis::read_with_morphology(text, resources, &morphology)
+        } else if !profile.orthography.separates() {
+            let morphology = LexiconMorphology::new(base_tag(from), catalog);
+            SentenceAnalysis::read_with_morphology(text, resources, &morphology)
         } else {
             SentenceAnalysis::read_with_language_data(text, resources)
         }
     }
 
-    /// Reads, transfers via shared concepts (plus any explicit lemma overrides),
-    /// and realizes one sentence from `from` into `into`.
-    pub fn translate_sentence(
+    /// Realizes a previously analyzed sentence into `into` using the store's
+    /// loaded packs and tier preferences, without reparsing the source text.
+    pub fn realize_analysis(
         &self,
-        text: &str,
+        analysis: &SentenceAnalysis,
         from: &LanguageTag,
         into: &LanguageTag,
         words: &[(String, String)],
@@ -529,33 +545,6 @@ impl PackStore {
         })?;
         let (source_catalog, source_profile, _) = source.as_ref();
         let (target_catalog, target_profile, target_tiers) = target.as_ref();
-        let analysis = if self.use_builtins
-            && let Some(company) = SentenceAnalysis::read_company(text, from)
-        {
-            company
-        } else if self.use_builtins
-            && !self.contains_language_pack(from)
-            && !self.contains_language_pack(&base_tag(from))
-        {
-            SentenceAnalysis::read(text, from)?
-        } else {
-            let source_resources = LanguageResources {
-                language: from,
-                catalog: source_catalog,
-                profile: source_profile,
-            };
-            if base_tag(from).as_str() == "ja" {
-                let morphology =
-                    JapaneseMorphology::new(source_catalog, &source_profile.case_marking);
-                SentenceAnalysis::read_with_morphology(text, source_resources, &morphology)?
-            } else if base_tag(from).as_str() == "ko" {
-                let morphology =
-                    KoreanMorphology::new(source_catalog, &source_profile.case_marking);
-                SentenceAnalysis::read_with_morphology(text, source_resources, &morphology)?
-            } else {
-                SentenceAnalysis::read_with_language_data(text, source_resources)?
-            }
-        };
         analysis.realize_with_language_data_and_tiers(
             LanguageResources {
                 language: from,
@@ -570,6 +559,19 @@ impl PackStore {
             words,
             target_tiers,
         )
+    }
+
+    /// Reads, transfers via shared concepts (plus any explicit lemma overrides),
+    /// and realizes one sentence from `from` into `into`.
+    pub fn translate_sentence(
+        &self,
+        text: &str,
+        from: &LanguageTag,
+        into: &LanguageTag,
+        words: &[(String, String)],
+    ) -> Result<String, LanguageError> {
+        let analysis = self.read_sentence(text, from)?;
+        self.realize_analysis(&analysis, from, into, words)
     }
 }
 

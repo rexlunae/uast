@@ -6,8 +6,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::company_part::CompanyPart;
 use crate::{
-    Catalog, Chunker, JapaneseMorphology, KoreanMorphology, LanguageProfile, LanguageResources,
-    Morphology, RealizationAssumption, Realizer, Translator,
+    AffixMorphology, AffixRule, Catalog, Chunker, JapaneseMorphology, KoreanMorphology,
+    LanguageProfile, LanguageResources, LexiconMorphology, Morphology, RealizationAssumption,
+    Realizer, Translator,
 };
 
 /// A seed-backed sentence's dependency representation and terminal punctuation.
@@ -51,6 +52,36 @@ impl SentenceAnalysis {
             )
         } else if source.as_str() == "ko" {
             let morphology = KoreanMorphology::new(&catalog, &profile.case_marking);
+            Self::read_with_morphology(
+                text,
+                LanguageResources {
+                    language: &source,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+                &morphology,
+            )
+        } else if matches!(source.as_str(), "ar" | "he") {
+            let prefix = if source.as_str() == "he" {
+                "ה"
+            } else {
+                "ال"
+            };
+            let morphology =
+                AffixMorphology::from_profile(source.clone(), &catalog, &profile).with_prefix(
+                    AffixRule::prefix(&[UPos::Noun, UPos::Adj], prefix, &["Definite=Def"]),
+                );
+            Self::read_with_morphology(
+                text,
+                LanguageResources {
+                    language: &source,
+                    catalog: &catalog,
+                    profile: &profile,
+                },
+                &morphology,
+            )
+        } else if !profile.orthography.separates() {
+            let morphology = LexiconMorphology::new(source.clone(), &catalog);
             Self::read_with_morphology(
                 text,
                 LanguageResources {
@@ -279,6 +310,7 @@ impl SentenceAnalysis {
         for (index, word) in self.analysis.words.iter().enumerate() {
             if word.relation.relation == UniversalRelation::Cop
                 && let Some(predicate) = word.head
+                && self.analysis.words[predicate].relation.relation != UniversalRelation::Xcomp
                 && !self.analysis.words.iter().any(|dependent| {
                     dependent.head == Some(predicate)
                         && matches!(
@@ -417,12 +449,14 @@ impl SentenceAnalysis {
                     .position(|word| word.head.is_none())
                 && !matches!(translated.analysis.words[root].upos, UPos::Verb | UPos::Aux)
             {
-                let japanese_i_adj_root = target_language.as_str() == "ja"
+                let japanese_i_adj_root = target_language.as_str().split('-').next() == Some("ja")
                     && translated.analysis.words[root].upos == UPos::Adj
                     && translated.analysis.words[root]
                         .lemma
                         .as_deref()
                         .is_some_and(crate::translate::is_japanese_i_adjective);
+                let korean_adj_root = target_language.as_str().split('-').next() == Some("ko")
+                    && translated.analysis.words[root].upos == UPos::Adj;
                 let has_subject = translated.analysis.words.iter().any(|word| {
                     word.head == Some(root)
                         && matches!(
@@ -431,12 +465,70 @@ impl SentenceAnalysis {
                         )
                 });
                 let has_copula = translated.analysis.words.iter().any(|word| {
-                    word.head == Some(root) && word.relation.relation == UniversalRelation::Cop
+                    word.head == Some(root)
+                        && (word.relation.relation == UniversalRelation::Cop
+                            || (matches!(
+                                target_language.as_str().split('-').next(),
+                                Some("id" | "ms")
+                            ) && word.relation.relation == UniversalRelation::Aux))
                 });
-                if has_subject && !has_copula && !japanese_i_adj_root {
+                if has_subject && !has_copula && !japanese_i_adj_root && !korean_adj_root {
                     return Err(LanguageError::new(
                         "the target language requires a copula for a nominal or adjectival predicate",
                     ));
+                }
+            }
+            // Finite verbal clauses (whether auxiliary-headed like `Puede ver la casa.`
+            // or bare finite root verbs like Spanish `No lee el libro!`) require an
+            // explicit subject in non-null-subject targets unless licensed by
+            // `null_subject` (e.g. `Mood=Imp`).
+            for (head_idx, head) in translated.analysis.words.iter().enumerate() {
+                if head.upos != UPos::Verb {
+                    continue;
+                }
+                let finite_aux = translated.analysis.words.iter().find(|dep| {
+                    dep.head == Some(head_idx)
+                        && dep.relation.relation == UniversalRelation::Aux
+                        && !dep.features.iter().any(|f| {
+                            f.name == FeatureName::VERB_FORM
+                                && f.values
+                                    .iter()
+                                    .any(|v| matches!(v.as_str(), "Inf" | "Ger" | "Part" | "Conv"))
+                        })
+                });
+                let head_is_nonfinite = head.features.iter().any(|f| {
+                    f.name == FeatureName::VERB_FORM
+                        && f.values
+                            .iter()
+                            .any(|v| matches!(v.as_str(), "Inf" | "Ger" | "Part" | "Conv"))
+                });
+                let has_clause_dependents = translated
+                    .analysis
+                    .words
+                    .iter()
+                    .any(|dep| dep.head == Some(head_idx) && dep.upos != UPos::Punct);
+                let is_finite_root =
+                    head.head.is_none() && !head_is_nonfinite && has_clause_dependents;
+                if finite_aux.is_none() && !is_finite_root {
+                    continue;
+                }
+                let has_subject = translated.analysis.words.iter().any(|dep| {
+                    dep.head == Some(head_idx)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Nsubj | UniversalRelation::Csubj
+                        )
+                });
+                let aux_allows =
+                    finite_aux.is_some_and(|aux| target_profile.null_subject.allows(&aux.features));
+                if !has_subject
+                    && !target_profile.null_subject.allows(&head.features)
+                    && !aux_allows
+                {
+                    return Err(LanguageError::new(format!(
+                        "the target language requires an explicit subject for verb clause {:?}, but the source does not identify one",
+                        head.form
+                    )));
                 }
             }
             // English negation of a finite lexical verb without an auxiliary
@@ -455,7 +547,11 @@ impl SentenceAnalysis {
                         continue;
                     };
                     let head = &translated.analysis.words[head_idx];
-                    if head.upos == UPos::Verb {
+                    let is_inf = head.features.iter().any(|f| {
+                        f.name == FeatureName::VERB_FORM
+                            && f.values.iter().any(|v| v.as_str() == "Inf")
+                    });
+                    if head.upos == UPos::Verb && !is_inf {
                         let has_aux = translated.analysis.words.iter().any(|dep| {
                             dep.head == Some(head_idx)
                                 && matches!(
@@ -487,10 +583,13 @@ impl SentenceAnalysis {
                     {
                         continue;
                     }
-                    let mapped_in_target = target_catalog
-                        .lexicon
-                        .iter()
-                        .any(|entry| entry.language == target_tag && entry.expresses(concept));
+                    let lookup_concept = crate::translate::modal_lookup_concept(
+                        target_tag.as_str().split('-').next(),
+                        concept,
+                    );
+                    let mapped_in_target = target_catalog.lexicon.iter().any(|entry| {
+                        entry.language == target_tag && entry.expresses(&lookup_concept)
+                    });
                     if !mapped_in_target {
                         return Err(LanguageError::new(format!(
                             "the target catalog has no expression for concept {concept}"
@@ -533,11 +632,226 @@ impl SentenceAnalysis {
                 translated.analysis.words.iter().any(|dep| {
                     dep.head == Some(idx)
                         && dep.relation.relation == UniversalRelation::Aux
+                        && dep.concept.as_ref().is_some_and(|c| {
+                            matches!(
+                                c.as_str(),
+                                "uast:can_modal"
+                                    | "uast:must_modal"
+                                    | "uast:may_modal"
+                                    | "uast:need_modal"
+                                    | "uast:prohibit_modal"
+                                    | "uast:lack_obligation_modal"
+                                    | "uast:would_aux"
+                                    | "uast:cnd_part"
+                            )
+                        })
+                })
+            })
+            .collect();
+        let has_without_mark: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Mark
                         && dep
                             .concept
                             .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:can_modal")
+                            .is_some_and(|c| c.as_str() == "uast:without")
                 })
+            })
+            .collect();
+        let has_cmp_more: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && (dep
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| matches!(c.as_str(), "uast:more" | "uast:most"))
+                            || dep.features.iter().any(|f| {
+                                f.name == FeatureName::DEGREE
+                                    && f.values.iter().any(|v| matches!(v.as_str(), "Cmp" | "Sup"))
+                            }))
+                })
+            })
+            .collect();
+        let is_cmp_obl: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words[idx].relation.relation == UniversalRelation::Obl
+                    && translated.analysis.words[idx].head.is_some_and(|h| {
+                        translated.analysis.words[h].upos == UPos::Adj
+                            && (has_cmp_more[h]
+                                || translated.analysis.words[h].features.iter().any(|f| {
+                                    f.name == FeatureName::DEGREE
+                                        && f.values.iter().any(|v| v.as_str() == "Cmp")
+                                }))
+                    })
+            })
+            .collect();
+        let is_adp_governed_obl: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                translated.analysis.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Case
+                        && dep.upos == UPos::Adp
+                })
+            })
+            .collect();
+        let is_modal_case_reassigned: Vec<bool> = (0..translated.analysis.words.len())
+            .map(|idx| {
+                let mut np_node = idx;
+                if matches!(
+                    translated.analysis.words[idx].relation.relation,
+                    UniversalRelation::Det | UniversalRelation::Amod | UniversalRelation::Nummod
+                ) && let Some(h) = translated.analysis.words[idx].head
+                {
+                    np_node = h;
+                }
+                let mut role_node = np_node;
+                let mut steps = 0;
+                while steps < translated.analysis.words.len()
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Conj
+                    && let Some(h) = translated.analysis.words[role_node].head
+                    && h < translated.analysis.words.len()
+                    && matches!(
+                        translated.analysis.words[h].upos,
+                        UPos::Noun | UPos::Propn | UPos::Pron
+                    )
+                {
+                    role_node = h;
+                    steps += 1;
+                }
+                let to_base = target_tag.as_str().split('-').next().unwrap_or("");
+                let from_base = source_tag.as_str().split('-').next().unwrap_or("");
+                let is_ru_gen_fear_obj = (to_base == "ru" || from_base == "ru")
+                    && to_base != from_base
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Obj
+                    && translated.analysis.words[role_node]
+                        .head
+                        .is_some_and(|clause_head| {
+                            let h = &translated.analysis.words[clause_head];
+                            let is_ru_exist_have = h
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:have")
+                                && h.lemma.as_deref() != Some("иметь")
+                                && !h.features.iter().any(|f| {
+                                    f.name == FeatureName::VERB_FORM
+                                        && f.values.iter().any(|v| v.as_str() == "Inf")
+                                });
+                            h.concept.as_ref().is_some_and(|c| {
+                                matches!(c.as_str(), "uast:fear" | "uast:like" | "uast:need")
+                            }) || is_ru_exist_have
+                                || matches!(
+                                    h.lemma.as_deref(),
+                                    Some("бояться" | "есть" | "нравиться" | "нужен" | "gustar")
+                                )
+                        });
+                let is_es_like_obj = (to_base == "es" || from_base == "es")
+                    && to_base != from_base
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Obj
+                    && translated.analysis.words[role_node]
+                        .head
+                        .is_some_and(|clause_head| {
+                            let h = &translated.analysis.words[clause_head];
+                            h.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:like")
+                                || h.lemma.as_deref() == Some("gustar")
+                        });
+                let is_ru_have_subj = (matches!(to_base, "ru" | "es")
+                    || matches!(from_base, "ru" | "es"))
+                    && to_base != from_base
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Nsubj
+                    && translated.analysis.words[role_node]
+                        .head
+                        .is_some_and(|clause_head| {
+                            let h = &translated.analysis.words[clause_head];
+                            ((to_base == "ru" || from_base == "ru")
+                                && ((h
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:have")
+                                    && h.lemma.as_deref() != Some("иметь")
+                                    && !h.features.iter().any(|f| {
+                                        f.name == FeatureName::VERB_FORM
+                                            && f.values.iter().any(|v| v.as_str() == "Inf")
+                                    }))
+                                    || h.concept
+                                        .as_ref()
+                                        .is_some_and(|c| c.as_str() == "uast:need")
+                                    || h.lemma.as_deref() == Some("нужен")))
+                                || h.concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:like")
+                                || matches!(h.lemma.as_deref(), Some("нравиться" | "gustar"))
+                        });
+                let is_dat_help_obj = (matches!(to_base, "ru" | "de")
+                    || matches!(from_base, "ru" | "de"))
+                    && to_base != from_base
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Obj
+                    && translated.analysis.words[role_node]
+                        .head
+                        .is_some_and(|clause_head| {
+                            translated.analysis.words[clause_head]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:help")
+                                || matches!(
+                                    translated.analysis.words[clause_head].lemma.as_deref(),
+                                    Some("помогать" | "helfen")
+                                )
+                        });
+                let is_ru_ins_obj = (to_base == "ru" || from_base == "ru")
+                    && to_base != from_base
+                    && translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Obj
+                    && translated.analysis.words[role_node]
+                        .head
+                        .is_some_and(|clause_head| {
+                            translated.analysis.words[clause_head]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:manage")
+                                || translated.analysis.words[clause_head].lemma.as_deref()
+                                    == Some("управлять")
+                        });
+                is_ru_gen_fear_obj
+                    || is_es_like_obj
+                    || is_ru_have_subj
+                    || is_dat_help_obj
+                    || is_ru_ins_obj
+                    || (translated.analysis.words[role_node].relation.relation
+                        == UniversalRelation::Nsubj
+                        && translated.analysis.words[role_node]
+                            .head
+                            .is_some_and(|clause_head| {
+                                translated.analysis.words.iter().any(|dep| {
+                                    dep.head == Some(clause_head)
+                                        && dep.relation.relation == UniversalRelation::Aux
+                                        && ((to_base == "ru"
+                                            && dep.lemma.as_deref().is_some_and(|l| {
+                                                matches!(l, "можно" | "нельзя" | "нужно")
+                                            }))
+                                            || (from_base == "ru"
+                                                && to_base != "ru"
+                                                && dep.concept.as_ref().is_some_and(|c| {
+                                                    matches!(
+                                                        c.as_str(),
+                                                        "uast:may_modal"
+                                                            | "uast:need_modal"
+                                                            | "uast:prohibit_modal"
+                                                            | "uast:lack_obligation_modal"
+                                                    )
+                                                })))
+                                })
+                            }))
             })
             .collect();
         for (word_idx, (word, origin)) in translated
@@ -583,29 +897,175 @@ impl SentenceAnalysis {
                     )));
                 }
             }
-            let is_infinitive = word
-                .features
-                .iter()
-                .any(|f| f.name == FeatureName::VERB_FORM && f.values.contains(&FeatureValue::INF));
+            let is_nonfinite_target = word.features.iter().any(|f| {
+                f.name == FeatureName::VERB_FORM
+                    && f.values
+                        .iter()
+                        .any(|v| matches!(v.as_str(), "Inf" | "Conv" | "Part"))
+            });
             for feature in &source.features {
-                // Nominal gender belongs to the target noun and its agreement,
-                // not to the referent: masculine дом becomes feminine casa.
-                let nominal_gender = feature.name == FeatureName::GENDER
-                    && matches!(source.upos, UPos::Noun | UPos::Adj | UPos::Det);
+                let is_reflex_pron = word.upos == UPos::Pron
+                    && (word.concept.as_ref().map(|c| c.as_str()) == Some("uast:self")
+                        || word.features.iter().any(|f| f.name == FeatureName::REFLEX));
+                if is_reflex_pron
+                    && matches!(
+                        feature.name.as_str(),
+                        "Person" | "Number" | "Gender" | "Clitic"
+                    )
+                {
+                    continue;
+                }
+                // Agreement gender and Bantu noun class belong to the target
+                // noun and its grammatical agreement, not to the referent:
+                // masculine `дом` becomes feminine `casa`, Bemba class-7
+                // `icitabo` becomes Tumbuka class-5 `buku`, and Russian
+                // past-verb gender (`видела`/`была`) agrees with the target
+                // subject. Semantic gender on pronouns (`UPos::Pron`) is still
+                // preserved.
+                let agreement_gender = (feature.name == FeatureName::GENDER
+                    || (feature.name == FeatureName::NOUN_CLASS && source_tag != target_tag))
+                    && (matches!(
+                        source.upos,
+                        UPos::Noun | UPos::Adj | UPos::Det | UPos::Verb | UPos::Aux
+                    ) || (source.upos == UPos::Pron
+                        && source.features.iter().any(|f| {
+                            f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| matches!(v.as_str(), "Rel" | "Int"))
+                        })));
+                // Verbs and auxiliaries in languages where a given tense does
+                // not inflect `Person` or `Number` (such as English modal `can`
+                // in present/past, English lexical `saw` in past, or Russian
+                // past `был`/`видел` which omits `Person`) must not have those
+                // uninflected agreement categories restored from the source.
+                let uninflected_verbal_agreement =
+                    matches!(feature.name.as_str(), "Person" | "Number")
+                        && matches!(word.upos, UPos::Verb | UPos::Aux)
+                        && word.lemma.as_ref().is_some_and(|lemma| {
+                            crate::translate::lexicon_entry_for_word(
+                                &target_catalog.lexicon,
+                                &target_tag,
+                                lemma,
+                                Some(word.upos),
+                                word.concept.as_ref(),
+                            )
+                            .is_some_and(|entry| {
+                                let word_tense =
+                                    word.features.iter().find(|f| f.name == FeatureName::TENSE);
+                                let word_mood =
+                                    word.features.iter().find(|f| f.name == FeatureName::MOOD);
+                                let matching_infls: Vec<_> = entry
+                                    .inflections
+                                    .iter()
+                                    .filter(|infl| {
+                                        word_tense.is_none_or(|t| {
+                                            infl.features.iter().any(|f| f.covers(t))
+                                        }) && word_mood.is_none_or(|m| {
+                                            infl.features.iter().any(|f| f.covers(m))
+                                        })
+                                    })
+                                    .collect();
+                                !matching_infls.is_empty()
+                                    && matching_infls.iter().all(|infl| {
+                                        !infl.features.iter().any(|f| f.name == feature.name)
+                                    })
+                            })
+                        });
+                // Adjective number agreement does not apply when the target
+                // adjective is invariant in number (neither its lexicon entry
+                // nor any target suffix rule marks `Number` on `UPos::Adj`,
+                // e.g. English UniMorph `quiet`).
+                let uninflected_adj_number = feature.name == FeatureName::NUMBER
+                    && source.upos == UPos::Adj
+                    && !target_profile.suffixes.iter().any(|rule| {
+                        rule.inflects(Some(UPos::Adj))
+                            && rule.features.iter().any(|f| f.name == FeatureName::NUMBER)
+                    })
+                    && word.lemma.as_ref().is_some_and(|lemma| {
+                        !target_catalog.lexicon.iter().any(|entry| {
+                            entry.language == target_tag
+                                && entry.headword == *lemma
+                                && entry.inflections.iter().any(|inflection| {
+                                    inflection
+                                        .features
+                                        .iter()
+                                        .any(|own| own.name == FeatureName::NUMBER)
+                                })
+                        })
+                    });
                 // Features structurally transferred onto an inserted auxiliary,
-                // copula, modal, or negation particle must not be restored onto
-                // the governed infinitive or predicate head.
-                let realized_structurally = (is_infinitive
+                // copula, modal, subordinator (`without`), or converb/finite
+                // rewrite must not be restored onto the rewritten verb.
+                let is_cnd_word = word.features.iter().any(|f| {
+                    f.name == FeatureName::MOOD && f.values.iter().any(|v| v.as_str() == "Cnd")
+                });
+                let under_modal_aux = has_modal_aux[word_idx]
+                    || (word.relation.relation == UniversalRelation::Cop
+                        && word.head.is_some_and(|h| has_modal_aux[h]));
+                let realized_structurally = (is_nonfinite_target
                     && matches!(
                         feature.name.as_str(),
                         "Tense" | "Person" | "Number" | "Mood" | "Polarity" | "VerbForm"
                     ))
-                    || (feature.name == FeatureName::POLARITY && has_neg_advmod[word_idx])
-                    || (feature.name == FeatureName::TENSE && has_aux_or_cop_tense[word_idx])
-                    || (feature.name == FeatureName::MOOD && has_modal_aux[word_idx])
+                    || (feature.name == FeatureName::POLARITY
+                        && (has_neg_advmod[word_idx] || has_without_mark[word_idx]))
+                    || (feature.name == FeatureName::TENSE
+                        && (has_aux_or_cop_tense[word_idx] || is_cnd_word || under_modal_aux))
+                    || (feature.name == FeatureName::MOOD && under_modal_aux)
+                    || (matches!(feature.name.as_str(), "Person" | "Number" | "Gender")
+                        && word.upos == UPos::Verb
+                        && (matches!(target_tag.as_str().split('-').next(), Some("ru" | "es"))
+                            || matches!(source_tag.as_str().split('-').next(), Some("ru" | "es")))
+                        && target_tag.as_str().split('-').next()
+                            != source_tag.as_str().split('-').next()
+                        && (word.concept.as_ref().is_some_and(|c| {
+                            matches!(c.as_str(), "uast:have" | "uast:like" | "uast:need")
+                        }) || matches!(
+                            word.lemma.as_deref(),
+                            Some("нравиться" | "нужен" | "gustar")
+                        )))
+                    || (feature.name == FeatureName::VOICE && word.upos == UPos::Aux)
+                    || (word.upos == UPos::Pron
+                        && word
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:you_formal")
+                        && matches!(feature.name.as_str(), "Person" | "Number" | "Polite"))
+                    || (feature.name == FeatureName::DEGREE && has_cmp_more[word_idx])
+                    || (matches!(
+                        feature.name.as_str(),
+                        "Gender" | "Number" | "Case" | "Animacy"
+                    ) && matches!(word.upos, UPos::Adv | UPos::Num))
+                    || (matches!(feature.name.as_str(), "Gender" | "Number" | "Case")
+                        && word.upos == UPos::Adj
+                        && word.features.iter().any(|f| {
+                            f.name == FeatureName::DEGREE
+                                && f.values.iter().any(|v| v.as_str() == "Cmp")
+                        }))
+                    || (feature.name == FeatureName::CASE
+                        && (is_adp_governed_obl[word_idx]
+                            || is_cmp_obl[word_idx]
+                            || is_modal_case_reassigned[word_idx]
+                            || word.relation.relation == UniversalRelation::Xcomp))
                     || (feature.name == FeatureName::VERB_FORM
-                        && feature.values.contains(&FeatureValue::INF)
-                        && word.features.iter().any(|f| f.name == FeatureName::TENSE));
+                        && source.upos == UPos::Adj
+                        && word.upos == UPos::Adj
+                        && word.relation.relation == UniversalRelation::Xcomp)
+                    || (feature.name == FeatureName::VERB_FORM
+                        && ((feature.values.iter().any(|v| v.as_str() == "Inf")
+                            && (word.features.iter().any(|f| f.name == FeatureName::TENSE)
+                                || is_cnd_word))
+                            || (feature.values.iter().any(|v| v.as_str() == "Part")
+                                && (word.relation.relation == UniversalRelation::Advcl
+                                    || word
+                                        .features
+                                        .iter()
+                                        .any(|f| f.name == FeatureName::ASPECT)
+                                    || word.features.iter().any(|f| {
+                                        f.name == FeatureName::VOICE
+                                            && f.values.iter().any(|v| v.as_str() == "Pass")
+                                    })))
+                            || (feature.values.iter().any(|v| v.as_str() == "Conv")
+                                && word.features.iter().any(|f| f.name == FeatureName::TENSE))));
                 // Indicative (`Mood=Ind`) and clause-level interrogative
                 // (`Mood=Int`, expressed via punctuation, word order, or
                 // particles) are unmarked on verb paradigms in most languages.
@@ -624,7 +1084,9 @@ impl SentenceAnalysis {
                         })
                     });
                 if target_profile.inflects.contains(&feature.name)
-                    && !nominal_gender
+                    && !agreement_gender
+                    && !uninflected_verbal_agreement
+                    && !uninflected_adj_number
                     && !realized_structurally
                     && !unmarked_clause_mood
                     && !word.features.iter().any(|kept| kept.name == feature.name)

@@ -22,7 +22,8 @@ pub(crate) fn pieces(text: &str) -> Vec<Piece<'_>> {
         pieces.push(Piece {
             offset: start,
             text: &text[start..end],
-            word_like: word_type.is_word_like(),
+            word_like: word_type.is_word_like()
+                || text[start..end].chars().any(char::is_alphanumeric),
         });
         start = end;
     }
@@ -63,6 +64,9 @@ mod tests {
     fn spaced_scripts_keep_their_boundaries() {
         assert_eq!(words("Hello, world 42!"), ["Hello", "world", "42"]);
         assert_eq!(words("dámelo İstanbul'da"), ["dámelo", "İstanbul'da"]);
+        // Indic abugida words ending in vowel signs or combining marks (`ा`, `ं`, `ै`)
+        // remain word-like even when ICU4X's last-codepoint word type reports None.
+        assert_eq!(words("घर बड़ा नहीं है।"), ["घर", "बड़ा", "नहीं", "है"]);
     }
 
     #[test]

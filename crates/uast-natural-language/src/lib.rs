@@ -37,7 +37,9 @@ pub use embedder::Embedder;
 pub use fusion::Fusion;
 pub use language_profile::LanguageProfile;
 pub use language_resources::LanguageResources;
-pub use morphologies::{AffixMorphology, AffixRule, JapaneseMorphology, KoreanMorphology};
+pub use morphologies::{
+    AffixMorphology, AffixRule, JapaneseMorphology, KoreanMorphology, LexiconMorphology,
+};
 pub use morphology::{Morphological, Morphology, Piece, WordUnits};
 pub use natural_language_parser::NaturalLanguageParser;
 pub use null_subject::NullSubject;
