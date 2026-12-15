@@ -1,0 +1,67 @@
+# English: the corpus for `en`.
+#
+# English is the language the tree layer was first written for, and the one
+# whose corner cases are mostly about its punctuation: an abbreviation's full
+# stop, a decimal point, an ellipsis, a quotation that closes a sentence, and
+# the white space a paragraph break is made of.
+#
+# Each `#` line says what the line below it takes up.
+
+# A plain clause.
+The cat sat on the mat.
+
+# A sentence that opens with a capital letter and a plain one.
+hello world.
+
+# Letters the Latin alphabet does not start with: an acute accent kept as one
+# cluster.
+Café crème brûlée, naïve coöperate.
+
+# An abbreviation's full stop. UAX #29 reads `Mr.` as a boundary when the next
+# word is a capital, and that is a sentence break the text layer keeps: a tree
+# does not guess that `Mr.` is an abbreviation, because nothing in the text
+# says so.
+Mr. Smith went to Washington.
+
+# A decimal point inside a number is not a full stop.
+The value is 3.5. The other is 40.
+
+# An ellipsis ends the sentence it closes, and the dots are three tokens.
+Wait... What happened?
+
+# Quoted speech: the quote closes the sentence with the full stop inside it.
+She said, "I am here."
+
+# A question and an exclamation.
+Are you coming? Yes, I am!
+
+# A semicolon and a colon inside a sentence.
+Take these; leave those: they are mine.
+
+# A hyphenated compound is one token, and the hyphen is not a word.
+It was a well-known state-of-the-art solution.
+
+# An apostrophe in a contraction and a possessive.
+It doesn't work; it's the cat's fault.
+
+# A currency sign and a grouped number: the number is one token.
+I paid $3,499.99 for it.
+
+# A dash, set off by spaces, is a token of its own.
+It was -- as it turned out -- correct.
+
+# An interrobang, which is one token that ends the sentence.
+You did what‽
+
+# Two paragraphs: a blank line between them is the paragraph break, and it is
+# a token of the discourse, not of either paragraph.
+The first paragraph.
+Still the first paragraph.
+
+The second paragraph.
+
+# A paragraph break written as a Unicode paragraph separator.
+The third paragraph. The fourth paragraph.
+
+# A leading and a trailing run of white space belongs to the discourse.
+   Indented and followed by a newline.
