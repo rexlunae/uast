@@ -26,6 +26,16 @@ constexpr match_flag_type match_default = 0;
 }
 
 /* One step of a compiled pattern. */
+/* Appends to a vector, growing its room by half again so long runs
+   of appends copy what it holds a bounded number of times. */
+template <class T>
+inline void __regex_push(vector<T> &to, const T &item) {
+    if (to.size() == to.capacity()) {
+        to.reserve(to.size() + to.size() / 2 + 16);
+    }
+    to.push_back(item);
+}
+
 struct __regex_step {
     int op;
     long x;
@@ -117,7 +127,7 @@ public:
         s.op = op;
         s.x = x;
         s.y = y;
-        __steps.push_back(s);
+        __regex_push(__steps, s);
         return (long)__steps.size() - 1;
     }
 
@@ -134,7 +144,7 @@ public:
             __sequence();
             if (__more() && __peek() == '|') {
                 __at++;
-                jumps.push_back(__emit(__jump, 0, 0));
+                __regex_push(jumps, __emit(__jump, 0, 0));
                 __steps[split].y = (long)__steps.size();
                 continue;
             }
@@ -233,7 +243,7 @@ public:
     void __repeat(long start, unsigned groups_before, long least, long most, bool lazy) {
         vector<__regex_step> body;
         for (long i = start; i < (long)__steps.size(); i++) {
-            body.push_back(__steps[i]);
+            __regex_push(body, __steps[i]);
         }
         __steps.resize(start);
         for (long n = 0; n < least; n++) {
@@ -259,7 +269,7 @@ public:
         vector<long> splits;
         for (long n = least; n < most; n++) {
             long split = __emit(__split, 0, 0);
-            splits.push_back(split);
+            __regex_push(splits, split);
             long loop = __loops++;
             __emit(__mark, loop, 0);
             __copy(body, start, groups_before);
@@ -295,7 +305,7 @@ public:
             if (s.op == __split) {
                 s.y = s.y - original + here;
             }
-            __steps.push_back(s);
+            __regex_push(__steps, s);
         }
     }
 
@@ -374,7 +384,7 @@ public:
         __regex_range r;
         r.low = low;
         r.high = high;
-        __ranges.push_back(r);
+        __regex_push(__ranges, r);
     }
 
     /* The ranges of \d, \w or \s. */
@@ -389,6 +399,24 @@ public:
         } else {
             __range(' ', ' ');
             __range('\t', '\r');
+        }
+    }
+
+    /* The ranges of \D, \W or \S: every byte \d, \w or \s leaves out. */
+    void __named_complement(char c) {
+        if (c == 'D') {
+            __range(0, '0' - 1);
+            __range('9' + 1, 255);
+        } else if (c == 'W') {
+            __range(0, '0' - 1);
+            __range('9' + 1, 'A' - 1);
+            __range('Z' + 1, '_' - 1);
+            __range('_' + 1, 'a' - 1);
+            __range('z' + 1, 255);
+        } else {
+            __range(0, '\t' - 1);
+            __range('\r' + 1, ' ' - 1);
+            __range(' ' + 1, 255);
         }
     }
 
@@ -475,18 +503,18 @@ public:
             negated = true;
             __at++;
         }
+        /* As ECMAScript has it, ']' always closes the class: `[]`
+           matches nothing and `[^]` any character. */
         long first = (long)__ranges.size();
-        bool started = false;
         while (true) {
             if (!__more()) {
                 __refuse();
             }
             char c = __peek();
-            if (c == ']' && started) {
+            if (c == ']') {
                 __at++;
                 break;
             }
-            started = true;
             __at++;
             long low = 0;
             if (c == '\\') {
@@ -500,7 +528,8 @@ public:
                     continue;
                 }
                 if (e == 'D' || e == 'W' || e == 'S') {
-                    __refuse();
+                    __named_complement(e);
+                    continue;
                 }
                 if (e == 'b') {
                     low = '\b';
@@ -575,6 +604,9 @@ public:
         for (long i = 0; i < count + __loops; i++) {
             slots[i] = -1;
         }
+        if (__steps.empty()) {
+            return false;
+        }
         vector<__regex_undo> undo;
         long pc = 0;
         long at = from;
@@ -608,7 +640,7 @@ public:
                 u.kind = 0;
                 u.pc = s.y;
                 u.at = at;
-                undo.push_back(u);
+                __regex_push(undo, u);
                 pc = s.x;
             } else if (op == __jump) {
                 pc = s.x;
@@ -618,7 +650,7 @@ public:
                 u.kind = 1;
                 u.pc = slot;
                 u.at = slots[slot];
-                undo.push_back(u);
+                __regex_push(undo, u);
                 slots[slot] = (op == __save && s.y < 0) ? -1 : at;
                 pc++;
             } else if (op == __moved) {
@@ -737,7 +769,11 @@ public:
         return m;
     }
     string str(size_t n = 0) const { return (*this)[n].str(); }
-    long position(size_t n = 0) const { return (*this)[n].__position; }
+    /* An unmatched group's place is the end of the text. */
+    long position(size_t n = 0) const {
+        ssub_match m = (*this)[n];
+        return m.matched ? m.__position : (long)__subject.size();
+    }
     long length(size_t n = 0) const { return (*this)[n].length(); }
     ssub_match prefix() const {
         ssub_match m;

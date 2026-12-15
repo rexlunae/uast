@@ -3380,6 +3380,42 @@ int main() {
     );
 }
 
+/// Edges of the `<regex>` model as the C++ library has them: `\D`, `\W`
+/// and `\S` inside a bracket class, `[]` and `[^]`, a default-constructed
+/// regex, where an unmatched group is, and a long line through `.*`
+/// (each a bit of the result).
+#[test]
+fn regex_edges_are_as_the_standard_library_has_them() {
+    evaluated_both(
+        "std_regex_edges",
+        r##"#include <regex>
+#include <string>
+int main() {
+    int r = 0;
+    std::regex not_digit("[\\D_]");
+    if (std::regex_match("x", not_digit) && std::regex_match("_", not_digit) &&
+        !std::regex_match("5", not_digit)) r |= 1;
+    std::regex word("[^\\W]");
+    if (std::regex_match("_", word) && !std::regex_match(" ", word)) r |= 2;
+    std::regex not_space("[\\S]");
+    if (std::regex_match("a", not_space) && !std::regex_match("\t", not_space) &&
+        !std::regex_match(" ", not_space)) r |= 4;
+    if (!std::regex_search("xay", std::regex("[]"))) r |= 8;
+    if (std::regex_search("xay", std::regex("[^]"))) r |= 16;
+    std::regex none;
+    if (!std::regex_search("xay", none)) r |= 32;
+    std::smatch m;
+    std::string t = "xay";
+    if (std::regex_search(t, m, std::regex("(a)|(b)")) && m.position(2) == 3 && m.position(1) == 1)
+        r |= 64;
+    std::string line(20000, 'x');
+    if (std::regex_match(line, std::regex(".*"))) r |= 128;
+    return r == 255 ? 7 : r;
+}
+"##,
+    );
+}
+
 /// uast's `<regex>` model finds what the C++ library finds: the first
 /// match, leftmost and in ECMAScript's order of alternatives and
 /// repetitions, its groups, and whole matches.
