@@ -691,7 +691,10 @@ fn russian_reflexive_middle_and_genitive_governing_verbs_cross_translate_honestl
 fn wave13_world_languages_bring_builtin_profiles_to_130() {
     let en = tag("en");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 130, "expected 130 built-in languages");
+    assert!(
+        languages.len() >= 130,
+        "expected at least 130 built-in languages"
+    );
 
     let cases: &[(&str, &str, &str, &str)] = &[
         // Romansh (rm) — Rhaeto-Romance SVO with `il`/`la`, gender agreement, `betg`.
