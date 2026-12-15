@@ -2773,7 +2773,9 @@ impl Translator {
                     let is_clause_head = word.head.is_none()
                         || matches!(
                             word.relation.relation,
-                            UniversalRelation::Ccomp | UniversalRelation::Advcl
+                            UniversalRelation::Ccomp
+                                | UniversalRelation::Advcl
+                                | UniversalRelation::Conj
                         );
                     if !is_clause_head || !matches!(word.upos, UPos::Adj | UPos::Noun | UPos::Propn)
                     {
@@ -2983,7 +2985,9 @@ impl Translator {
                     let is_clause_head = word.head.is_none()
                         || matches!(
                             word.relation.relation,
-                            UniversalRelation::Ccomp | UniversalRelation::Advcl
+                            UniversalRelation::Ccomp
+                                | UniversalRelation::Advcl
+                                | UniversalRelation::Conj
                         );
                     if !is_clause_head || word.upos != UPos::Verb {
                         return None;
@@ -5579,6 +5583,95 @@ impl Translator {
                 }
             }
         }
+        // Resolve reflexive pronoun (`uast:self`, `Reflex=Yes`) agreement
+        // features against its local clause subject in the target language.
+        let self_concept: ConceptId = "uast:self".parse().expect("uast:self");
+        let reflex_feature: Feature = "Reflex=Yes".parse().expect("Reflex=Yes");
+        let reflex_indices: Vec<usize> = (0..out.words.len())
+            .filter(|&idx| {
+                out.words[idx].upos == UPos::Pron
+                    && (out.words[idx].concept.as_ref() == Some(&self_concept)
+                        || out.words[idx]
+                            .features
+                            .iter()
+                            .any(|f| f.name == FeatureName::REFLEX))
+            })
+            .collect();
+        for idx in reflex_indices {
+            if !out.words[idx].features.contains(&reflex_feature) {
+                out.words[idx].features.push(reflex_feature.clone());
+            }
+            out.words[idx]
+                .features
+                .retain(|f| !matches!(f.name.as_str(), "Person" | "Number" | "Gender" | "Clitic"));
+            if to_base == "ru" {
+                continue;
+            }
+            let Some(verb_idx) = out.words[idx].head else {
+                continue;
+            };
+            let Some(subj_idx) = out.words.iter().position(|dep| {
+                dep.head == Some(verb_idx) && dep.relation.relation == UniversalRelation::Nsubj
+            }) else {
+                continue;
+            };
+            let (subj_person, subj_number) = subject_agreement(&out.words, subj_idx, to, lexicon);
+            let person_val: Option<String> = subj_person
+                .as_ref()
+                .and_then(|f| f.values.first())
+                .map(|v| v.as_str().to_string());
+            let number_val: Option<String> = subj_number
+                .as_ref()
+                .and_then(|f| f.values.first())
+                .map(|v| v.as_str().to_string());
+            if to_base == "en" {
+                let Some(sp) = subj_person else {
+                    return Err(LanguageError::new(
+                        "cannot determine Person for English reflexive pronoun",
+                    ));
+                };
+                let Some(sn) = subj_number else {
+                    return Err(LanguageError::new(
+                        "cannot determine Number for English reflexive pronoun",
+                    ));
+                };
+                out.words[idx].features.push(sp);
+                out.words[idx].features.push(sn);
+                if person_val.as_deref() == Some("3") && number_val.as_deref() == Some("Sing") {
+                    let subj_concept = out.words[subj_idx].concept.as_ref().map(|c| c.as_str());
+                    let natural_gender = match subj_concept {
+                        Some("uast:he" | "uast:man") => Some("Gender=Masc"),
+                        Some("uast:she") => Some("Gender=Fem"),
+                        Some("uast:dog" | "uast:house" | "uast:book" | "uast:it") => {
+                            Some("Gender=Neut")
+                        }
+                        _ => None,
+                    };
+                    let Some(g) = natural_gender else {
+                        return Err(LanguageError::new(format!(
+                            "cannot determine natural gender for English 3rd-person singular reflexive pronoun bound to {:?}",
+                            out.words[subj_idx].form
+                        )));
+                    };
+                    out.words[idx]
+                        .features
+                        .push(g.parse().expect("valid gender feature"));
+                }
+            } else if matches!(to_base, "de" | "fr" | "es" | "eo") {
+                if let Some(sp) = subj_person {
+                    out.words[idx].features.push(sp);
+                }
+                if (person_val.as_deref() == Some("1")
+                    || (person_val.as_deref() == Some("2") && to_base != "eo"))
+                    && let Some(sn) = subj_number
+                {
+                    out.words[idx].features.push(sn);
+                }
+                if matches!(to_base, "fr" | "es") {
+                    out.words[idx].features.push(clitic_feature.clone());
+                }
+            }
+        }
 
         // The target's order is the target profile's; a listed lemma has to be
         // a form the target writes, or the realizer names the word it cannot.
@@ -5769,7 +5862,9 @@ fn subject_agreement(
     }
 
     let and_concept: ConceptId = "uast:and".parse().expect("uast:and");
+    let or_concept: ConceptId = "uast:or".parse().expect("uast:or");
     let mut saw_additive = false;
+    let mut saw_disjunctive = false;
     for &conj_idx in &conjuncts {
         for dep in words
             .iter()
@@ -5779,18 +5874,44 @@ fn subject_agreement(
             let is_additive = dep.concept.as_ref() == Some(&and_concept)
                 || matches!(
                     lemma.to_lowercase().as_str(),
-                    "and" | "und" | "y" | "e" | "et" | "и" | "と" | "和" | "与"
+                    "and" | "und" | "y" | "e" | "et" | "и" | "kaj" | "と" | "和" | "与"
+                );
+            let is_disjunctive = dep.concept.as_ref() == Some(&or_concept)
+                || matches!(
+                    lemma.to_lowercase().as_str(),
+                    "or" | "oder" | "o" | "ou" | "или" | "aŭ"
                 );
             if is_additive {
                 saw_additive = true;
+            } else if is_disjunctive {
+                saw_disjunctive = true;
             } else {
-                // Disjunctive or unrecognized coordinator (`or`, `oder`, etc.)
-                // does not establish plural agreement.
+                // Unrecognized coordinator does not establish agreement.
                 return (None, None);
             }
         }
     }
     if !saw_additive {
+        if saw_disjunctive {
+            let mut common_person: Option<Feature> = None;
+            let mut common_number: Option<Feature> = None;
+            for idx in std::iter::once(subject_idx).chain(conjuncts) {
+                let (p, n) = subject_person_and_number(&words[idx], lang, lexicon);
+                match (&common_person, p) {
+                    (None, Some(pf)) => common_person = Some(pf),
+                    (Some(cp), Some(pf)) if cp != &pf => return (None, None),
+                    (_, None) => return (None, None),
+                    _ => {}
+                }
+                match (&common_number, n) {
+                    (None, Some(nf)) => common_number = Some(nf),
+                    (Some(cn), Some(nf)) if cn != &nf => return (None, None),
+                    (_, None) => return (None, None),
+                    _ => {}
+                }
+            }
+            return (common_person, common_number);
+        }
         return (None, None);
     }
 

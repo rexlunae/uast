@@ -348,7 +348,13 @@ impl<'a> Realizer<'a> {
                                         && f.values.iter().any(|v| v.as_str() == "Rel")
                                 })
                         });
-                    (is_marked_advcl || is_comma_rel).then_some(idx)
+                    let is_but_conj = word.relation.relation == UniversalRelation::Conj
+                        && analysis.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Cc
+                                && dep.concept.as_ref().map(|c| c.as_str()) == Some("uast:but")
+                        });
+                    (is_marked_advcl || is_comma_rel || is_but_conj).then_some(idx)
                 })
                 .collect();
             if marked_advcls.is_empty() {
@@ -960,10 +966,53 @@ impl<'a> Realizer<'a> {
                     } else {
                         (raw_dep_at, raw_dep)
                     };
+                    let coord_subj_num = if *relation == UniversalRelation::Nsubj {
+                        coordinated_subject_number(analysis, dependent_at)
+                    } else {
+                        None
+                    };
+                    if let Some(ref coord_num) = coord_subj_num {
+                        // Replace single-conjunct `Number` (and singular `Gender`
+                        // when plural) that `of_dependents` copied from the head
+                        // conjunct alone (`Дом и книга большие.`).
+                        agreement.retain(|own| own.name != FeatureName::NUMBER);
+                        if coord_num.values.contains(&FeatureValue::PLUR) {
+                            agreement.retain(|own| own.name != FeatureName::GENDER);
+                        }
+                    }
                     for name in &profile.agreement.marked {
                         if features.iter().any(|own| &own.name == name)
                             || agreement.iter().any(|own| &own.name == name)
                         {
+                            continue;
+                        }
+                        if name.as_str() == "Number"
+                            && let Some(ref coord_num) = coord_subj_num
+                        {
+                            agreement.push(coord_num.clone());
+                            continue;
+                        }
+                        if name.as_str() == "Gender"
+                            && coord_subj_num
+                                .as_ref()
+                                .is_some_and(|n| n.values.contains(&FeatureValue::PLUR))
+                        {
+                            // A plural coordinated subject (`Дом и книга большие.`)
+                            // does not inherit the first conjunct's singular gender.
+                            // In Romance (`fr`/`es`), plural predicate adjectives
+                            // resolve to feminine only if all conjuncts are feminine,
+                            // otherwise masculine.
+                            if word.upos == UPos::Adj
+                                && matches!(language.as_str().split('-').next(), Some("fr" | "es"))
+                                && let Some(g) = coordinated_subject_gender(
+                                    analysis,
+                                    dependent_at,
+                                    &self.catalog.lexicon,
+                                    language,
+                                )
+                            {
+                                agreement.push(g);
+                            }
                             continue;
                         }
                         if let Some(feature) = dependent
@@ -2238,6 +2287,110 @@ fn single_value_features(feature: &uast_core::Feature) -> Vec<uast_core::Feature
         .collect()
 }
 
+fn coordinated_subject_number(
+    analysis: &DependencyAnalysis,
+    subject_at: usize,
+) -> Option<uast_core::Feature> {
+    let mut conjuncts = Vec::new();
+    let mut stack = vec![subject_at];
+    while let Some(curr) = stack.pop() {
+        for (idx, word) in analysis.words.iter().enumerate() {
+            if word.head == Some(curr)
+                && word.relation.relation == UniversalRelation::Conj
+                && !conjuncts.contains(&idx)
+            {
+                conjuncts.push(idx);
+                stack.push(idx);
+            }
+        }
+    }
+    if conjuncts.is_empty() {
+        return None;
+    }
+    let mut saw_additive = false;
+    let mut saw_disjunctive = false;
+    for &c_idx in &conjuncts {
+        for dep in analysis
+            .words
+            .iter()
+            .filter(|w| w.head == Some(c_idx) && w.relation.relation == UniversalRelation::Cc)
+        {
+            let lemma = dep.lemma.as_deref().unwrap_or(&dep.form).to_lowercase();
+            let cstr = dep.concept.as_ref().map(|c| c.as_str());
+            if cstr == Some("uast:and")
+                || matches!(
+                    lemma.as_str(),
+                    "and" | "und" | "y" | "e" | "et" | "и" | "kaj" | "と" | "和" | "与"
+                )
+            {
+                saw_additive = true;
+            } else if cstr == Some("uast:or")
+                || matches!(lemma.as_str(), "or" | "oder" | "o" | "ou" | "или" | "aŭ")
+            {
+                saw_disjunctive = true;
+            } else {
+                return None;
+            }
+        }
+    }
+    if saw_additive {
+        return Some(uast_core::Feature::new(
+            FeatureName::NUMBER,
+            FeatureValue::PLUR,
+        ));
+    }
+    if saw_disjunctive {
+        let mut common: Option<uast_core::Feature> = None;
+        for idx in std::iter::once(subject_at).chain(conjuncts) {
+            let num = analysis.words[idx]
+                .features
+                .iter()
+                .find(|f| f.name == FeatureName::NUMBER && f.values.len() == 1)
+                .cloned()?;
+            match &common {
+                None => common = Some(num),
+                Some(c) if c != &num => return None,
+                _ => {}
+            }
+        }
+        return common;
+    }
+    None
+}
+
+fn coordinated_subject_gender(
+    analysis: &DependencyAnalysis,
+    subject_at: usize,
+    lexicon: &[uast_core::Lexeme],
+    language: &LanguageTag,
+) -> Option<uast_core::Feature> {
+    let mut conjuncts = vec![subject_at];
+    let mut stack = vec![subject_at];
+    while let Some(curr) = stack.pop() {
+        for (idx, word) in analysis.words.iter().enumerate() {
+            if word.head == Some(curr)
+                && word.relation.relation == UniversalRelation::Conj
+                && !conjuncts.contains(&idx)
+            {
+                conjuncts.push(idx);
+                stack.push(idx);
+            }
+        }
+    }
+    let mut all_fem = true;
+    for idx in conjuncts {
+        let gender = subject_gender_feature(analysis, idx, lexicon, language)?;
+        if !gender.values.iter().all(|v| v.as_str() == "Fem") {
+            all_fem = false;
+        }
+    }
+    Some(
+        if all_fem { "Gender=Fem" } else { "Gender=Masc" }
+            .parse()
+            .expect("gender feature"),
+    )
+}
+
 fn subject_number_candidates(
     analysis: &DependencyAnalysis,
     subject_at: usize,
@@ -2246,6 +2399,9 @@ fn subject_number_candidates(
     profile: &LanguageProfile,
     trust_surface_evidence: bool,
 ) -> Result<Vec<uast_core::Feature>, LanguageError> {
+    if let Some(coord_num) = coordinated_subject_number(analysis, subject_at) {
+        return Ok(vec![coord_num]);
+    }
     let subject = &analysis.words[subject_at];
     if let Some(number) = subject
         .features
@@ -2652,6 +2808,35 @@ fn assign_case(
             }
         })
         .collect();
+    // Walk up any `Conj` chain on coordinated nominals so the second conjunct
+    // (`Собака видит дом и книгу.`) inherits its coordination head's case role.
+    let conj_heads: Vec<usize> = (0..analysis.words.len())
+        .map(|idx| {
+            let mut curr = idx;
+            let mut steps = 0;
+            while steps < analysis.words.len()
+                && analysis.words[curr].relation.relation == UniversalRelation::Conj
+                && matches!(
+                    analysis.words[curr].upos,
+                    UPos::Noun | UPos::Propn | UPos::Pron
+                )
+                && let Some(h) = analysis.words[curr].head
+                && h < analysis.words.len()
+                && matches!(
+                    analysis.words[h].upos,
+                    UPos::Noun | UPos::Propn | UPos::Pron
+                )
+            {
+                curr = h;
+                steps += 1;
+            }
+            curr
+        })
+        .collect();
+    let effective_relations: Vec<UniversalRelation> = conj_heads
+        .iter()
+        .map(|&h| analysis.words[h].relation.relation)
+        .collect();
     for (idx, word) in analysis.words.iter_mut().enumerate() {
         // A word that carries a case of its own keeps it: an analysis written
         // out by hand says more than a relation does.
@@ -2666,13 +2851,19 @@ fn assign_case(
             word.features.push(adp_case.clone());
             continue;
         }
+        if conj_heads[idx] != idx
+            && let Some(head_adp_case) = &adp_cases[conj_heads[idx]]
+        {
+            word.features.push(head_adp_case.clone());
+            continue;
+        }
         // Even a word whose paradigm has no case takes one, because the words
         // that agree with it need it to; writing it is the lexicon's problem,
         // and a paradigm is allowed to decline (see `form`).
         if let Some((_, case)) = profile
             .case
             .iter()
-            .find(|(relation, _)| *relation == word.relation.relation)
+            .find(|(relation, _)| *relation == effective_relations[idx])
         {
             word.features.push(case.clone());
         }
