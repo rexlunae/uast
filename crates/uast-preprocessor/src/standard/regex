@@ -1,0 +1,854 @@
+/* uast's model of the C++ <regex> (spec 0006): ECMAScript regular
+   expressions, the default grammar, over narrow strings. A pattern is
+   compiled to a small program that a backtracking machine runs, trying
+   alternatives in the order ECMAScript does, so a match finds the same
+   text and groups as the C++ library's. What this model does not read
+   (lookahead, Unicode escapes, character class names, other grammars)
+   stops the program, as a regex_error would with exceptions off.
+   Written for the translation only: no locales. */
+#ifndef __UAST_REGEX
+#define __UAST_REGEX
+#include <cstddef>
+#include <cstdlib>
+#include <string>
+#include <vector>
+namespace std {
+
+namespace regex_constants {
+using syntax_option_type = unsigned;
+constexpr syntax_option_type icase = 1;
+constexpr syntax_option_type nosubs = 2;
+constexpr syntax_option_type optimize = 4;
+constexpr syntax_option_type collate = 8;
+constexpr syntax_option_type ECMAScript = 16;
+using match_flag_type = unsigned;
+constexpr match_flag_type match_default = 0;
+}
+
+/* One step of a compiled pattern. */
+/* Appends to a vector, growing its room by half again so long runs
+   of appends copy what it holds a bounded number of times. */
+template <class T>
+inline void __regex_push(vector<T> &to, const T &item) {
+    if (to.size() == to.capacity()) {
+        to.reserve(to.size() + to.size() / 2 + 16);
+    }
+    to.push_back(item);
+}
+
+struct __regex_step {
+    int op;
+    long x;
+    long y;
+};
+
+/* A range of characters a class matches. */
+struct __regex_range {
+    unsigned char low;
+    unsigned char high;
+};
+
+/* What the machine undoes when it goes back: a place to try again
+   (__kind 0), or a capture or loop slot to put back (__kind 1). */
+struct __regex_undo {
+    int kind;
+    long pc;
+    long at;
+};
+
+class regex {
+public:
+    using flag_type = regex_constants::syntax_option_type;
+    static constexpr flag_type icase = regex_constants::icase;
+    static constexpr flag_type nosubs = regex_constants::nosubs;
+    static constexpr flag_type optimize = regex_constants::optimize;
+    static constexpr flag_type ECMAScript = regex_constants::ECMAScript;
+
+    /* The operations of a step. */
+    static constexpr int __char = 0;     /* x: the character */
+    static constexpr int __any = 1;      /* any but a line end */
+    static constexpr int __class = 2;    /* x: first range, y: count; negated when op is __not_class */
+    static constexpr int __not_class = 3;
+    static constexpr int __split = 4;    /* try x, then y */
+    static constexpr int __jump = 5;     /* x */
+    static constexpr int __save = 6;     /* x: the slot */
+    static constexpr int __match = 7;
+    static constexpr int __begin = 8;
+    static constexpr int __end = 9;
+    static constexpr int __boundary = 10;
+    static constexpr int __not_boundary = 11;
+    static constexpr int __back = 12;    /* x: the group */
+    static constexpr int __mark = 13;    /* x: a loop slot: where an iteration starts */
+    static constexpr int __moved = 14;   /* x: a loop slot: fails if the iteration matched nothing */
+
+    vector<__regex_step> __steps;
+    vector<__regex_range> __ranges;
+    string __pattern;
+    size_t __at = 0;
+    unsigned __groups = 0;
+    long __loops = 0;
+    flag_type __flags = 0;
+
+    regex() {}
+    regex(const char *pattern, flag_type flags = ECMAScript) { __compile(string(pattern), flags); }
+    regex(const string &pattern, flag_type flags = ECMAScript) { __compile(pattern, flags); }
+    regex &operator=(const char *pattern) {
+        __compile(string(pattern), ECMAScript);
+        return *this;
+    }
+    regex &assign(const string &pattern, flag_type flags = ECMAScript) {
+        __compile(pattern, flags);
+        return *this;
+    }
+    unsigned mark_count() const { return __groups; }
+    flag_type flags() const { return __flags; }
+
+    void __compile(const string &pattern, flag_type flags) {
+        __steps.clear();
+        __ranges.clear();
+        __pattern = pattern;
+        __at = 0;
+        __groups = 0;
+        __loops = 0;
+        __flags = flags;
+        __emit(__save, 0, 0);
+        __alternatives();
+        if (__at != __pattern.size()) {
+            __refuse();
+        }
+        __emit(__save, 1, 0);
+        __emit(__match, 0, 0);
+    }
+
+    static void __refuse() { abort(); }
+
+    long __emit(int op, long x, long y) {
+        __regex_step s;
+        s.op = op;
+        s.x = x;
+        s.y = y;
+        __regex_push(__steps, s);
+        return (long)__steps.size() - 1;
+    }
+
+    bool __more() const { return __at < __pattern.size(); }
+    char __peek() const { return __pattern[__at]; }
+
+    /* a|b|c: each alternative tried in turn. Each starts with a
+       split to the next; the last one's goes on. */
+    void __alternatives() {
+        vector<long> jumps;
+        while (true) {
+            long split = __emit(__split, 0, 0);
+            __steps[split].x = split + 1;
+            __sequence();
+            if (__more() && __peek() == '|') {
+                __at++;
+                __regex_push(jumps, __emit(__jump, 0, 0));
+                __steps[split].y = (long)__steps.size();
+                continue;
+            }
+            __steps[split].op = __jump;
+            break;
+        }
+        for (size_t i = 0; i < jumps.size(); i++) {
+            __steps[jumps[i]].x = (long)__steps.size();
+        }
+    }
+
+    void __sequence() {
+        while (__more() && __peek() != '|' && __peek() != ')') {
+            __quantified();
+        }
+    }
+
+    /* An atom and its quantifier. */
+    void __quantified() {
+        long start = (long)__steps.size();
+        unsigned groups_before = __groups;
+        bool assertion = __atom();
+        if (!__more()) {
+            return;
+        }
+        char c = __peek();
+        long least = 0;
+        long most = -1;
+        if (c == '*') {
+            __at++;
+        } else if (c == '+') {
+            __at++;
+            least = 1;
+        } else if (c == '?') {
+            __at++;
+            most = 1;
+        } else if (c == '{' && __braces(least, most)) {
+        } else {
+            return;
+        }
+        if (assertion) {
+            __refuse();
+        }
+        bool lazy = false;
+        if (__more() && __peek() == '?') {
+            __at++;
+            lazy = true;
+        }
+        __repeat(start, groups_before, least, most, lazy);
+    }
+
+    /* {n}, {n,} or {n,m} at __at: read when it is one. */
+    bool __braces(long &least, long &most) {
+        size_t at = __at + 1;
+        long n = 0;
+        bool digits = false;
+        while (at < __pattern.size() && __pattern[at] >= '0' && __pattern[at] <= '9') {
+            n = n * 10 + (__pattern[at] - '0');
+            at++;
+            digits = true;
+        }
+        if (!digits || at >= __pattern.size()) {
+            return false;
+        }
+        long m = n;
+        if (__pattern[at] == ',') {
+            at++;
+            m = -1;
+            bool more = false;
+            long k = 0;
+            while (at < __pattern.size() && __pattern[at] >= '0' && __pattern[at] <= '9') {
+                k = k * 10 + (__pattern[at] - '0');
+                at++;
+                more = true;
+            }
+            if (more) {
+                m = k;
+            }
+        }
+        if (at >= __pattern.size() || __pattern[at] != '}') {
+            return false;
+        }
+        if (m >= 0 && m < n) {
+            __refuse();
+        }
+        __at = at + 1;
+        least = n;
+        most = m;
+        return true;
+    }
+
+    /* The steps from `start` to the end repeated: `least` times, then up
+       to `most` more (-1: any number), greedy or not. Each copy of a
+       group's steps is the same group, cleared as each iteration
+       starts, as ECMAScript does. */
+    void __repeat(long start, unsigned groups_before, long least, long most, bool lazy) {
+        vector<__regex_step> body;
+        for (long i = start; i < (long)__steps.size(); i++) {
+            __regex_push(body, __steps[i]);
+        }
+        __steps.resize(start);
+        for (long n = 0; n < least; n++) {
+            __copy(body, start, groups_before);
+        }
+        if (most < 0) {
+            long loop = __loops++;
+            long split = __emit(__split, 0, 0);
+            __emit(__mark, loop, 0);
+            __copy(body, start, groups_before);
+            __emit(__moved, loop, 0);
+            __emit(__jump, split, 0);
+            long after = (long)__steps.size();
+            if (lazy) {
+                __steps[split].x = after;
+                __steps[split].y = split + 1;
+            } else {
+                __steps[split].x = split + 1;
+                __steps[split].y = after;
+            }
+            return;
+        }
+        vector<long> splits;
+        for (long n = least; n < most; n++) {
+            long split = __emit(__split, 0, 0);
+            __regex_push(splits, split);
+            long loop = __loops++;
+            __emit(__mark, loop, 0);
+            __copy(body, start, groups_before);
+            __emit(__moved, loop, 0);
+        }
+        long after = (long)__steps.size();
+        for (size_t i = 0; i < splits.size(); i++) {
+            long split = splits[i];
+            if (lazy) {
+                __steps[split].x = after;
+                __steps[split].y = split + 1;
+            } else {
+                __steps[split].x = split + 1;
+                __steps[split].y = after;
+            }
+        }
+    }
+
+    /* `body`, compiled at `body_start`, copied to the end: its jumps
+       moved with it, and the groups it holds cleared first. */
+    void __copy(const vector<__regex_step> &body, long body_start, unsigned groups_before) {
+        for (unsigned g = groups_before + 1; g <= __groups; g++) {
+            __emit(__save, (long)g * 2, -1);
+            __emit(__save, (long)g * 2 + 1, -1);
+        }
+        long here = (long)__steps.size();
+        long original = body_start;
+        for (size_t i = 0; i < body.size(); i++) {
+            __regex_step s = body[i];
+            if (s.op == __split || s.op == __jump) {
+                s.x = s.x - original + here;
+            }
+            if (s.op == __split) {
+                s.y = s.y - original + here;
+            }
+            __regex_push(__steps, s);
+        }
+    }
+
+    /* One atom; true when it is an assertion, which takes no
+       quantifier. */
+    bool __atom() {
+        char c = __peek();
+        __at++;
+        if (c == '(') {
+            bool capture = true;
+            if (__more() && __peek() == '?') {
+                if (__at + 1 < __pattern.size() && __pattern[__at + 1] == ':') {
+                    __at += 2;
+                    capture = false;
+                } else {
+                    __refuse();
+                }
+            }
+            unsigned group = 0;
+            if (capture && (__flags & nosubs) == 0) {
+                group = ++__groups;
+                __emit(__save, (long)group * 2, 0);
+            }
+            __alternatives();
+            if (!__more() || __peek() != ')') {
+                __refuse();
+            }
+            __at++;
+            if (group != 0) {
+                __emit(__save, (long)group * 2 + 1, 0);
+            }
+            return false;
+        }
+        if (c == '^') {
+            __emit(__begin, 0, 0);
+            return true;
+        }
+        if (c == '$') {
+            __emit(__end, 0, 0);
+            return true;
+        }
+        if (c == '.') {
+            __emit(__any, 0, 0);
+            return false;
+        }
+        if (c == '[') {
+            __bracket();
+            return false;
+        }
+        if (c == '\\') {
+            return __escape();
+        }
+        if (c == '*' || c == '+' || c == '?' || c == ')') {
+            __refuse();
+        }
+        __literal((unsigned char)c);
+        return false;
+    }
+
+    void __literal(unsigned char c) {
+        if ((__flags & icase) != 0 && __letter(c)) {
+            long first = (long)__ranges.size();
+            __range(__lower(c), __lower(c));
+            __range(__upper(c), __upper(c));
+            __emit(__class, first, 2);
+            return;
+        }
+        __emit(__char, c, 0);
+    }
+
+    static bool __letter(unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+    static unsigned char __lower(unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+    static unsigned char __upper(unsigned char c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+
+    void __range(unsigned char low, unsigned char high) {
+        __regex_range r;
+        r.low = low;
+        r.high = high;
+        __regex_push(__ranges, r);
+    }
+
+    /* The ranges of \d, \w or \s. */
+    void __named(char c) {
+        if (c == 'd') {
+            __range('0', '9');
+        } else if (c == 'w') {
+            __range('0', '9');
+            __range('A', 'Z');
+            __range('_', '_');
+            __range('a', 'z');
+        } else {
+            __range(' ', ' ');
+            __range('\t', '\r');
+        }
+    }
+
+    /* The ranges of \D, \W or \S: every byte \d, \w or \s leaves out. */
+    void __named_complement(char c) {
+        if (c == 'D') {
+            __range(0, '0' - 1);
+            __range('9' + 1, 255);
+        } else if (c == 'W') {
+            __range(0, '0' - 1);
+            __range('9' + 1, 'A' - 1);
+            __range('Z' + 1, '_' - 1);
+            __range('_' + 1, 'a' - 1);
+            __range('z' + 1, 255);
+        } else {
+            __range(0, '\t' - 1);
+            __range('\r' + 1, ' ' - 1);
+            __range(' ' + 1, 255);
+        }
+    }
+
+    /* The character an escape that names one stands for, or -1. */
+    long __escaped(char c) {
+        if (c == 'n') return '\n';
+        if (c == 't') return '\t';
+        if (c == 'r') return '\r';
+        if (c == 'f') return '\f';
+        if (c == 'v') return '\v';
+        if (c == '0') return 0;
+        if (c == 'x') {
+            if (__at + 2 > __pattern.size()) {
+                __refuse();
+            }
+            long v = __hex(__pattern[__at]) * 16 + __hex(__pattern[__at + 1]);
+            __at += 2;
+            return v;
+        }
+        if (c == 'u' || c == 'c') {
+            __refuse();
+        }
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+            return -1;
+        }
+        return (unsigned char)c;
+    }
+
+    static long __hex(char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        __refuse();
+        return 0;
+    }
+
+    bool __escape() {
+        if (!__more()) {
+            __refuse();
+        }
+        char c = __peek();
+        __at++;
+        if (c == 'b') {
+            __emit(__boundary, 0, 0);
+            return true;
+        }
+        if (c == 'B') {
+            __emit(__not_boundary, 0, 0);
+            return true;
+        }
+        if (c == 'd' || c == 'w' || c == 's') {
+            long first = (long)__ranges.size();
+            __named(c);
+            __emit(__class, first, (long)__ranges.size() - first);
+            return false;
+        }
+        if (c == 'D' || c == 'W' || c == 'S') {
+            long first = (long)__ranges.size();
+            __named((char)(c + 32));
+            __emit(__not_class, first, (long)__ranges.size() - first);
+            return false;
+        }
+        if (c >= '1' && c <= '9') {
+            long group = c - '0';
+            while (__more() && __peek() >= '0' && __peek() <= '9') {
+                group = group * 10 + (__peek() - '0');
+                __at++;
+            }
+            __emit(__back, group, 0);
+            return false;
+        }
+        long v = __escaped(c);
+        if (v < 0) {
+            __refuse();
+        }
+        __literal((unsigned char)v);
+        return false;
+    }
+
+    /* [...] after its '['. */
+    void __bracket() {
+        bool negated = false;
+        if (__more() && __peek() == '^') {
+            negated = true;
+            __at++;
+        }
+        /* As ECMAScript has it, ']' always closes the class: `[]`
+           matches nothing and `[^]` any character. */
+        long first = (long)__ranges.size();
+        while (true) {
+            if (!__more()) {
+                __refuse();
+            }
+            char c = __peek();
+            if (c == ']') {
+                __at++;
+                break;
+            }
+            __at++;
+            long low = 0;
+            if (c == '\\') {
+                if (!__more()) {
+                    __refuse();
+                }
+                char e = __peek();
+                __at++;
+                if (e == 'd' || e == 'w' || e == 's') {
+                    __named(e);
+                    continue;
+                }
+                if (e == 'D' || e == 'W' || e == 'S') {
+                    __named_complement(e);
+                    continue;
+                }
+                if (e == 'b') {
+                    low = '\b';
+                } else {
+                    low = __escaped(e);
+                    if (low < 0) {
+                        __refuse();
+                    }
+                }
+            } else if (c == '[' && __more() && (__peek() == ':' || __peek() == '=' || __peek() == '.')) {
+                __refuse();
+                low = 0;
+            } else {
+                low = (unsigned char)c;
+            }
+            long high = low;
+            if (__at + 1 < __pattern.size() && __peek() == '-' && __pattern[__at + 1] != ']') {
+                __at++;
+                char d = __peek();
+                __at++;
+                if (d == '\\') {
+                    if (!__more()) {
+                        __refuse();
+                    }
+                    char e = __peek();
+                    __at++;
+                    high = __escaped(e);
+                    if (high < 0) {
+                        __refuse();
+                    }
+                } else {
+                    high = (unsigned char)d;
+                }
+                if (high < low) {
+                    __refuse();
+                }
+            }
+            __range((unsigned char)low, (unsigned char)high);
+            if ((__flags & icase) != 0) {
+                for (long k = low; k <= high; k++) {
+                    unsigned char ch = (unsigned char)k;
+                    if (__letter(ch)) {
+                        __range(__lower(ch), __lower(ch));
+                        __range(__upper(ch), __upper(ch));
+                    }
+                }
+            }
+        }
+        __emit(negated ? __not_class : __class, first, (long)__ranges.size() - first);
+    }
+
+    bool __in(long first, long count, unsigned char c) const {
+        for (long i = first; i < first + count; i++) {
+            if (c >= __ranges[i].low && c <= __ranges[i].high) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool __word(unsigned char c) {
+        return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+    }
+
+    /* Runs the program on text[0, length) from `from`: true when it
+       matches (ending at `length` where `whole`), with `slots` (two a group, group 0 first) the offsets it
+       found, -1 where a group took no part. */
+    bool __run(const char *text, long length, long from, bool whole, vector<long> &slots) const {
+        long count = ((long)__groups + 1) * 2;
+        slots.clear();
+        slots.resize(count + __loops);
+        for (long i = 0; i < count + __loops; i++) {
+            slots[i] = -1;
+        }
+        if (__steps.empty()) {
+            return false;
+        }
+        vector<__regex_undo> undo;
+        long pc = 0;
+        long at = from;
+        while (true) {
+            bool failed = false;
+            __regex_step s = __steps[pc];
+            int op = s.op;
+            if (op == __char) {
+                if (at < length && (unsigned char)text[at] == (unsigned char)s.x) {
+                    at++;
+                    pc++;
+                } else {
+                    failed = true;
+                }
+            } else if (op == __any) {
+                if (at < length && text[at] != '\n' && text[at] != '\r') {
+                    at++;
+                    pc++;
+                } else {
+                    failed = true;
+                }
+            } else if (op == __class || op == __not_class) {
+                if (at < length && __in(s.x, s.y, (unsigned char)text[at]) == (op == __class)) {
+                    at++;
+                    pc++;
+                } else {
+                    failed = true;
+                }
+            } else if (op == __split) {
+                __regex_undo u;
+                u.kind = 0;
+                u.pc = s.y;
+                u.at = at;
+                __regex_push(undo, u);
+                pc = s.x;
+            } else if (op == __jump) {
+                pc = s.x;
+            } else if (op == __save || op == __mark) {
+                long slot = op == __save ? s.x : count + s.x;
+                __regex_undo u;
+                u.kind = 1;
+                u.pc = slot;
+                u.at = slots[slot];
+                __regex_push(undo, u);
+                slots[slot] = (op == __save && s.y < 0) ? -1 : at;
+                pc++;
+            } else if (op == __moved) {
+                if (slots[count + s.x] == at) {
+                    failed = true;
+                } else {
+                    pc++;
+                }
+            } else if (op == __match) {
+                if (!whole || at == length) {
+                    return true;
+                }
+                failed = true;
+            } else if (op == __begin) {
+                if (at == 0) {
+                    pc++;
+                } else {
+                    failed = true;
+                }
+            } else if (op == __end) {
+                if (at == length) {
+                    pc++;
+                } else {
+                    failed = true;
+                }
+            } else if (op == __boundary || op == __not_boundary) {
+                bool before = at > 0 && __word((unsigned char)text[at - 1]);
+                bool after = at < length && __word((unsigned char)text[at]);
+                if ((before != after) == (op == __boundary)) {
+                    pc++;
+                } else {
+                    failed = true;
+                }
+            } else if (op == __back) {
+                long start = s.x * 2 < count ? slots[s.x * 2] : -1;
+                long end = s.x * 2 + 1 < count ? slots[s.x * 2 + 1] : -1;
+                if (start < 0 || end < 0) {
+                    pc++;
+                } else {
+                    long n = end - start;
+                    bool same = at + n <= length;
+                    for (long i = 0; same && i < n; i++) {
+                        unsigned char a = (unsigned char)text[start + i];
+                        unsigned char b = (unsigned char)text[at + i];
+                        if ((__flags & icase) != 0) {
+                            a = __lower(a);
+                            b = __lower(b);
+                        }
+                        same = a == b;
+                    }
+                    if (same) {
+                        at += n;
+                        pc++;
+                    } else {
+                        failed = true;
+                    }
+                }
+            }
+            if (failed) {
+                /* Back to the last place left to try, putting back
+                   what was set since. */
+                bool resumed = false;
+                while (!undo.empty()) {
+                    __regex_undo u = undo.back();
+                    undo.pop_back();
+                    if (u.kind == 1) {
+                        slots[u.pc] = u.at;
+                    } else {
+                        pc = u.pc;
+                        at = u.at;
+                        resumed = true;
+                        break;
+                    }
+                }
+                if (!resumed) {
+                    return false;
+                }
+            }
+        }
+    }
+};
+
+/* A group of a match: a copy of the text it matched. */
+class ssub_match {
+public:
+    bool matched = false;
+    string __text;
+    long __position = -1;
+    string str() const { return __text; }
+    operator string() const { return __text; }
+    long length() const { return (long)__text.size(); }
+    int compare(const string &other) const { return __text.compare(other); }
+};
+
+inline bool operator==(const ssub_match &a, const char *b) { return a.__text == b; }
+inline bool operator!=(const ssub_match &a, const char *b) { return !(a.__text == b); }
+inline bool operator==(const ssub_match &a, const string &b) { return a.__text == b; }
+
+/* The groups of a match, kept as offsets into a copy of the text. */
+class smatch {
+public:
+    string __subject;
+    vector<long> __slots;
+    long __groups = 0;
+    bool __found = false;
+    bool ready() const { return true; }
+    bool empty() const { return !__found; }
+    size_t size() const { return __found ? (size_t)__groups + 1 : 0; }
+    ssub_match operator[](size_t n) const {
+        ssub_match m;
+        if (__found && n <= (size_t)__groups && __slots[n * 2] >= 0 && __slots[n * 2 + 1] >= 0) {
+            m.matched = true;
+            m.__position = __slots[n * 2];
+            m.__text = __subject.substr(__slots[n * 2], __slots[n * 2 + 1] - __slots[n * 2]);
+        }
+        return m;
+    }
+    string str(size_t n = 0) const { return (*this)[n].str(); }
+    /* An unmatched group's place is the end of the text. */
+    long position(size_t n = 0) const {
+        ssub_match m = (*this)[n];
+        return m.matched ? m.__position : (long)__subject.size();
+    }
+    long length(size_t n = 0) const { return (*this)[n].length(); }
+    ssub_match prefix() const {
+        ssub_match m;
+        if (__found) {
+            m.matched = __slots[0] > 0;
+            m.__position = 0;
+            m.__text = __subject.substr(0, __slots[0]);
+        }
+        return m;
+    }
+    ssub_match suffix() const {
+        ssub_match m;
+        if (__found) {
+            m.matched = __slots[1] < (long)__subject.size();
+            m.__position = __slots[1];
+            m.__text = __subject.substr(__slots[1], __subject.size() - __slots[1]);
+        }
+        return m;
+    }
+};
+using cmatch = smatch;
+using csub_match = ssub_match;
+
+/* The first match in `text`, into `m`: one of all of it where
+   `whole`. */
+inline bool __regex_find(const string &text, smatch &m, const regex &e, bool whole) {
+    m.__subject = text;
+    m.__groups = e.__groups;
+    m.__found = false;
+    long length = (long)text.size();
+    const char *chars = text.c_str();
+    for (long from = 0; from <= length; from++) {
+        if (e.__run(chars, length, from, whole, m.__slots)) {
+            m.__found = true;
+            return true;
+        }
+        if (whole) {
+            return false;
+        }
+    }
+    return false;
+}
+
+inline bool regex_search(const string &text, smatch &m, const regex &e,
+                         regex_constants::match_flag_type = regex_constants::match_default) {
+    return __regex_find(text, m, e, false);
+}
+inline bool regex_search(const string &text, const regex &e,
+                         regex_constants::match_flag_type = regex_constants::match_default) {
+    smatch m;
+    return __regex_find(text, m, e, false);
+}
+inline bool regex_search(const char *text, smatch &m, const regex &e,
+                         regex_constants::match_flag_type = regex_constants::match_default) {
+    return __regex_find(string(text), m, e, false);
+}
+inline bool regex_search(const char *text, const regex &e,
+                         regex_constants::match_flag_type = regex_constants::match_default) {
+    smatch m;
+    return __regex_find(string(text), m, e, false);
+}
+inline bool regex_match(const string &text, smatch &m, const regex &e,
+                        regex_constants::match_flag_type = regex_constants::match_default) {
+    return __regex_find(text, m, e, true);
+}
+inline bool regex_match(const string &text, const regex &e,
+                        regex_constants::match_flag_type = regex_constants::match_default) {
+    smatch m;
+    return __regex_find(text, m, e, true);
+}
+inline bool regex_match(const char *text, const regex &e,
+                        regex_constants::match_flag_type = regex_constants::match_default) {
+    smatch m;
+    return __regex_find(string(text), m, e, true);
+}
+
+}
+#endif
