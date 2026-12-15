@@ -156,7 +156,10 @@ pub(crate) fn is_uniquely_decided(analysis: &uast_core::NaturalLanguageAnalysis)
     let Some(best) = analysis.best() else {
         return false;
     };
-    best.is_finding()
+    // Lexical evidence of two or more words that every other hypothesis falls
+    // short of settles a conflict with the statistical detector, which only
+    // sees letter shapes (Yoruba's dotted vowels are Vietnamese's too).
+    (best.is_finding() || best.rationale == uast_core::HypothesisRationale::ConflictingEvidence)
         && best.lexicon_matches >= 2
         && analysis
             .hypotheses
