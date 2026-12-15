@@ -1420,6 +1420,48 @@ impl Translator {
                 }
             }
         }
+        // Drop recipient `uast:to` (`to`/`à`/`a`/`al`) on `Iobj` (or coordinated
+        // `Conj` of `Iobj`) of `uast:give` when crossing languages; prepositional
+        // recipient targets (`fr`/`es`/`eo`) re-insert their own `uast:to` on
+        // non-clitic recipients while bare-dative targets (`en`/`ru`/`de`/...)
+        // realize the recipient directly via word order or dative case.
+        let to_adp_concept: ConceptId = "uast:to".parse().expect("uast:to");
+        let mut drop_recipient_to = std::collections::HashSet::new();
+        if from_base != to_base {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation != UniversalRelation::Case {
+                    continue;
+                }
+                let lemma = word.lemma.as_deref().unwrap_or(&word.form);
+                let is_to_adp = word.concept.as_ref() == Some(&to_adp_concept)
+                    || (word.upos == UPos::Adp
+                        && matches!(lemma.to_lowercase().as_str(), "to" | "à" | "a" | "al"));
+                if !is_to_adp || (0..out.words.len()).any(|j| out.words[j].head == Some(idx)) {
+                    continue;
+                }
+                if let Some(mut role_node) = word.head {
+                    let mut steps = 0;
+                    while steps < out.words.len()
+                        && out.words[role_node].relation.relation == UniversalRelation::Conj
+                        && let Some(h) = out.words[role_node].head
+                        && h < out.words.len()
+                    {
+                        role_node = h;
+                        steps += 1;
+                    }
+                    if out.words[role_node].relation.relation == UniversalRelation::Iobj
+                        && out.words[role_node].head.is_some_and(|v_idx| {
+                            out.words[v_idx]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:give")
+                        })
+                    {
+                        drop_recipient_to.insert(idx);
+                    }
+                }
+            }
+        }
         // Cross-lingual passive voice (`Voice=Pass`) pre-pass:
         // - Analytic passive (`be`/`werden`/`être`/`ser` + past participle) into
         //   a synthetic passive target (`ru`: `видится`/`читается`) drops the
@@ -1444,10 +1486,19 @@ impl Translator {
         let mut drop_than_adp = std::collections::HashSet::new();
         let mut drop_inf_to = std::collections::HashSet::new();
         let inf_to_concept: ConceptId = "uast:inf_to".parse().expect("uast:inf_to");
-        if to_base != "en" {
+        if to_base != from_base {
             for (idx, word) in out.words.iter().enumerate() {
+                let is_adj_xcomp_mark = word.relation.relation == UniversalRelation::Mark
+                    && word.head.is_some_and(|x_idx| {
+                        out.words[x_idx].relation.relation == UniversalRelation::Xcomp
+                            && out.words[x_idx].head.is_some_and(|adj_idx| {
+                                out.words[adj_idx].concept.as_ref().is_some_and(|c| {
+                                    matches!(c.as_str(), "uast:ready" | "uast:happy")
+                                })
+                            })
+                    });
                 if word.relation.relation == UniversalRelation::Mark
-                    && word.concept.as_ref() == Some(&inf_to_concept)
+                    && (word.concept.as_ref() == Some(&inf_to_concept) || is_adj_xcomp_mark)
                     && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
                 {
                     drop_inf_to.insert(idx);
@@ -1879,19 +1930,17 @@ impl Translator {
             } else if to_base == "es"
                 && out.words[idx].concept.as_ref() == Some(&ConceptId::COPULA)
                 && out.words[idx].head.is_some_and(|head| {
-                    out.words[head]
-                        .concept
-                        .as_ref()
-                        .is_some_and(|c| c.as_str() == "uast:where")
-                        || out.words.iter().any(|dep| {
-                            dep.head == Some(head)
-                                && dep.relation.relation == UniversalRelation::Case
-                                && dep.upos == UPos::Adp
-                                && dep
-                                    .concept
-                                    .as_ref()
-                                    .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
-                        })
+                    out.words[head].concept.as_ref().is_some_and(|c| {
+                        matches!(c.as_str(), "uast:where" | "uast:ready" | "uast:happy")
+                    }) || out.words.iter().any(|dep| {
+                        dep.head == Some(head)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep.upos == UPos::Adp
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
+                    })
                 })
             {
                 out.words[idx].concept = Some(loc_copula_concept.clone());
@@ -2378,6 +2427,7 @@ impl Translator {
                 || drop_french_neg_clitics.contains(&at)
                 || drop_spanish_personal_a.contains(&at)
                 || drop_hebrew_et.contains(&at)
+                || drop_recipient_to.contains(&at)
                 || drop_passive_aux.contains(&at)
                 || drop_by_agent.contains(&at)
                 || drop_cmp_more.contains(&at)
@@ -3334,11 +3384,35 @@ impl Translator {
                             || out.words[head].lemma.as_deref() == Some("управлять")
                     })
             };
+            let crosses_iobj = {
+                let mut np_node = at;
+                if matches!(
+                    out.words[at].relation.relation,
+                    UniversalRelation::Det | UniversalRelation::Amod | UniversalRelation::Nummod
+                ) && let Some(h) = out.words[at].head
+                {
+                    np_node = h;
+                }
+                let mut role_node = np_node;
+                let mut steps = 0;
+                while steps < out.words.len()
+                    && out.words[role_node].relation.relation == UniversalRelation::Conj
+                    && let Some(h) = out.words[role_node].head
+                    && h < out.words.len()
+                    && matches!(out.words[h].upos, UPos::Noun | UPos::Propn | UPos::Pron)
+                {
+                    role_node = h;
+                    steps += 1;
+                }
+                to_base != from_base
+                    && out.words[role_node].relation.relation == UniversalRelation::Iobj
+            };
             if crosses_ru_dative_modal_subj
                 || crosses_ru_gen_fear_obj
                 || crosses_ru_have_subj
                 || crosses_dat_help_obj
                 || crosses_ru_ins_obj
+                || crosses_iobj
             {
                 carried.retain(|feature| {
                     feature.name != FeatureName::CASE && feature.name != FeatureName::CLITIC
@@ -3619,7 +3693,7 @@ impl Translator {
                         ("？" | "؟", _) => Some("?"),
                         _ => None,
                     }
-                } else if matches!(to_base, "ur" | "ps") {
+                } else if matches!(to_base, "ur" | "ps" | "sd" | "ks") {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
@@ -3651,7 +3725,10 @@ impl Translator {
                         ("？" | "?", _) => Some("؟"),
                         _ => None,
                     }
-                } else if matches!(to_base, "hi" | "bn" | "pa" | "ne" | "or") {
+                } else if matches!(
+                    to_base,
+                    "hi" | "bn" | "pa" | "ne" | "or" | "mai" | "bho" | "kok" | "new"
+                ) {
                     match (out.words[at].form.as_str(), punct_side) {
                         ("「" | "『", _) => Some("\""),
                         ("」" | "』", _) => Some("\""),
@@ -7133,44 +7210,55 @@ impl Translator {
                 }
             }
         }
-        // Structural insertion: English infinitive marker `to` (`uast:inf_to`)
-        // on infinitival `Xcomp` complements of control verbs (`want to see`,
-        // `want to be big`).
-        if to_base == "en" {
-            let need_inf_to: Vec<usize> = (0..out.words.len())
-                .filter(|&idx| {
-                    out.words[idx].relation.relation == UniversalRelation::Xcomp
-                        && out.words[idx].head.is_some_and(|h| {
-                            out.words[h]
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:want")
-                        })
-                        && (out.words[idx].upos == UPos::Verb
-                            || out.words.iter().any(|dep| {
-                                dep.head == Some(idx)
-                                    && dep.relation.relation == UniversalRelation::Cop
-                            }))
-                        && !out.words.iter().any(|dep| {
-                            dep.head == Some(idx)
-                                && dep.relation.relation == UniversalRelation::Mark
-                                && dep.concept.as_ref() == Some(&inf_to_concept)
-                        })
+        // Structural insertion: infinitive markers on `Xcomp` complements:
+        // - English `to` (`uast:inf_to`) on `want`/`ready`/`happy`
+        // - German `zu` (`uast:inf_to`) on `bereit`/`froh` (`ready`/`happy`)
+        // - French `à` (`uast:to`) on `prêt` (`ready`) and `de` (`uast:of`) on `content` (`happy`)
+        // - Spanish `para` (`uast:for`) on `listo` (`ready`) and `de` (`uast:of`) on `contento` (`happy`)
+        if matches!(to_base, "en" | "de" | "fr" | "es") {
+            let of_concept: ConceptId = "uast:of".parse().expect("uast:of");
+            let for_concept: ConceptId = "uast:for".parse().expect("uast:for");
+            let need_inf_marks: Vec<(usize, ConceptId, UPos)> = (0..out.words.len())
+                .filter_map(|idx| {
+                    if out.words[idx].relation.relation != UniversalRelation::Xcomp {
+                        return None;
+                    }
+                    let head_idx = out.words[idx].head?;
+                    let head_concept = out.words[head_idx].concept.as_ref()?.as_str();
+                    let (mark_concept, mark_upos) = match (to_base, head_concept) {
+                        ("en", "uast:want" | "uast:ready" | "uast:happy") => {
+                            (inf_to_concept.clone(), UPos::Part)
+                        }
+                        ("de", "uast:ready" | "uast:happy") => (inf_to_concept.clone(), UPos::Part),
+                        ("fr", "uast:ready") => (to_adp_concept.clone(), UPos::Adp),
+                        ("fr", "uast:happy") => (of_concept.clone(), UPos::Adp),
+                        ("es", "uast:ready") => (for_concept.clone(), UPos::Adp),
+                        ("es", "uast:happy") => (of_concept.clone(), UPos::Adp),
+                        _ => return None,
+                    };
+                    let is_inf_target = out.words[idx].upos == UPos::Verb
+                        || out.words.iter().any(|dep| {
+                            dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Cop
+                        });
+                    let has_mark = out.words.iter().any(|dep| {
+                        dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Mark
+                    });
+                    (is_inf_target && !has_mark).then_some((idx, mark_concept, mark_upos))
                 })
                 .collect();
-            for xcomp_idx in need_inf_to {
-                if let Some(to_expr) = self.choose_concept(
+            for (xcomp_idx, mark_concept, mark_upos) in need_inf_marks {
+                if let Some(mark_expr) = self.choose_concept(
                     to,
-                    &inf_to_concept,
-                    UPos::Part,
+                    &mark_concept,
+                    mark_upos,
                     UniversalRelation::Mark,
                     &[],
                     lexicon,
                 ) {
                     out.words.push(SyntacticWord {
-                        form: to_expr.lemma.clone(),
-                        lemma: Some(to_expr.lemma.clone()),
-                        upos: UPos::Part,
+                        form: mark_expr.lemma.clone(),
+                        lemma: Some(mark_expr.lemma.clone()),
+                        upos: mark_expr.upos.unwrap_or(mark_upos),
                         xpos: None,
                         features: Vec::new(),
                         head: Some(xcomp_idx),
@@ -7180,7 +7268,7 @@ impl Translator {
                         },
                         span: None,
                         misc: None,
-                        concept: Some(inf_to_concept.clone()),
+                        concept: Some(mark_concept),
                         morphemes: Vec::new(),
                     });
                     origins.push(None);
@@ -7390,6 +7478,193 @@ impl Translator {
                             morphemes: Vec::new(),
                         });
                         origins.push(None);
+                    }
+                }
+            }
+        }
+
+        // Structural insertion: prepositional recipient (`à` in French, `a` in
+        // Spanish, `al` in Esperanto via `uast:to`) on non-clitic `Iobj` (and
+        // coordinated conjuncts) of ditransitive `uast:give`.
+        if matches!(to_base, "fr" | "es" | "eo") {
+            let dat_feat: Feature = "Case=Dat".parse().expect("Case=Dat");
+            let give_iobjs: Vec<(usize, Vec<usize>)> = (0..out.words.len())
+                .filter_map(|iobj_idx| {
+                    let word = &out.words[iobj_idx];
+                    if word.relation.relation != UniversalRelation::Iobj {
+                        return None;
+                    }
+                    let v_idx = word.head?;
+                    let v = &out.words[v_idx];
+                    if v.upos != UPos::Verb
+                        || !v
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:give")
+                    {
+                        return None;
+                    }
+                    let mut conjuncts = Vec::new();
+                    let mut stack = vec![iobj_idx];
+                    while let Some(curr) = stack.pop() {
+                        for (idx, dep) in out.words.iter().enumerate() {
+                            if dep.head == Some(curr)
+                                && dep.relation.relation == UniversalRelation::Conj
+                                && !conjuncts.contains(&idx)
+                            {
+                                conjuncts.push(idx);
+                                stack.push(idx);
+                            }
+                        }
+                    }
+                    let is_lone_clitic_dative_pron = matches!(to_base, "fr" | "es")
+                        && conjuncts.is_empty()
+                        && word.upos == UPos::Pron
+                        && word
+                            .lemma
+                            .as_deref()
+                            .and_then(|lemma| {
+                                lexicon_entry_for_word(
+                                    lexicon,
+                                    to,
+                                    lemma,
+                                    Some(word.upos),
+                                    word.concept.as_ref(),
+                                )
+                            })
+                            .is_some_and(|lex| {
+                                lex.inflections.iter().any(|inf| {
+                                    inf.features.iter().any(|f| f.covers(&dat_feat))
+                                        && inf.features.contains(&clitic_feature)
+                                })
+                            });
+                    if is_lone_clitic_dative_pron {
+                        return None;
+                    }
+                    Some((iobj_idx, conjuncts))
+                })
+                .collect();
+            for (iobj_idx, conjuncts) in give_iobjs {
+                let all_recips: Vec<usize> = std::iter::once(iobj_idx)
+                    .chain(conjuncts.iter().copied())
+                    .collect();
+                if to_base == "es" {
+                    let has_non_clitic_personal_pron = all_recips.iter().any(|&idx| {
+                        let w = &out.words[idx];
+                        w.upos == UPos::Pron
+                            && !w.features.iter().any(|f| {
+                                f.name == FeatureName::PRON_TYPE
+                                    && f.values.iter().any(|v| v.as_str() == "Int")
+                            })
+                    });
+                    if has_non_clitic_personal_pron {
+                        return Err(LanguageError::new(
+                            "Spanish non-clitic pronominal recipients of `dar` (`a él`/`a mí`) require dative clitic doubling (`le`/`me`), which is not supported",
+                        ));
+                    }
+                }
+                for target_recip in all_recips {
+                    let has_to = out.words.iter().any(|dep| {
+                        dep.head == Some(target_recip)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep.concept.as_ref() == Some(&to_adp_concept)
+                    });
+                    if !has_to
+                        && let Some(to_expr) = self.choose_concept(
+                            to,
+                            &to_adp_concept,
+                            UPos::Adp,
+                            UniversalRelation::Case,
+                            &[],
+                            lexicon,
+                        )
+                    {
+                        out.words.push(SyntacticWord {
+                            form: to_expr.lemma.clone(),
+                            lemma: Some(to_expr.lemma),
+                            upos: to_expr.upos.unwrap_or(UPos::Adp),
+                            xpos: None,
+                            features: to_expr.features,
+                            head: Some(target_recip),
+                            relation: DependencyRelation {
+                                relation: UniversalRelation::Case,
+                                subtype: None,
+                            },
+                            span: None,
+                            misc: None,
+                            concept: Some(to_adp_concept.clone()),
+                            morphemes: Vec::new(),
+                        });
+                        origins.push(None);
+                    }
+                }
+            }
+        }
+
+        // Honest refusal: Russian short-form `нужен`/`нужна`/`нужно` (`uast:need`)
+        // and short-form predicate adjectives `готов`/`рад` (`uast:ready`/`uast:happy`)
+        // inflect for grammatical gender on every singular agreeing argument; refuse
+        // genderless singular pronouns (`я`/`ты`) rather than inventing masculine.
+        if to_base == "ru" {
+            for (v_idx, v) in out.words.iter().enumerate() {
+                let is_ru_need = v.upos == UPos::Verb
+                    && (v
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:need")
+                        || v.lemma.as_deref() == Some("нужен"));
+                let is_ru_short_pred_adj = v.upos == UPos::Adj
+                    && (v
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| matches!(c.as_str(), "uast:ready" | "uast:happy"))
+                        || matches!(v.lemma.as_deref(), Some("готов" | "рад")));
+                let agree_rel = if is_ru_need {
+                    UniversalRelation::Obj
+                } else if is_ru_short_pred_adj {
+                    UniversalRelation::Nsubj
+                } else {
+                    continue;
+                };
+                if let Some(arg_idx) = out
+                    .words
+                    .iter()
+                    .position(|dep| dep.head == Some(v_idx) && dep.relation.relation == agree_rel)
+                {
+                    let is_plur = out.words[arg_idx].features.iter().any(|f| {
+                        f.name == FeatureName::NUMBER
+                            && f.values.iter().any(|val| val.as_str() == "Plur")
+                    }) || out.words.iter().any(|dep| {
+                        dep.head == Some(arg_idx)
+                            && dep.relation.relation == UniversalRelation::Conj
+                    });
+                    if !is_plur {
+                        let has_gender = out.words[arg_idx]
+                            .features
+                            .iter()
+                            .any(|f| f.name == FeatureName::GENDER)
+                            || out.words[arg_idx]
+                                .lemma
+                                .as_deref()
+                                .and_then(|lemma| {
+                                    lexicon_entry_for_word(
+                                        lexicon,
+                                        to,
+                                        lemma,
+                                        Some(out.words[arg_idx].upos),
+                                        out.words[arg_idx].concept.as_ref(),
+                                    )
+                                })
+                                .is_some_and(|lex| {
+                                    lex.inflections.iter().any(|inf| {
+                                        inf.features.iter().any(|f| f.name == FeatureName::GENDER)
+                                    })
+                                });
+                        if !has_gender {
+                            return Err(LanguageError::new(
+                                "Russian short-form predicate requires a grammatical gender on a singular agreeing argument; cannot realize a genderless pronoun without inventing gender",
+                            ));
+                        }
                     }
                 }
             }

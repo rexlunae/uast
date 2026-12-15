@@ -66,6 +66,7 @@ fn is_ditransitive_verb(word: &Word) -> bool {
                 | "dávat"
                 | "dar"
                 | "donner"
+                | "doni"
         )
 }
 
@@ -156,13 +157,24 @@ pub(crate) fn controlling_subject(nodes: &[SyntacticWord], verb_idx: usize) -> O
     None
 }
 
-/// Whether `word` is an infinitive marker particle (`uast:inf_to`, English `to`).
+/// Whether `word` is an infinitive marker particle (`uast:inf_to`, English `to` / German `zu`).
 fn is_inf_to_part(word: &Word) -> bool {
     word.upos == UPos::Part
         && word
             .concept
             .as_ref()
             .is_some_and(|c| c.as_str() == "uast:inf_to")
+}
+
+/// Whether `word` is a predicative adjective that governs an infinitival
+/// `Xcomp` complement (`ready`/`готов`/`bereit`/`prêt`/`listo`/`preta`,
+/// `happy`/`рад`/`froh`/`content`/`contento`/`feliĉa`).
+fn is_xcomp_inf_adj(word: &Word) -> bool {
+    word.upos == UPos::Adj
+        && word
+            .concept
+            .as_ref()
+            .is_some_and(|c| matches!(c.as_str(), "uast:ready" | "uast:happy"))
 }
 
 /// Returns the index of the first `,` token outside any balanced quotation.
@@ -682,7 +694,16 @@ impl<'a> Chunker<'a> {
                                     })
                                 })
                         });
-                    if starts_sconj || starts_ru_li_ccomp || starts_cconj || starts_int_pron {
+                    let starts_de_zu_xcomp = language.as_str().split('-').next() == Some("de")
+                        && tokens[i + 1..].iter().any(|(form, kind, _)| {
+                            *kind == TokenKind::Word && form.eq_ignore_ascii_case("zu")
+                        });
+                    if starts_sconj
+                        || starts_ru_li_ccomp
+                        || starts_cconj
+                        || starts_int_pron
+                        || starts_de_zu_xcomp
+                    {
                         i += 1;
                         continue;
                     }
@@ -4322,21 +4343,41 @@ impl<'a> Chunker<'a> {
                             dep.head == Some(verb)
                                 && dep.relation.relation == UniversalRelation::Obj
                         });
+                        let already_has_iobj = nodes.iter().any(|dep| {
+                            dep.head == Some(verb)
+                                && dep.relation.relation == UniversalRelation::Iobj
+                        });
                         if already_has_obj {
-                            return Err(LanguageError::new(format!(
-                                "verb {:?} already governs a direct object alongside a pre-verbal clitic",
-                                words[verb].form
-                            )));
-                        }
-                        let count = pre_clitics.len();
-                        for (pos, (clitic, clitic_feats)) in pre_clitics.into_iter().enumerate() {
-                            nodes[clitic].features = clitic_feats;
-                            let rel = if count > 1 && pos == 0 {
-                                UniversalRelation::Iobj
+                            let single_dat_clitic = pre_clitics.len() == 1
+                                && is_ditransitive_verb(&words[verb])
+                                && !already_has_iobj
+                                && pre_clitics[0].1.iter().any(|f| {
+                                    f.name == FeatureName::CASE
+                                        && f.values.iter().any(|v| v.as_str() == "Dat")
+                                });
+                            if single_dat_clitic {
+                                let (clitic, clitic_feats) =
+                                    pre_clitics.into_iter().next().unwrap();
+                                nodes[clitic].features = clitic_feats;
+                                self.attach(nodes, clitic, verb, UniversalRelation::Iobj);
                             } else {
-                                UniversalRelation::Obj
-                            };
-                            self.attach(nodes, clitic, verb, rel);
+                                return Err(LanguageError::new(format!(
+                                    "verb {:?} already governs a direct object alongside a pre-verbal clitic",
+                                    words[verb].form
+                                )));
+                            }
+                        } else {
+                            let count = pre_clitics.len();
+                            for (pos, (clitic, clitic_feats)) in pre_clitics.into_iter().enumerate()
+                            {
+                                nodes[clitic].features = clitic_feats;
+                                let rel = if count > 1 && pos == 0 {
+                                    UniversalRelation::Iobj
+                                } else {
+                                    UniversalRelation::Obj
+                                };
+                                self.attach(nodes, clitic, verb, rel);
+                            }
                         }
                     }
                     verb
@@ -4430,6 +4471,7 @@ impl<'a> Chunker<'a> {
                                 self.noun_phrase_after_predicate(words, nodes, at, language)?;
                             self.attach(nodes, std_np, predicate, UniversalRelation::Obl);
                         }
+                        self.parse_adjective_xcomp(words, nodes, at, predicate, language)?;
                     }
                     // Post-predicate negation particle in SubjectFirst bare-predicate
                     // languages (e.g. Tumbuka `Nyumba njikuru yayi.`).
@@ -4760,6 +4802,7 @@ impl<'a> Chunker<'a> {
                     let std_np = self.noun_phrase_after_predicate(words, nodes, at, language)?;
                     self.attach(nodes, std_np, adjective, UniversalRelation::Obl);
                 }
+                self.parse_adjective_xcomp(words, nodes, at, adjective, language)?;
                 adjective
             }
             Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num)
@@ -4813,6 +4856,154 @@ impl<'a> Chunker<'a> {
             *at += 1;
         }
         Ok(predicate)
+    }
+
+    /// Parses an optional infinitival `Xcomp` complement after a predicative
+    /// adjective (`ready`/`happy`): English `to read ...`, Russian/Esperanto
+    /// bare infinitive (`читать ...`, `legi ...`), French `à`/`de` + infinitive,
+    /// Spanish `para`/`de` + infinitive, and German `... zu lesen`.
+    fn parse_adjective_xcomp(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        at: &mut usize,
+        adjective: usize,
+        language: &LanguageTag,
+    ) -> Result<(), LanguageError> {
+        if !is_xcomp_inf_adj(&words[adjective]) || *at >= words.len() {
+            return Ok(());
+        }
+        let lang_base = language.as_str().split('-').next().unwrap_or("");
+        let adj_concept = words[adjective]
+            .concept
+            .as_ref()
+            .map(|c| c.as_str())
+            .unwrap_or("");
+        if lang_base == "en" {
+            if !words.get(*at).is_some_and(is_inf_to_part) {
+                return Ok(());
+            }
+            let to_idx = *at;
+            *at += 1;
+            match words.get(*at).map(|w| w.upos) {
+                Some(UPos::Verb) => {
+                    let xcomp = self.verbal(words, nodes, at, None, language)?;
+                    self.require_infinitive_form(words, nodes, xcomp)?;
+                    self.attach(nodes, to_idx, xcomp, UniversalRelation::Mark);
+                    self.attach(nodes, xcomp, adjective, UniversalRelation::Xcomp);
+                }
+                Some(UPos::Aux)
+                    if words[*at].concept.as_ref() == Some(&uast_core::ConceptId::COPULA) =>
+                {
+                    let cop_idx = *at;
+                    self.require_infinitive_form(words, nodes, cop_idx)?;
+                    let xcomp = self.copular(words, nodes, at, None, language)?;
+                    self.attach(nodes, to_idx, xcomp, UniversalRelation::Mark);
+                    self.attach(nodes, xcomp, adjective, UniversalRelation::Xcomp);
+                }
+                _ => {
+                    return Err(LanguageError::new(
+                        "expected an infinitive verb or copula after `to`",
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        if matches!(lang_base, "ru" | "eo") {
+            if words.get(*at).is_some_and(|w| w.upos == UPos::Verb) {
+                let xcomp = self.verbal(words, nodes, at, None, language)?;
+                self.require_infinitive_form(words, nodes, xcomp)?;
+                self.attach(nodes, xcomp, adjective, UniversalRelation::Xcomp);
+            }
+            return Ok(());
+        }
+        if matches!(lang_base, "fr" | "es") {
+            let expected_marker = match (lang_base, adj_concept) {
+                ("fr", "uast:ready") => "à",
+                ("fr", "uast:happy") => "de",
+                ("es", "uast:ready") => "para",
+                ("es", "uast:happy") => "de",
+                _ => return Ok(()),
+            };
+            if words.get(*at).is_some_and(|w| {
+                w.upos == UPos::Adp && w.lemma.eq_ignore_ascii_case(expected_marker)
+            }) && words.get(*at + 1).is_some_and(|w| w.upos == UPos::Verb)
+            {
+                let mark_idx = *at;
+                *at += 1;
+                let xcomp = self.verbal(words, nodes, at, None, language)?;
+                self.require_infinitive_form(words, nodes, xcomp)?;
+                self.attach(nodes, mark_idx, xcomp, UniversalRelation::Mark);
+                self.attach(nodes, xcomp, adjective, UniversalRelation::Xcomp);
+            }
+            return Ok(());
+        }
+        if lang_base == "de" {
+            // German extraposed `zu`-infinitive: `[complements...] zu <InfVerb>`
+            // (e.g. `Das Kind ist bereit, das Buch zu lesen.`, `Das Kind ist
+            // bereit, dem Kind das Buch zu geben.`).
+            let has_zu_inf = (*at..words.len()).any(|j| {
+                is_inf_to_part(&words[j]) && words.get(j + 1).is_some_and(|v| v.upos == UPos::Verb)
+            });
+            if !has_zu_inf {
+                return Ok(());
+            }
+            let mut pre_obls: Vec<usize> = Vec::new();
+            let mut pre_advs: Vec<usize> = Vec::new();
+            let mut pre_nps: Vec<usize> = Vec::new();
+            while *at < words.len() && !is_inf_to_part(&words[*at]) {
+                match words[*at].upos {
+                    UPos::Adp => {
+                        let obl =
+                            self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
+                        pre_obls.push(obl);
+                    }
+                    UPos::Part | UPos::Adv => {
+                        pre_advs.push(*at);
+                        *at += 1;
+                    }
+                    _ if self.starts_noun_phrase(words, *at) => {
+                        let np = self.noun_phrase_after_predicate(words, nodes, at, language)?;
+                        pre_nps.push(np);
+                    }
+                    _ => break,
+                }
+            }
+            if !words.get(*at).is_some_and(is_inf_to_part) {
+                return Err(LanguageError::new(
+                    "expected German infinitive particle `zu` in extraposed infinitive clause",
+                ));
+            }
+            let zu_idx = *at;
+            *at += 1;
+            if !words.get(*at).is_some_and(|w| w.upos == UPos::Verb) {
+                return Err(LanguageError::new(
+                    "expected an infinitive verb after German `zu`",
+                ));
+            }
+            let inf_verb = *at;
+            *at += 1;
+            self.require_infinitive_form(words, nodes, inf_verb)?;
+            self.attach(nodes, zu_idx, inf_verb, UniversalRelation::Mark);
+            for adv in pre_advs {
+                self.attach(nodes, adv, inf_verb, UniversalRelation::Advmod);
+            }
+            for obl in pre_obls {
+                self.attach(nodes, obl, inf_verb, UniversalRelation::Obl);
+            }
+            if pre_nps.len() == 2 && is_ditransitive_verb(&words[inf_verb]) {
+                self.attach(nodes, pre_nps[0], inf_verb, UniversalRelation::Iobj);
+                self.attach(nodes, pre_nps[1], inf_verb, UniversalRelation::Obj);
+            } else if pre_nps.len() == 1 {
+                self.attach(nodes, pre_nps[0], inf_verb, UniversalRelation::Obj);
+            } else if !pre_nps.is_empty() {
+                return Err(LanguageError::new(
+                    "too many noun phrases before German `zu`-infinitive",
+                ));
+            }
+            self.attach(nodes, inf_verb, adjective, UniversalRelation::Xcomp);
+        }
+        Ok(())
     }
 
     /// A verb, its subject and its complements: an object, a prepositional
@@ -5277,6 +5468,8 @@ impl<'a> Chunker<'a> {
                         && object.is_none()
                         && self.valency_of(&words[verb], language) == Some(true)
                         && words[adp_idx].lemma.eq_ignore_ascii_case("a")
+                        && !(is_ditransitive_verb(&words[verb])
+                            && self.starts_noun_phrase(words, *at))
                         && words[phrase].features.iter().any(|f| {
                             f.name.as_str() == "Animacy"
                                 && f.values.iter().any(|v| v.as_str() == "Hum")
@@ -5890,6 +6083,10 @@ impl<'a> Chunker<'a> {
                         object = Some(nominal);
                     } else if more_follows
                         && indirect_object.is_none()
+                        && !matches!(
+                            language.as_str().split('-').next(),
+                            Some("eo" | "fr" | "es")
+                        )
                         && (is_ditransitive_verb(&words[verb])
                             || self.nominal_case(
                                 words,
@@ -7589,6 +7786,44 @@ impl<'a> Chunker<'a> {
                 }
             }
         }
+        // Normalize prepositional recipients (`to the child`, `à l'enfant`,
+        // `al niño`, `al la infano`) on ditransitive verbs (`uast:give`) from
+        // `Obl` to `Iobj` so double-object (`gives the child the book`,
+        // `даёт ребёнку книгу`, `gibt dem Kind das Buch`) and prepositional
+        // ditransitives share a single canonical semantic frame.
+        {
+            let recipient_promotes: Vec<usize> = (0..nodes.len())
+                .filter(|&owner| {
+                    if nodes[owner].relation.relation != UniversalRelation::Obl {
+                        return false;
+                    }
+                    let Some(verb_idx) = nodes[owner].head else {
+                        return false;
+                    };
+                    if !is_ditransitive_verb(&words[verb_idx]) {
+                        return false;
+                    }
+                    let already_has_iobj = nodes.iter().any(|dep| {
+                        dep.head == Some(verb_idx)
+                            && dep.relation.relation == UniversalRelation::Iobj
+                    });
+                    if already_has_iobj {
+                        return false;
+                    }
+                    nodes.iter().any(|dep| {
+                        dep.head == Some(owner)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:to")
+                    })
+                })
+                .collect();
+            for owner in recipient_promotes {
+                nodes[owner].relation.relation = UniversalRelation::Iobj;
+            }
+        }
         self.resolve_reflexive_binding(&mut nodes)?;
         self.normalize_modal_negation_semantics(&mut nodes, language);
         self.finish(
@@ -9137,8 +9372,8 @@ impl<'a> Chunker<'a> {
         }
 
         // 2. Optional negation/adverb immediately before the final copula or at
-        //    clause end after a predicate adjective (e.g. Hindi `बड़ा नहीं है`,
-        //    Turkish `büyük değil`).
+        //    clause end after a predicate adjective or copula (e.g. Hindi
+        //    `बड़ा नहीं है`, Turkish `büyük değil`, Mizo `In lian ni lo.`).
         while tail > 1
             && words[tail - 1].upos == UPos::Part
             && words[tail - 1]
@@ -9148,6 +9383,21 @@ impl<'a> Chunker<'a> {
         {
             tail -= 1;
             post_pred_mods.push(tail);
+        }
+
+        // 2b. Clause-final copula immediately preceding a post-copular negator
+        //     (e.g. Mizo `In lian ni lo.`).
+        if trailing_cop.is_none()
+            && tail > 1
+            && (words[tail - 1].upos == UPos::Aux
+                || (words[tail - 1].upos == UPos::Verb
+                    && words[tail - 1]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| *c == uast_core::ConceptId::COPULA)))
+        {
+            tail -= 1;
+            trailing_cop = Some(tail);
         }
 
         // 3. The predicate head right before any trailing copula/negator.

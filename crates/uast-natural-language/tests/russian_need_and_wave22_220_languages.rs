@@ -155,7 +155,10 @@ fn wave22_world_languages_bring_builtin_profiles_to_220() {
     let en = tag("en");
     let zh = tag("zh");
     let languages = LanguageProfile::languages();
-    assert_eq!(languages.len(), 220, "expected 220 built-in languages");
+    assert!(
+        languages.len() >= 220,
+        "expected at least 220 built-in languages"
+    );
 
     let catalog = Catalog::builtin();
     let store = PackStore::with_builtins();
