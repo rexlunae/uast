@@ -940,3 +940,38 @@ template int same_param<int>(int);
         Ok(11 + 22 + 33)
     );
 }
+
+#[test]
+fn qualified_concept_and_specialization_value_member_link() {
+    // 1. Qualified `N::Good<U>` and unqualified `Good<T>` concept constraints link.
+    // 2. A concrete specialization's value member `M` does not pick up a
+    //    same-named member template from its primary template.
+    const MAIN: &str = r#"
+namespace N {
+template <class T> concept Good = true;
+template <class T> int with_concept(T v) requires Good<T>;
+}
+template <class T> struct Box { static constexpr int M = 4; };
+using IntBox = Box<int>;
+template <int K> requires (K == 4 || IntBox::M < 8 && IntBox::M < 9 && IntBox::M >> 1 == 2) int spec_shift();
+int main() {
+    return N::with_concept(5) + spec_shift<4>();
+}
+"#;
+    const IMPL: &str = r#"
+namespace N {
+template <class T> concept Good = true;
+template <class U> int with_concept(U v) requires N::Good<U> { return v + 10; }
+template int with_concept<int>(int);
+}
+template <class T> struct Box { template <class> struct M {}; };
+template <> struct Box<int> { static constexpr int M = 4; };
+using IntBox = Box<int>;
+template <int K> requires (K == 4 || IntBox::M < 8 && IntBox::M < 9 && IntBox::M >> 1 == 2) int spec_shift() { return K + 6; }
+template int spec_shift<4>();
+"#;
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(15 + 10)
+    );
+}

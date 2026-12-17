@@ -588,7 +588,7 @@ impl ProgramLowering<'_> {
 
     /// The other declarations of namespace-scope `e`'s name in its
     /// namespace, `extern "C"` blocks seen through.
-    fn namespace_redeclarations(&mut self, e: EntityId) -> Vec<EntityId> {
+    pub(crate) fn namespace_redeclarations(&mut self, e: EntityId) -> Vec<EntityId> {
         let name = self.sema.entity(e).name.clone();
         let mut scope = self.sema.entity(e).parent;
         while let Some(s) = scope
@@ -848,7 +848,13 @@ impl ProgramLowering<'_> {
             Arg::Value(v) | Arg::Written(v, _) => match *v {
                 Value::Integer(bits, ty) => Some(LinkedArg::Integer(bits, self.describe_type(ty)?)),
                 Value::Null => Some(LinkedArg::Null),
-                Value::Address(_) | Value::Object(_) => None,
+                Value::Address(e) => {
+                    let key = self
+                        .variable_linkage(e)
+                        .or_else(|| self.function_linkage(e))?;
+                    Some(LinkedArg::Address(key))
+                }
+                Value::Object(_) => None,
             },
             Arg::Type(t) => Some(LinkedArg::Type(self.describe_type(*t)?)),
             Arg::Pack(items) => {
@@ -918,6 +924,24 @@ impl ProgramLowering<'_> {
                 Some(Arg::Value(Value::Integer(*bits, t)))
             }
             LinkedArg::Null => Some(Arg::Value(Value::Null)),
+            LinkedArg::Address(key) => {
+                for i in 0..self.sema.entities.len() {
+                    let e = EntityId(i as u32);
+                    let matched = match self.sema.entity(e).kind {
+                        EntityKind::Variable(_) => {
+                            self.variable_linkage(e).as_deref() == Some(key.as_str())
+                        }
+                        EntityKind::Function(_) => {
+                            self.function_linkage(e).as_deref() == Some(key.as_str())
+                        }
+                        _ => false,
+                    };
+                    if matched {
+                        return Some(Arg::Value(Value::Address(e)));
+                    }
+                }
+                None
+            }
             LinkedArg::Type(ty) => Some(Arg::Type(self.materialize_type(ty)?)),
             LinkedArg::Pack(items) => {
                 let mut out = Vec::with_capacity(items.len());
@@ -1091,9 +1115,10 @@ fn normalize_alt_token(text: &str, is_ident: bool) -> (&str, bool) {
     }
 }
 
-/// Resolves scope entities reachable through `target` (following aliases,
-/// typedefs, and template specializations to their underlying record or
-/// class template so member lookup finds nested templates).
+/// Resolves scope entities reachable through `target` (following aliases and
+/// typedefs to their underlying concrete record or class template so member
+/// lookup finds nested templates without leaking primary-template members into
+/// concrete specializations).
 fn qualifier_scopes(sema: &mut crate::sema::Sema, target: EntityId) -> Vec<EntityId> {
     let mut scopes = Vec::new();
     for c in sema.follow(target) {
@@ -1103,32 +1128,20 @@ fn qualifier_scopes(sema: &mut crate::sema::Sema, target: EntityId) -> Vec<Entit
                 let resolved = sema.resolve_type(&a.ty, &ctx);
                 let canon = sema.canonical(resolved);
                 match sema.ty(canon).clone() {
-                    crate::sema::Type::Record(r) => {
-                        scopes.push(r);
-                        if let EntityKind::Record(rec) = &sema.entity(r).kind
-                            && let Some(tpl) = rec.template
-                        {
-                            scopes.push(tpl);
-                        }
-                    }
+                    crate::sema::Type::Record(r) => scopes.push(r),
                     crate::sema::Type::Specialization {
                         template, aliased, ..
                     } => {
-                        scopes.push(template);
                         if let Some(aliased) = aliased {
                             let ac = sema.canonical(aliased);
                             if let crate::sema::Type::Record(r) = sema.ty(ac) {
                                 scopes.push(*r);
+                                continue;
                             }
                         }
+                        scopes.push(template);
                     }
                     _ => {}
-                }
-            }
-            EntityKind::Record(rec) => {
-                scopes.push(c);
-                if let Some(tpl) = rec.template {
-                    scopes.push(tpl);
                 }
             }
             _ => scopes.push(c),
@@ -1137,14 +1150,21 @@ fn qualifier_scopes(sema: &mut crate::sema::Sema, target: EntityId) -> Vec<Entit
     scopes
 }
 
-/// Whether `name` (optionally qualified by `qual_chain`, with `global_qual`
-/// for a leading `::`) resolves in `lookup_scope` to a template, concept, C++
-/// cast, or compiler built-in template that opens a `<...>` template argument
-/// list. When `restrict_params_of` is `Some(fn_scope)`, template parameters
-/// belonging to `fn_scope` that are not yet in `tpl_params` are ignored so an
-/// in-progress parameter declaration cannot shadow an outer name.
+enum OpenerKind {
+    None,
+    Template,
+    Concept(String),
+}
+
+/// Resolves `name` (optionally qualified by `qual_chain`, with `global_qual`
+/// for a leading `::`) in `lookup_scope` to determine whether it opens a
+/// `<...>` template argument list (and its canonical qualified spelling when
+/// it names a concept). When `restrict_params_of` is `Some(fn_scope)`,
+/// template parameters belonging to `fn_scope` that are not yet in `tpl_params`
+/// are ignored so an in-progress parameter declaration cannot shadow an outer
+/// name.
 #[allow(clippy::too_many_arguments)]
-fn is_template_opener(
+fn classify_opener(
     sema: &mut crate::sema::Sema,
     lookup_scope: EntityId,
     restrict_params_of: Option<EntityId>,
@@ -1154,9 +1174,9 @@ fn is_template_opener(
     prev_prev: &str,
     tpl_params: &[(String, usize)],
     fn_params: &[(String, usize)],
-) -> bool {
+) -> OpenerKind {
     if prev_prev == "template" {
-        return true;
+        return OpenerKind::Template;
     }
     if !global_qual && qual_chain.is_empty() {
         if matches!(
@@ -1164,10 +1184,10 @@ fn is_template_opener(
             "static_cast" | "reinterpret_cast" | "const_cast" | "dynamic_cast"
         ) || crate::parser::BUILTIN_TEMPLATES.contains(&name)
         {
-            return true;
+            return OpenerKind::Template;
         }
         if fn_params.iter().any(|(n, _)| n == name) {
-            return false;
+            return OpenerKind::None;
         }
     }
     let lookup_unqualified = |sema: &mut crate::sema::Sema, ident: &str| -> Vec<EntityId> {
@@ -1195,7 +1215,7 @@ fn is_template_opener(
         } else {
             let mut it = qual_chain.iter();
             let Some(&first) = it.next() else {
-                return false;
+                return OpenerKind::None;
             };
             lookup_unqualified(sema, first)
         };
@@ -1221,21 +1241,33 @@ fn is_template_opener(
         }
         out
     };
-    found.into_iter().any(|e| {
-        sema.follow(e)
-            .into_iter()
-            .any(|c| match &sema.entity(c).kind {
-                EntityKind::Concept => true,
-                EntityKind::Record(r) => r.parameters.is_some() || r.template.is_some(),
-                EntityKind::Alias(a) => a.parameters.is_some(),
-                EntityKind::Variable(v) => v.parameters.is_some(),
-                EntityKind::Function(f) => f.parameters.is_some(),
-                EntityKind::TemplateParameter(tp) => {
-                    tp.kind == crate::sema::ParameterKind::Template
+    let mut is_template = false;
+    for e in found {
+        for c in sema.follow(e) {
+            match &sema.entity(c).kind {
+                EntityKind::Concept => {
+                    return OpenerKind::Concept(sema.qualified_spelling(c));
                 }
-                _ => false,
-            })
-    })
+                EntityKind::Record(r) if r.parameters.is_some() || r.template.is_some() => {
+                    is_template = true;
+                }
+                EntityKind::Alias(a) if a.parameters.is_some() => is_template = true,
+                EntityKind::Variable(v) if v.parameters.is_some() => is_template = true,
+                EntityKind::Function(f) if f.parameters.is_some() => is_template = true,
+                EntityKind::TemplateParameter(tp)
+                    if tp.kind == crate::sema::ParameterKind::Template =>
+                {
+                    is_template = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    if is_template {
+        OpenerKind::Template
+    } else {
+        OpenerKind::None
+    }
 }
 
 fn canonicalize_tokens(
@@ -1272,7 +1304,7 @@ fn canonicalize_tokens(
             // enclosing scope outside the function template (`template<C<...> C>`).
             let lookup_scope = if !in_args { outer_scope } else { scope };
             let restrict = leading_concept.then_some(scope);
-            if is_template_opener(
+            let opener = classify_opener(
                 sema,
                 lookup_scope,
                 restrict,
@@ -1282,7 +1314,17 @@ fn canonicalize_tokens(
                 prev_prev,
                 tpl_params,
                 fn_params,
-            ) {
+            );
+            if !matches!(opener, OpenerKind::None) {
+                if let OpenerKind::Concept(canonical_name) = opener {
+                    // Replace the written qualifier tokens + concept name with
+                    // the concept's canonical qualified spelling (`N::C` == `C`).
+                    let written_len = usize::from(global_qual) + qual_chain.len() * 2 + 1;
+                    if parts.len() >= written_len {
+                        parts.truncate(parts.len() - written_len);
+                        parts.push(canonical_name);
+                    }
+                }
                 let paren_depth = angle_stack.len();
                 let before_depth = *angle_stack.last().expect("non-empty");
                 let mut saved = qual_chain.clone();
@@ -1350,7 +1392,7 @@ fn canonicalize_tokens(
             }
         }
         // Maintain the active qualifier chain (`::ns::Outer<int>::`) leading
-        // into the current identifier for `is_template_opener`.
+        // into the current identifier for `classify_opener`.
         if text == "::" {
             if let Some((g, chain)) = closed_for_scope {
                 global_qual = g;
@@ -1368,6 +1410,25 @@ fn canonicalize_tokens(
         prev_prev = prev;
         prev = text;
         prev_ident = is_ident;
+    }
+    // Canonicalize a bare type-constraint concept with no `<...>` arguments
+    // (`template<C T>` vs `template<N::C U>`).
+    if leading_concept
+        && !in_args
+        && prev_ident
+        && let OpenerKind::Concept(canonical_name) = classify_opener(
+            sema,
+            outer_scope,
+            Some(scope),
+            global_qual,
+            &qual_chain,
+            prev,
+            prev_prev,
+            tpl_params,
+            fn_params,
+        )
+    {
+        return canonical_name;
     }
     parts.join(" ")
 }

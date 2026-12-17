@@ -6889,6 +6889,8 @@ extern "C++" {
 extern char* strrchr(char* s, int c) __asm("strrchr");
 extern const char* strrchr(const char* s, int c) __asm("strrchr");
 extern const char* find_last(const char* s, int c) __asm("strrchr");
+extern const char* find_last_late(const char* s, int c);
+extern const char* find_last_late(const char* s, int c) __asm("strrchr");
 }
 }
 int main() {
@@ -6896,7 +6898,11 @@ int main() {
     const char* path = "/usr/local/bin/tool";
     const char* slash = strrchr(path, '/');
     const char* aliased = find_last(path, '/');
-    return local + (slash ? (int)(slash - path) : -1) + (aliased == slash ? 1 : 0);
+    const char* late = find_last_late(path, '/');
+    return local
+        + (slash ? (int)(slash - path) : -1)
+        + (aliased == slash ? 1 : 0)
+        + (late == slash ? 2 : 0);
 }
 "#,
     );
@@ -6986,11 +6992,18 @@ int main() {
     int a = __builtin_clz(0x00100000u);
     int b = __builtin_ctz(0x00100000u);
     int c = __builtin_popcount(0b101101u);
-    int d = __builtin_ctzg(0u, 32);
-    int e = __builtin_clzg(0u, 32);
+    int side = 0;
+    auto bump = [&]() {
+        side += 1;
+        return 32;
+    };
+    int d = __builtin_ctzg(0u, bump());
+    int e = __builtin_clzg(0u, bump());
+    int d2 = __builtin_ctzg(4u, bump());
+    int e2 = __builtin_clzg(4u, bump());
     unsigned short s = __builtin_bswap16(0x1234u);
     unsigned int w = __builtin_bswap32(0x12345678u);
-    return (y + a + b + c + d + e + (s == 0x3412u ? 1 : 0) + (w == 0x78563412u ? 2 : 0)) % 251;
+    return (y + a + b + c + d + e + d2 + e2 + side + (s == 0x3412u ? 1 : 0) + (w == 0x78563412u ? 2 : 0)) % 251;
 }
 "#,
     );

@@ -551,26 +551,42 @@ impl Body<'_, '_> {
     }
 
     /// The unmangled C `asm("...")` symbol label of namespace-scope
-    /// declaration `f`, if any (as glibc's `<string.h>` and `<wchar.h>`
-    /// write for their `extern "C++"` overloads of `strrchr`, `memchr`, etc.).
-    fn c_asm_label(&self, f: EntityId) -> Option<&str> {
-        let entity = self.p.sema.entity(f);
-        let at_ns = entity.parent.is_some_and(|p| {
-            matches!(
-                self.p.sema.entity(p).kind,
-                EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_)
-            )
-        });
-        if !at_ns {
-            return None;
+    /// declaration `f` or any matching same-signature redeclaration in the
+    /// same namespace (as glibc's `<string.h>` and `<wchar.h>` write for their
+    /// `extern "C++"` overloads of `strrchr`, `memchr`, etc.).
+    fn c_asm_label(&mut self, f: EntityId) -> Option<String> {
+        let asm_of = |sema: &crate::sema::Sema, e: EntityId| -> Option<String> {
+            let entity = sema.entity(e);
+            let at_ns = entity.parent.is_some_and(|p| {
+                matches!(
+                    sema.entity(p).kind,
+                    EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_)
+                )
+            });
+            if !at_ns {
+                return None;
+            }
+            match &entity.kind {
+                EntityKind::Function(func) => func
+                    .asm_label
+                    .as_deref()
+                    .filter(|s| !s.is_empty() && !s.starts_with("_Z") && !s.starts_with('?'))
+                    .map(str::to_string),
+                _ => None,
+            }
+        };
+        if let Some(label) = asm_of(self.p.sema, f) {
+            return Some(label);
         }
-        match &entity.kind {
-            EntityKind::Function(func) => func
-                .asm_label
-                .as_deref()
-                .filter(|s| !s.is_empty() && !s.starts_with("_Z") && !s.starts_with('?')),
-            _ => None,
+        let sig = self.p.sema.signature(f)?;
+        for g in self.p.namespace_redeclarations(f) {
+            if let Some(label) = asm_of(self.p.sema, g)
+                && self.p.sema.signature(g).as_ref() == Some(&sig)
+            {
+                return Some(label);
+            }
         }
+        None
     }
 
     /// The name a call of the C function `f`, of type `ft`, uses: its bridge
@@ -586,11 +602,7 @@ impl Body<'_, '_> {
     ) -> Result<String> {
         let name = self
             .bridge_target(f)
-            .or_else(|| {
-                self.c_asm_label(f)
-                    .filter(|s| !s.starts_with("__isoc"))
-                    .map(str::to_string)
-            })
+            .or_else(|| self.c_asm_label(f).filter(|s| !s.starts_with("__isoc")))
             .unwrap_or_else(|| self.p.sema.entity(f).name.to_string());
         if self.p.program.declarations.iter().any(|d| d.name == name) {
             return Ok(name);

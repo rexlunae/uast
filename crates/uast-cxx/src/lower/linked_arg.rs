@@ -6,6 +6,7 @@ use super::linked_type::LinkedType;
 pub(crate) enum LinkedArg {
     Integer(i128, LinkedType),
     Null,
+    Address(String),
     Type(LinkedType),
     Pack(Vec<LinkedArg>),
 }

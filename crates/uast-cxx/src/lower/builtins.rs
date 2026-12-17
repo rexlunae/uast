@@ -542,6 +542,9 @@ impl Body<'_, '_> {
                     };
                     if let Some(fallback) = zero_fallback {
                         let fb = self.value_as(fallback, int, at, out)?;
+                        // Evaluate the fallback unconditionally so its side
+                        // effects run even when the input is nonzero.
+                        let fb = self.kept(fb, int_vt, out);
                         out.push(Statement::If {
                             condition: binary(BinaryOp::Equal, v, zero_v),
                             then_body: vec![Statement::Assign {
