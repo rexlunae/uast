@@ -32,6 +32,11 @@ impl Body<'_, '_> {
             .iter()
             .any(|d| d.name == function)
         {
+            if !self.p.reserved_externals.contains(function)
+                && !self.p.names.insert(function.into())
+            {
+                self.p.collided_externals.insert(function.into());
+            }
             self.p.program.declarations.push(Declaration {
                 name: function.into(),
                 parameters: parameters

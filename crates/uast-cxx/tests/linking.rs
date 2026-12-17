@@ -604,3 +604,374 @@ int bump_other() {
         ],
     );
 }
+
+#[test]
+fn explicitly_instantiated_function_template_links_across_units() {
+    const HEADER: &str = r#"
+#pragma once
+namespace ns {
+struct State { int x; };
+struct Policy { int delta; };
+template <bool Flag>
+void update(State& s, const Policy& p);
+extern template void update<true>(State& s, const Policy& p);
+extern template void update<false>(State& s, const Policy& p);
+}
+"#;
+    const MAIN: &str = r#"
+#include "tpl.h"
+int main() {
+    ns::State s{10};
+    ns::Policy p{3};
+    ns::update<true>(s, p);
+    ns::update<false>(s, p);
+    return s.x;
+}
+"#;
+    const IMPL: &str = r#"
+#include "tpl.h"
+namespace ns {
+template <bool Flag>
+void update(State& s, const Policy& __restrict p) {
+    if constexpr (Flag) {
+        s.x += p.delta * 2;
+    } else {
+        s.x += p.delta;
+    }
+}
+template void update<true>(State& s, const Policy& p);
+template void update<false>(State& s, const Policy& p);
+}
+"#;
+    assert_eq!(
+        evaluated(&[("tpl.h", HEADER), ("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(19)
+    );
+}
+
+#[test]
+fn verbose_abort_stays_builtin_even_when_defined_elsewhere() {
+    const MAIN: &str = r#"
+namespace std {
+inline namespace __Cr {
+[[noreturn]] void __libcpp_verbose_abort(const char*, ...) noexcept;
+}
+}
+int helper();
+int main() {
+    int x = helper();
+    if (x < 0) {
+        ::std::__libcpp_verbose_abort("%s", "unreachable");
+    }
+    return x;
+}
+"#;
+    const OTHER: &str = r#"
+namespace std {
+inline namespace __Cr {
+void __libcpp_verbose_abort(const char*, ...) noexcept {}
+}
+}
+int helper() { return 42; }
+"#;
+    assert_eq!(evaluated(&[("main.cc", MAIN), ("other.cc", OTHER)]), Ok(42));
+}
+
+#[test]
+fn function_template_overloads_and_static_linkage_stay_distinct_across_units() {
+    // 1. Distinct non-type template parameter types (`int` vs `long`) and
+    //    distinct `requires` constraints must not collide across units.
+    // 2. A template first declared `static` keeps internal linkage even when
+    //    its later definition omits `static`, so it must not satisfy an
+    //    external call from another unit.
+    const MAIN: &str = r#"
+template <long N> int pick();
+template <class T> requires (sizeof(T) == 8) int constrained(T v);
+template <int N> int shared_fn();
+int main() {
+    return pick<1L>() + constrained<long long>(3) + shared_fn<2>();
+}
+"#;
+    const FIRST: &str = r#"
+template <int N> int pick() { return 100; }
+template int pick<1>();
+template <class T> requires (sizeof(T) == 4) int constrained(T v) { return 200 + (int)v; }
+template int constrained<int>(int);
+template <int N> static int shared_fn();
+template <int N> int shared_fn() { return 99; }
+int local_use() { return shared_fn<2>(); }
+"#;
+    const SECOND: &str = r#"
+template <long M> int pick() { return 20; }
+template int pick<1L>();
+template <class U> requires (sizeof(U) == 8) int constrained(U v) { return 10 + (int)v; }
+template int constrained<long long>(long long);
+template <int K> int shared_fn() { return K + 5; }
+template int shared_fn<2>();
+"#;
+    assert_eq!(
+        evaluated(&[
+            ("main.cc", MAIN),
+            ("first.cc", FIRST),
+            ("second.cc", SECOND)
+        ]),
+        Ok(20 + 13 + 7)
+    );
+}
+
+#[test]
+fn template_identity_normalizes_decltype_trailing_requires_and_concept_names() {
+    // 1. Renamed parameter in a dependent `decltype(...)` return type links.
+    // 2. A `static` overload with a different trailing `requires` clause does
+    //    not hide the public overload, whereas a `static` redeclaration with
+    //    the same trailing `requires` clause still keeps internal linkage.
+    // 3. A concept named the same as its template parameter (`template<C C>`)
+    //    links against `template<C T>`.
+    const MAIN: &str = r#"
+template <class T> concept C = true;
+template <class T> auto add(T x) -> decltype(x + x);
+template <class T> int pick_trail(T) requires (sizeof(T) == 8);
+template <class T> int hidden_trail(T) requires (sizeof(T) == 8);
+template <C C> int same_concept();
+int main() {
+    return add(21) + pick_trail(1LL) + hidden_trail(1LL) + same_concept<int>();
+}
+"#;
+    const FIRST: &str = r#"
+template <class T> concept C = true;
+template <class U> auto add(U y) -> decltype(y + y) { return y + y; }
+template int add<int>(int);
+template <class T> static int pick_trail(T) requires (sizeof(T) == 4);
+template <class T> int pick_trail(T) requires (sizeof(T) == 8) { return 10; }
+template int pick_trail<long long>(long long);
+template <class T> static int hidden_trail(T) requires (sizeof(T) == 8);
+template <class T> int hidden_trail(T) requires (sizeof(T) == 8) { return 99; }
+int local_hidden() { return hidden_trail(1LL); }
+template <C T> int same_concept() { return 7; }
+template int same_concept<int>();
+"#;
+    const SECOND: &str = r#"
+template <class U> int hidden_trail(U) requires (sizeof(U) == 8) { return 5; }
+template int hidden_trail<long long>(long long);
+"#;
+    assert_eq!(
+        evaluated(&[
+            ("main.cc", MAIN),
+            ("first.cc", FIRST),
+            ("second.cc", SECOND)
+        ]),
+        Ok(42 + 10 + 5 + 7)
+    );
+}
+
+#[test]
+fn template_identity_handles_unicode_decltype_pointer_quals_and_angle_closers() {
+    // 1. Unicode parameter names in dependent `decltype(...)` link without panicking.
+    // 2. `T* const*` and `const T**` stay distinct overloads across units.
+    // 3. `requires C<Box<T>>` and `requires C<Box<T> >` link as identical constraints.
+    const MAIN: &str = r#"
+template <class T> struct Box {};
+template <class T> concept C = true;
+template <class T> auto twice(T é) -> decltype(é + é);
+template <class T> int ptr_pick(const T**);
+template <class T> int spaced(T v) requires C<Box<T>>;
+int main() {
+    const int x = 1;
+    const int* px = &x;
+    const int** ppx = &px;
+    return twice(3) + ptr_pick<int>(ppx) + spaced(4);
+}
+"#;
+    const IMPL: &str = r#"
+template <class T> struct Box {};
+template <class T> concept C = true;
+template <class U> auto twice(U ö) -> decltype(ö + ö) { return ö + ö; }
+template int twice<int>(int);
+template <class T> int ptr_pick(T* const*) { return 100; }
+template int ptr_pick<int>(int* const*);
+template <class T> int ptr_pick(const T**) { return 20; }
+template int ptr_pick<int>(const int**);
+template <class U> int spaced(U w) requires C<Box<U> > { return w + 5; }
+template int spaced<int>(int);
+"#;
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(6 + 20 + 9)
+    );
+}
+
+#[test]
+fn unused_asm_alias_does_not_rename_library_export() {
+    const LIB: &str = r#"
+extern int host_api() asm("api");
+int api() { return 7; }
+"#;
+    let mut units = units_of(&[("lib.cc", LIB)]);
+    let lowered = uast_cxx::lower::lower_library(&mut units).unwrap();
+    assert_eq!(lowered.exported, vec!["api".to_string()]);
+}
+
+#[test]
+fn raw_string_literals_in_dependent_decltype_stay_distinct() {
+    const MAIN: &str = r####"
+extern int picked;
+template <class T> auto pick_raw(T t) -> decltype(t + &R"q("a<b<c> >")q");
+template <class T> auto pick_plain(T t) -> decltype(t + &"ab");
+int main() {
+    auto p = pick_raw(0);
+    auto q = pick_plain(0);
+    return (int)sizeof(*p) + (int)sizeof(*q) + picked;
+}
+"####;
+    const IMPL: &str = r####"
+int picked = 0;
+template <class T> auto pick_raw(T t) -> decltype(t + &R"q("a<b<c>>")q") {
+    picked += 100;
+    return t + &R"q("a<b<c>>")q";
+}
+template const char (*pick_raw<int>(int))[10];
+template <class U> auto pick_raw(U u) -> decltype(u + &R"q("a<b<c> >")q") {
+    picked += 20;
+    return u + &R"q("a<b<c> >")q";
+}
+template const char (*pick_raw<int>(int))[11];
+template <class T> auto pick_plain(T t) -> decltype(t + &"a") {
+    picked += 1000;
+    return t + &"a";
+}
+template const char (*pick_plain<int>(int))[2];
+template <class U> auto pick_plain(U u) -> decltype(u + &"ab") {
+    picked += 30;
+    return u + &"ab";
+}
+template const char (*pick_plain<int>(int))[3];
+"####;
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(11 + 3 + 20 + 30)
+    );
+}
+
+#[test]
+fn alternative_operators_and_nested_angles_across_logical_ops_link() {
+    const MAIN: &str = r#"
+template <bool> struct A {};
+template <class> struct B {};
+template <class> struct C {};
+template <class T> auto alt_op(T x) -> decltype(sizeof(x bitand 1), x + x);
+template <class T> auto nested_angles(T x) -> decltype(sizeof(C<B<A<sizeof(T) && true>>>), x + x);
+int main() {
+    return alt_op(3) + nested_angles(4);
+}
+"#;
+    const IMPL: &str = r#"
+template <bool> struct A {};
+template <class> struct B {};
+template <class> struct C {};
+template <class U> auto alt_op(U y) -> decltype(sizeof(y & 1), y + y) { return y + y; }
+template int alt_op<int>(int);
+template <class U> auto nested_angles(U y) -> decltype(sizeof(C<B<A<sizeof(U) and true> >>), y + y) { return y + y + 10; }
+template int nested_angles<int>(int);
+"#;
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(6 + 18)
+    );
+}
+
+#[test]
+fn unrelated_namespace_template_and_builtin_templates_keep_angle_matching_accurate() {
+    // 1. An unrelated template `unrelated::N` in only one unit must not make
+    //    value parameter `N` look like a template opener before `<` and split `>>`.
+    // 2. Built-in templates like `__type_pack_element<0, T>` must be recognized
+    //    as template openers so `>>` and `> >` match across units.
+    const MAIN: &str = r#"
+template <class T> concept C = true;
+template <int N> requires (N == 4 || N < 8 && N < 9 && N >> 1 == 2) int shift_ok();
+template <class T> int pack_el(T) requires C<__type_pack_element<0, T>>;
+int main() {
+    return shift_ok<4>() + pack_el(1);
+}
+"#;
+    const IMPL: &str = r#"
+namespace unrelated { template <class> struct N {}; }
+template <class T> concept C = true;
+template <int N> requires (N == 4 || N < 8 && N < 9 && N >> 1 == 2) int shift_ok() { return N + 3; }
+template int shift_ok<4>();
+template <class U> int pack_el(U v) requires C<__type_pack_element<0, U> > { return v + 9; }
+template int pack_el<int>(int);
+"#;
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(7 + 10)
+    );
+}
+
+#[test]
+fn nested_member_templates_alias_qualifiers_and_same_named_constrained_params_link() {
+    const MAIN: &str = r#"
+template <class T> struct Box {};
+template <class T> struct Outer { template <class U> struct Inner {}; };
+using OuterInt = Outer<int>;
+template <class T> concept Any = true;
+template <class T, class U> concept Pair = true;
+template <class T> int member_tpl(T) requires Any<Outer<int>::Inner<T>>;
+template <class T> int alias_tpl(T) requires Any<OuterInt::Inner<T>>;
+template <Pair<Box<int>> Pair> int same_param(Pair);
+int main() {
+    return member_tpl(1) + alias_tpl(2) + same_param(3);
+}
+"#;
+    const IMPL: &str = r#"
+template <class T> struct Box {};
+template <class T> struct Outer { template <class U> struct Inner {}; };
+using OuterInt = Outer<int>;
+template <class T> concept Any = true;
+template <class T, class U> concept Pair = true;
+template <class U> int member_tpl(U v) requires Any<Outer<int>::Inner<U> > { return v + 10; }
+template int member_tpl<int>(int);
+template <class U> int alias_tpl(U v) requires Any<OuterInt::Inner<U> > { return v + 20; }
+template int alias_tpl<int>(int);
+template <Pair<Box<int> > T> int same_param(T v) { return v + 30; }
+template int same_param<int>(int);
+"#;
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(11 + 22 + 33)
+    );
+}
+
+#[test]
+fn qualified_concept_and_specialization_value_member_link() {
+    // 1. Qualified `N::Good<U>` and unqualified `Good<T>` concept constraints link.
+    // 2. A concrete specialization's value member `M` does not pick up a
+    //    same-named member template from its primary template.
+    const MAIN: &str = r#"
+namespace N {
+template <class T> concept Good = true;
+template <class T> int with_concept(T v) requires Good<T>;
+}
+template <class T> struct Box { static constexpr int M = 4; };
+using IntBox = Box<int>;
+template <int K> requires (K == 4 || IntBox::M < 8 && IntBox::M < 9 && IntBox::M >> 1 == 2) int spec_shift();
+int main() {
+    return N::with_concept(5) + spec_shift<4>();
+}
+"#;
+    const IMPL: &str = r#"
+namespace N {
+template <class T> concept Good = true;
+template <class U> int with_concept(U v) requires N::Good<U> { return v + 10; }
+template int with_concept<int>(int);
+}
+template <class T> struct Box { template <class> struct M {}; };
+template <> struct Box<int> { static constexpr int M = 4; };
+using IntBox = Box<int>;
+template <int K> requires (K == 4 || IntBox::M < 8 && IntBox::M < 9 && IntBox::M >> 1 == 2) int spec_shift() { return K + 6; }
+template int spec_shift<4>();
+"#;
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(15 + 10)
+    );
+}

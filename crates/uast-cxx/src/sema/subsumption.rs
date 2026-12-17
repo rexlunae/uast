@@ -72,6 +72,9 @@ impl Sema {
         if let Some(tokens) = self.constraint_of(e) {
             parts.push(self.normalize(tokens, &mapping, header));
         }
+        if let Some(tokens) = self.trailing_constraint_of(e) {
+            parts.push(self.normalize(tokens, &mapping, header));
+        }
         Normal::And(parts)
     }
 

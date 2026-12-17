@@ -62,7 +62,7 @@ pub(crate) struct ProgramLowering<'s> {
     /// initializes them statically; then the rest.
     initializers: Vec<(bool, usize, usize, String)>,
     /// Every name given to a function or global.
-    names: HashSet<String>,
+    pub(crate) names: HashSet<String>,
     /// For each base a function or global was named from, the number
     /// put after it in the last name given so (1 for the base alone).
     name_numbers: HashMap<String, usize>,
@@ -161,6 +161,12 @@ pub(crate) struct ProgramLowering<'s> {
     /// put after the name in the last name given one so (1 for the name
     /// alone).
     pub(crate) member_numbers: HashMap<(uast_semantic::TypeId, String), usize>,
+    /// External declaration names pre-reserved on a retry pass so generated
+    /// C++ function names (`fresh`) do not collide with emitted declarations.
+    pub(crate) reserved_externals: HashSet<String>,
+    /// External declaration names that collided with an already-allocated C++
+    /// function name during this pass and must be reserved on retry.
+    pub(crate) collided_externals: HashSet<String>,
 }
 
 impl<'s> ProgramLowering<'s> {
@@ -213,16 +219,65 @@ impl<'s> ProgramLowering<'s> {
             function_names: HashMap::new(),
             member_names: HashSet::new(),
             member_numbers: HashMap::new(),
+            reserved_externals: HashSet::new(),
+            collided_externals: HashSet::new(),
         }
     }
 
-    /// Lowers the entry function and every function it may call.
-    pub(crate) fn run(self, entry: &str) -> Result<Lowered> {
-        let unit = self.unit;
-        self.lower_all(entry).map_err(|e| e.in_unit(unit))
+    /// Recovers the translation units in unit order for a retry pass.
+    fn into_units(mut self) -> Vec<&'s mut Sema> {
+        self.parked[self.unit] = Some(self.sema);
+        self.parked
+            .into_iter()
+            .map(|u| u.expect("every unit present"))
+            .collect()
     }
 
-    fn lower_all(mut self, entry: &str) -> Result<Lowered> {
+    /// Rebuilds a fresh lowering over the same units and `lower_classes` state,
+    /// with `reserved` external symbol names kept out of `fresh`.
+    fn retry_with_reserved(self, reserved: &HashSet<String>) -> Self {
+        let typed = self.typed;
+        let unkept = self.unkept.clone();
+        let declining = Rc::clone(&self.declining);
+        let kept = Rc::clone(&self.kept);
+        let first_kept = Rc::clone(&self.first_kept);
+        let holding_bytes = Rc::clone(&self.holding_bytes);
+        declining.take();
+        kept.take();
+        holding_bytes.take();
+        let mut next = Self::new(self.into_units());
+        next.typed = typed;
+        next.unkept = unkept;
+        next.declining = declining;
+        next.kept = kept;
+        next.first_kept = first_kept;
+        next.holding_bytes = holding_bytes;
+        next.reserved_externals = reserved.clone();
+        next.names.extend(reserved.iter().cloned());
+        next
+    }
+
+    /// Lowers the entry function and every function it may call.
+    pub(crate) fn run(mut self, entry: &str) -> Result<Lowered> {
+        let mut reserved = HashSet::new();
+        loop {
+            let unit = self.unit;
+            let result = self.lower_all(entry).map_err(|e| e.in_unit(unit))?;
+            let newly_collided: Vec<String> = self
+                .collided_externals
+                .iter()
+                .filter(|n| !reserved.contains(*n))
+                .cloned()
+                .collect();
+            if newly_collided.is_empty() {
+                return Ok(result);
+            }
+            reserved.extend(newly_collided);
+            self = self.retry_with_reserved(&reserved);
+        }
+    }
+
+    fn lower_all(&mut self, entry: &str) -> Result<Lowered> {
         let mut found = None;
         for unit in 0..self.parked.len() {
             if found.is_some() {
@@ -255,12 +310,26 @@ impl<'s> ProgramLowering<'s> {
     /// entry. A library whose globals need code run before its first
     /// call (a dynamic initializer) is refused: no Rust code runs before
     /// a function of the library is called.
-    pub(crate) fn run_library(self) -> Result<Lowered> {
-        let unit = self.unit;
-        self.lower_library().map_err(|e| e.in_unit(unit))
+    pub(crate) fn run_library(mut self) -> Result<Lowered> {
+        let mut reserved = HashSet::new();
+        loop {
+            let unit = self.unit;
+            let result = self.lower_library().map_err(|e| e.in_unit(unit))?;
+            let newly_collided: Vec<String> = self
+                .collided_externals
+                .iter()
+                .filter(|n| !reserved.contains(*n))
+                .cloned()
+                .collect();
+            if newly_collided.is_empty() {
+                return Ok(result);
+            }
+            reserved.extend(newly_collided);
+            self = self.retry_with_reserved(&reserved);
+        }
     }
 
-    fn lower_library(mut self) -> Result<Lowered> {
+    fn lower_library(&mut self) -> Result<Lowered> {
         let mut exported = vec![];
         for unit in 0..self.parked.len() {
             let roots = self.in_unit(unit, |p| Ok(p.library_roots()))?;
@@ -496,7 +565,7 @@ impl<'s> ProgramLowering<'s> {
     /// and every global initializer, and gives the program with the
     /// initializers that were not run from an entry.
     #[allow(clippy::type_complexity)]
-    fn finish(mut self, name: String) -> Result<(Lowered, Vec<(bool, usize, usize, String)>)> {
+    fn finish(&mut self, name: String) -> Result<(Lowered, Vec<(bool, usize, usize, String)>)> {
         // Every global with an initializer runs it, used or not: it may
         // have effects.
         for unit in 0..self.parked.len() {
@@ -514,11 +583,11 @@ impl<'s> ProgramLowering<'s> {
                 self.program.functions.push(function);
             }
             let known = (self.tags.len(), self.dispatchers.len());
-            let made = Body::dispatchers(&mut self)?;
+            let made = Body::dispatchers(self)?;
             if self.queue.is_empty() && known == (self.tags.len(), self.dispatchers.len()) {
                 self.state_dispatch(&made);
                 self.program.functions.extend(made);
-                let found = Body::virtual_base_functions(&mut self)?;
+                let found = Body::virtual_base_functions(self)?;
                 self.program.functions.extend(found);
                 break;
             }
@@ -573,7 +642,7 @@ impl<'s> ProgramLowering<'s> {
         }
         Ok((
             Lowered {
-                program: self.program,
+                program: std::mem::take(&mut self.program),
                 entry,
                 declined: vec![],
                 exported: vec![],

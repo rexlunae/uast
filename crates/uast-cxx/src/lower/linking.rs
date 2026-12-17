@@ -9,9 +9,12 @@
 //! with C linkage.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
+use super::linked_arg::LinkedArg;
+use super::linked_type::LinkedType;
 use super::{LowerError, ProgramLowering};
-use crate::sema::{EntityId, EntityKind, Type};
+use crate::sema::{Arg, EntityId, EntityKind, Env, Type, TypeId, Value};
 use crate::syntax::Definition;
 
 type Result<T> = std::result::Result<T, LowerError>;
@@ -111,6 +114,300 @@ impl ProgramLowering<'_> {
         let spelling = self.sema.qualified_spelling(f);
         let signature = self.sema.signature(f)?;
         Some(format!("fn {spelling} {signature:?}"))
+    }
+
+    /// The spelling another unit's declaration of function template `f`
+    /// matches by (for explicitly instantiated templates defined in another
+    /// translation unit), when `f` has external linkage and is not inside a
+    /// class template pattern.
+    pub(crate) fn function_template_linkage(&mut self, f: EntityId) -> Option<String> {
+        let EntityKind::Function(func) = self.sema.entity(f).kind.clone() else {
+            return None;
+        };
+        func.parameters?;
+        if self
+            .sema
+            .entity(f)
+            .parent
+            .is_some_and(|p| self.sema.in_template_pattern(p))
+            || self.unit_local(f)
+        {
+            return None;
+        }
+        let identity = self.template_identity(f)?;
+        if self.at_namespace_scope(f) {
+            // A redeclaration inherits `static` internal linkage from any
+            // matching earlier declaration of the same function template.
+            let mut redeclarations = vec![f];
+            for g in self.namespace_redeclarations(f) {
+                if matches!(self.sema.entity(g).kind, EntityKind::Function(_))
+                    && self.template_identity(g).as_deref() == Some(identity.as_str())
+                {
+                    redeclarations.push(g);
+                }
+            }
+            let is_static = |s: &crate::sema::Sema, g: EntityId| matches!(&s.entity(g).kind, EntityKind::Function(h) if h.is_static);
+            if redeclarations.iter().any(|g| is_static(self.sema, *g)) {
+                return None;
+            }
+        }
+        let spelling = self.sema.qualified_spelling(f);
+        Some(format!("tpl {spelling} {identity}"))
+    }
+
+    /// Position-normalized identity of function template `f`: its template
+    /// parameter kinds/types/packs/constraints, return type, ordinary function
+    /// signature, template-head `requires` constraint, and trailing `requires`
+    /// constraint, independent of template and function parameter names.
+    fn template_identity(&mut self, f: EntityId) -> Option<String> {
+        let EntityKind::Function(func) = self.sema.entity(f).kind.clone() else {
+            return None;
+        };
+        let params = func.parameters?;
+        let crate::syntax::TypeName::Function(ft) = &*func.ty else {
+            return None;
+        };
+        let tpl_params: Vec<(String, usize)> = params
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, p)| {
+                let name = self.sema.entity(*p).name.to_string();
+                (!name.is_empty()).then_some((name, idx))
+            })
+            .collect();
+        let fn_params: Vec<(String, usize)> = ft
+            .parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, p)| {
+                let name = p.name.as_deref()?;
+                (!name.is_empty()).then_some((name.to_string(), idx))
+            })
+            .collect();
+        let ctx = self.sema.context_of(f);
+        let was = std::mem::replace(&mut self.sema.parameters_by_place, true);
+        let mut tpl_parts = Vec::with_capacity(params.len());
+        for (idx, p) in params.iter().enumerate() {
+            // Inside template parameter `idx`'s own type-constraint or type,
+            // only earlier template parameters (`0..idx`) are in scope.
+            let prior_tpl: Vec<(String, usize)> = tpl_params
+                .iter()
+                .filter(|(_, i)| *i < idx)
+                .cloned()
+                .collect();
+            let EntityKind::TemplateParameter(tp) = self.sema.entity(*p).kind.clone() else {
+                self.sema.parameters_by_place = was;
+                return None;
+            };
+            let kind = match tp.kind {
+                crate::sema::ParameterKind::Type => {
+                    let constraint = self
+                        .sema
+                        .type_constraints
+                        .get(p)
+                        .cloned()
+                        .map(|r| normalize_type_constraint(self.sema, ctx.scope, r, &prior_tpl))
+                        .unwrap_or_default();
+                    format!("T({constraint})")
+                }
+                crate::sema::ParameterKind::Value => {
+                    let ty = tp
+                        .ty
+                        .as_ref()
+                        .map(|t| {
+                            let resolved = self.sema.resolve_type(t, &ctx);
+                            let c = self.sema.canonical(resolved);
+                            let u = self.sema.unqualified(c);
+                            self.spell_identity_type(u, ctx.scope, &prior_tpl, &[])
+                        })
+                        .unwrap_or_default();
+                    format!("V({ty})")
+                }
+                crate::sema::ParameterKind::Template => {
+                    let arity = self.sema.entity(*p).children.len();
+                    format!("TT({arity})")
+                }
+            };
+            if tp.pack {
+                tpl_parts.push(format!("{kind}..."));
+            } else {
+                tpl_parts.push(kind);
+            }
+        }
+        let ret_ty = self.sema.resolve_type(&ft.result, &ctx);
+        let ret_ty = self.sema.canonical(ret_ty);
+        let ret = self.spell_identity_type(ret_ty, ctx.scope, &tpl_params, &fn_params);
+        let mut param_types = Vec::with_capacity(ft.parameters.len());
+        for (idx, p) in ft.parameters.iter().enumerate() {
+            let t = self.sema.resolve_type(&p.ty, &ctx);
+            let t = self.sema.canonical(t);
+            let t = self.sema.unqualified(t);
+            let t = match self.sema.ty(t).clone() {
+                crate::sema::Type::ConstantArray { element, .. }
+                | crate::sema::Type::IncompleteArray(element) => {
+                    self.sema.intern(crate::sema::Type::Pointer(element))
+                }
+                crate::sema::Type::Function { .. } => {
+                    self.sema.intern(crate::sema::Type::Pointer(t))
+                }
+                _ => t,
+            };
+            let prior_fn: Vec<(String, usize)> = fn_params
+                .iter()
+                .filter(|(_, i)| *i < idx)
+                .cloned()
+                .collect();
+            param_types.push(self.spell_identity_type(t, ctx.scope, &tpl_params, &prior_fn));
+        }
+        self.sema.parameters_by_place = was;
+        let qualifiers = format!("{:?} {:?}", ft.qualifiers, ft.reference);
+        let head_requires = self
+            .sema
+            .constraints
+            .get(&f)
+            .cloned()
+            .map(|r| normalize_token_range(self.sema, ctx.scope, r, &tpl_params, &[]))
+            .unwrap_or_default();
+        let trailing_requires = func
+            .trailing_requires
+            .as_ref()
+            .map(|r| {
+                normalize_token_range(self.sema, ctx.scope, r.clone(), &tpl_params, &fn_params)
+            })
+            .unwrap_or_default();
+        Some(format!(
+            "<{}> -> {ret} ({param_types:?}, {}, {qualifiers}) req({head_requires}) treq({trailing_requires})",
+            tpl_parts.join(","),
+            ft.variadic,
+        ))
+    }
+
+    /// Spells `ty` for template linkage identity, normalizing bound template
+    /// and function parameter names inside dependent expressions (`decltype`,
+    /// dependent array bounds, dependent template arguments) while keeping
+    /// non-parameter names distinct.
+    fn spell_identity_type(
+        &mut self,
+        ty: crate::sema::TypeId,
+        scope: EntityId,
+        tpl_params: &[(String, usize)],
+        fn_params: &[(String, usize)],
+    ) -> String {
+        let ty = self.sema.canonical(ty);
+        match self.sema.ty(ty).clone() {
+            crate::sema::Type::Decltype(s) | crate::sema::Type::Unknown(s) => {
+                normalize_expr_text(self.sema, scope, &s, tpl_params, fn_params)
+            }
+            crate::sema::Type::Qualified {
+                inner,
+                constant,
+                volatile,
+            } => format!(
+                "qual({constant},{volatile},{})",
+                self.spell_identity_type(inner, scope, tpl_params, fn_params)
+            ),
+            crate::sema::Type::Pointer(inner) => format!(
+                "ptr({})",
+                self.spell_identity_type(inner, scope, tpl_params, fn_params)
+            ),
+            crate::sema::Type::LValueReference(inner) => format!(
+                "lref({})",
+                self.spell_identity_type(inner, scope, tpl_params, fn_params)
+            ),
+            crate::sema::Type::RValueReference(inner) => format!(
+                "rref({})",
+                self.spell_identity_type(inner, scope, tpl_params, fn_params)
+            ),
+            crate::sema::Type::MemberPointer { class, pointee } => format!(
+                "mptr({},{})",
+                self.spell_identity_type(class, scope, tpl_params, fn_params),
+                self.spell_identity_type(pointee, scope, tpl_params, fn_params)
+            ),
+            crate::sema::Type::ConstantArray { element, size } => format!(
+                "arr({},{size})",
+                self.spell_identity_type(element, scope, tpl_params, fn_params)
+            ),
+            crate::sema::Type::IncompleteArray(element) => format!(
+                "arr({})",
+                self.spell_identity_type(element, scope, tpl_params, fn_params)
+            ),
+            crate::sema::Type::DependentArray { element, size } => format!(
+                "darr({},{})",
+                self.spell_identity_type(element, scope, tpl_params, fn_params),
+                normalize_token_range(self.sema, scope, size, tpl_params, fn_params)
+            ),
+            crate::sema::Type::Specialization {
+                template,
+                arguments,
+                ..
+            } => {
+                let name = self.sema.qualified_spelling(template);
+                let args = self.spell_identity_args(&arguments, scope, tpl_params, fn_params);
+                format!("spec({name}<{args}>)")
+            }
+            crate::sema::Type::DependentName {
+                qualifier,
+                name,
+                arguments,
+            } => {
+                let q = self.spell_identity_type(qualifier, scope, tpl_params, fn_params);
+                match arguments {
+                    Some(a) => {
+                        let a = self.spell_identity_args(&a, scope, tpl_params, fn_params);
+                        format!("dep({q}::{name}<{a}>)")
+                    }
+                    None => format!("dep({q}::{name})"),
+                }
+            }
+            crate::sema::Type::Function {
+                result,
+                parameters,
+                variadic,
+            } => {
+                let r = self.spell_identity_type(result, scope, tpl_params, fn_params);
+                let ps: Vec<String> = parameters
+                    .iter()
+                    .map(|p| self.spell_identity_type(*p, scope, tpl_params, fn_params))
+                    .collect();
+                format!("fn({r};{};{variadic})", ps.join(","))
+            }
+            crate::sema::Type::Atomic(inner) => format!(
+                "atomic({})",
+                self.spell_identity_type(inner, scope, tpl_params, fn_params)
+            ),
+            crate::sema::Type::Vector { element, bytes } => format!(
+                "vec({},{bytes})",
+                self.spell_identity_type(element, scope, tpl_params, fn_params)
+            ),
+            _ => self.sema.spelling(ty),
+        }
+    }
+
+    fn spell_identity_args(
+        &mut self,
+        args: &[crate::sema::Arg],
+        scope: EntityId,
+        tpl_params: &[(String, usize)],
+        fn_params: &[(String, usize)],
+    ) -> String {
+        args.iter()
+            .map(|a| match a {
+                crate::sema::Arg::Type(t) => {
+                    self.spell_identity_type(*t, scope, tpl_params, fn_params)
+                }
+                crate::sema::Arg::Dependent(tokens, _) => {
+                    normalize_token_range(self.sema, scope, tokens.clone(), tpl_params, fn_params)
+                }
+                crate::sema::Arg::Pack(items) => {
+                    format!(
+                        "[{}]",
+                        self.spell_identity_args(items, scope, tpl_params, fn_params)
+                    )
+                }
+                other => self.sema.argument_spelling(other),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     /// The spelling another unit's declaration of variable `e` matches by,
@@ -291,7 +588,7 @@ impl ProgramLowering<'_> {
 
     /// The other declarations of namespace-scope `e`'s name in its
     /// namespace, `extern "C"` blocks seen through.
-    fn namespace_redeclarations(&mut self, e: EntityId) -> Vec<EntityId> {
+    pub(crate) fn namespace_redeclarations(&mut self, e: EntityId) -> Vec<EntityId> {
         let name = self.sema.entity(e).name.clone();
         let mut scope = self.sema.entity(e).parent;
         while let Some(s) = scope
@@ -376,7 +673,9 @@ impl ProgramLowering<'_> {
             for i in 0..self.sema.entities.len() {
                 let e = EntityId(i as u32);
                 let spelling = match &self.sema.entity(e).kind {
-                    EntityKind::Function(_) => self.function_linkage(e),
+                    EntityKind::Function(_) => self
+                        .function_linkage(e)
+                        .or_else(|| self.function_template_linkage(e)),
                     EntityKind::Variable(_) => self.variable_linkage(e),
                     _ => None,
                 };
@@ -471,19 +770,665 @@ impl ProgramLowering<'_> {
     /// The name a call of function `f`, declared here and not defined,
     /// uses when another unit defines it.
     pub(crate) fn linked_function(&mut self, f: EntityId) -> Result<Option<String>> {
+        self.linked_function_with(f, None)
+    }
+
+    /// [`linked_function`](Self::linked_function), also linking a function
+    /// template declared here and defined (explicitly instantiated) in another
+    /// unit using the caller's template-argument bindings `env`.
+    pub(crate) fn linked_function_with(
+        &mut self,
+        f: EntityId,
+        env: Option<&Env>,
+    ) -> Result<Option<String>> {
         if !self.linked() {
             return Ok(None);
         }
-        let Some(spelling) = self.function_linkage(f) else {
+        if let Some(spelling) = self.function_linkage(f) {
+            let Some((unit, def)) = self.defined_elsewhere(&spelling, true)? else {
+                return Ok(None);
+            };
+            return self
+                .in_unit(unit, |p| {
+                    let env = p.sema.env_of(def);
+                    p.function(def, env)
+                })
+                .map(Some);
+        }
+        let Some(src_env) = env else {
             return Ok(None);
         };
+        let Some(spelling) = self.function_template_linkage(f) else {
+            return Ok(None);
+        };
+        let EntityKind::Function(func) = self.sema.entity(f).kind.clone() else {
+            return Ok(None);
+        };
+        let Some(src_params) = func.parameters else {
+            return Ok(None);
+        };
+        let mut src_args = Vec::with_capacity(src_params.len());
+        for p in &src_params {
+            let Some(arg) = src_env.get(*p) else {
+                return Ok(None);
+            };
+            let Some(described) = self.describe_arg(arg) else {
+                return Ok(None);
+            };
+            src_args.push(described);
+        }
         let Some((unit, def)) = self.defined_elsewhere(&spelling, true)? else {
             return Ok(None);
         };
         self.in_unit(unit, |p| {
-            let env = p.sema.env_of(def);
-            p.function(def, env)
+            let EntityKind::Function(def_func) = p.sema.entity(def).kind.clone() else {
+                return Ok(None);
+            };
+            let Some(def_params) = def_func.parameters else {
+                return Ok(None);
+            };
+            if def_params.len() != src_args.len() {
+                return Ok(None);
+            }
+            let mut def_env = p.sema.env_of(def).map(|e| (*e).clone()).unwrap_or_default();
+            for (param, desc) in def_params.into_iter().zip(&src_args) {
+                let Some(arg) = p.materialize_arg(desc) else {
+                    return Ok(None);
+                };
+                def_env.bindings.insert(param, arg);
+            }
+            p.function(def, Some(Rc::new(def_env))).map(Some)
         })
-        .map(Some)
     }
+
+    /// A unit-independent description of template argument `arg` in the
+    /// current unit, for re-binding in another unit.
+    fn describe_arg(&mut self, arg: &Arg) -> Option<LinkedArg> {
+        match arg {
+            Arg::Value(v) | Arg::Written(v, _) => match *v {
+                Value::Integer(bits, ty) => Some(LinkedArg::Integer(bits, self.describe_type(ty)?)),
+                Value::Null => Some(LinkedArg::Null),
+                Value::Address(e) => {
+                    let key = self
+                        .variable_linkage(e)
+                        .or_else(|| self.function_linkage(e))?;
+                    Some(LinkedArg::Address(key))
+                }
+                Value::Object(_) => None,
+            },
+            Arg::Type(t) => Some(LinkedArg::Type(self.describe_type(*t)?)),
+            Arg::Pack(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    out.push(self.describe_arg(item)?);
+                }
+                Some(LinkedArg::Pack(out))
+            }
+            _ => None,
+        }
+    }
+
+    fn describe_type(&mut self, t: TypeId) -> Option<LinkedType> {
+        let c = self.sema.canonical(t);
+        match self.sema.ty(c).clone() {
+            Type::Builtin(b) => Some(LinkedType::Builtin(b)),
+            Type::Qualified {
+                inner,
+                constant,
+                volatile,
+            } => Some(LinkedType::Qualified {
+                inner: Box::new(self.describe_type(inner)?),
+                constant,
+                volatile,
+            }),
+            Type::Pointer(inner) => Some(LinkedType::Pointer(Box::new(self.describe_type(inner)?))),
+            Type::LValueReference(inner) => Some(LinkedType::LValueReference(Box::new(
+                self.describe_type(inner)?,
+            ))),
+            Type::RValueReference(inner) => Some(LinkedType::RValueReference(Box::new(
+                self.describe_type(inner)?,
+            ))),
+            Type::ConstantArray { element, size } => Some(LinkedType::ConstantArray {
+                element: Box::new(self.describe_type(element)?),
+                size,
+            }),
+            Type::IncompleteArray(element) => Some(LinkedType::IncompleteArray(Box::new(
+                self.describe_type(element)?,
+            ))),
+            Type::Record(e) | Type::Enum(e) => {
+                if self.type_declaration_unit_local(e) {
+                    return None;
+                }
+                if let EntityKind::Record(r) = &self.sema.entity(e).kind
+                    && r.arguments.is_some()
+                {
+                    return None;
+                }
+                let path = self
+                    .sema
+                    .qualified_spelling(e)
+                    .split("::")
+                    .map(str::to_string)
+                    .collect();
+                Some(LinkedType::Named(path))
+            }
+            _ => None,
+        }
+    }
+
+    /// Re-creates a template argument described by `desc` in the current unit.
+    fn materialize_arg(&mut self, desc: &LinkedArg) -> Option<Arg> {
+        match desc {
+            LinkedArg::Integer(bits, ty) => {
+                let t = self.materialize_type(ty)?;
+                Some(Arg::Value(Value::Integer(*bits, t)))
+            }
+            LinkedArg::Null => Some(Arg::Value(Value::Null)),
+            LinkedArg::Address(key) => {
+                for i in 0..self.sema.entities.len() {
+                    let e = EntityId(i as u32);
+                    let matched = match self.sema.entity(e).kind {
+                        EntityKind::Variable(_) => {
+                            self.variable_linkage(e).as_deref() == Some(key.as_str())
+                        }
+                        EntityKind::Function(_) => {
+                            self.function_linkage(e).as_deref() == Some(key.as_str())
+                        }
+                        _ => false,
+                    };
+                    if matched {
+                        return Some(Arg::Value(Value::Address(e)));
+                    }
+                }
+                None
+            }
+            LinkedArg::Type(ty) => Some(Arg::Type(self.materialize_type(ty)?)),
+            LinkedArg::Pack(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(self.materialize_arg(item)?);
+                }
+                Some(Arg::Pack(Rc::from(out)))
+            }
+        }
+    }
+
+    fn materialize_type(&mut self, desc: &LinkedType) -> Option<TypeId> {
+        match desc {
+            LinkedType::Builtin(b) => Some(self.sema.intern(Type::Builtin(*b))),
+            LinkedType::Qualified {
+                inner,
+                constant,
+                volatile,
+            } => {
+                let inner = self.materialize_type(inner)?;
+                Some(self.sema.intern(Type::Qualified {
+                    inner,
+                    constant: *constant,
+                    volatile: *volatile,
+                }))
+            }
+            LinkedType::Pointer(inner) => {
+                let inner = self.materialize_type(inner)?;
+                Some(self.sema.intern(Type::Pointer(inner)))
+            }
+            LinkedType::LValueReference(inner) => {
+                let inner = self.materialize_type(inner)?;
+                Some(self.sema.intern(Type::LValueReference(inner)))
+            }
+            LinkedType::RValueReference(inner) => {
+                let inner = self.materialize_type(inner)?;
+                Some(self.sema.intern(Type::RValueReference(inner)))
+            }
+            LinkedType::ConstantArray { element, size } => {
+                let element = self.materialize_type(element)?;
+                Some(self.sema.intern(Type::ConstantArray {
+                    element,
+                    size: *size,
+                }))
+            }
+            LinkedType::IncompleteArray(element) => {
+                let element = self.materialize_type(element)?;
+                Some(self.sema.intern(Type::IncompleteArray(element)))
+            }
+            LinkedType::Named(path) => {
+                let mut scope = EntityId::UNIT;
+                for (idx, part) in path.iter().enumerate() {
+                    let found = self.sema.lookup_in(scope, part);
+                    let next = found.into_iter().find(|&cand| {
+                        let c = self.sema.follow(cand).first().copied().unwrap_or(cand);
+                        if idx + 1 == path.len() {
+                            matches!(
+                                self.sema.entity(c).kind,
+                                EntityKind::Record(_) | EntityKind::Enumeration(_)
+                            )
+                        } else {
+                            matches!(
+                                self.sema.entity(c).kind,
+                                EntityKind::Namespace { .. } | EntityKind::Record(_)
+                            )
+                        }
+                    })?;
+                    scope = self.sema.follow(next).first().copied().unwrap_or(next);
+                }
+                match self.sema.entity(scope).kind {
+                    EntityKind::Record(_) => Some(self.sema.intern(Type::Record(scope))),
+                    EntityKind::Enumeration(_) => Some(self.sema.intern(Type::Enum(scope))),
+                    _ => None,
+                }
+            }
+        }
+    }
+}
+
+/// Normalizes a template parameter's type-constraint (`C` or `ns::C<Args...>`):
+/// the leading concept name is looked up in the enclosing scope and is never a
+/// template parameter, while template arguments inside `<...>` normalize any
+/// references to earlier template parameters (`prior_tpl`).
+fn normalize_type_constraint(
+    sema: &mut crate::sema::Sema,
+    scope: EntityId,
+    range: crate::syntax::Tokens,
+    prior_tpl: &[(String, usize)],
+) -> String {
+    let tokens: Vec<(String, bool)> = range
+        .map(|i| {
+            let tok = &sema.tokens[i];
+            (
+                tok.text.to_string(),
+                tok.kind == crate::TokenKind::Identifier,
+            )
+        })
+        .collect();
+    canonicalize_tokens(sema, scope, &tokens, prior_tpl, &[], true)
+}
+
+/// Normalizes a token range in a `requires` clause or dependent expression,
+/// replacing bound function parameter names with `$idx` (which shadow template
+/// parameters) and template parameter names with `#idx`, skipping member and
+/// qualified names following `.`, `->`, or `::`, and canonicalizing nested
+/// template-argument `>>` closers to `> >`.
+fn normalize_token_range(
+    sema: &mut crate::sema::Sema,
+    scope: EntityId,
+    range: crate::syntax::Tokens,
+    tpl_params: &[(String, usize)],
+    fn_params: &[(String, usize)],
+) -> String {
+    let tokens: Vec<(String, bool)> = range
+        .map(|i| {
+            let tok = &sema.tokens[i];
+            (
+                tok.text.to_string(),
+                tok.kind == crate::TokenKind::Identifier,
+            )
+        })
+        .collect();
+    canonicalize_tokens(sema, scope, &tokens, tpl_params, fn_params, false)
+}
+
+/// Normalizes a dependent expression printed as text (such as `decltype(x+x)`),
+/// lexing it with the C++ preprocessor lexer so Unicode identifiers, raw
+/// string literals, and punctuators match the frontend exactly, then
+/// replacing bound function/template parameter identifiers with `$idx` / `#idx`.
+fn normalize_expr_text(
+    sema: &mut crate::sema::Sema,
+    scope: EntityId,
+    text: &str,
+    tpl_params: &[(String, usize)],
+    fn_params: &[(String, usize)],
+) -> String {
+    let lexed = uast_preprocessor::lex(text.as_bytes());
+    let owned: Vec<(String, bool)> = lexed
+        .into_iter()
+        .map(|(kind, tok)| (tok.to_string(), kind == uast_preprocessor::TokenKind::Ident))
+        .collect();
+    canonicalize_tokens(sema, scope, &owned, tpl_params, fn_params, false)
+}
+
+/// Maps C++ alternative operator tokens and digraphs to their primary
+/// punctuation spellings, returning `(text, is_identifier)`.
+fn normalize_alt_token(text: &str, is_ident: bool) -> (&str, bool) {
+    if is_ident {
+        match text {
+            "and" => ("&&", false),
+            "or" => ("||", false),
+            "not" => ("!", false),
+            "bitand" => ("&", false),
+            "bitor" => ("|", false),
+            "xor" => ("^", false),
+            "compl" => ("~", false),
+            "and_eq" => ("&=", false),
+            "or_eq" => ("|=", false),
+            "xor_eq" => ("^=", false),
+            "not_eq" => ("!=", false),
+            _ => (text, true),
+        }
+    } else {
+        match text {
+            "<:" => ("[", false),
+            ":>" => ("]", false),
+            "<%" => ("{", false),
+            "%>" => ("}", false),
+            _ => (text, false),
+        }
+    }
+}
+
+/// Resolves scope entities reachable through `target` (following aliases and
+/// typedefs to their underlying concrete record or class template so member
+/// lookup finds nested templates without leaking primary-template members into
+/// concrete specializations).
+fn qualifier_scopes(sema: &mut crate::sema::Sema, target: EntityId) -> Vec<EntityId> {
+    let mut scopes = Vec::new();
+    for c in sema.follow(target) {
+        match sema.entity(c).kind.clone() {
+            EntityKind::Alias(a) => {
+                let ctx = sema.context_of(c);
+                let resolved = sema.resolve_type(&a.ty, &ctx);
+                let canon = sema.canonical(resolved);
+                match sema.ty(canon).clone() {
+                    crate::sema::Type::Record(r) => scopes.push(r),
+                    crate::sema::Type::Specialization {
+                        template, aliased, ..
+                    } => {
+                        if let Some(aliased) = aliased {
+                            let ac = sema.canonical(aliased);
+                            if let crate::sema::Type::Record(r) = sema.ty(ac) {
+                                scopes.push(*r);
+                                continue;
+                            }
+                        }
+                        scopes.push(template);
+                    }
+                    _ => {}
+                }
+            }
+            _ => scopes.push(c),
+        }
+    }
+    scopes
+}
+
+enum OpenerKind {
+    None,
+    Template,
+    Concept(String),
+}
+
+/// Resolves `name` (optionally qualified by `qual_chain`, with `global_qual`
+/// for a leading `::`) in `lookup_scope` to determine whether it opens a
+/// `<...>` template argument list (and its canonical qualified spelling when
+/// it names a concept). When `restrict_params_of` is `Some(fn_scope)`,
+/// template parameters belonging to `fn_scope` that are not yet in `tpl_params`
+/// are ignored so an in-progress parameter declaration cannot shadow an outer
+/// name.
+#[allow(clippy::too_many_arguments)]
+fn classify_opener(
+    sema: &mut crate::sema::Sema,
+    lookup_scope: EntityId,
+    restrict_params_of: Option<EntityId>,
+    global_qual: bool,
+    qual_chain: &[&str],
+    name: &str,
+    prev_prev: &str,
+    tpl_params: &[(String, usize)],
+    fn_params: &[(String, usize)],
+) -> OpenerKind {
+    if prev_prev == "template" {
+        return OpenerKind::Template;
+    }
+    if !global_qual && qual_chain.is_empty() {
+        if matches!(
+            name,
+            "static_cast" | "reinterpret_cast" | "const_cast" | "dynamic_cast"
+        ) || crate::parser::BUILTIN_TEMPLATES.contains(&name)
+        {
+            return OpenerKind::Template;
+        }
+        if fn_params.iter().any(|(n, _)| n == name) {
+            return OpenerKind::None;
+        }
+    }
+    let lookup_unqualified = |sema: &mut crate::sema::Sema, ident: &str| -> Vec<EntityId> {
+        let mut found = sema.lookup(ident, lookup_scope);
+        if let Some(fn_scope) = restrict_params_of {
+            let visible = tpl_params.iter().any(|(n, _)| n == ident);
+            if !visible {
+                found.retain(|&e| {
+                    !(sema.entity(e).parent == Some(fn_scope)
+                        && matches!(sema.entity(e).kind, EntityKind::TemplateParameter(_)))
+                });
+                if found.is_empty() {
+                    let outer = sema.entity(fn_scope).parent.unwrap_or(EntityId::UNIT);
+                    found = sema.lookup(ident, outer);
+                }
+            }
+        }
+        found
+    };
+    let found = if !global_qual && qual_chain.is_empty() {
+        lookup_unqualified(sema, name)
+    } else {
+        let mut cur_scopes = if global_qual {
+            vec![EntityId::UNIT]
+        } else {
+            let mut it = qual_chain.iter();
+            let Some(&first) = it.next() else {
+                return OpenerKind::None;
+            };
+            lookup_unqualified(sema, first)
+        };
+        let rest = if global_qual {
+            qual_chain
+        } else {
+            &qual_chain[1..]
+        };
+        for &part in rest {
+            let mut next = vec![];
+            for s in cur_scopes {
+                for target in qualifier_scopes(sema, s) {
+                    next.extend(sema.lookup_in(target, part));
+                }
+            }
+            cur_scopes = next;
+        }
+        let mut out = vec![];
+        for s in cur_scopes {
+            for target in qualifier_scopes(sema, s) {
+                out.extend(sema.lookup_in(target, name));
+            }
+        }
+        out
+    };
+    let mut is_template = false;
+    for e in found {
+        for c in sema.follow(e) {
+            match &sema.entity(c).kind {
+                EntityKind::Concept => {
+                    return OpenerKind::Concept(sema.qualified_spelling(c));
+                }
+                EntityKind::Record(r) if r.parameters.is_some() || r.template.is_some() => {
+                    is_template = true;
+                }
+                EntityKind::Alias(a) if a.parameters.is_some() => is_template = true,
+                EntityKind::Variable(v) if v.parameters.is_some() => is_template = true,
+                EntityKind::Function(f) if f.parameters.is_some() => is_template = true,
+                EntityKind::TemplateParameter(tp)
+                    if tp.kind == crate::sema::ParameterKind::Template =>
+                {
+                    is_template = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    if is_template {
+        OpenerKind::Template
+    } else {
+        OpenerKind::None
+    }
+}
+
+fn canonicalize_tokens(
+    sema: &mut crate::sema::Sema,
+    scope: EntityId,
+    tokens: &[(String, bool)],
+    tpl_params: &[(String, usize)],
+    fn_params: &[(String, usize)],
+    leading_concept: bool,
+) -> String {
+    let outer_scope = sema.entity(scope).parent.unwrap_or(EntityId::UNIT);
+    let mut parts = Vec::with_capacity(tokens.len());
+    let mut in_args = !leading_concept;
+    let mut prev = "";
+    let mut prev_prev = "";
+    let mut prev_ident = false;
+    let mut global_qual = false;
+    let mut qual_chain: Vec<&str> = Vec::new();
+    let mut angle_stack: Vec<usize> = vec![0];
+    // Saved `(paren_depth, angle_depth_before_open, global_qual, qual_chain)`
+    // for each open template-id so `Outer<int>::Inner<T>` restores `Outer` as
+    // the qualifier when `>` closes `Outer<int>`.
+    let mut opened_quals: Vec<(usize, usize, bool, Vec<&str>)> = Vec::new();
+    let mut just_closed_qual: Option<(bool, Vec<&str>)> = None;
+    for (raw_text, raw_is_ident) in tokens {
+        let (text, is_ident) = normalize_alt_token(raw_text.as_str(), *raw_is_ident);
+        let closed_for_scope = just_closed_qual.take();
+        if text == "(" || text == "[" || text == "{" {
+            angle_stack.push(0);
+        } else if (text == ")" || text == "]" || text == "}") && angle_stack.len() > 1 {
+            angle_stack.pop();
+        } else if text == "<" && prev_ident {
+            // A type-constraint's leading concept name is resolved in the
+            // enclosing scope outside the function template (`template<C<...> C>`).
+            let lookup_scope = if !in_args { outer_scope } else { scope };
+            let restrict = leading_concept.then_some(scope);
+            let opener = classify_opener(
+                sema,
+                lookup_scope,
+                restrict,
+                global_qual,
+                &qual_chain,
+                prev,
+                prev_prev,
+                tpl_params,
+                fn_params,
+            );
+            if !matches!(opener, OpenerKind::None) {
+                if let OpenerKind::Concept(canonical_name) = opener {
+                    // Replace the written qualifier tokens + concept name with
+                    // the concept's canonical qualified spelling (`N::C` == `C`).
+                    let written_len = usize::from(global_qual) + qual_chain.len() * 2 + 1;
+                    if parts.len() >= written_len {
+                        parts.truncate(parts.len() - written_len);
+                        parts.push(canonical_name);
+                    }
+                }
+                let paren_depth = angle_stack.len();
+                let before_depth = *angle_stack.last().expect("non-empty");
+                let mut saved = qual_chain.clone();
+                saved.push(prev);
+                opened_quals.push((paren_depth, before_depth, global_qual, saved));
+                *angle_stack.last_mut().expect("non-empty") = before_depth + 1;
+            }
+        } else if text == ";" {
+            *angle_stack.last_mut().expect("non-empty") = 0;
+        } else if text == ">" {
+            let paren_depth = angle_stack.len();
+            let depth = angle_stack.last_mut().expect("non-empty");
+            *depth = depth.saturating_sub(1);
+            let after_depth = *depth;
+            if let Some(&(p, d, _, _)) = opened_quals.last()
+                && p == paren_depth
+                && d == after_depth
+            {
+                let (_, _, g, chain) = opened_quals.pop().expect("checked");
+                just_closed_qual = Some((g, chain));
+            }
+        } else if text == ">>" {
+            let paren_depth = angle_stack.len();
+            let depth = angle_stack.last_mut().expect("non-empty");
+            if *depth >= 2 {
+                *depth -= 2;
+                let after_depth = *depth;
+                while let Some(&(p, d, _, _)) = opened_quals.last() {
+                    if p == paren_depth && d >= after_depth {
+                        let (_, _, g, chain) = opened_quals.pop().expect("checked");
+                        if d == after_depth {
+                            just_closed_qual = Some((g, chain));
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                parts.push(">".to_string());
+                parts.push(">".to_string());
+                prev_prev = prev;
+                prev = ">";
+                prev_ident = false;
+                global_qual = false;
+                qual_chain.clear();
+                continue;
+            }
+        }
+        if !in_args {
+            parts.push(text.to_string());
+            if text == "<" {
+                in_args = true;
+            }
+        } else {
+            let after_member = matches!(prev, "." | "->" | "::");
+            if is_ident && !after_member {
+                if let Some((_, p)) = fn_params.iter().find(|(n, _)| n == text) {
+                    parts.push(format!("${p}"));
+                } else if let Some((_, p)) = tpl_params.iter().find(|(n, _)| n == text) {
+                    parts.push(format!("#{p}"));
+                } else {
+                    parts.push(text.to_string());
+                }
+            } else {
+                parts.push(text.to_string());
+            }
+        }
+        // Maintain the active qualifier chain (`::ns::Outer<int>::`) leading
+        // into the current identifier for `classify_opener`.
+        if text == "::" {
+            if let Some((g, chain)) = closed_for_scope {
+                global_qual = g;
+                qual_chain = chain;
+            } else if prev_ident {
+                qual_chain.push(prev);
+            } else {
+                global_qual = true;
+                qual_chain.clear();
+            }
+        } else if !is_ident {
+            global_qual = false;
+            qual_chain.clear();
+        }
+        prev_prev = prev;
+        prev = text;
+        prev_ident = is_ident;
+    }
+    // Canonicalize a bare type-constraint concept with no `<...>` arguments
+    // (`template<C T>` vs `template<N::C U>`).
+    if leading_concept
+        && !in_args
+        && prev_ident
+        && let OpenerKind::Concept(canonical_name) = classify_opener(
+            sema,
+            outer_scope,
+            Some(scope),
+            global_qual,
+            &qual_chain,
+            prev,
+            prev_prev,
+            tpl_params,
+            fn_params,
+        )
+    {
+        return canonical_name;
+    }
+    parts.join(" ")
 }

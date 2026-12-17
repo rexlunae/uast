@@ -6,7 +6,7 @@ mod presumed;
 mod token;
 
 pub(crate) use kept::Kept;
-pub(crate) use kind::Kind;
+pub use kind::Kind;
 pub(crate) use origin::Origin;
 pub(crate) use presumed::Presumed;
 use std::rc::Rc;
