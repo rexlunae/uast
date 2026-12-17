@@ -1030,97 +1030,25 @@ fn normalize_token_range(
 }
 
 /// Normalizes a dependent expression printed as text (such as `decltype(x+x)`),
-/// splitting into C++ tokens on valid UTF-8 boundaries (including Unicode
-/// identifiers) and replacing bound function/template parameter identifiers
-/// with `$idx` / `#idx` outside member/qualified access and string or
-/// character literals.
+/// lexing it with the C++ preprocessor lexer so Unicode identifiers, raw
+/// string literals, and punctuators match the frontend exactly, then
+/// replacing bound function/template parameter identifiers with `$idx` / `#idx`.
 fn normalize_expr_text(
     text: &str,
     tpl_params: &[(String, usize)],
     fn_params: &[(String, usize)],
 ) -> String {
-    let owned = scan_expr_tokens(text);
-    let borrowed: Vec<(&str, bool)> = owned
+    let Ok(tree) =
+        uast_preprocessor::parse(text.as_bytes(), uast_preprocessor::CFamilyLanguage::Cpp)
+    else {
+        return text.to_string();
+    };
+    let lexed = crate::tokens(&tree);
+    let borrowed: Vec<(&str, bool)> = lexed
         .iter()
-        .map(|(s, is_ident)| (s.as_str(), *is_ident))
+        .map(|tok| (&*tok.text, tok.kind == crate::TokenKind::Identifier))
         .collect();
     canonicalize_tokens(&borrowed, tpl_params, fn_params, false)
-}
-
-fn is_ident_start(c: char) -> bool {
-    c.is_ascii_alphabetic() || c == '_' || (!c.is_ascii() && !c.is_whitespace())
-}
-
-fn is_ident_continue(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || (!c.is_ascii() && !c.is_whitespace())
-}
-
-fn scan_expr_tokens(text: &str) -> Vec<(String, bool)> {
-    let mut tokens = Vec::new();
-    let mut chars = text.char_indices().peekable();
-    while let Some((start, c)) = chars.next() {
-        if c.is_whitespace() {
-            continue;
-        }
-        if c == '"' || c == '\'' {
-            let quote = c;
-            let mut end = start + c.len_utf8();
-            while let Some((idx, ch)) = chars.next() {
-                end = idx + ch.len_utf8();
-                if ch == '\\' {
-                    if let Some((next_idx, next_ch)) = chars.next() {
-                        end = next_idx + next_ch.len_utf8();
-                    }
-                    continue;
-                }
-                if ch == quote {
-                    break;
-                }
-            }
-            tokens.push((text[start..end].to_string(), false));
-            continue;
-        }
-        if is_ident_start(c) {
-            let mut end = start + c.len_utf8();
-            while let Some(&(idx, ch)) = chars.peek() {
-                if is_ident_continue(ch) {
-                    end = idx + ch.len_utf8();
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            tokens.push((text[start..end].to_string(), true));
-            continue;
-        }
-        if c.is_ascii_digit() {
-            let mut end = start + c.len_utf8();
-            while let Some(&(idx, ch)) = chars.peek() {
-                if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '\'') {
-                    end = idx + ch.len_utf8();
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            tokens.push((text[start..end].to_string(), false));
-            continue;
-        }
-        let mut end = start + c.len_utf8();
-        if let Some(&(next_idx, next_ch)) = chars.peek() {
-            let pair_end = next_idx + next_ch.len_utf8();
-            let pair = &text[start..pair_end];
-            if matches!(
-                pair,
-                "::" | "->" | "<<" | ">>" | "<=" | ">=" | "==" | "!=" | "&&" | "||" | "++" | "--"
-            ) {
-                end = pair_end;
-                chars.next();
-            }
-        }
-        tokens.push((text[start..end].to_string(), false));
-    }
-    tokens
 }
 
 fn canonicalize_tokens(

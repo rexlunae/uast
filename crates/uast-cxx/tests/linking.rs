@@ -810,3 +810,25 @@ int api() { return 7; }
     let lowered = uast_cxx::lower::lower_library(&mut units).unwrap();
     assert_eq!(lowered.exported, vec!["api".to_string()]);
 }
+
+#[test]
+fn raw_string_literals_in_dependent_decltype_stay_distinct() {
+    const MAIN: &str = r####"
+template <class T> auto pick_raw(T t) -> decltype(t + &R"q("a<b<c> >")q");
+int main() {
+    auto p = pick_raw(0);
+    return (int)sizeof(*p);
+}
+"####;
+    const IMPL: &str = r####"
+template <class T> auto pick_raw(T t) -> decltype(t + &R"q("a<b<c>>")q") {
+    return t + &R"q("a<b<c>>")q";
+}
+template const char (*pick_raw<int>(int))[10];
+template <class U> auto pick_raw(U u) -> decltype(u + &R"q("a<b<c> >")q") {
+    return u + &R"q("a<b<c> >")q";
+}
+template const char (*pick_raw<int>(int))[11];
+"####;
+    assert_eq!(evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]), Ok(11));
+}
