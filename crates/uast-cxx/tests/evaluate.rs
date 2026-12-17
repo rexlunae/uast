@@ -6887,12 +6887,14 @@ extern "C" {
 extern "C++" {
 extern char* strrchr(char* s, int c) __asm("strrchr");
 extern const char* strrchr(const char* s, int c) __asm("strrchr");
+extern const char* find_last(const char* s, int c) __asm("strrchr");
 }
 }
 int main() {
     const char* path = "/usr/local/bin/tool";
     const char* slash = strrchr(path, '/');
-    return slash ? (int)(slash - path) : -1;
+    const char* aliased = find_last(path, '/');
+    return (slash ? (int)(slash - path) : -1) + (aliased == slash ? 1 : 0);
 }
 "#,
     );
@@ -6911,11 +6913,18 @@ template <typename A, typename B>
 int check_gt(A a, B b, const char* msg) {
     return (a > b) ? (msg[0] == 'x' ? 1 : 2) : 0;
 }
+auto probe(int x) -> decltype(x);
+int probe(int x) { return x; }
+template <typename T>
+int size_of_type() { return (int)sizeof(T); }
 int main() {
     int first = 9;
     int second = 4;
+    long x = 100;
     return check_gt<typename pass_through<decltype(first)>::type,
-                    typename pass_through<decltype(second)>::type>(first, second, "x > y");
+                    typename pass_through<decltype(second)>::type>(first, second, "x > y")
+        + size_of_type<decltype(probe(0))>()
+        + (x > 0 ? 1 : 0);
 }
 "#,
     );
@@ -6933,12 +6942,23 @@ struct Iter {
 Iter make_iter(bool empty, int* base) {
     return Iter(empty ? 0 : base + 1);
 }
+template <typename T>
+concept can_mix_nonzero_with_ptr = requires(T v, T* p) { true ? v : p; };
+template <typename T>
+concept can_mix_one_with_ptr = requires(T* p) { true ? 1 : p; };
+template <typename T>
+concept can_mix_zero_with_ptr = requires(T* p) { true ? 0 : p; };
 int main() {
     int arr[3] = {10, 20, 30};
     Iter a = make_iter(true, arr);
     Iter b = make_iter(false, arr);
     int* c = false ? arr + 2 : 0;
-    return (a.p == nullptr ? 1 : 0) + (b.p ? *b.p : 0) + (c == nullptr ? 3 : 0);
+    return (a.p == nullptr ? 1 : 0)
+        + (b.p ? *b.p : 0)
+        + (c == nullptr ? 3 : 0)
+        + (can_mix_nonzero_with_ptr<int> ? 10 : 0)
+        + (can_mix_one_with_ptr<int> ? 20 : 0)
+        + (can_mix_zero_with_ptr<int> ? 5 : 0);
 }
 "#,
     );

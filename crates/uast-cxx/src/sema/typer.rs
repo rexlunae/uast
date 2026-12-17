@@ -33,7 +33,7 @@ impl Sema {
         // A local or parameter's name: its declared type.
         if tokens.len() == 1 && self.tokens[tokens.start].kind == TokenKind::Identifier {
             let ident = self.tokens[tokens.start].text.clone();
-            if let Some(&(_, t)) = self.named_types.iter().rev().find(|(n, _)| **n == *ident) {
+            if let Some(t) = self.named_type_in(ctx.scope, &ident) {
                 return self.checked(t);
             }
             if let Some(t) = self.function_parameter(&ident, ctx) {
@@ -1899,35 +1899,82 @@ impl Typer<'_> {
     fn conditional(&mut self) -> Result<Typed> {
         let c = self.binary(0)?;
         if self.ev.eat("?") {
+            let a_start = self.ev.pos;
             let a = self.expression()?;
+            let a_end = self.ev.pos;
             self.ev.expect(":")?;
+            let b_start = self.ev.pos;
             let b = self.assignment()?;
-            return Ok(self.common(a, b));
+            let b_end = self.ev.pos;
+            return self.common(a, a_start..a_end, b, b_start..b_end);
         }
         Ok(c)
     }
 
+    /// Whether `range` is an integral constant expression evaluating to `0`
+    /// (a C++ null pointer constant).
+    fn is_null_constant(&mut self, range: Tokens) -> bool {
+        let ctx = self.ev.ctx.clone();
+        matches!(
+            self.sema().evaluate(range, &ctx),
+            Ok(super::Value::Integer(0, _)) | Ok(super::Value::Null)
+        )
+    }
+
     /// The type of `c ? a : b`.
-    fn common(&mut self, a: Typed, b: Typed) -> Typed {
+    fn common(&mut self, a: Typed, a_range: Tokens, b: Typed, b_range: Tokens) -> Result<Typed> {
         let s = self.sema();
         let ac = s.canonical(a.0);
         let bc = s.canonical(b.0);
         if ac == bc {
             let category = if a.1 == b.1 { a.1 } else { Category::PRValue };
-            return (a.0, category);
+            return Ok((a.0, category));
         }
         let au = s.unqualified(ac);
         let bu = s.unqualified(bc);
-        match (s.ty(au).clone(), s.ty(bu).clone()) {
-            (Type::Builtin(Builtin::NullPtr), _) => (b.0, Category::PRValue),
-            (_, Type::Builtin(Builtin::NullPtr)) => (a.0, Category::PRValue),
+        let a_ty = s.ty(au).clone();
+        let b_ty = s.ty(bu).clone();
+        let is_integral = |b: Builtin| {
+            !matches!(
+                b,
+                Builtin::Void
+                    | Builtin::Float
+                    | Builtin::Double
+                    | Builtin::LongDouble
+                    | Builtin::NullPtr
+            )
+        };
+        let ad = s.decay(a.0);
+        let bd = s.decay(b.0);
+        let adc = s.canonical(ad);
+        let adu = s.unqualified(adc);
+        let a_ptr = matches!(s.ty(adu), Type::Pointer(_));
+        let bdc = s.canonical(bd);
+        let bdu = s.unqualified(bdc);
+        let b_ptr = matches!(s.ty(bdu), Type::Pointer(_));
+        match (a_ty, b_ty) {
+            (Type::Builtin(Builtin::NullPtr), _) => Ok((bd, Category::PRValue)),
+            (_, Type::Builtin(Builtin::NullPtr)) => Ok((ad, Category::PRValue)),
             (Type::Builtin(_) | Type::Enum(_), Type::Builtin(_) | Type::Enum(_)) => {
-                (s.arithmetic(au, bu), Category::PRValue)
+                Ok((s.arithmetic(au, bu), Category::PRValue))
             }
-            // A null pointer constant (`0`) with a pointer takes the pointer's type.
-            (Type::Builtin(_), Type::Pointer(_)) => (s.decay(b.0), Category::PRValue),
-            (Type::Pointer(_), Type::Builtin(_)) => (s.decay(a.0), Category::PRValue),
-            _ => (s.decay(a.0), Category::PRValue),
+            // A null pointer constant (`0`) with a pointer (or decayed array)
+            // takes the pointer's type; any other integer + pointer is ill-formed.
+            (Type::Builtin(kind), _) if is_integral(kind) && b_ptr => {
+                if self.is_null_constant(a_range) {
+                    Ok((bd, Category::PRValue))
+                } else {
+                    Err(EvalError::Unknown)
+                }
+            }
+            (_, Type::Builtin(kind)) if is_integral(kind) && a_ptr => {
+                if self.is_null_constant(b_range) {
+                    Ok((ad, Category::PRValue))
+                } else {
+                    Err(EvalError::Unknown)
+                }
+            }
+            _ => Ok((ad, Category::PRValue)),
         }
     }
 
@@ -2992,7 +3039,7 @@ impl Typer<'_> {
             && name.parts.len() == 1
             && name.last().arguments.is_none()
             && let Some(i) = name.identifier()
-            && let Some(&(_, t)) = s.named_types.iter().rev().find(|(n, _)| &**n == i)
+            && let Some(t) = s.named_type_in(ctx.scope, i)
         {
             let (t, _) = s.as_value(t);
             return Ok(Operand::Value(t, Category::LValue));

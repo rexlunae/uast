@@ -2951,7 +2951,7 @@ impl Body<'_, '_> {
                 self.p
                     .sema
                     .named_types
-                    .push((local.name.clone(), local.declared));
+                    .push((ctx.scope, local.name.clone(), local.declared));
             }
         }
         let args = self.p.sema.resolve_arguments(written, ctx);

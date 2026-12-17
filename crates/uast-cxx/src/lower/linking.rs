@@ -124,7 +124,7 @@ impl ProgramLowering<'_> {
         let EntityKind::Function(func) = self.sema.entity(f).kind.clone() else {
             return None;
         };
-        let params = func.parameters?;
+        func.parameters?;
         if self
             .sema
             .entity(f)
@@ -134,12 +134,119 @@ impl ProgramLowering<'_> {
         {
             return None;
         }
-        if self.at_namespace_scope(f) && func.is_static {
-            return None;
+        let identity = self.template_identity(f)?;
+        if self.at_namespace_scope(f) {
+            // A redeclaration inherits `static` internal linkage from any
+            // matching earlier declaration of the same function template.
+            let mut redeclarations = vec![f];
+            for g in self.namespace_redeclarations(f) {
+                if matches!(self.sema.entity(g).kind, EntityKind::Function(_))
+                    && self.template_identity(g).as_deref() == Some(identity.as_str())
+                {
+                    redeclarations.push(g);
+                }
+            }
+            let is_static = |s: &crate::sema::Sema, g: EntityId| matches!(&s.entity(g).kind, EntityKind::Function(h) if h.is_static);
+            if redeclarations.iter().any(|g| is_static(self.sema, *g)) {
+                return None;
+            }
         }
         let spelling = self.sema.qualified_spelling(f);
+        Some(format!("tpl {spelling} {identity}"))
+    }
+
+    /// Position-normalized identity of function template `f`: its template
+    /// parameter kinds/types/packs/constraints, return type, ordinary function
+    /// signature, and trailing `requires` constraint, independent of template
+    /// parameter names.
+    fn template_identity(&mut self, f: EntityId) -> Option<String> {
+        let EntityKind::Function(func) = self.sema.entity(f).kind.clone() else {
+            return None;
+        };
+        let params = func.parameters?;
+        let crate::syntax::TypeName::Function(ft) = &*func.ty else {
+            return None;
+        };
+        let param_names: Vec<(String, usize)> = params
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, p)| {
+                let name = self.sema.entity(*p).name.to_string();
+                (!name.is_empty()).then_some((name, idx))
+            })
+            .collect();
+        let normalize_tokens = |sema: &crate::sema::Sema, range: crate::syntax::Tokens| -> String {
+            range
+                .map(|i| {
+                    let text = &*sema.tokens[i].text;
+                    if let Some((_, idx)) = param_names.iter().find(|(n, _)| n == text) {
+                        format!("#{idx}")
+                    } else {
+                        text.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let ctx = self.sema.context_of(f);
+        let was = std::mem::replace(&mut self.sema.parameters_by_place, true);
+        let mut tpl_parts = Vec::with_capacity(params.len());
+        for p in &params {
+            let EntityKind::TemplateParameter(tp) = self.sema.entity(*p).kind.clone() else {
+                self.sema.parameters_by_place = was;
+                return None;
+            };
+            let kind = match tp.kind {
+                crate::sema::ParameterKind::Type => {
+                    let constraint = self
+                        .sema
+                        .type_constraints
+                        .get(p)
+                        .cloned()
+                        .map(|r| normalize_tokens(self.sema, r))
+                        .unwrap_or_default();
+                    format!("T({constraint})")
+                }
+                crate::sema::ParameterKind::Value => {
+                    let ty = tp
+                        .ty
+                        .as_ref()
+                        .map(|t| {
+                            let resolved = self.sema.resolve_type(t, &ctx);
+                            let c = self.sema.canonical(resolved);
+                            let u = self.sema.unqualified(c);
+                            self.sema.spelling(u)
+                        })
+                        .unwrap_or_default();
+                    format!("V({ty})")
+                }
+                crate::sema::ParameterKind::Template => {
+                    let arity = self.sema.entity(*p).children.len();
+                    format!("TT({arity})")
+                }
+            };
+            if tp.pack {
+                tpl_parts.push(format!("{kind}..."));
+            } else {
+                tpl_parts.push(kind);
+            }
+        }
+        let ret_ty = self.sema.resolve_type(&ft.result, &ctx);
+        let ret_ty = self.sema.canonical(ret_ty);
+        let ret = self.sema.spelling(ret_ty);
+        self.sema.parameters_by_place = was;
         let signature = self.sema.signature(f)?;
-        Some(format!("tpl {} {spelling} {signature:?}", params.len()))
+        let requires = self
+            .sema
+            .constraints
+            .get(&f)
+            .cloned()
+            .map(|r| normalize_tokens(self.sema, r))
+            .unwrap_or_default();
+        Some(format!(
+            "<{}> -> {ret} {signature:?} req({requires})",
+            tpl_parts.join(",")
+        ))
     }
 
     /// The spelling another unit's declaration of variable `e` matches by,

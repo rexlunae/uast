@@ -676,3 +676,45 @@ int helper() { return 42; }
 "#;
     assert_eq!(evaluated(&[("main.cc", MAIN), ("other.cc", OTHER)]), Ok(42));
 }
+
+#[test]
+fn function_template_overloads_and_static_linkage_stay_distinct_across_units() {
+    // 1. Distinct non-type template parameter types (`int` vs `long`) and
+    //    distinct `requires` constraints must not collide across units.
+    // 2. A template first declared `static` keeps internal linkage even when
+    //    its later definition omits `static`, so it must not satisfy an
+    //    external call from another unit.
+    const MAIN: &str = r#"
+template <long N> int pick();
+template <class T> requires (sizeof(T) == 8) int constrained(T v);
+template <int N> int shared_fn();
+int main() {
+    return pick<1L>() + constrained<long long>(3) + shared_fn<2>();
+}
+"#;
+    const FIRST: &str = r#"
+template <int N> int pick() { return 100; }
+template int pick<1>();
+template <class T> requires (sizeof(T) == 4) int constrained(T v) { return 200 + (int)v; }
+template int constrained<int>(int);
+template <int N> static int shared_fn();
+template <int N> int shared_fn() { return 99; }
+int local_use() { return shared_fn<2>(); }
+"#;
+    const SECOND: &str = r#"
+template <long M> int pick() { return 20; }
+template int pick<1L>();
+template <class U> requires (sizeof(U) == 8) int constrained(U v) { return 10 + (int)v; }
+template int constrained<long long>(long long);
+template <int K> int shared_fn() { return K + 5; }
+template int shared_fn<2>();
+"#;
+    assert_eq!(
+        evaluated(&[
+            ("main.cc", MAIN),
+            ("first.cc", FIRST),
+            ("second.cc", SECOND)
+        ]),
+        Ok(20 + 13 + 7)
+    );
+}

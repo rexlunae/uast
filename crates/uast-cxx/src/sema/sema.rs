@@ -113,8 +113,8 @@ pub struct Sema {
     pub(crate) concepts: HashMap<EntityId, (Rc<[EntityId]>, crate::syntax::Tokens)>,
     /// Names an expression can use that no declaration here shows, the
     /// latest last: a requires-expression's parameters, and the locals of
-    /// the body being lowered. Each with its type, without a reference.
-    pub(crate) named_types: Vec<(Rc<str>, TypeId)>,
+    /// the body being lowered, each tagged with the lexical scope that owns it.
+    pub(crate) named_types: Vec<(EntityId, Rc<str>, TypeId)>,
     /// Friend functions defined in their classes: kept with the class,
     /// found only by argument-dependent lookup.
     pub(crate) hidden_friends: std::collections::HashSet<EntityId>,
@@ -348,5 +348,28 @@ impl Sema {
             }
             _ => id,
         }
+    }
+
+    /// The type bound to `ident` in `self.named_types` when its owning scope
+    /// is `scope` or encloses `scope` through block scopes only, so caller
+    /// locals never leak into unrelated declarations or callees.
+    pub(crate) fn named_type_in(&self, scope: EntityId, ident: &str) -> Option<TypeId> {
+        for &(owner, ref name, ty) in self.named_types.iter().rev() {
+            if &**name != ident {
+                continue;
+            }
+            let mut cur = Some(scope);
+            while let Some(c) = cur {
+                if c == owner {
+                    return Some(ty);
+                }
+                if matches!(self.entity(c).kind, EntityKind::Block) {
+                    cur = self.entity(c).parent;
+                } else {
+                    break;
+                }
+            }
+        }
+        None
     }
 }

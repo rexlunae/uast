@@ -269,7 +269,7 @@ impl Body<'_, '_> {
                 let new = is_new(&self.p.sema.entity(f).name);
                 return self.allocation_call(new, args, at, out);
             }
-            None if self.c_linkage(f) || self.has_c_asm_label(f) => (f, true),
+            None if self.c_linkage(f) || self.c_asm_label(f).is_some() => (f, true),
             // A function Rust defines for a cxx bridge: the one lowered
             // from the bridge's file, which whatever runs the program
             // gives the name it is declared under.
@@ -550,10 +550,10 @@ impl Body<'_, '_> {
         self.p.sema.c_linkage(f)
     }
 
-    /// Whether `f` is a namespace-scope declaration given an unmangled C
-    /// `asm("...")` symbol label, as glibc's `<string.h>` and `<wchar.h>`
-    /// write for their `extern "C++"` overloads of `strrchr`, `memchr`, etc.
-    fn has_c_asm_label(&self, f: EntityId) -> bool {
+    /// The unmangled C `asm("...")` symbol label of namespace-scope
+    /// declaration `f`, if any (as glibc's `<string.h>` and `<wchar.h>`
+    /// write for their `extern "C++"` overloads of `strrchr`, `memchr`, etc.).
+    fn c_asm_label(&self, f: EntityId) -> Option<&str> {
         let entity = self.p.sema.entity(f);
         let at_ns = entity.parent.is_some_and(|p| {
             matches!(
@@ -562,20 +562,21 @@ impl Body<'_, '_> {
             )
         });
         if !at_ns {
-            return false;
+            return None;
         }
-        matches!(
-            &entity.kind,
-            EntityKind::Function(func)
-                if func
-                    .asm_label
-                    .as_deref()
-                    .is_some_and(|s| !s.is_empty() && !s.starts_with("_Z") && !s.starts_with('?'))
-        )
+        match &entity.kind {
+            EntityKind::Function(func) => func
+                .asm_label
+                .as_deref()
+                .filter(|s| !s.is_empty() && !s.starts_with("_Z") && !s.starts_with('?')),
+            _ => None,
+        }
     }
 
-    /// The name a call of the C function `f`, of type `ft`, uses: its own,
-    /// declared in the program once.
+    /// The name a call of the C function `f`, of type `ft`, uses: its bridge
+    /// target, its explicit C `asm("...")` alias (excluding glibc's internal
+    /// `__isoc*` versioned redirects), or its own identifier, declared in the
+    /// program once.
     fn external(
         &mut self,
         f: EntityId,
@@ -585,6 +586,11 @@ impl Body<'_, '_> {
     ) -> Result<String> {
         let name = self
             .bridge_target(f)
+            .or_else(|| {
+                self.c_asm_label(f)
+                    .filter(|s| !s.starts_with("__isoc"))
+                    .map(str::to_string)
+            })
             .unwrap_or_else(|| self.p.sema.entity(f).name.to_string());
         if self.p.program.declarations.iter().any(|d| d.name == name) {
             return Ok(name);
