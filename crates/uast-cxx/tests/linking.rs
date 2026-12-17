@@ -763,3 +763,50 @@ template int hidden_trail<long long>(long long);
         Ok(42 + 10 + 5 + 7)
     );
 }
+
+#[test]
+fn template_identity_handles_unicode_decltype_pointer_quals_and_angle_closers() {
+    // 1. Unicode parameter names in dependent `decltype(...)` link without panicking.
+    // 2. `T* const*` and `const T**` stay distinct overloads across units.
+    // 3. `requires C<Box<T>>` and `requires C<Box<T> >` link as identical constraints.
+    const MAIN: &str = r#"
+template <class T> struct Box {};
+template <class T> concept C = true;
+template <class T> auto twice(T é) -> decltype(é + é);
+template <class T> int ptr_pick(const T**);
+template <class T> int spaced(T v) requires C<Box<T>>;
+int main() {
+    const int x = 1;
+    const int* px = &x;
+    const int** ppx = &px;
+    return twice(3) + ptr_pick<int>(ppx) + spaced(4);
+}
+"#;
+    const IMPL: &str = r#"
+template <class T> struct Box {};
+template <class T> concept C = true;
+template <class U> auto twice(U ö) -> decltype(ö + ö) { return ö + ö; }
+template int twice<int>(int);
+template <class T> int ptr_pick(T* const*) { return 100; }
+template int ptr_pick<int>(int* const*);
+template <class T> int ptr_pick(const T**) { return 20; }
+template int ptr_pick<int>(const int**);
+template <class U> int spaced(U w) requires C<Box<U> > { return w + 5; }
+template int spaced<int>(int);
+"#;
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(6 + 20 + 9)
+    );
+}
+
+#[test]
+fn unused_asm_alias_does_not_rename_library_export() {
+    const LIB: &str = r#"
+extern int host_api() asm("api");
+int api() { return 7; }
+"#;
+    let mut units = units_of(&[("lib.cc", LIB)]);
+    let lowered = uast_cxx::lower::lower_library(&mut units).unwrap();
+    assert_eq!(lowered.exported, vec!["api".to_string()]);
+}

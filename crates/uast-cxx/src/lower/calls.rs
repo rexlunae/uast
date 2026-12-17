@@ -618,7 +618,9 @@ impl Body<'_, '_> {
         } else {
             uast_semantic::DeclarationKind::Function
         };
-        self.p.names.insert(name.clone());
+        if !self.p.reserved_externals.contains(&name) && !self.p.names.insert(name.clone()) {
+            self.p.collided_externals.insert(name.clone());
+        }
         self.p
             .program
             .declarations

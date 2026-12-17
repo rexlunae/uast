@@ -299,50 +299,37 @@ impl ProgramLowering<'_> {
                 inner,
                 constant,
                 volatile,
-            } => {
-                let mut q = String::new();
-                if constant {
-                    q.push_str("const ");
-                }
-                if volatile {
-                    q.push_str("volatile ");
-                }
-                q.push_str(&self.spell_identity_type(inner, tpl_params, fn_params));
-                q
-            }
-            crate::sema::Type::Pointer(inner) => {
-                format!(
-                    "{}*",
-                    self.spell_identity_type(inner, tpl_params, fn_params)
-                )
-            }
-            crate::sema::Type::LValueReference(inner) => {
-                format!(
-                    "{}&",
-                    self.spell_identity_type(inner, tpl_params, fn_params)
-                )
-            }
-            crate::sema::Type::RValueReference(inner) => {
-                format!(
-                    "{}&&",
-                    self.spell_identity_type(inner, tpl_params, fn_params)
-                )
-            }
+            } => format!(
+                "qual({constant},{volatile},{})",
+                self.spell_identity_type(inner, tpl_params, fn_params)
+            ),
+            crate::sema::Type::Pointer(inner) => format!(
+                "ptr({})",
+                self.spell_identity_type(inner, tpl_params, fn_params)
+            ),
+            crate::sema::Type::LValueReference(inner) => format!(
+                "lref({})",
+                self.spell_identity_type(inner, tpl_params, fn_params)
+            ),
+            crate::sema::Type::RValueReference(inner) => format!(
+                "rref({})",
+                self.spell_identity_type(inner, tpl_params, fn_params)
+            ),
             crate::sema::Type::MemberPointer { class, pointee } => format!(
-                "{}::{}*",
+                "mptr({},{})",
                 self.spell_identity_type(class, tpl_params, fn_params),
                 self.spell_identity_type(pointee, tpl_params, fn_params)
             ),
             crate::sema::Type::ConstantArray { element, size } => format!(
-                "{}[{size}]",
+                "arr({},{size})",
                 self.spell_identity_type(element, tpl_params, fn_params)
             ),
             crate::sema::Type::IncompleteArray(element) => format!(
-                "{}[]",
+                "arr({})",
                 self.spell_identity_type(element, tpl_params, fn_params)
             ),
             crate::sema::Type::DependentArray { element, size } => format!(
-                "{}[{}]",
+                "darr({},{})",
                 self.spell_identity_type(element, tpl_params, fn_params),
                 normalize_token_range(self.sema, size, tpl_params, fn_params)
             ),
@@ -353,7 +340,7 @@ impl ProgramLowering<'_> {
             } => {
                 let name = self.sema.qualified_spelling(template);
                 let args = self.spell_identity_args(&arguments, tpl_params, fn_params);
-                format!("{name}<{args}>")
+                format!("spec({name}<{args}>)")
             }
             crate::sema::Type::DependentName {
                 qualifier,
@@ -364,9 +351,9 @@ impl ProgramLowering<'_> {
                 match arguments {
                     Some(a) => {
                         let a = self.spell_identity_args(&a, tpl_params, fn_params);
-                        format!("{q}::{name}<{a}>")
+                        format!("dep({q}::{name}<{a}>)")
                     }
-                    None => format!("{q}::{name}"),
+                    None => format!("dep({q}::{name})"),
                 }
             }
             crate::sema::Type::Function {
@@ -379,15 +366,14 @@ impl ProgramLowering<'_> {
                     .iter()
                     .map(|p| self.spell_identity_type(*p, tpl_params, fn_params))
                     .collect();
-                let var = if variadic { ", ..." } else { "" };
-                format!("{r}({}{var})", ps.join(", "))
+                format!("fn({r};{};{variadic})", ps.join(","))
             }
             crate::sema::Type::Atomic(inner) => format!(
-                "_Atomic({})",
+                "atomic({})",
                 self.spell_identity_type(inner, tpl_params, fn_params)
             ),
             crate::sema::Type::Vector { element, bytes } => format!(
-                "vector<{},{bytes}>",
+                "vec({},{bytes})",
                 self.spell_identity_type(element, tpl_params, fn_params)
             ),
             _ => self.sema.spelling(ty),
@@ -1014,56 +1000,182 @@ fn normalize_type_constraint(
     range: crate::syntax::Tokens,
     prior_tpl: &[(String, usize)],
 ) -> String {
-    let mut parts = Vec::with_capacity(range.len());
-    let mut in_args = false;
-    let mut prev = "";
-    for i in range {
-        let tok = &sema.tokens[i];
-        let text = &*tok.text;
-        if !in_args {
-            parts.push(text.to_string());
-            if text == "<" {
-                in_args = true;
-            }
-            prev = text;
-            continue;
-        }
-        let after_member = matches!(prev, "." | "->" | "::");
-        if tok.kind == crate::TokenKind::Identifier && !after_member {
-            if let Some((_, idx)) = prior_tpl.iter().find(|(n, _)| n == text) {
-                parts.push(format!("#{idx}"));
-            } else {
-                parts.push(text.to_string());
-            }
-        } else {
-            parts.push(text.to_string());
-        }
-        prev = text;
-    }
-    parts.join(" ")
+    let tokens: Vec<(&str, bool)> = range
+        .map(|i| {
+            let tok = &sema.tokens[i];
+            (&*tok.text, tok.kind == crate::TokenKind::Identifier)
+        })
+        .collect();
+    canonicalize_tokens(&tokens, prior_tpl, &[], true)
 }
 
 /// Normalizes a token range in a `requires` clause or dependent expression,
 /// replacing bound function parameter names with `$idx` (which shadow template
 /// parameters) and template parameter names with `#idx`, skipping member and
-/// qualified names following `.`, `->`, or `::`.
+/// qualified names following `.`, `->`, or `::`, and canonicalizing nested
+/// template-argument `>>` closers to `> >`.
 fn normalize_token_range(
     sema: &crate::sema::Sema,
     range: crate::syntax::Tokens,
     tpl_params: &[(String, usize)],
     fn_params: &[(String, usize)],
 ) -> String {
-    let mut parts = Vec::with_capacity(range.len());
+    let tokens: Vec<(&str, bool)> = range
+        .map(|i| {
+            let tok = &sema.tokens[i];
+            (&*tok.text, tok.kind == crate::TokenKind::Identifier)
+        })
+        .collect();
+    canonicalize_tokens(&tokens, tpl_params, fn_params, false)
+}
+
+/// Normalizes a dependent expression printed as text (such as `decltype(x+x)`),
+/// splitting into C++ tokens on valid UTF-8 boundaries (including Unicode
+/// identifiers) and replacing bound function/template parameter identifiers
+/// with `$idx` / `#idx` outside member/qualified access and string or
+/// character literals.
+fn normalize_expr_text(
+    text: &str,
+    tpl_params: &[(String, usize)],
+    fn_params: &[(String, usize)],
+) -> String {
+    let owned = scan_expr_tokens(text);
+    let borrowed: Vec<(&str, bool)> = owned
+        .iter()
+        .map(|(s, is_ident)| (s.as_str(), *is_ident))
+        .collect();
+    canonicalize_tokens(&borrowed, tpl_params, fn_params, false)
+}
+
+fn is_ident_start(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_' || (!c.is_ascii() && !c.is_whitespace())
+}
+
+fn is_ident_continue(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || (!c.is_ascii() && !c.is_whitespace())
+}
+
+fn scan_expr_tokens(text: &str) -> Vec<(String, bool)> {
+    let mut tokens = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if c.is_whitespace() {
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            let quote = c;
+            let mut end = start + c.len_utf8();
+            while let Some((idx, ch)) = chars.next() {
+                end = idx + ch.len_utf8();
+                if ch == '\\' {
+                    if let Some((next_idx, next_ch)) = chars.next() {
+                        end = next_idx + next_ch.len_utf8();
+                    }
+                    continue;
+                }
+                if ch == quote {
+                    break;
+                }
+            }
+            tokens.push((text[start..end].to_string(), false));
+            continue;
+        }
+        if is_ident_start(c) {
+            let mut end = start + c.len_utf8();
+            while let Some(&(idx, ch)) = chars.peek() {
+                if is_ident_continue(ch) {
+                    end = idx + ch.len_utf8();
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            tokens.push((text[start..end].to_string(), true));
+            continue;
+        }
+        if c.is_ascii_digit() {
+            let mut end = start + c.len_utf8();
+            while let Some(&(idx, ch)) = chars.peek() {
+                if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '\'') {
+                    end = idx + ch.len_utf8();
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            tokens.push((text[start..end].to_string(), false));
+            continue;
+        }
+        let mut end = start + c.len_utf8();
+        if let Some(&(next_idx, next_ch)) = chars.peek() {
+            let pair_end = next_idx + next_ch.len_utf8();
+            let pair = &text[start..pair_end];
+            if matches!(
+                pair,
+                "::" | "->" | "<<" | ">>" | "<=" | ">=" | "==" | "!=" | "&&" | "||" | "++" | "--"
+            ) {
+                end = pair_end;
+                chars.next();
+            }
+        }
+        tokens.push((text[start..end].to_string(), false));
+    }
+    tokens
+}
+
+fn canonicalize_tokens(
+    tokens: &[(&str, bool)],
+    tpl_params: &[(String, usize)],
+    fn_params: &[(String, usize)],
+    leading_concept: bool,
+) -> String {
+    let mut parts = Vec::with_capacity(tokens.len());
+    let mut in_args = !leading_concept;
     let mut prev = "";
-    for i in range {
-        let tok = &sema.tokens[i];
-        let text = &*tok.text;
+    let mut prev_ident = false;
+    let mut angle_stack: Vec<usize> = vec![0];
+    for (idx, &(text, is_ident)) in tokens.iter().enumerate() {
+        let next = tokens.get(idx + 1).map_or("", |(t, _)| *t);
+        if text == "(" || text == "[" || text == "{" {
+            angle_stack.push(0);
+        } else if (text == ")" || text == "]" || text == "}") && angle_stack.len() > 1 {
+            angle_stack.pop();
+        } else if text == "<" && prev_ident {
+            *angle_stack.last_mut().expect("non-empty") += 1;
+        } else if text == "||"
+            || text == ";"
+            || (text == "&&" && !matches!(next, ">" | ">>" | "," | "..." | ")"))
+        {
+            *angle_stack.last_mut().expect("non-empty") = 0;
+        } else if text == ">" {
+            let depth = angle_stack.last_mut().expect("non-empty");
+            *depth = depth.saturating_sub(1);
+        } else if text == ">>" {
+            let depth = angle_stack.last_mut().expect("non-empty");
+            if *depth >= 2 {
+                *depth -= 2;
+                parts.push(">".to_string());
+                parts.push(">".to_string());
+                prev = ">";
+                prev_ident = false;
+                continue;
+            }
+        }
+        if !in_args {
+            parts.push(text.to_string());
+            if text == "<" {
+                in_args = true;
+            }
+            prev = text;
+            prev_ident = is_ident;
+            continue;
+        }
         let after_member = matches!(prev, "." | "->" | "::");
-        if tok.kind == crate::TokenKind::Identifier && !after_member {
-            if let Some((_, idx)) = fn_params.iter().find(|(n, _)| n == text) {
-                parts.push(format!("${idx}"));
-            } else if let Some((_, idx)) = tpl_params.iter().find(|(n, _)| n == text) {
-                parts.push(format!("#{idx}"));
+        if is_ident && !after_member {
+            if let Some((_, p)) = fn_params.iter().find(|(n, _)| n == text) {
+                parts.push(format!("${p}"));
+            } else if let Some((_, p)) = tpl_params.iter().find(|(n, _)| n == text) {
+                parts.push(format!("#{p}"));
             } else {
                 parts.push(text.to_string());
             }
@@ -1071,98 +1183,7 @@ fn normalize_token_range(
             parts.push(text.to_string());
         }
         prev = text;
-    }
-    parts.join(" ")
-}
-
-/// Normalizes a dependent expression printed as text (such as `decltype(x+x)`),
-/// splitting into C++ tokens and replacing bound function/template parameter
-/// identifiers with `$idx` / `#idx` outside member/qualified access and string
-/// or character literals.
-fn normalize_expr_text(
-    text: &str,
-    tpl_params: &[(String, usize)],
-    fn_params: &[(String, usize)],
-) -> String {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    let mut parts = Vec::new();
-    let mut after_member = false;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_whitespace() {
-            i += 1;
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            let start = i;
-            let quote = b;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            parts.push(text[start..i].to_string());
-            after_member = false;
-            continue;
-        }
-        if b.is_ascii_alphabetic() || b == b'_' {
-            let start = i;
-            i += 1;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
-            }
-            let ident = &text[start..i];
-            if !after_member {
-                if let Some((_, idx)) = fn_params.iter().find(|(n, _)| n == ident) {
-                    parts.push(format!("${idx}"));
-                } else if let Some((_, idx)) = tpl_params.iter().find(|(n, _)| n == ident) {
-                    parts.push(format!("#{idx}"));
-                } else {
-                    parts.push(ident.to_string());
-                }
-            } else {
-                parts.push(ident.to_string());
-            }
-            after_member = false;
-            continue;
-        }
-        if b.is_ascii_digit() {
-            let start = i;
-            i += 1;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'.' | b'\''))
-            {
-                i += 1;
-            }
-            parts.push(text[start..i].to_string());
-            after_member = false;
-            continue;
-        }
-        // Two-character punctuators relevant to member/scope access or C++ ops.
-        if i + 1 < bytes.len() {
-            let pair = &text[i..i + 2];
-            if matches!(
-                pair,
-                "::" | "->" | "<<" | ">>" | "<=" | ">=" | "==" | "!=" | "&&" | "||" | "++" | "--"
-            ) {
-                parts.push(pair.to_string());
-                after_member = matches!(pair, "::" | "->");
-                i += 2;
-                continue;
-            }
-        }
-        let ch = &text[i..i + 1];
-        parts.push(ch.to_string());
-        after_member = ch == ".";
-        i += 1;
+        prev_ident = is_ident;
     }
     parts.join(" ")
 }

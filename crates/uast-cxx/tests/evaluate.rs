@@ -6995,3 +6995,24 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn out_of_class_member_trailing_requires_keeps_definition_parameter_names() {
+    same(
+        "out_of_class_trailing_requires",
+        r#"
+struct S {
+    template <class T>
+    int f(T x) requires (sizeof(decltype(x)) == 4);
+};
+template <class T>
+int S::f(T y) requires (sizeof(decltype(y)) == 4) {
+    return y + 7;
+}
+int main() {
+    S s;
+    return s.f(5);
+}
+"#,
+    );
+}
