@@ -75,7 +75,7 @@ const TYPE_TRANSFORMS: &[&str] = &[
 ];
 
 /// Compiler built-in class templates.
-const BUILTIN_TEMPLATES: &[&str] = &[
+pub(crate) const BUILTIN_TEMPLATES: &[&str] = &[
     "__make_integer_seq",
     "__type_pack_element",
     "__builtin_common_type",

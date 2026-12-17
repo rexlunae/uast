@@ -878,3 +878,31 @@ template int nested_angles<int>(int);
         Ok(6 + 18)
     );
 }
+
+#[test]
+fn unrelated_namespace_template_and_builtin_templates_keep_angle_matching_accurate() {
+    // 1. An unrelated template `unrelated::N` in only one unit must not make
+    //    value parameter `N` look like a template opener before `<` and split `>>`.
+    // 2. Built-in templates like `__type_pack_element<0, T>` must be recognized
+    //    as template openers so `>>` and `> >` match across units.
+    const MAIN: &str = r#"
+template <class T> concept C = true;
+template <int N> requires (N == 4 || N < 8 && N < 9 && N >> 1 == 2) int shift_ok();
+template <class T> int pack_el(T) requires C<__type_pack_element<0, T>>;
+int main() {
+    return shift_ok<4>() + pack_el(1);
+}
+"#;
+    const IMPL: &str = r#"
+namespace unrelated { template <class> struct N {}; }
+template <class T> concept C = true;
+template <int N> requires (N == 4 || N < 8 && N < 9 && N >> 1 == 2) int shift_ok() { return N + 3; }
+template int shift_ok<4>();
+template <class U> int pack_el(U v) requires C<__type_pack_element<0, U> > { return v + 9; }
+template int pack_el<int>(int);
+"#;
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(7 + 10)
+    );
+}

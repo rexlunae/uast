@@ -206,7 +206,7 @@ impl ProgramLowering<'_> {
                         .type_constraints
                         .get(p)
                         .cloned()
-                        .map(|r| normalize_type_constraint(self.sema, r, &prior_tpl))
+                        .map(|r| normalize_type_constraint(self.sema, ctx.scope, r, &prior_tpl))
                         .unwrap_or_default();
                     format!("T({constraint})")
                 }
@@ -218,7 +218,7 @@ impl ProgramLowering<'_> {
                             let resolved = self.sema.resolve_type(t, &ctx);
                             let c = self.sema.canonical(resolved);
                             let u = self.sema.unqualified(c);
-                            self.spell_identity_type(u, &prior_tpl, &[])
+                            self.spell_identity_type(u, ctx.scope, &prior_tpl, &[])
                         })
                         .unwrap_or_default();
                     format!("V({ty})")
@@ -236,7 +236,7 @@ impl ProgramLowering<'_> {
         }
         let ret_ty = self.sema.resolve_type(&ft.result, &ctx);
         let ret_ty = self.sema.canonical(ret_ty);
-        let ret = self.spell_identity_type(ret_ty, &tpl_params, &fn_params);
+        let ret = self.spell_identity_type(ret_ty, ctx.scope, &tpl_params, &fn_params);
         let mut param_types = Vec::with_capacity(ft.parameters.len());
         for (idx, p) in ft.parameters.iter().enumerate() {
             let t = self.sema.resolve_type(&p.ty, &ctx);
@@ -257,7 +257,7 @@ impl ProgramLowering<'_> {
                 .filter(|(_, i)| *i < idx)
                 .cloned()
                 .collect();
-            param_types.push(self.spell_identity_type(t, &tpl_params, &prior_fn));
+            param_types.push(self.spell_identity_type(t, ctx.scope, &tpl_params, &prior_fn));
         }
         self.sema.parameters_by_place = was;
         let qualifiers = format!("{:?} {:?}", ft.qualifiers, ft.reference);
@@ -266,12 +266,14 @@ impl ProgramLowering<'_> {
             .constraints
             .get(&f)
             .cloned()
-            .map(|r| normalize_token_range(self.sema, r, &tpl_params, &[]))
+            .map(|r| normalize_token_range(self.sema, ctx.scope, r, &tpl_params, &[]))
             .unwrap_or_default();
         let trailing_requires = func
             .trailing_requires
             .as_ref()
-            .map(|r| normalize_token_range(self.sema, r.clone(), &tpl_params, &fn_params))
+            .map(|r| {
+                normalize_token_range(self.sema, ctx.scope, r.clone(), &tpl_params, &fn_params)
+            })
             .unwrap_or_default();
         Some(format!(
             "<{}> -> {ret} ({param_types:?}, {}, {qualifiers}) req({head_requires}) treq({trailing_requires})",
@@ -287,13 +289,14 @@ impl ProgramLowering<'_> {
     fn spell_identity_type(
         &mut self,
         ty: crate::sema::TypeId,
+        scope: EntityId,
         tpl_params: &[(String, usize)],
         fn_params: &[(String, usize)],
     ) -> String {
         let ty = self.sema.canonical(ty);
         match self.sema.ty(ty).clone() {
             crate::sema::Type::Decltype(s) | crate::sema::Type::Unknown(s) => {
-                normalize_expr_text(self.sema, &s, tpl_params, fn_params)
+                normalize_expr_text(self.sema, scope, &s, tpl_params, fn_params)
             }
             crate::sema::Type::Qualified {
                 inner,
@@ -301,37 +304,37 @@ impl ProgramLowering<'_> {
                 volatile,
             } => format!(
                 "qual({constant},{volatile},{})",
-                self.spell_identity_type(inner, tpl_params, fn_params)
+                self.spell_identity_type(inner, scope, tpl_params, fn_params)
             ),
             crate::sema::Type::Pointer(inner) => format!(
                 "ptr({})",
-                self.spell_identity_type(inner, tpl_params, fn_params)
+                self.spell_identity_type(inner, scope, tpl_params, fn_params)
             ),
             crate::sema::Type::LValueReference(inner) => format!(
                 "lref({})",
-                self.spell_identity_type(inner, tpl_params, fn_params)
+                self.spell_identity_type(inner, scope, tpl_params, fn_params)
             ),
             crate::sema::Type::RValueReference(inner) => format!(
                 "rref({})",
-                self.spell_identity_type(inner, tpl_params, fn_params)
+                self.spell_identity_type(inner, scope, tpl_params, fn_params)
             ),
             crate::sema::Type::MemberPointer { class, pointee } => format!(
                 "mptr({},{})",
-                self.spell_identity_type(class, tpl_params, fn_params),
-                self.spell_identity_type(pointee, tpl_params, fn_params)
+                self.spell_identity_type(class, scope, tpl_params, fn_params),
+                self.spell_identity_type(pointee, scope, tpl_params, fn_params)
             ),
             crate::sema::Type::ConstantArray { element, size } => format!(
                 "arr({},{size})",
-                self.spell_identity_type(element, tpl_params, fn_params)
+                self.spell_identity_type(element, scope, tpl_params, fn_params)
             ),
             crate::sema::Type::IncompleteArray(element) => format!(
                 "arr({})",
-                self.spell_identity_type(element, tpl_params, fn_params)
+                self.spell_identity_type(element, scope, tpl_params, fn_params)
             ),
             crate::sema::Type::DependentArray { element, size } => format!(
                 "darr({},{})",
-                self.spell_identity_type(element, tpl_params, fn_params),
-                normalize_token_range(self.sema, size, tpl_params, fn_params)
+                self.spell_identity_type(element, scope, tpl_params, fn_params),
+                normalize_token_range(self.sema, scope, size, tpl_params, fn_params)
             ),
             crate::sema::Type::Specialization {
                 template,
@@ -339,7 +342,7 @@ impl ProgramLowering<'_> {
                 ..
             } => {
                 let name = self.sema.qualified_spelling(template);
-                let args = self.spell_identity_args(&arguments, tpl_params, fn_params);
+                let args = self.spell_identity_args(&arguments, scope, tpl_params, fn_params);
                 format!("spec({name}<{args}>)")
             }
             crate::sema::Type::DependentName {
@@ -347,10 +350,10 @@ impl ProgramLowering<'_> {
                 name,
                 arguments,
             } => {
-                let q = self.spell_identity_type(qualifier, tpl_params, fn_params);
+                let q = self.spell_identity_type(qualifier, scope, tpl_params, fn_params);
                 match arguments {
                     Some(a) => {
-                        let a = self.spell_identity_args(&a, tpl_params, fn_params);
+                        let a = self.spell_identity_args(&a, scope, tpl_params, fn_params);
                         format!("dep({q}::{name}<{a}>)")
                     }
                     None => format!("dep({q}::{name})"),
@@ -361,20 +364,20 @@ impl ProgramLowering<'_> {
                 parameters,
                 variadic,
             } => {
-                let r = self.spell_identity_type(result, tpl_params, fn_params);
+                let r = self.spell_identity_type(result, scope, tpl_params, fn_params);
                 let ps: Vec<String> = parameters
                     .iter()
-                    .map(|p| self.spell_identity_type(*p, tpl_params, fn_params))
+                    .map(|p| self.spell_identity_type(*p, scope, tpl_params, fn_params))
                     .collect();
                 format!("fn({r};{};{variadic})", ps.join(","))
             }
             crate::sema::Type::Atomic(inner) => format!(
                 "atomic({})",
-                self.spell_identity_type(inner, tpl_params, fn_params)
+                self.spell_identity_type(inner, scope, tpl_params, fn_params)
             ),
             crate::sema::Type::Vector { element, bytes } => format!(
                 "vec({},{bytes})",
-                self.spell_identity_type(element, tpl_params, fn_params)
+                self.spell_identity_type(element, scope, tpl_params, fn_params)
             ),
             _ => self.sema.spelling(ty),
         }
@@ -383,19 +386,22 @@ impl ProgramLowering<'_> {
     fn spell_identity_args(
         &mut self,
         args: &[crate::sema::Arg],
+        scope: EntityId,
         tpl_params: &[(String, usize)],
         fn_params: &[(String, usize)],
     ) -> String {
         args.iter()
             .map(|a| match a {
-                crate::sema::Arg::Type(t) => self.spell_identity_type(*t, tpl_params, fn_params),
+                crate::sema::Arg::Type(t) => {
+                    self.spell_identity_type(*t, scope, tpl_params, fn_params)
+                }
                 crate::sema::Arg::Dependent(tokens, _) => {
-                    normalize_token_range(self.sema, tokens.clone(), tpl_params, fn_params)
+                    normalize_token_range(self.sema, scope, tokens.clone(), tpl_params, fn_params)
                 }
                 crate::sema::Arg::Pack(items) => {
                     format!(
                         "[{}]",
-                        self.spell_identity_args(items, tpl_params, fn_params)
+                        self.spell_identity_args(items, scope, tpl_params, fn_params)
                     )
                 }
                 other => self.sema.argument_spelling(other),
@@ -996,17 +1002,21 @@ impl ProgramLowering<'_> {
 /// template parameter, while template arguments inside `<...>` normalize any
 /// references to earlier template parameters (`prior_tpl`).
 fn normalize_type_constraint(
-    sema: &crate::sema::Sema,
+    sema: &mut crate::sema::Sema,
+    scope: EntityId,
     range: crate::syntax::Tokens,
     prior_tpl: &[(String, usize)],
 ) -> String {
-    let tokens: Vec<(&str, bool)> = range
+    let tokens: Vec<(String, bool)> = range
         .map(|i| {
             let tok = &sema.tokens[i];
-            (&*tok.text, tok.kind == crate::TokenKind::Identifier)
+            (
+                tok.text.to_string(),
+                tok.kind == crate::TokenKind::Identifier,
+            )
         })
         .collect();
-    canonicalize_tokens(sema, &tokens, prior_tpl, &[], true)
+    canonicalize_tokens(sema, scope, &tokens, prior_tpl, &[], true)
 }
 
 /// Normalizes a token range in a `requires` clause or dependent expression,
@@ -1015,18 +1025,22 @@ fn normalize_type_constraint(
 /// qualified names following `.`, `->`, or `::`, and canonicalizing nested
 /// template-argument `>>` closers to `> >`.
 fn normalize_token_range(
-    sema: &crate::sema::Sema,
+    sema: &mut crate::sema::Sema,
+    scope: EntityId,
     range: crate::syntax::Tokens,
     tpl_params: &[(String, usize)],
     fn_params: &[(String, usize)],
 ) -> String {
-    let tokens: Vec<(&str, bool)> = range
+    let tokens: Vec<(String, bool)> = range
         .map(|i| {
             let tok = &sema.tokens[i];
-            (&*tok.text, tok.kind == crate::TokenKind::Identifier)
+            (
+                tok.text.to_string(),
+                tok.kind == crate::TokenKind::Identifier,
+            )
         })
         .collect();
-    canonicalize_tokens(sema, &tokens, tpl_params, fn_params, false)
+    canonicalize_tokens(sema, scope, &tokens, tpl_params, fn_params, false)
 }
 
 /// Normalizes a dependent expression printed as text (such as `decltype(x+x)`),
@@ -1034,17 +1048,18 @@ fn normalize_token_range(
 /// string literals, and punctuators match the frontend exactly, then
 /// replacing bound function/template parameter identifiers with `$idx` / `#idx`.
 fn normalize_expr_text(
-    sema: &crate::sema::Sema,
+    sema: &mut crate::sema::Sema,
+    scope: EntityId,
     text: &str,
     tpl_params: &[(String, usize)],
     fn_params: &[(String, usize)],
 ) -> String {
     let lexed = uast_preprocessor::lex(text.as_bytes());
-    let borrowed: Vec<(&str, bool)> = lexed
-        .iter()
-        .map(|(kind, tok)| (&**tok, *kind == uast_preprocessor::TokenKind::Ident))
+    let owned: Vec<(String, bool)> = lexed
+        .into_iter()
+        .map(|(kind, tok)| (tok.to_string(), kind == uast_preprocessor::TokenKind::Ident))
         .collect();
-    canonicalize_tokens(sema, &borrowed, tpl_params, fn_params, false)
+    canonicalize_tokens(sema, scope, &owned, tpl_params, fn_params, false)
 }
 
 /// Maps C++ alternative operator tokens and digraphs to their primary
@@ -1076,19 +1091,80 @@ fn normalize_alt_token(text: &str, is_ident: bool) -> (&str, bool) {
     }
 }
 
-/// Whether `name` can introduce a template-argument list `<...>` in `sema`.
-fn is_template_opener(sema: &crate::sema::Sema, name: &str, prev_prev: &str) -> bool {
-    if prev_prev == "template"
-        || matches!(
-            name,
-            "static_cast" | "reinterpret_cast" | "const_cast" | "dynamic_cast"
-        )
-    {
+/// Whether `name` (optionally qualified by `qual_chain`, with `global_qual`
+/// for a leading `::`) resolves in `scope` to a template, concept, C++ cast,
+/// or compiler built-in template that opens a `<...>` template argument list.
+#[allow(clippy::too_many_arguments)]
+fn is_template_opener(
+    sema: &mut crate::sema::Sema,
+    scope: EntityId,
+    global_qual: bool,
+    qual_chain: &[&str],
+    name: &str,
+    prev_prev: &str,
+    tpl_params: &[(String, usize)],
+    fn_params: &[(String, usize)],
+) -> bool {
+    if prev_prev == "template" {
         return true;
     }
-    sema.entities.iter().any(|entity| {
-        entity.name.as_ref() == name
-            && match &entity.kind {
+    if !global_qual && qual_chain.is_empty() {
+        if matches!(
+            name,
+            "static_cast" | "reinterpret_cast" | "const_cast" | "dynamic_cast"
+        ) || crate::parser::BUILTIN_TEMPLATES.contains(&name)
+        {
+            return true;
+        }
+        if fn_params.iter().any(|(n, _)| n == name) {
+            return false;
+        }
+    }
+    let found = if !global_qual && qual_chain.is_empty() {
+        sema.lookup(name, scope)
+    } else {
+        let mut cur_scopes = if global_qual {
+            vec![EntityId::UNIT]
+        } else {
+            let mut it = qual_chain.iter();
+            let Some(&first) = it.next() else {
+                return false;
+            };
+            sema.lookup(first, scope)
+        };
+        let rest = if global_qual {
+            qual_chain
+        } else {
+            &qual_chain[1..]
+        };
+        for &part in rest {
+            let mut next = vec![];
+            for s in cur_scopes {
+                for target in sema.follow(s) {
+                    next.extend(sema.lookup_in(target, part));
+                }
+            }
+            cur_scopes = next;
+        }
+        let mut out = vec![];
+        for s in cur_scopes {
+            for target in sema.follow(s) {
+                out.extend(sema.lookup_in(target, name));
+            }
+        }
+        out
+    };
+    if found.is_empty()
+        && !global_qual
+        && qual_chain.is_empty()
+        && tpl_params.iter().any(|(n, _)| n == name)
+    {
+        return false;
+    }
+    found.into_iter().any(|e| {
+        sema.follow(e)
+            .into_iter()
+            .any(|c| match &sema.entity(c).kind {
                 EntityKind::Concept => true,
                 EntityKind::Record(r) => r.parameters.is_some() || r.template.is_some(),
                 EntityKind::Alias(a) => a.parameters.is_some(),
@@ -1098,13 +1174,14 @@ fn is_template_opener(sema: &crate::sema::Sema, name: &str, prev_prev: &str) -> 
                     tp.kind == crate::sema::ParameterKind::Template
                 }
                 _ => false,
-            }
+            })
     })
 }
 
 fn canonicalize_tokens(
-    sema: &crate::sema::Sema,
-    tokens: &[(&str, bool)],
+    sema: &mut crate::sema::Sema,
+    scope: EntityId,
+    tokens: &[(String, bool)],
     tpl_params: &[(String, usize)],
     fn_params: &[(String, usize)],
     leading_concept: bool,
@@ -1114,14 +1191,28 @@ fn canonicalize_tokens(
     let mut prev = "";
     let mut prev_prev = "";
     let mut prev_ident = false;
+    let mut global_qual = false;
+    let mut qual_chain: Vec<&str> = Vec::new();
     let mut angle_stack: Vec<usize> = vec![0];
-    for &(raw_text, raw_is_ident) in tokens {
-        let (text, is_ident) = normalize_alt_token(raw_text, raw_is_ident);
+    for (raw_text, raw_is_ident) in tokens {
+        let (text, is_ident) = normalize_alt_token(raw_text.as_str(), *raw_is_ident);
         if text == "(" || text == "[" || text == "{" {
             angle_stack.push(0);
         } else if (text == ")" || text == "]" || text == "}") && angle_stack.len() > 1 {
             angle_stack.pop();
-        } else if text == "<" && prev_ident && is_template_opener(sema, prev, prev_prev) {
+        } else if text == "<"
+            && prev_ident
+            && is_template_opener(
+                sema,
+                scope,
+                global_qual,
+                &qual_chain,
+                prev,
+                prev_prev,
+                tpl_params,
+                fn_params,
+            )
+        {
             *angle_stack.last_mut().expect("non-empty") += 1;
         } else if text == ";" {
             *angle_stack.last_mut().expect("non-empty") = 0;
@@ -1137,6 +1228,8 @@ fn canonicalize_tokens(
                 prev_prev = prev;
                 prev = ">";
                 prev_ident = false;
+                global_qual = false;
+                qual_chain.clear();
                 continue;
             }
         }
@@ -1145,22 +1238,32 @@ fn canonicalize_tokens(
             if text == "<" {
                 in_args = true;
             }
-            prev_prev = prev;
-            prev = text;
-            prev_ident = is_ident;
-            continue;
-        }
-        let after_member = matches!(prev, "." | "->" | "::");
-        if is_ident && !after_member {
-            if let Some((_, p)) = fn_params.iter().find(|(n, _)| n == text) {
-                parts.push(format!("${p}"));
-            } else if let Some((_, p)) = tpl_params.iter().find(|(n, _)| n == text) {
-                parts.push(format!("#{p}"));
+        } else {
+            let after_member = matches!(prev, "." | "->" | "::");
+            if is_ident && !after_member {
+                if let Some((_, p)) = fn_params.iter().find(|(n, _)| n == text) {
+                    parts.push(format!("${p}"));
+                } else if let Some((_, p)) = tpl_params.iter().find(|(n, _)| n == text) {
+                    parts.push(format!("#{p}"));
+                } else {
+                    parts.push(text.to_string());
+                }
             } else {
                 parts.push(text.to_string());
             }
-        } else {
-            parts.push(text.to_string());
+        }
+        // Maintain the active qualifier chain (`::ns::sub::`) leading into the
+        // current identifier for `is_template_opener`.
+        if text == "::" {
+            if prev_ident {
+                qual_chain.push(prev);
+            } else {
+                global_qual = true;
+                qual_chain.clear();
+            }
+        } else if !is_ident {
+            global_qual = false;
+            qual_chain.clear();
         }
         prev_prev = prev;
         prev = text;
