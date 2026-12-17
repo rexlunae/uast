@@ -293,7 +293,7 @@ impl ProgramLowering<'_> {
         let ty = self.sema.canonical(ty);
         match self.sema.ty(ty).clone() {
             crate::sema::Type::Decltype(s) | crate::sema::Type::Unknown(s) => {
-                normalize_expr_text(&s, tpl_params, fn_params)
+                normalize_expr_text(self.sema, &s, tpl_params, fn_params)
             }
             crate::sema::Type::Qualified {
                 inner,
@@ -1006,7 +1006,7 @@ fn normalize_type_constraint(
             (&*tok.text, tok.kind == crate::TokenKind::Identifier)
         })
         .collect();
-    canonicalize_tokens(&tokens, prior_tpl, &[], true)
+    canonicalize_tokens(sema, &tokens, prior_tpl, &[], true)
 }
 
 /// Normalizes a token range in a `requires` clause or dependent expression,
@@ -1026,7 +1026,7 @@ fn normalize_token_range(
             (&*tok.text, tok.kind == crate::TokenKind::Identifier)
         })
         .collect();
-    canonicalize_tokens(&tokens, tpl_params, fn_params, false)
+    canonicalize_tokens(sema, &tokens, tpl_params, fn_params, false)
 }
 
 /// Normalizes a dependent expression printed as text (such as `decltype(x+x)`),
@@ -1034,6 +1034,7 @@ fn normalize_token_range(
 /// string literals, and punctuators match the frontend exactly, then
 /// replacing bound function/template parameter identifiers with `$idx` / `#idx`.
 fn normalize_expr_text(
+    sema: &crate::sema::Sema,
     text: &str,
     tpl_params: &[(String, usize)],
     fn_params: &[(String, usize)],
@@ -1043,10 +1044,66 @@ fn normalize_expr_text(
         .iter()
         .map(|(kind, tok)| (&**tok, *kind == uast_preprocessor::TokenKind::Ident))
         .collect();
-    canonicalize_tokens(&borrowed, tpl_params, fn_params, false)
+    canonicalize_tokens(sema, &borrowed, tpl_params, fn_params, false)
+}
+
+/// Maps C++ alternative operator tokens and digraphs to their primary
+/// punctuation spellings, returning `(text, is_identifier)`.
+fn normalize_alt_token(text: &str, is_ident: bool) -> (&str, bool) {
+    if is_ident {
+        match text {
+            "and" => ("&&", false),
+            "or" => ("||", false),
+            "not" => ("!", false),
+            "bitand" => ("&", false),
+            "bitor" => ("|", false),
+            "xor" => ("^", false),
+            "compl" => ("~", false),
+            "and_eq" => ("&=", false),
+            "or_eq" => ("|=", false),
+            "xor_eq" => ("^=", false),
+            "not_eq" => ("!=", false),
+            _ => (text, true),
+        }
+    } else {
+        match text {
+            "<:" => ("[", false),
+            ":>" => ("]", false),
+            "<%" => ("{", false),
+            "%>" => ("}", false),
+            _ => (text, false),
+        }
+    }
+}
+
+/// Whether `name` can introduce a template-argument list `<...>` in `sema`.
+fn is_template_opener(sema: &crate::sema::Sema, name: &str, prev_prev: &str) -> bool {
+    if prev_prev == "template"
+        || matches!(
+            name,
+            "static_cast" | "reinterpret_cast" | "const_cast" | "dynamic_cast"
+        )
+    {
+        return true;
+    }
+    sema.entities.iter().any(|entity| {
+        entity.name.as_ref() == name
+            && match &entity.kind {
+                EntityKind::Concept => true,
+                EntityKind::Record(r) => r.parameters.is_some() || r.template.is_some(),
+                EntityKind::Alias(a) => a.parameters.is_some(),
+                EntityKind::Variable(v) => v.parameters.is_some(),
+                EntityKind::Function(f) => f.parameters.is_some(),
+                EntityKind::TemplateParameter(tp) => {
+                    tp.kind == crate::sema::ParameterKind::Template
+                }
+                _ => false,
+            }
+    })
 }
 
 fn canonicalize_tokens(
+    sema: &crate::sema::Sema,
     tokens: &[(&str, bool)],
     tpl_params: &[(String, usize)],
     fn_params: &[(String, usize)],
@@ -1055,20 +1112,18 @@ fn canonicalize_tokens(
     let mut parts = Vec::with_capacity(tokens.len());
     let mut in_args = !leading_concept;
     let mut prev = "";
+    let mut prev_prev = "";
     let mut prev_ident = false;
     let mut angle_stack: Vec<usize> = vec![0];
-    for (idx, &(text, is_ident)) in tokens.iter().enumerate() {
-        let next = tokens.get(idx + 1).map_or("", |(t, _)| *t);
+    for &(raw_text, raw_is_ident) in tokens {
+        let (text, is_ident) = normalize_alt_token(raw_text, raw_is_ident);
         if text == "(" || text == "[" || text == "{" {
             angle_stack.push(0);
         } else if (text == ")" || text == "]" || text == "}") && angle_stack.len() > 1 {
             angle_stack.pop();
-        } else if text == "<" && prev_ident {
+        } else if text == "<" && prev_ident && is_template_opener(sema, prev, prev_prev) {
             *angle_stack.last_mut().expect("non-empty") += 1;
-        } else if text == "||"
-            || text == ";"
-            || (text == "&&" && !matches!(next, ">" | ">>" | "," | "..." | ")"))
-        {
+        } else if text == ";" {
             *angle_stack.last_mut().expect("non-empty") = 0;
         } else if text == ">" {
             let depth = angle_stack.last_mut().expect("non-empty");
@@ -1079,6 +1134,7 @@ fn canonicalize_tokens(
                 *depth -= 2;
                 parts.push(">".to_string());
                 parts.push(">".to_string());
+                prev_prev = prev;
                 prev = ">";
                 prev_ident = false;
                 continue;
@@ -1089,6 +1145,7 @@ fn canonicalize_tokens(
             if text == "<" {
                 in_args = true;
             }
+            prev_prev = prev;
             prev = text;
             prev_ident = is_ident;
             continue;
@@ -1105,6 +1162,7 @@ fn canonicalize_tokens(
         } else {
             parts.push(text.to_string());
         }
+        prev_prev = prev;
         prev = text;
         prev_ident = is_ident;
     }

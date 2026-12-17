@@ -851,3 +851,30 @@ template const char (*pick_plain<int>(int))[3];
         Ok(11 + 3 + 20 + 30)
     );
 }
+
+#[test]
+fn alternative_operators_and_nested_angles_across_logical_ops_link() {
+    const MAIN: &str = r#"
+template <bool> struct A {};
+template <class> struct B {};
+template <class> struct C {};
+template <class T> auto alt_op(T x) -> decltype(sizeof(x bitand 1), x + x);
+template <class T> auto nested_angles(T x) -> decltype(sizeof(C<B<A<sizeof(T) && true>>>), x + x);
+int main() {
+    return alt_op(3) + nested_angles(4);
+}
+"#;
+    const IMPL: &str = r#"
+template <bool> struct A {};
+template <class> struct B {};
+template <class> struct C {};
+template <class U> auto alt_op(U y) -> decltype(sizeof(y & 1), y + y) { return y + y; }
+template int alt_op<int>(int);
+template <class U> auto nested_angles(U y) -> decltype(sizeof(C<B<A<sizeof(U) and true> >>), y + y) { return y + y + 10; }
+template int nested_angles<int>(int);
+"#;
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(6 + 18)
+    );
+}
