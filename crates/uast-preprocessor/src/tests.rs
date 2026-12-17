@@ -1187,6 +1187,39 @@ fn a_bridge_named_by_a_bridge_is_found_on_the_search_path() {
     assert_eq!(sources, [Path::new("src/glue.rs"), Path::new("src/b.rs")]);
 }
 
+/// The model of `<limits.h>` gives plain `char` the target's signedness:
+/// unsigned where `__CHAR_UNSIGNED__` is predefined (`-funsigned-char`),
+/// as GCC's and Clang's headers do.
+#[test]
+fn char_limits_follow_the_target_s_signedness() {
+    let files = [(
+        "main.cc",
+        "#include <climits>\n#if CHAR_MIN < 0\nint is_signed;\n#else\nint is_unsigned;\n#endif\nint top = CHAR_MAX;\n",
+    )];
+    for (defines, expected, top) in [
+        (vec![], "int is_signed;", "int top = 127;"),
+        (
+            vec!["__CHAR_UNSIGNED__".to_string()],
+            "int is_unsigned;",
+            "int top = 255;",
+        ),
+    ] {
+        let config = Config {
+            cplusplus: true,
+            standard_headers: true,
+            defines,
+            ..Config::default()
+        };
+        let unit = run_with(&files, &config).unwrap();
+        assert!(
+            unit.text.contains(expected),
+            "no `{expected}` in:\n{}",
+            unit.text
+        );
+        assert!(unit.text.contains(top), "no `{top}` in:\n{}", unit.text);
+    }
+}
+
 /// With `standard_headers`, an `#include` of a C or C++ standard header that
 /// no searched directory holds reads uast's own model of it: the unit sees
 /// the standard's types and functions declared, its constants as macros, and

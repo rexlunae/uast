@@ -5,8 +5,15 @@
 #define SCHAR_MIN (-128)
 #define SCHAR_MAX 127
 #define UCHAR_MAX 255
+/* Plain char is unsigned where the target says so, as GCC and Clang
+   predefine __CHAR_UNSIGNED__ there (-funsigned-char, or Arm Linux). */
+#ifdef __CHAR_UNSIGNED__
+#define CHAR_MIN 0
+#define CHAR_MAX UCHAR_MAX
+#else
 #define CHAR_MIN SCHAR_MIN
 #define CHAR_MAX SCHAR_MAX
+#endif
 #define SHRT_MIN (-32767-1)
 #define SHRT_MAX 32767
 #define USHRT_MAX 65535
