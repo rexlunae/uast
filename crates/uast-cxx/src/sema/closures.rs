@@ -114,6 +114,7 @@ impl Sema {
                 constexpr: false,
                 parameters: None,
                 asm_label: None,
+                trailing_requires: None,
             })),
             name: call.clone(),
             parent: Some(record),

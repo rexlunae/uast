@@ -6883,6 +6883,7 @@ fn asm_c_symbol_label_calls_host_c_library() {
     same(
         "asm_c_symbol_label",
         r#"
+static int strrchr(int x) { return x + 10; }
 extern "C" {
 extern "C++" {
 extern char* strrchr(char* s, int c) __asm("strrchr");
@@ -6891,10 +6892,11 @@ extern const char* find_last(const char* s, int c) __asm("strrchr");
 }
 }
 int main() {
+    int local = strrchr(5);
     const char* path = "/usr/local/bin/tool";
     const char* slash = strrchr(path, '/');
     const char* aliased = find_last(path, '/');
-    return (slash ? (int)(slash - path) : -1) + (aliased == slash ? 1 : 0);
+    return local + (slash ? (int)(slash - path) : -1) + (aliased == slash ? 1 : 0);
 }
 "#,
     );

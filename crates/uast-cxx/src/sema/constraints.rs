@@ -19,7 +19,8 @@ impl Sema {
     pub(crate) fn constraint_satisfied(&mut self, e: EntityId, env: &Env) -> bool {
         let typed = self.typed_parameters(e);
         let clause = self.constraint_of(e);
-        if typed.is_empty() && clause.is_none() {
+        let trailing = self.trailing_constraint_of(e);
+        if typed.is_empty() && clause.is_none() && trailing.is_none() {
             return true;
         }
         // A specialization declared from outside its template's scope
@@ -30,7 +31,8 @@ impl Sema {
         // in scope in another declaration's constraint.
         let outer = std::mem::take(&mut self.named_types);
         // Its parameters' type-constraints first, each for its argument
-        // or each of a pack's; then its `requires` clause.
+        // or each of a pack's; then its `requires` clause, then its
+        // trailing `requires` clause.
         // A type-constraint's concept is named outside the template,
         // where the parameter's own name does not hide it.
         let around = Context::new(self.entity(header).parent.unwrap_or(EntityId::UNIT), None);
@@ -43,7 +45,8 @@ impl Sema {
                 Some(a) => self.type_constraint_holds(tokens, a, &ctx, &around),
                 None => true,
             })
-            && clause.is_none_or(|tokens| self.holds(tokens, &ctx));
+            && clause.is_none_or(|tokens| self.holds(tokens, &ctx))
+            && trailing.is_none_or(|tokens| self.holds(tokens, &ctx));
         self.named_types = outer;
         holds
     }
@@ -64,6 +67,20 @@ impl Sema {
         let mut current = Some(e);
         while let Some(c) = current {
             if let Some(tokens) = self.constraints.get(&c) {
+                return Some(tokens.clone());
+            }
+            current = self.entity(c).pattern;
+        }
+        None
+    }
+
+    /// The trailing `requires` clause on function `e` (or its template pattern).
+    pub(super) fn trailing_constraint_of(&self, e: EntityId) -> Option<Tokens> {
+        let mut current = Some(e);
+        while let Some(c) = current {
+            if let super::EntityKind::Function(f) = &self.entity(c).kind
+                && let Some(tokens) = &f.trailing_requires
+            {
                 return Some(tokens.clone());
             }
             current = self.entity(c).pattern;

@@ -2458,6 +2458,7 @@ impl<'t> Parser<'t> {
                 definition: Definition::None,
                 virt_specifiers: vec![],
                 asm_label: None,
+                trailing_requires: None,
                 at,
             };
             // Virt-specifiers, `= 0`, a requires-clause, a body.
@@ -2470,7 +2471,7 @@ impl<'t> Parser<'t> {
                         self.bump();
                     }
                     "requires" => {
-                        self.requires_clause()?;
+                        declarator.trailing_requires = self.requires_clause()?;
                     }
                     "asm" | "__asm" | "__asm__" if self.text(1) == "(" => {
                         // An asm label: the symbol's name (adjacent string

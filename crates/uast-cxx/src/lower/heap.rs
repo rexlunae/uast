@@ -32,6 +32,7 @@ impl Body<'_, '_> {
             .iter()
             .any(|d| d.name == function)
         {
+            self.p.names.insert(function.into());
             self.p.program.declarations.push(Declaration {
                 name: function.into(),
                 parameters: parameters

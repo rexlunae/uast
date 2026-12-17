@@ -128,6 +128,7 @@ impl Sema {
                         constexpr: false,
                         parameters: Some(parameters),
                         asm_label: None,
+                        trailing_requires: None,
                     })),
                     name: Rc::from(format!("$constructor-guide.{name}")),
                     parent: Some(c),

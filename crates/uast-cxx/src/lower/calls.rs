@@ -618,6 +618,7 @@ impl Body<'_, '_> {
         } else {
             uast_semantic::DeclarationKind::Function
         };
+        self.p.names.insert(name.clone());
         self.p
             .program
             .declarations

@@ -157,8 +157,8 @@ impl ProgramLowering<'_> {
 
     /// Position-normalized identity of function template `f`: its template
     /// parameter kinds/types/packs/constraints, return type, ordinary function
-    /// signature, and trailing `requires` constraint, independent of template
-    /// parameter names.
+    /// signature, template-head `requires` constraint, and trailing `requires`
+    /// constraint, independent of template and function parameter names.
     fn template_identity(&mut self, f: EntityId) -> Option<String> {
         let EntityKind::Function(func) = self.sema.entity(f).kind.clone() else {
             return None;
@@ -167,7 +167,7 @@ impl ProgramLowering<'_> {
         let crate::syntax::TypeName::Function(ft) = &*func.ty else {
             return None;
         };
-        let param_names: Vec<(String, usize)> = params
+        let tpl_params: Vec<(String, usize)> = params
             .iter()
             .enumerate()
             .filter_map(|(idx, p)| {
@@ -175,23 +175,26 @@ impl ProgramLowering<'_> {
                 (!name.is_empty()).then_some((name, idx))
             })
             .collect();
-        let normalize_tokens = |sema: &crate::sema::Sema, range: crate::syntax::Tokens| -> String {
-            range
-                .map(|i| {
-                    let text = &*sema.tokens[i].text;
-                    if let Some((_, idx)) = param_names.iter().find(|(n, _)| n == text) {
-                        format!("#{idx}")
-                    } else {
-                        text.to_string()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
+        let fn_params: Vec<(String, usize)> = ft
+            .parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, p)| {
+                let name = p.name.as_deref()?;
+                (!name.is_empty()).then_some((name.to_string(), idx))
+            })
+            .collect();
         let ctx = self.sema.context_of(f);
         let was = std::mem::replace(&mut self.sema.parameters_by_place, true);
         let mut tpl_parts = Vec::with_capacity(params.len());
-        for p in &params {
+        for (idx, p) in params.iter().enumerate() {
+            // Inside template parameter `idx`'s own type-constraint or type,
+            // only earlier template parameters (`0..idx`) are in scope.
+            let prior_tpl: Vec<(String, usize)> = tpl_params
+                .iter()
+                .filter(|(_, i)| *i < idx)
+                .cloned()
+                .collect();
             let EntityKind::TemplateParameter(tp) = self.sema.entity(*p).kind.clone() else {
                 self.sema.parameters_by_place = was;
                 return None;
@@ -203,7 +206,7 @@ impl ProgramLowering<'_> {
                         .type_constraints
                         .get(p)
                         .cloned()
-                        .map(|r| normalize_tokens(self.sema, r))
+                        .map(|r| normalize_type_constraint(self.sema, r, &prior_tpl))
                         .unwrap_or_default();
                     format!("T({constraint})")
                 }
@@ -215,7 +218,7 @@ impl ProgramLowering<'_> {
                             let resolved = self.sema.resolve_type(t, &ctx);
                             let c = self.sema.canonical(resolved);
                             let u = self.sema.unqualified(c);
-                            self.sema.spelling(u)
+                            self.spell_identity_type(u, &prior_tpl, &[])
                         })
                         .unwrap_or_default();
                     format!("V({ty})")
@@ -233,20 +236,186 @@ impl ProgramLowering<'_> {
         }
         let ret_ty = self.sema.resolve_type(&ft.result, &ctx);
         let ret_ty = self.sema.canonical(ret_ty);
-        let ret = self.sema.spelling(ret_ty);
+        let ret = self.spell_identity_type(ret_ty, &tpl_params, &fn_params);
+        let mut param_types = Vec::with_capacity(ft.parameters.len());
+        for (idx, p) in ft.parameters.iter().enumerate() {
+            let t = self.sema.resolve_type(&p.ty, &ctx);
+            let t = self.sema.canonical(t);
+            let t = self.sema.unqualified(t);
+            let t = match self.sema.ty(t).clone() {
+                crate::sema::Type::ConstantArray { element, .. }
+                | crate::sema::Type::IncompleteArray(element) => {
+                    self.sema.intern(crate::sema::Type::Pointer(element))
+                }
+                crate::sema::Type::Function { .. } => {
+                    self.sema.intern(crate::sema::Type::Pointer(t))
+                }
+                _ => t,
+            };
+            let prior_fn: Vec<(String, usize)> = fn_params
+                .iter()
+                .filter(|(_, i)| *i < idx)
+                .cloned()
+                .collect();
+            param_types.push(self.spell_identity_type(t, &tpl_params, &prior_fn));
+        }
         self.sema.parameters_by_place = was;
-        let signature = self.sema.signature(f)?;
-        let requires = self
+        let qualifiers = format!("{:?} {:?}", ft.qualifiers, ft.reference);
+        let head_requires = self
             .sema
             .constraints
             .get(&f)
             .cloned()
-            .map(|r| normalize_tokens(self.sema, r))
+            .map(|r| normalize_token_range(self.sema, r, &tpl_params, &[]))
+            .unwrap_or_default();
+        let trailing_requires = func
+            .trailing_requires
+            .as_ref()
+            .map(|r| normalize_token_range(self.sema, r.clone(), &tpl_params, &fn_params))
             .unwrap_or_default();
         Some(format!(
-            "<{}> -> {ret} {signature:?} req({requires})",
-            tpl_parts.join(",")
+            "<{}> -> {ret} ({param_types:?}, {}, {qualifiers}) req({head_requires}) treq({trailing_requires})",
+            tpl_parts.join(","),
+            ft.variadic,
         ))
+    }
+
+    /// Spells `ty` for template linkage identity, normalizing bound template
+    /// and function parameter names inside dependent expressions (`decltype`,
+    /// dependent array bounds, dependent template arguments) while keeping
+    /// non-parameter names distinct.
+    fn spell_identity_type(
+        &mut self,
+        ty: crate::sema::TypeId,
+        tpl_params: &[(String, usize)],
+        fn_params: &[(String, usize)],
+    ) -> String {
+        let ty = self.sema.canonical(ty);
+        match self.sema.ty(ty).clone() {
+            crate::sema::Type::Decltype(s) | crate::sema::Type::Unknown(s) => {
+                normalize_expr_text(&s, tpl_params, fn_params)
+            }
+            crate::sema::Type::Qualified {
+                inner,
+                constant,
+                volatile,
+            } => {
+                let mut q = String::new();
+                if constant {
+                    q.push_str("const ");
+                }
+                if volatile {
+                    q.push_str("volatile ");
+                }
+                q.push_str(&self.spell_identity_type(inner, tpl_params, fn_params));
+                q
+            }
+            crate::sema::Type::Pointer(inner) => {
+                format!(
+                    "{}*",
+                    self.spell_identity_type(inner, tpl_params, fn_params)
+                )
+            }
+            crate::sema::Type::LValueReference(inner) => {
+                format!(
+                    "{}&",
+                    self.spell_identity_type(inner, tpl_params, fn_params)
+                )
+            }
+            crate::sema::Type::RValueReference(inner) => {
+                format!(
+                    "{}&&",
+                    self.spell_identity_type(inner, tpl_params, fn_params)
+                )
+            }
+            crate::sema::Type::MemberPointer { class, pointee } => format!(
+                "{}::{}*",
+                self.spell_identity_type(class, tpl_params, fn_params),
+                self.spell_identity_type(pointee, tpl_params, fn_params)
+            ),
+            crate::sema::Type::ConstantArray { element, size } => format!(
+                "{}[{size}]",
+                self.spell_identity_type(element, tpl_params, fn_params)
+            ),
+            crate::sema::Type::IncompleteArray(element) => format!(
+                "{}[]",
+                self.spell_identity_type(element, tpl_params, fn_params)
+            ),
+            crate::sema::Type::DependentArray { element, size } => format!(
+                "{}[{}]",
+                self.spell_identity_type(element, tpl_params, fn_params),
+                normalize_token_range(self.sema, size, tpl_params, fn_params)
+            ),
+            crate::sema::Type::Specialization {
+                template,
+                arguments,
+                ..
+            } => {
+                let name = self.sema.qualified_spelling(template);
+                let args = self.spell_identity_args(&arguments, tpl_params, fn_params);
+                format!("{name}<{args}>")
+            }
+            crate::sema::Type::DependentName {
+                qualifier,
+                name,
+                arguments,
+            } => {
+                let q = self.spell_identity_type(qualifier, tpl_params, fn_params);
+                match arguments {
+                    Some(a) => {
+                        let a = self.spell_identity_args(&a, tpl_params, fn_params);
+                        format!("{q}::{name}<{a}>")
+                    }
+                    None => format!("{q}::{name}"),
+                }
+            }
+            crate::sema::Type::Function {
+                result,
+                parameters,
+                variadic,
+            } => {
+                let r = self.spell_identity_type(result, tpl_params, fn_params);
+                let ps: Vec<String> = parameters
+                    .iter()
+                    .map(|p| self.spell_identity_type(*p, tpl_params, fn_params))
+                    .collect();
+                let var = if variadic { ", ..." } else { "" };
+                format!("{r}({}{var})", ps.join(", "))
+            }
+            crate::sema::Type::Atomic(inner) => format!(
+                "_Atomic({})",
+                self.spell_identity_type(inner, tpl_params, fn_params)
+            ),
+            crate::sema::Type::Vector { element, bytes } => format!(
+                "vector<{},{bytes}>",
+                self.spell_identity_type(element, tpl_params, fn_params)
+            ),
+            _ => self.sema.spelling(ty),
+        }
+    }
+
+    fn spell_identity_args(
+        &mut self,
+        args: &[crate::sema::Arg],
+        tpl_params: &[(String, usize)],
+        fn_params: &[(String, usize)],
+    ) -> String {
+        args.iter()
+            .map(|a| match a {
+                crate::sema::Arg::Type(t) => self.spell_identity_type(*t, tpl_params, fn_params),
+                crate::sema::Arg::Dependent(tokens, _) => {
+                    normalize_token_range(self.sema, tokens.clone(), tpl_params, fn_params)
+                }
+                crate::sema::Arg::Pack(items) => {
+                    format!(
+                        "[{}]",
+                        self.spell_identity_args(items, tpl_params, fn_params)
+                    )
+                }
+                other => self.sema.argument_spelling(other),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     /// The spelling another unit's declaration of variable `e` matches by,
@@ -834,4 +1003,166 @@ impl ProgramLowering<'_> {
             }
         }
     }
+}
+
+/// Normalizes a template parameter's type-constraint (`C` or `ns::C<Args...>`):
+/// the leading concept name is looked up in the enclosing scope and is never a
+/// template parameter, while template arguments inside `<...>` normalize any
+/// references to earlier template parameters (`prior_tpl`).
+fn normalize_type_constraint(
+    sema: &crate::sema::Sema,
+    range: crate::syntax::Tokens,
+    prior_tpl: &[(String, usize)],
+) -> String {
+    let mut parts = Vec::with_capacity(range.len());
+    let mut in_args = false;
+    let mut prev = "";
+    for i in range {
+        let tok = &sema.tokens[i];
+        let text = &*tok.text;
+        if !in_args {
+            parts.push(text.to_string());
+            if text == "<" {
+                in_args = true;
+            }
+            prev = text;
+            continue;
+        }
+        let after_member = matches!(prev, "." | "->" | "::");
+        if tok.kind == crate::TokenKind::Identifier && !after_member {
+            if let Some((_, idx)) = prior_tpl.iter().find(|(n, _)| n == text) {
+                parts.push(format!("#{idx}"));
+            } else {
+                parts.push(text.to_string());
+            }
+        } else {
+            parts.push(text.to_string());
+        }
+        prev = text;
+    }
+    parts.join(" ")
+}
+
+/// Normalizes a token range in a `requires` clause or dependent expression,
+/// replacing bound function parameter names with `$idx` (which shadow template
+/// parameters) and template parameter names with `#idx`, skipping member and
+/// qualified names following `.`, `->`, or `::`.
+fn normalize_token_range(
+    sema: &crate::sema::Sema,
+    range: crate::syntax::Tokens,
+    tpl_params: &[(String, usize)],
+    fn_params: &[(String, usize)],
+) -> String {
+    let mut parts = Vec::with_capacity(range.len());
+    let mut prev = "";
+    for i in range {
+        let tok = &sema.tokens[i];
+        let text = &*tok.text;
+        let after_member = matches!(prev, "." | "->" | "::");
+        if tok.kind == crate::TokenKind::Identifier && !after_member {
+            if let Some((_, idx)) = fn_params.iter().find(|(n, _)| n == text) {
+                parts.push(format!("${idx}"));
+            } else if let Some((_, idx)) = tpl_params.iter().find(|(n, _)| n == text) {
+                parts.push(format!("#{idx}"));
+            } else {
+                parts.push(text.to_string());
+            }
+        } else {
+            parts.push(text.to_string());
+        }
+        prev = text;
+    }
+    parts.join(" ")
+}
+
+/// Normalizes a dependent expression printed as text (such as `decltype(x+x)`),
+/// splitting into C++ tokens and replacing bound function/template parameter
+/// identifiers with `$idx` / `#idx` outside member/qualified access and string
+/// or character literals.
+fn normalize_expr_text(
+    text: &str,
+    tpl_params: &[(String, usize)],
+    fn_params: &[(String, usize)],
+) -> String {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let mut parts = Vec::new();
+    let mut after_member = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            let start = i;
+            let quote = b;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            parts.push(text[start..i].to_string());
+            after_member = false;
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let ident = &text[start..i];
+            if !after_member {
+                if let Some((_, idx)) = fn_params.iter().find(|(n, _)| n == ident) {
+                    parts.push(format!("${idx}"));
+                } else if let Some((_, idx)) = tpl_params.iter().find(|(n, _)| n == ident) {
+                    parts.push(format!("#{idx}"));
+                } else {
+                    parts.push(ident.to_string());
+                }
+            } else {
+                parts.push(ident.to_string());
+            }
+            after_member = false;
+            continue;
+        }
+        if b.is_ascii_digit() {
+            let start = i;
+            i += 1;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'.' | b'\''))
+            {
+                i += 1;
+            }
+            parts.push(text[start..i].to_string());
+            after_member = false;
+            continue;
+        }
+        // Two-character punctuators relevant to member/scope access or C++ ops.
+        if i + 1 < bytes.len() {
+            let pair = &text[i..i + 2];
+            if matches!(
+                pair,
+                "::" | "->" | "<<" | ">>" | "<=" | ">=" | "==" | "!=" | "&&" | "||" | "++" | "--"
+            ) {
+                parts.push(pair.to_string());
+                after_member = matches!(pair, "::" | "->");
+                i += 2;
+                continue;
+            }
+        }
+        let ch = &text[i..i + 1];
+        parts.push(ch.to_string());
+        after_member = ch == ".";
+        i += 1;
+    }
+    parts.join(" ")
 }

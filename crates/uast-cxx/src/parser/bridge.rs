@@ -320,6 +320,7 @@ impl Parser<'_> {
             definition: Definition::None,
             virt_specifiers: vec![],
             asm_label: None,
+            trailing_requires: None,
             at,
         };
         (result, declarator)
@@ -568,6 +569,7 @@ fn simple(specifiers: Specifiers, ty: TypeName, name: Name, at: usize) -> Declar
         definition: Definition::None,
         virt_specifiers: vec![],
         asm_label: None,
+        trailing_requires: None,
         at,
     };
     simple_declarator(specifiers, ty, declarator, at)

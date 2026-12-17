@@ -718,3 +718,48 @@ template int shared_fn<2>();
         Ok(20 + 13 + 7)
     );
 }
+
+#[test]
+fn template_identity_normalizes_decltype_trailing_requires_and_concept_names() {
+    // 1. Renamed parameter in a dependent `decltype(...)` return type links.
+    // 2. A `static` overload with a different trailing `requires` clause does
+    //    not hide the public overload, whereas a `static` redeclaration with
+    //    the same trailing `requires` clause still keeps internal linkage.
+    // 3. A concept named the same as its template parameter (`template<C C>`)
+    //    links against `template<C T>`.
+    const MAIN: &str = r#"
+template <class T> concept C = true;
+template <class T> auto add(T x) -> decltype(x + x);
+template <class T> int pick_trail(T) requires (sizeof(T) == 8);
+template <class T> int hidden_trail(T) requires (sizeof(T) == 8);
+template <C C> int same_concept();
+int main() {
+    return add(21) + pick_trail(1LL) + hidden_trail(1LL) + same_concept<int>();
+}
+"#;
+    const FIRST: &str = r#"
+template <class T> concept C = true;
+template <class U> auto add(U y) -> decltype(y + y) { return y + y; }
+template int add<int>(int);
+template <class T> static int pick_trail(T) requires (sizeof(T) == 4);
+template <class T> int pick_trail(T) requires (sizeof(T) == 8) { return 10; }
+template int pick_trail<long long>(long long);
+template <class T> static int hidden_trail(T) requires (sizeof(T) == 8);
+template <class T> int hidden_trail(T) requires (sizeof(T) == 8) { return 99; }
+int local_hidden() { return hidden_trail(1LL); }
+template <C T> int same_concept() { return 7; }
+template int same_concept<int>();
+"#;
+    const SECOND: &str = r#"
+template <class U> int hidden_trail(U) requires (sizeof(U) == 8) { return 5; }
+template int hidden_trail<long long>(long long);
+"#;
+    assert_eq!(
+        evaluated(&[
+            ("main.cc", MAIN),
+            ("first.cc", FIRST),
+            ("second.cc", SECOND)
+        ]),
+        Ok(42 + 10 + 5 + 7)
+    );
+}

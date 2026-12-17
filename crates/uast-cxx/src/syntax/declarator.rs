@@ -15,5 +15,7 @@ pub struct Declarator {
     /// The symbol name from an `asm("...")` / `__asm("...")` label on the
     /// declarator, if written.
     pub asm_label: Option<String>,
+    /// Trailing `requires` clause on the declarator, if written.
+    pub trailing_requires: Option<Tokens>,
     pub at: usize,
 }

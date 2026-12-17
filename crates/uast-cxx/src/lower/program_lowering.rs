@@ -62,7 +62,7 @@ pub(crate) struct ProgramLowering<'s> {
     /// initializes them statically; then the rest.
     initializers: Vec<(bool, usize, usize, String)>,
     /// Every name given to a function or global.
-    names: HashSet<String>,
+    pub(crate) names: HashSet<String>,
     /// For each base a function or global was named from, the number
     /// put after it in the last name given so (1 for the base alone).
     name_numbers: HashMap<String, usize>,
@@ -223,6 +223,7 @@ impl<'s> ProgramLowering<'s> {
     }
 
     fn lower_all(mut self, entry: &str) -> Result<Lowered> {
+        self.reserve_external_names()?;
         let mut found = None;
         for unit in 0..self.parked.len() {
             if found.is_some() {
@@ -248,6 +249,79 @@ impl<'s> ProgramLowering<'s> {
         Ok(self.finish(name)?.0)
     }
 
+    /// Reserves unmangled external C `asm("...")` symbol names declared without
+    /// a definition so generated C++ function names (`fresh`) never collide
+    /// with external declarations in `Program::declarations`.
+    fn reserve_external_names(&mut self) -> Result<()> {
+        let mut defined_c: HashSet<String> = HashSet::new();
+        defined_c.insert("main".to_string());
+        for unit in 0..self.parked.len() {
+            self.in_unit(unit, |p| {
+                for i in 0..p.sema.entities.len() {
+                    let e = EntityId(i as u32);
+                    let EntityKind::Function(f) = &p.sema.entity(e).kind else {
+                        continue;
+                    };
+                    if !matches!(f.definition, crate::syntax::Definition::Body(_)) {
+                        continue;
+                    }
+                    if p.sema.c_linkage(e) && !f.is_static {
+                        defined_c.insert(p.sema.entity(e).name.to_string());
+                    }
+                    if let Some(label) = f.asm_label.as_deref()
+                        && !label.is_empty()
+                    {
+                        defined_c.insert(label.to_string());
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        for unit in 0..self.parked.len() {
+            let mut to_reserve = vec![];
+            self.in_unit(unit, |p| {
+                for i in 0..p.sema.entities.len() {
+                    let e = EntityId(i as u32);
+                    let entity = p.sema.entity(e);
+                    let at_ns = entity.parent.is_some_and(|parent| {
+                        matches!(
+                            p.sema.entity(parent).kind,
+                            EntityKind::Namespace { .. }
+                                | EntityKind::Unit
+                                | EntityKind::Linkage(_)
+                        )
+                    });
+                    if !at_ns {
+                        continue;
+                    }
+                    let label = match &entity.kind {
+                        EntityKind::Function(f) => f.asm_label.clone(),
+                        _ => None,
+                    };
+                    let Some(label) = label else {
+                        continue;
+                    };
+                    if p.sema.with_body(e).is_some() {
+                        continue;
+                    }
+                    if !label.is_empty()
+                        && !label.starts_with("_Z")
+                        && !label.starts_with('?')
+                        && !label.starts_with("__isoc")
+                        && !defined_c.contains(&*label)
+                    {
+                        to_reserve.push(label.to_string());
+                    }
+                }
+                Ok(())
+            })?;
+            for name in to_reserve {
+                self.names.insert(name);
+            }
+        }
+        Ok(())
+    }
+
     /// Lowers a library: every function its units define with external
     /// linkage in their own source files, and every function those may
     /// call. Each such function is one of the library's
@@ -261,6 +335,7 @@ impl<'s> ProgramLowering<'s> {
     }
 
     fn lower_library(mut self) -> Result<Lowered> {
+        self.reserve_external_names()?;
         let mut exported = vec![];
         for unit in 0..self.parked.len() {
             let roots = self.in_unit(unit, |p| Ok(p.library_roots()))?;
