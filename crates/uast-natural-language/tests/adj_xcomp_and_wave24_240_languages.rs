@@ -258,6 +258,52 @@ fn predicate_adjectives_with_infinitive_xcomp_transfer_across_six_languages() {
         SentenceAnalysis::read("El niño está contento para ver el libro.", &es).is_err(),
         "Spanish `contento` requires `de`, not `para`"
     );
+
+    // 9. Regressions for Devin Review findings on Adj+Xcomp:
+    //    - Spanish `ser listo` ("clever") is NOT `uast:ready` ("ready").
+    let es_ser_listo =
+        SentenceAnalysis::read("El niño es listo.", &es).expect("reads Spanish El niño es listo.");
+    assert!(
+        es_ser_listo.realize(&es, &en, &[]).is_err(),
+        "Spanish `ser listo` (clever) must not be mistranslated as `ready`"
+    );
+    //    - German copular infinitive places `zu` before `sein` (`groß zu sein`).
+    assert_eq!(
+        translate_one("en", "de", "The child is happy to be big."),
+        "Das Kind ist froh, groß zu sein."
+    );
+    assert_eq!(
+        translate_one("de", "en", "Das Kind ist froh, groß zu sein."),
+        "The child is happy to be big."
+    );
+    //    - Inverted yes/no question with `Adj + Xcomp` (`Is the child ready to read the book?`).
+    assert_eq!(
+        translate_one("en", "ru", "Is the child ready to read the book?"),
+        "Ребёнок готов читать книгу?"
+    );
+    //    - German object-first ditransitive `zu`-infinitive (`das Buch dem Kind zu geben`).
+    assert_eq!(
+        translate_one(
+            "de",
+            "en",
+            "Das Kind ist bereit, das Buch dem Kind zu geben."
+        ),
+        "The child is ready to give the child the book."
+    );
+    //    - German `has_zu_inf` lookahead does not steal `zu lesen` across `und`.
+    assert_eq!(
+        translate_one(
+            "de",
+            "en",
+            "Das Kind ist bereit und der Hund ist bereit, das Buch zu lesen."
+        ),
+        "The child is ready and the dog is ready to read the book."
+    );
+    //    - Reflexive binding walks through `ready`/`happy` `Xcomp` (`ready to see myself` rejected).
+    assert!(
+        SentenceAnalysis::read("The child is ready to see myself.", &en).is_err(),
+        "3rd-person subject `The child` must reject 1st-person reflexive `myself` inside `ready to`"
+    );
 }
 
 #[test]

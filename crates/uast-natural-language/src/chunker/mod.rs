@@ -142,7 +142,7 @@ pub(crate) fn controlling_subject(nodes: &[SyntacticWord], verb_idx: usize) -> O
         let is_subject_control = nodes[parent]
             .concept
             .as_ref()
-            .is_some_and(|c| c.as_str() == "uast:want");
+            .is_some_and(|c| matches!(c.as_str(), "uast:want" | "uast:ready" | "uast:happy"));
         if !is_subject_control {
             break;
         }
@@ -3619,6 +3619,7 @@ impl<'a> Chunker<'a> {
                         for modifier in post_subject_modifiers {
                             self.attach(nodes, modifier, adj, UniversalRelation::Advmod);
                         }
+                        self.parse_adjective_xcomp(words, nodes, at, adj, language)?;
                         adj
                     }
                     Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => {
@@ -5006,18 +5007,43 @@ impl<'a> Chunker<'a> {
             return Ok(());
         }
         if lang_base == "de" {
-            // German extraposed `zu`-infinitive: `[complements...] zu <InfVerb>`
+            // German extraposed `zu`-infinitive: `[complements...] zu <InfVerb|sein>`
             // (e.g. `Das Kind ist bereit, das Buch zu lesen.`, `Das Kind ist
-            // bereit, dem Kind das Buch zu geben.`).
-            let has_zu_inf = (*at..words.len()).any(|j| {
-                is_inf_to_part(&words[j]) && words.get(j + 1).is_some_and(|v| v.upos == UPos::Verb)
-            });
+            // bereit, das Buch dem Kind zu geben.`, `Das Kind ist froh, groß zu sein.`).
+            // Stop the lookahead at clause boundaries (`Cconj`/`Sconj` or a
+            // finite verb) so a later coordinated clause's `zu`-infinitive is
+            // never stolen by an earlier standalone adjective.
+            let mut has_zu_inf = false;
+            for j in *at..words.len() {
+                if matches!(words[j].upos, UPos::Cconj | UPos::Sconj) {
+                    break;
+                }
+                if words[j].upos == UPos::Verb
+                    && !words[j].features.iter().any(|f| {
+                        f.name == FeatureName::VERB_FORM
+                            && f.values.iter().any(|v| v.as_str() == "Inf")
+                    })
+                {
+                    break;
+                }
+                if is_inf_to_part(&words[j])
+                    && words.get(j + 1).is_some_and(|v| {
+                        v.upos == UPos::Verb
+                            || (v.upos == UPos::Aux
+                                && v.concept.as_ref() == Some(&uast_core::ConceptId::COPULA))
+                    })
+                {
+                    has_zu_inf = true;
+                    break;
+                }
+            }
             if !has_zu_inf {
                 return Ok(());
             }
             let mut pre_obls: Vec<usize> = Vec::new();
             let mut pre_advs: Vec<usize> = Vec::new();
             let mut pre_nps: Vec<usize> = Vec::new();
+            let mut pre_pred_adj: Option<usize> = None;
             while *at < words.len() && !is_inf_to_part(&words[*at]) {
                 match words[*at].upos {
                     UPos::Adp => {
@@ -5027,6 +5053,13 @@ impl<'a> Chunker<'a> {
                     }
                     UPos::Part | UPos::Adv => {
                         pre_advs.push(*at);
+                        *at += 1;
+                    }
+                    UPos::Adj
+                        if pre_pred_adj.is_none()
+                            && words.get(*at + 1).is_some_and(is_inf_to_part) =>
+                    {
+                        pre_pred_adj = Some(*at);
                         *at += 1;
                     }
                     _ if self.starts_noun_phrase(words, *at) => {
@@ -5043,6 +5076,25 @@ impl<'a> Chunker<'a> {
             }
             let zu_idx = *at;
             *at += 1;
+            if let Some(pred_adj) = pre_pred_adj
+                && words.get(*at).is_some_and(|w| {
+                    w.upos == UPos::Aux && w.concept.as_ref() == Some(&uast_core::ConceptId::COPULA)
+                })
+            {
+                let cop_idx = *at;
+                *at += 1;
+                self.require_infinitive_form(words, nodes, cop_idx)?;
+                self.attach(nodes, cop_idx, pred_adj, UniversalRelation::Cop);
+                self.attach(nodes, zu_idx, pred_adj, UniversalRelation::Mark);
+                for adv in pre_advs {
+                    self.attach(nodes, adv, pred_adj, UniversalRelation::Advmod);
+                }
+                for obl in pre_obls {
+                    self.attach(nodes, obl, pred_adj, UniversalRelation::Obl);
+                }
+                self.attach(nodes, pred_adj, adjective, UniversalRelation::Xcomp);
+                return Ok(());
+            }
             if !words.get(*at).is_some_and(|w| w.upos == UPos::Verb) {
                 return Err(LanguageError::new(
                     "expected an infinitive verb after German `zu`",
@@ -5059,8 +5111,19 @@ impl<'a> Chunker<'a> {
                 self.attach(nodes, obl, inf_verb, UniversalRelation::Obl);
             }
             if pre_nps.len() == 2 && is_ditransitive_verb(&words[inf_verb]) {
-                self.attach(nodes, pre_nps[0], inf_verb, UniversalRelation::Iobj);
-                self.attach(nodes, pre_nps[1], inf_verb, UniversalRelation::Obj);
+                let first_not_dat =
+                    self.nominal_case(words, nodes, pre_nps[0], UniversalRelation::Iobj, language)?
+                        == Some(false);
+                let second_not_dat =
+                    self.nominal_case(words, nodes, pre_nps[1], UniversalRelation::Iobj, language)?
+                        == Some(false);
+                if first_not_dat && !second_not_dat {
+                    self.attach(nodes, pre_nps[1], inf_verb, UniversalRelation::Iobj);
+                    self.attach(nodes, pre_nps[0], inf_verb, UniversalRelation::Obj);
+                } else {
+                    self.attach(nodes, pre_nps[0], inf_verb, UniversalRelation::Iobj);
+                    self.attach(nodes, pre_nps[1], inf_verb, UniversalRelation::Obj);
+                }
             } else if pre_nps.len() == 1 {
                 self.attach(nodes, pre_nps[0], inf_verb, UniversalRelation::Obj);
             } else if !pre_nps.is_empty() {
@@ -7909,6 +7972,29 @@ impl<'a> Chunker<'a> {
                 .collect();
             for owner in recipient_promotes {
                 nodes[owner].relation.relation = UniversalRelation::Iobj;
+            }
+        }
+        // Spanish `ser listo` means "clever/smart", whereas only `estar listo`
+        // means "ready" (`uast:ready`); clear `uast:ready` when `listo` takes
+        // `ser` (`ConceptId::COPULA`) rather than `estar` (`uast:loc_copula`).
+        if language.as_str().split('-').next() == Some("es") {
+            let clear_ser_listo: Vec<usize> = (0..nodes.len())
+                .filter(|&idx| {
+                    nodes[idx].upos == UPos::Adj
+                        && nodes[idx].lemma.as_deref() == Some("listo")
+                        && nodes[idx]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:ready")
+                        && nodes.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Cop
+                                && dep.lemma.as_deref() == Some("ser")
+                        })
+                })
+                .collect();
+            for idx in clear_ser_listo {
+                nodes[idx].concept = Some("uast:clever".parse().expect("uast:clever"));
             }
         }
         self.resolve_reflexive_binding(&mut nodes)?;

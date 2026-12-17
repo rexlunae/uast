@@ -622,7 +622,18 @@ impl<'a> Realizer<'a> {
                             .is_some_and(|c| c.as_str() == "uast:inf_to")
                     {
                         let head = w.head?;
-                        Some((mark_idx, head))
+                        // For copular infinitival `Xcomp` (`groß zu sein`),
+                        // anchor `zu` directly before infinitival `sein` rather
+                        // than before the predicate adjective (`*zu groß sein`).
+                        let anchor = analysis
+                            .words
+                            .iter()
+                            .position(|dep| {
+                                dep.head == Some(head)
+                                    && dep.relation.relation == UniversalRelation::Cop
+                            })
+                            .unwrap_or(head);
+                        Some((mark_idx, anchor))
                     } else {
                         None
                     }
