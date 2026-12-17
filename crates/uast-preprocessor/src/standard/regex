@@ -523,12 +523,18 @@ public:
                 }
                 char e = __peek();
                 __at++;
-                if (e == 'd' || e == 'w' || e == 's') {
-                    __named(e);
-                    continue;
-                }
-                if (e == 'D' || e == 'W' || e == 'S') {
-                    __named_complement(e);
+                if (e == 'd' || e == 'w' || e == 's' || e == 'D' || e == 'W' || e == 'S') {
+                    /* A class escape cannot start a range, as in `[\D-0]`:
+                       the C++ library rejects the pattern, and so does the
+                       model. A '-' before ']' stays a literal. */
+                    if (__at + 1 < __pattern.size() && __peek() == '-' && __pattern[__at + 1] != ']') {
+                        __refuse();
+                    }
+                    if (e == 'd' || e == 'w' || e == 's') {
+                        __named(e);
+                    } else {
+                        __named_complement(e);
+                    }
                     continue;
                 }
                 if (e == 'b') {
