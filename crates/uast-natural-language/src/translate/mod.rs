@@ -1505,20 +1505,32 @@ impl Translator {
                 }
             }
         }
+        // Drop French indirect-what expletive head `ce` (`uast:ce_expl`) when
+        // lowering from French into non-French targets; French targets re-insert
+        // `ce` before indirect `que`/`qui` (`ce que`, `ce qui`).
+        let fr_ce_expl_concept: ConceptId = "uast:ce_expl".parse().expect("uast:ce_expl");
+        if from_base == "fr" && to_base != "fr" {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation == UniversalRelation::Expl
+                    && word.concept.as_ref() == Some(&fr_ce_expl_concept)
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
+                {
+                    drop_inf_to.insert(idx);
+                }
+            }
+        }
+        // Direct (matrix or direct-quoted) French subject `what` requires
+        // periphrastic `qu'est-ce qui`, which is not yet supported; indirect
+        // `Ccomp` `what` is supported via `ce qui` / `ce que`.
         if to_base == "fr"
             && out.words.iter().any(|word| {
                 let is_what = word
                     .concept
                     .as_ref()
                     .is_some_and(|c| c.as_str() == "uast:what");
-                if !is_what {
+                if !is_what || word.relation.relation != UniversalRelation::Nsubj {
                     return false;
                 }
-                if word.relation.relation == UniversalRelation::Nsubj {
-                    return true;
-                }
-                // Check whether `word` belongs to an indirect (non-quoted,
-                // non-`Mood=Int`) `Ccomp` clause (directly or via an `Xcomp`).
                 let ccomp_head = word.head.and_then(|h| {
                     if out.words[h].relation.relation == UniversalRelation::Ccomp {
                         Some(h)
@@ -1530,7 +1542,7 @@ impl Translator {
                         None
                     }
                 });
-                ccomp_head.is_some_and(|ch| {
+                let is_indirect_ccomp = ccomp_head.is_some_and(|ch| {
                     let is_direct_quote = out.words[ch].features.iter().any(|f| {
                         f.name == FeatureName::MOOD && f.values.iter().any(|v| v.as_str() == "Int")
                     }) || out.words.iter().any(|dep| {
@@ -1542,11 +1554,12 @@ impl Translator {
                             )
                     });
                     !is_direct_quote
-                })
+                });
+                !is_indirect_ccomp
             })
         {
             return Err(LanguageError::new(
-                "French subject or indirect interrogative `what` (`qu'est-ce qui` / `ce qui` / `ce que`) is not yet supported",
+                "French direct subject interrogative `what` (`qu'est-ce qui`) is not yet supported",
             ));
         }
         if to_base != "es" {
@@ -7269,6 +7282,84 @@ impl Translator {
                         span: None,
                         misc: None,
                         concept: Some(mark_concept),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
+        }
+
+        // Structural insertion: French indirect `what` demonstrative head `ce`
+        // (`uast:ce_expl`) on `uast:what` inside non-quoted indirect `Ccomp`
+        // clauses (`L'enfant sait ce que le chien voit.`, `L'enfant sait ce qui
+        // est grand.`, `L'enfant sait ce qui voit la maison.`).
+        if to_base == "fr" {
+            let need_fr_ce: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    let word = &out.words[idx];
+                    if !word
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:what")
+                    {
+                        return false;
+                    }
+                    let ccomp_head = word.head.and_then(|h| {
+                        if out.words[h].relation.relation == UniversalRelation::Ccomp {
+                            Some(h)
+                        } else if out.words[h].relation.relation == UniversalRelation::Xcomp {
+                            out.words[h].head.filter(|&gh| {
+                                out.words[gh].relation.relation == UniversalRelation::Ccomp
+                            })
+                        } else {
+                            None
+                        }
+                    });
+                    let is_indirect_ccomp = ccomp_head.is_some_and(|ch| {
+                        let is_direct_quote = out.words[ch].features.iter().any(|f| {
+                            f.name == FeatureName::MOOD
+                                && f.values.iter().any(|v| v.as_str() == "Int")
+                        }) || out.words.iter().any(|dep| {
+                            dep.head == Some(ch)
+                                && dep.relation.relation == UniversalRelation::Punct
+                                && matches!(
+                                    dep.form.as_str(),
+                                    "\"" | "«" | "»" | "„" | "“" | "”" | "「" | "」"
+                                )
+                        });
+                        !is_direct_quote
+                    });
+                    let has_ce = out.words.iter().any(|dep| {
+                        dep.head == Some(idx)
+                            && dep.relation.relation == UniversalRelation::Expl
+                            && dep.concept.as_ref() == Some(&fr_ce_expl_concept)
+                    });
+                    is_indirect_ccomp && !has_ce
+                })
+                .collect();
+            for what_idx in need_fr_ce {
+                if let Some(ce_expr) = self.choose_concept(
+                    to,
+                    &fr_ce_expl_concept,
+                    UPos::Pron,
+                    UniversalRelation::Expl,
+                    &[],
+                    lexicon,
+                ) {
+                    out.words.push(SyntacticWord {
+                        form: ce_expr.lemma.clone(),
+                        lemma: Some(ce_expr.lemma),
+                        upos: ce_expr.upos.unwrap_or(UPos::Pron),
+                        xpos: None,
+                        features: Vec::new(),
+                        head: Some(what_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Expl,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(fr_ce_expl_concept.clone()),
                         morphemes: Vec::new(),
                     });
                     origins.push(None);

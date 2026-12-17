@@ -2312,6 +2312,10 @@ impl<'a> Chunker<'a> {
                     ("T'", "te"),
                     ("t\u{2019}", "te"),
                     ("T\u{2019}", "te"),
+                    ("qu'", "que"),
+                    ("Qu'", "que"),
+                    ("qu\u{2019}", "que"),
+                    ("Qu\u{2019}", "que"),
                 ]
                 .into_iter()
                 .find_map(|(prefix, full)| {
@@ -2427,6 +2431,63 @@ impl<'a> Chunker<'a> {
             }
             let is_first = words.is_empty();
             words.push(self.word_candidates_at(form, language, Some(*span), is_first)?);
+        }
+        // French indirect `what` (`ce que` / `ce qui`) contextual disambiguation:
+        // - `ce` takes `uast:ce_expl` ONLY immediately before `que`/`qui`, and
+        //   never before nouns (`ce livre` stays demonstrative `Det`).
+        // - `qui` takes `uast:what` ONLY immediately after `ce` (`ce qui`), while
+        //   bare `qui` stays `uast:who` / relative pronoun.
+        if language.as_str().split('-').next() == Some("fr") {
+            let forms_lower: Vec<String> = words
+                .iter()
+                .map(|cands| {
+                    cands
+                        .first()
+                        .map(|w| w.form.to_lowercase())
+                        .unwrap_or_default()
+                })
+                .collect();
+            for i in 0..words.len() {
+                if forms_lower[i] == "ce" {
+                    let before_que_or_qui = forms_lower
+                        .get(i + 1)
+                        .is_some_and(|next| matches!(next.as_str(), "que" | "qui"));
+                    if before_que_or_qui {
+                        words[i].retain(|w| {
+                            w.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:ce_expl")
+                        });
+                    } else {
+                        words[i].retain(|w| {
+                            !w.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:ce_expl")
+                        });
+                    }
+                } else if forms_lower[i] == "qui" {
+                    let after_ce = i > 0 && forms_lower[i - 1] == "ce";
+                    if after_ce {
+                        words[i].retain(|w| {
+                            w.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:what")
+                        });
+                    } else {
+                        words[i].retain(|w| {
+                            !w.concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:what")
+                        });
+                    }
+                } else if forms_lower[i] == "que" && i > 0 && forms_lower[i - 1] == "ce" {
+                    words[i].retain(|w| {
+                        w.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:what")
+                    });
+                }
+            }
         }
         Ok((words, multiword))
     }
@@ -3757,7 +3818,13 @@ impl<'a> Chunker<'a> {
                         let agreement_forces_obj = verb_requires_plur && wh_is_sing_only;
                         let wh_is_obj = if adp_opt.is_some() || agreement_forces_obj {
                             true
-                        } else if matches!(lang_base, "fr" | "es") {
+                        } else if lang_base == "fr" {
+                            words[wh_idx]
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:what")
+                                && !words[wh_idx].form.eq_ignore_ascii_case("qui")
+                        } else if lang_base == "es" {
                             words[wh_idx]
                                 .concept
                                 .as_ref()
@@ -5392,6 +5459,14 @@ impl<'a> Chunker<'a> {
                         .is_some_and(|w| w.upos == UPos::Adp && w.lemma.eq_ignore_ascii_case("a"))
                     && words.get(*at + 1).is_some_and(is_wh_opener_tok)
                     && *at + 2 < words.len();
+                let fr_ce_wh_ccomp = language.as_str().split('-').next() == Some("fr")
+                    && words.get(*at).is_some_and(|w| {
+                        w.concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:ce_expl")
+                    })
+                    && words.get(*at + 1).is_some_and(is_wh_opener_tok)
+                    && *at + 2 < words.len();
                 let is_fr_bare_what = language.as_str().split('-').next() == Some("fr")
                     && words
                         .get(*at)
@@ -5412,13 +5487,22 @@ impl<'a> Chunker<'a> {
                 let is_wh_adv_on_non_ccomp_verb =
                     words.get(*at).is_some_and(|w| w.upos == UPos::Adv) && !is_ccomp_taking_verb;
                 let bare_wh_ccomp = !es_a_wh_ccomp
+                    && !fr_ce_wh_ccomp
                     && !is_fr_bare_what
                     && !is_wh_adv_on_non_ccomp_verb
                     && words.get(*at).is_some_and(is_wh_opener_tok)
                     && *at + 1 < words.len();
-                if es_a_wh_ccomp || bare_wh_ccomp {
+                if es_a_wh_ccomp || fr_ce_wh_ccomp || bare_wh_ccomp {
                     let saved_at = *at;
                     let saved_nodes = nodes.to_vec();
+                    let fr_ce_pair = if fr_ce_wh_ccomp {
+                        let ce_idx = *at;
+                        let wh_idx = *at + 1;
+                        *at += 1;
+                        Some((ce_idx, wh_idx))
+                    } else {
+                        None
+                    };
                     let parsed = if self.profile.order.verb_second {
                         self.v2_subordinate_clause(words, nodes, at, language)
                     } else {
@@ -5434,6 +5518,9 @@ impl<'a> Chunker<'a> {
                                     )
                             }))
                     {
+                        if let Some((ce_idx, wh_idx)) = fr_ce_pair {
+                            self.attach(nodes, ce_idx, wh_idx, UniversalRelation::Expl);
+                        }
                         // Embedded indirect `wh`-clauses are declarative
                         // complements (`Ccomp`), not matrix questions, so
                         // strip clause-level `Mood=Int` before agreement.

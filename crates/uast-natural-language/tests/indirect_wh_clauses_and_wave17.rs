@@ -138,9 +138,9 @@ fn indirect_wh_clauses_transfer_across_english_russian_german_spanish_and_espera
             .unwrap(),
         "The child knows who sees the house."
     );
-    assert!(
-        en_obj_what.realize(&en, &fr, &[]).is_err(),
-        "French indirect `what` requires `ce que`, not bare `que`, so it must be refused until `ce que` is modeled"
+    assert_eq!(
+        en_obj_what.realize(&en, &fr, &[]).unwrap(),
+        "L'enfant sait ce que le chien voit."
     );
 
     let en_neg_wh = SentenceAnalysis::read("The child knows what the dog does not see.", &en)

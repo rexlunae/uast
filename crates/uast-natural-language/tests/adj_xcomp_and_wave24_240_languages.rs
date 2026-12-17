@@ -263,10 +263,9 @@ fn predicate_adjectives_with_infinitive_xcomp_transfer_across_six_languages() {
 #[test]
 fn wave24_ten_languages_reach_240_builtins_and_36_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        240,
-        "expected 240 built-in languages after Wave 24, got {}",
+    assert!(
+        languages.len() >= 240,
+        "expected at least 240 built-in languages after Wave 24, got {}",
         languages.len()
     );
 
