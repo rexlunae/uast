@@ -906,3 +906,37 @@ template int pack_el<int>(int);
         Ok(7 + 10)
     );
 }
+
+#[test]
+fn nested_member_templates_alias_qualifiers_and_same_named_constrained_params_link() {
+    const MAIN: &str = r#"
+template <class T> struct Box {};
+template <class T> struct Outer { template <class U> struct Inner {}; };
+using OuterInt = Outer<int>;
+template <class T> concept Any = true;
+template <class T, class U> concept Pair = true;
+template <class T> int member_tpl(T) requires Any<Outer<int>::Inner<T>>;
+template <class T> int alias_tpl(T) requires Any<OuterInt::Inner<T>>;
+template <Pair<Box<int>> Pair> int same_param(Pair);
+int main() {
+    return member_tpl(1) + alias_tpl(2) + same_param(3);
+}
+"#;
+    const IMPL: &str = r#"
+template <class T> struct Box {};
+template <class T> struct Outer { template <class U> struct Inner {}; };
+using OuterInt = Outer<int>;
+template <class T> concept Any = true;
+template <class T, class U> concept Pair = true;
+template <class U> int member_tpl(U v) requires Any<Outer<int>::Inner<U> > { return v + 10; }
+template int member_tpl<int>(int);
+template <class U> int alias_tpl(U v) requires Any<OuterInt::Inner<U> > { return v + 20; }
+template int alias_tpl<int>(int);
+template <Pair<Box<int> > T> int same_param(T v) { return v + 30; }
+template int same_param<int>(int);
+"#;
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(11 + 22 + 33)
+    );
+}

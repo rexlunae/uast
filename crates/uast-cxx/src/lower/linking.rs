@@ -1091,13 +1091,63 @@ fn normalize_alt_token(text: &str, is_ident: bool) -> (&str, bool) {
     }
 }
 
+/// Resolves scope entities reachable through `target` (following aliases,
+/// typedefs, and template specializations to their underlying record or
+/// class template so member lookup finds nested templates).
+fn qualifier_scopes(sema: &mut crate::sema::Sema, target: EntityId) -> Vec<EntityId> {
+    let mut scopes = Vec::new();
+    for c in sema.follow(target) {
+        match sema.entity(c).kind.clone() {
+            EntityKind::Alias(a) => {
+                let ctx = sema.context_of(c);
+                let resolved = sema.resolve_type(&a.ty, &ctx);
+                let canon = sema.canonical(resolved);
+                match sema.ty(canon).clone() {
+                    crate::sema::Type::Record(r) => {
+                        scopes.push(r);
+                        if let EntityKind::Record(rec) = &sema.entity(r).kind
+                            && let Some(tpl) = rec.template
+                        {
+                            scopes.push(tpl);
+                        }
+                    }
+                    crate::sema::Type::Specialization {
+                        template, aliased, ..
+                    } => {
+                        scopes.push(template);
+                        if let Some(aliased) = aliased {
+                            let ac = sema.canonical(aliased);
+                            if let crate::sema::Type::Record(r) = sema.ty(ac) {
+                                scopes.push(*r);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            EntityKind::Record(rec) => {
+                scopes.push(c);
+                if let Some(tpl) = rec.template {
+                    scopes.push(tpl);
+                }
+            }
+            _ => scopes.push(c),
+        }
+    }
+    scopes
+}
+
 /// Whether `name` (optionally qualified by `qual_chain`, with `global_qual`
-/// for a leading `::`) resolves in `scope` to a template, concept, C++ cast,
-/// or compiler built-in template that opens a `<...>` template argument list.
+/// for a leading `::`) resolves in `lookup_scope` to a template, concept, C++
+/// cast, or compiler built-in template that opens a `<...>` template argument
+/// list. When `restrict_params_of` is `Some(fn_scope)`, template parameters
+/// belonging to `fn_scope` that are not yet in `tpl_params` are ignored so an
+/// in-progress parameter declaration cannot shadow an outer name.
 #[allow(clippy::too_many_arguments)]
 fn is_template_opener(
     sema: &mut crate::sema::Sema,
-    scope: EntityId,
+    lookup_scope: EntityId,
+    restrict_params_of: Option<EntityId>,
     global_qual: bool,
     qual_chain: &[&str],
     name: &str,
@@ -1120,8 +1170,25 @@ fn is_template_opener(
             return false;
         }
     }
+    let lookup_unqualified = |sema: &mut crate::sema::Sema, ident: &str| -> Vec<EntityId> {
+        let mut found = sema.lookup(ident, lookup_scope);
+        if let Some(fn_scope) = restrict_params_of {
+            let visible = tpl_params.iter().any(|(n, _)| n == ident);
+            if !visible {
+                found.retain(|&e| {
+                    !(sema.entity(e).parent == Some(fn_scope)
+                        && matches!(sema.entity(e).kind, EntityKind::TemplateParameter(_)))
+                });
+                if found.is_empty() {
+                    let outer = sema.entity(fn_scope).parent.unwrap_or(EntityId::UNIT);
+                    found = sema.lookup(ident, outer);
+                }
+            }
+        }
+        found
+    };
     let found = if !global_qual && qual_chain.is_empty() {
-        sema.lookup(name, scope)
+        lookup_unqualified(sema, name)
     } else {
         let mut cur_scopes = if global_qual {
             vec![EntityId::UNIT]
@@ -1130,7 +1197,7 @@ fn is_template_opener(
             let Some(&first) = it.next() else {
                 return false;
             };
-            sema.lookup(first, scope)
+            lookup_unqualified(sema, first)
         };
         let rest = if global_qual {
             qual_chain
@@ -1140,7 +1207,7 @@ fn is_template_opener(
         for &part in rest {
             let mut next = vec![];
             for s in cur_scopes {
-                for target in sema.follow(s) {
+                for target in qualifier_scopes(sema, s) {
                     next.extend(sema.lookup_in(target, part));
                 }
             }
@@ -1148,19 +1215,12 @@ fn is_template_opener(
         }
         let mut out = vec![];
         for s in cur_scopes {
-            for target in sema.follow(s) {
+            for target in qualifier_scopes(sema, s) {
                 out.extend(sema.lookup_in(target, name));
             }
         }
         out
     };
-    if found.is_empty()
-        && !global_qual
-        && qual_chain.is_empty()
-        && tpl_params.iter().any(|(n, _)| n == name)
-    {
-        return false;
-    }
     found.into_iter().any(|e| {
         sema.follow(e)
             .into_iter()
@@ -1186,6 +1246,7 @@ fn canonicalize_tokens(
     fn_params: &[(String, usize)],
     leading_concept: bool,
 ) -> String {
+    let outer_scope = sema.entity(scope).parent.unwrap_or(EntityId::UNIT);
     let mut parts = Vec::with_capacity(tokens.len());
     let mut in_args = !leading_concept;
     let mut prev = "";
@@ -1194,35 +1255,71 @@ fn canonicalize_tokens(
     let mut global_qual = false;
     let mut qual_chain: Vec<&str> = Vec::new();
     let mut angle_stack: Vec<usize> = vec![0];
+    // Saved `(paren_depth, angle_depth_before_open, global_qual, qual_chain)`
+    // for each open template-id so `Outer<int>::Inner<T>` restores `Outer` as
+    // the qualifier when `>` closes `Outer<int>`.
+    let mut opened_quals: Vec<(usize, usize, bool, Vec<&str>)> = Vec::new();
+    let mut just_closed_qual: Option<(bool, Vec<&str>)> = None;
     for (raw_text, raw_is_ident) in tokens {
         let (text, is_ident) = normalize_alt_token(raw_text.as_str(), *raw_is_ident);
+        let closed_for_scope = just_closed_qual.take();
         if text == "(" || text == "[" || text == "{" {
             angle_stack.push(0);
         } else if (text == ")" || text == "]" || text == "}") && angle_stack.len() > 1 {
             angle_stack.pop();
-        } else if text == "<"
-            && prev_ident
-            && is_template_opener(
+        } else if text == "<" && prev_ident {
+            // A type-constraint's leading concept name is resolved in the
+            // enclosing scope outside the function template (`template<C<...> C>`).
+            let lookup_scope = if !in_args { outer_scope } else { scope };
+            let restrict = leading_concept.then_some(scope);
+            if is_template_opener(
                 sema,
-                scope,
+                lookup_scope,
+                restrict,
                 global_qual,
                 &qual_chain,
                 prev,
                 prev_prev,
                 tpl_params,
                 fn_params,
-            )
-        {
-            *angle_stack.last_mut().expect("non-empty") += 1;
+            ) {
+                let paren_depth = angle_stack.len();
+                let before_depth = *angle_stack.last().expect("non-empty");
+                let mut saved = qual_chain.clone();
+                saved.push(prev);
+                opened_quals.push((paren_depth, before_depth, global_qual, saved));
+                *angle_stack.last_mut().expect("non-empty") = before_depth + 1;
+            }
         } else if text == ";" {
             *angle_stack.last_mut().expect("non-empty") = 0;
         } else if text == ">" {
+            let paren_depth = angle_stack.len();
             let depth = angle_stack.last_mut().expect("non-empty");
             *depth = depth.saturating_sub(1);
+            let after_depth = *depth;
+            if let Some(&(p, d, _, _)) = opened_quals.last()
+                && p == paren_depth
+                && d == after_depth
+            {
+                let (_, _, g, chain) = opened_quals.pop().expect("checked");
+                just_closed_qual = Some((g, chain));
+            }
         } else if text == ">>" {
+            let paren_depth = angle_stack.len();
             let depth = angle_stack.last_mut().expect("non-empty");
             if *depth >= 2 {
                 *depth -= 2;
+                let after_depth = *depth;
+                while let Some(&(p, d, _, _)) = opened_quals.last() {
+                    if p == paren_depth && d >= after_depth {
+                        let (_, _, g, chain) = opened_quals.pop().expect("checked");
+                        if d == after_depth {
+                            just_closed_qual = Some((g, chain));
+                        }
+                    } else {
+                        break;
+                    }
+                }
                 parts.push(">".to_string());
                 parts.push(">".to_string());
                 prev_prev = prev;
@@ -1252,10 +1349,13 @@ fn canonicalize_tokens(
                 parts.push(text.to_string());
             }
         }
-        // Maintain the active qualifier chain (`::ns::sub::`) leading into the
-        // current identifier for `is_template_opener`.
+        // Maintain the active qualifier chain (`::ns::Outer<int>::`) leading
+        // into the current identifier for `is_template_opener`.
         if text == "::" {
-            if prev_ident {
+            if let Some((g, chain)) = closed_for_scope {
+                global_qual = g;
+                qual_chain = chain;
+            } else if prev_ident {
                 qual_chain.push(prev);
             } else {
                 global_qual = true;
