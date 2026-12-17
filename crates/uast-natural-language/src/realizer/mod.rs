@@ -405,18 +405,27 @@ impl<'a> Realizer<'a> {
                     if w.upos != UPos::Verb {
                         return None;
                     }
-                    let has_direct_wh_obj = analysis.words.iter().any(|dep| {
-                        dep.head == Some(v_idx)
-                            && dep.relation.relation == UniversalRelation::Obj
-                            && dep.features.iter().any(|f| {
-                                f.name == FeatureName::PRON_TYPE
-                                    && f.values.iter().any(|v| v.as_str() == "Int")
-                            })
-                    });
                     let is_direct_question = w.relation.relation != UniversalRelation::Ccomp
                         || w.features.iter().any(|f| {
                             f.name == FeatureName::MOOD
                                 && f.values.iter().any(|v| v.as_str() == "Int")
+                        })
+                        || analysis.words.iter().any(|dep| {
+                            dep.head == Some(v_idx)
+                                && dep.relation.relation == UniversalRelation::Punct
+                                && matches!(
+                                    dep.form.as_str(),
+                                    "\"" | "«" | "»" | "„" | "“" | "”" | "「" | "」"
+                                )
+                        });
+                    let has_direct_wh_obj = (lang_base_pre != "fr" || is_direct_question)
+                        && analysis.words.iter().any(|dep| {
+                            dep.head == Some(v_idx)
+                                && dep.relation.relation == UniversalRelation::Obj
+                                && dep.features.iter().any(|f| {
+                                    f.name == FeatureName::PRON_TYPE
+                                        && f.values.iter().any(|v| v.as_str() == "Int")
+                                })
                         });
                     let has_xcomp_wh_obj = is_direct_question
                         && analysis.words.iter().any(|dep| {
@@ -613,7 +622,18 @@ impl<'a> Realizer<'a> {
                             .is_some_and(|c| c.as_str() == "uast:inf_to")
                     {
                         let head = w.head?;
-                        Some((mark_idx, head))
+                        // For copular infinitival `Xcomp` (`groß zu sein`),
+                        // anchor `zu` directly before infinitival `sein` rather
+                        // than before the predicate adjective (`*zu groß sein`).
+                        let anchor = analysis
+                            .words
+                            .iter()
+                            .position(|dep| {
+                                dep.head == Some(head)
+                                    && dep.relation.relation == UniversalRelation::Cop
+                            })
+                            .unwrap_or(head);
+                        Some((mark_idx, anchor))
                     } else {
                         None
                     }
@@ -1033,6 +1053,9 @@ impl<'a> Realizer<'a> {
                     } else if forms[at].eq_ignore_ascii_case("te") {
                         width = 2;
                         format!("t'{}", forms[at + 1])
+                    } else if forms[at].eq_ignore_ascii_case("que") {
+                        width = 2;
+                        format!("qu'{}", forms[at + 1])
                     } else if forms[at].eq_ignore_ascii_case("ce")
                         && analysis.words[order[at]].upos == UPos::Det
                     {
