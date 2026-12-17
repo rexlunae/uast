@@ -30,12 +30,15 @@ impl Sema {
     /// declared type, or the expression's type made a reference by its
     /// category.
     pub fn decltype(&mut self, tokens: Tokens, ctx: &Context) -> Result<TypeId> {
-        // A parameter's name: its declared type.
-        if tokens.len() == 1
-            && self.tokens[tokens.start].kind == TokenKind::Identifier
-            && let Some(t) = self.function_parameter(&self.tokens[tokens.start].text.clone(), ctx)
-        {
-            return self.checked(t?);
+        // A local or parameter's name: its declared type.
+        if tokens.len() == 1 && self.tokens[tokens.start].kind == TokenKind::Identifier {
+            let ident = self.tokens[tokens.start].text.clone();
+            if let Some(&(_, t)) = self.named_types.iter().rev().find(|(n, _)| **n == *ident) {
+                return self.checked(t);
+            }
+            if let Some(t) = self.function_parameter(&ident, ctx) {
+                return self.checked(t?);
+            }
         }
         if let Some(name) = self.name_in(tokens.clone())
             && let Some((Found::Entity(e), _)) = self.resolve_name(&name, ctx)
@@ -1921,6 +1924,9 @@ impl Typer<'_> {
             (Type::Builtin(_) | Type::Enum(_), Type::Builtin(_) | Type::Enum(_)) => {
                 (s.arithmetic(au, bu), Category::PRValue)
             }
+            // A null pointer constant (`0`) with a pointer takes the pointer's type.
+            (Type::Builtin(_), Type::Pointer(_)) => (s.decay(b.0), Category::PRValue),
+            (Type::Pointer(_), Type::Builtin(_)) => (s.decay(a.0), Category::PRValue),
             _ => (s.decay(a.0), Category::PRValue),
         }
     }
@@ -2988,6 +2994,7 @@ impl Typer<'_> {
             && let Some(i) = name.identifier()
             && let Some(&(_, t)) = s.named_types.iter().rev().find(|(n, _)| &**n == i)
         {
+            let (t, _) = s.as_value(t);
             return Ok(Operand::Value(t, Category::LValue));
         }
         // A parameter of the function the expression is in: in a trailing

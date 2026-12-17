@@ -50,6 +50,8 @@ mod init;
 mod initial;
 mod jump;
 mod lambdas;
+mod linked_arg;
+mod linked_type;
 mod linking;
 mod list_items;
 mod local;

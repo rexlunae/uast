@@ -604,3 +604,75 @@ int bump_other() {
         ],
     );
 }
+
+#[test]
+fn explicitly_instantiated_function_template_links_across_units() {
+    const HEADER: &str = r#"
+#pragma once
+namespace ns {
+struct State { int x; };
+struct Policy { int delta; };
+template <bool Flag>
+void update(State& s, const Policy& p);
+extern template void update<true>(State& s, const Policy& p);
+extern template void update<false>(State& s, const Policy& p);
+}
+"#;
+    const MAIN: &str = r#"
+#include "tpl.h"
+int main() {
+    ns::State s{10};
+    ns::Policy p{3};
+    ns::update<true>(s, p);
+    ns::update<false>(s, p);
+    return s.x;
+}
+"#;
+    const IMPL: &str = r#"
+#include "tpl.h"
+namespace ns {
+template <bool Flag>
+void update(State& s, const Policy& __restrict p) {
+    if constexpr (Flag) {
+        s.x += p.delta * 2;
+    } else {
+        s.x += p.delta;
+    }
+}
+template void update<true>(State& s, const Policy& p);
+template void update<false>(State& s, const Policy& p);
+}
+"#;
+    assert_eq!(
+        evaluated(&[("tpl.h", HEADER), ("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(19)
+    );
+}
+
+#[test]
+fn verbose_abort_stays_builtin_even_when_defined_elsewhere() {
+    const MAIN: &str = r#"
+namespace std {
+inline namespace __Cr {
+[[noreturn]] void __libcpp_verbose_abort(const char*, ...) noexcept;
+}
+}
+int helper();
+int main() {
+    int x = helper();
+    if (x < 0) {
+        ::std::__libcpp_verbose_abort("%s", "unreachable");
+    }
+    return x;
+}
+"#;
+    const OTHER: &str = r#"
+namespace std {
+inline namespace __Cr {
+void __libcpp_verbose_abort(const char*, ...) noexcept {}
+}
+}
+int helper() { return 42; }
+"#;
+    assert_eq!(evaluated(&[("main.cc", MAIN), ("other.cc", OTHER)]), Ok(42));
+}

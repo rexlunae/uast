@@ -239,10 +239,24 @@ impl Body<'_, '_> {
         // A function declared here and defined in another unit linked
         // with this one is that unit's.
         let defined_here = dynamic || named.is_some() || self.p.sema.with_body(f).is_some();
+        // libc++'s `__libcpp_verbose_abort`, defined in its library as a
+        // variadic C++ function: it writes its message to standard error,
+        // then aborts. Handle it before cross-unit linking so linking
+        // `verbose_abort.cpp` does not turn it into an unsupported variadic
+        // C++ call.
+        if !defined_here && self.p.sema.qualified_spelling(f) == "std::__libcpp_verbose_abort" {
+            let call = self.c_library("abort", &[], ValueType::Unit, vec![], at);
+            out.push(Statement::Evaluate { value: call });
+            let void = self.void_type();
+            return Ok(Operand::Value(
+                Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
+                void,
+            ));
+        }
         let linked = if defined_here {
             None
         } else {
-            self.p.linked_function(f)?
+            self.p.linked_function_with(f, env.as_deref())?
         };
         // A C function declared and not defined is the host's: the C
         // library, which the evaluator's hooks run.
@@ -255,19 +269,7 @@ impl Body<'_, '_> {
                 let new = is_new(&self.p.sema.entity(f).name);
                 return self.allocation_call(new, args, at, out);
             }
-            // libc++'s `__libcpp_verbose_abort`, defined in its library:
-            // it writes its message to the standard error, then aborts.
-            // Without a host for the standard error, the abort.
-            None if self.p.sema.qualified_spelling(f) == "std::__libcpp_verbose_abort" => {
-                let call = self.c_library("abort", &[], ValueType::Unit, vec![], at);
-                out.push(Statement::Evaluate { value: call });
-                let void = self.void_type();
-                return Ok(Operand::Value(
-                    Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
-                    void,
-                ));
-            }
-            None if self.c_linkage(f) => (f, true),
+            None if self.c_linkage(f) || self.has_c_asm_label(f) => (f, true),
             // A function Rust defines for a cxx bridge: the one lowered
             // from the bridge's file, which whatever runs the program
             // gives the name it is declared under.
@@ -546,6 +548,30 @@ impl Body<'_, '_> {
 
     fn c_linkage(&self, f: EntityId) -> bool {
         self.p.sema.c_linkage(f)
+    }
+
+    /// Whether `f` is a namespace-scope declaration given an unmangled C
+    /// `asm("...")` symbol label, as glibc's `<string.h>` and `<wchar.h>`
+    /// write for their `extern "C++"` overloads of `strrchr`, `memchr`, etc.
+    fn has_c_asm_label(&self, f: EntityId) -> bool {
+        let entity = self.p.sema.entity(f);
+        let at_ns = entity.parent.is_some_and(|p| {
+            matches!(
+                self.p.sema.entity(p).kind,
+                EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_)
+            )
+        });
+        if !at_ns {
+            return false;
+        }
+        matches!(
+            &entity.kind,
+            EntityKind::Function(func)
+                if func
+                    .asm_label
+                    .as_deref()
+                    .is_some_and(|s| !s.is_empty() && !s.starts_with("_Z") && !s.starts_with('?'))
+        )
     }
 
     /// The name a call of the C function `f`, of type `ft`, uses: its own,

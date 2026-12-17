@@ -9,9 +9,12 @@
 //! with C linkage.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
+use super::linked_arg::LinkedArg;
+use super::linked_type::LinkedType;
 use super::{LowerError, ProgramLowering};
-use crate::sema::{EntityId, EntityKind, Type};
+use crate::sema::{Arg, EntityId, EntityKind, Env, Type, TypeId, Value};
 use crate::syntax::Definition;
 
 type Result<T> = std::result::Result<T, LowerError>;
@@ -111,6 +114,32 @@ impl ProgramLowering<'_> {
         let spelling = self.sema.qualified_spelling(f);
         let signature = self.sema.signature(f)?;
         Some(format!("fn {spelling} {signature:?}"))
+    }
+
+    /// The spelling another unit's declaration of function template `f`
+    /// matches by (for explicitly instantiated templates defined in another
+    /// translation unit), when `f` has external linkage and is not inside a
+    /// class template pattern.
+    pub(crate) fn function_template_linkage(&mut self, f: EntityId) -> Option<String> {
+        let EntityKind::Function(func) = self.sema.entity(f).kind.clone() else {
+            return None;
+        };
+        let params = func.parameters?;
+        if self
+            .sema
+            .entity(f)
+            .parent
+            .is_some_and(|p| self.sema.in_template_pattern(p))
+            || self.unit_local(f)
+        {
+            return None;
+        }
+        if self.at_namespace_scope(f) && func.is_static {
+            return None;
+        }
+        let spelling = self.sema.qualified_spelling(f);
+        let signature = self.sema.signature(f)?;
+        Some(format!("tpl {} {spelling} {signature:?}", params.len()))
     }
 
     /// The spelling another unit's declaration of variable `e` matches by,
@@ -376,7 +405,9 @@ impl ProgramLowering<'_> {
             for i in 0..self.sema.entities.len() {
                 let e = EntityId(i as u32);
                 let spelling = match &self.sema.entity(e).kind {
-                    EntityKind::Function(_) => self.function_linkage(e),
+                    EntityKind::Function(_) => self
+                        .function_linkage(e)
+                        .or_else(|| self.function_template_linkage(e)),
                     EntityKind::Variable(_) => self.variable_linkage(e),
                     _ => None,
                 };
@@ -471,19 +502,229 @@ impl ProgramLowering<'_> {
     /// The name a call of function `f`, declared here and not defined,
     /// uses when another unit defines it.
     pub(crate) fn linked_function(&mut self, f: EntityId) -> Result<Option<String>> {
+        self.linked_function_with(f, None)
+    }
+
+    /// [`linked_function`](Self::linked_function), also linking a function
+    /// template declared here and defined (explicitly instantiated) in another
+    /// unit using the caller's template-argument bindings `env`.
+    pub(crate) fn linked_function_with(
+        &mut self,
+        f: EntityId,
+        env: Option<&Env>,
+    ) -> Result<Option<String>> {
         if !self.linked() {
             return Ok(None);
         }
-        let Some(spelling) = self.function_linkage(f) else {
+        if let Some(spelling) = self.function_linkage(f) {
+            let Some((unit, def)) = self.defined_elsewhere(&spelling, true)? else {
+                return Ok(None);
+            };
+            return self
+                .in_unit(unit, |p| {
+                    let env = p.sema.env_of(def);
+                    p.function(def, env)
+                })
+                .map(Some);
+        }
+        let Some(src_env) = env else {
             return Ok(None);
         };
+        let Some(spelling) = self.function_template_linkage(f) else {
+            return Ok(None);
+        };
+        let EntityKind::Function(func) = self.sema.entity(f).kind.clone() else {
+            return Ok(None);
+        };
+        let Some(src_params) = func.parameters else {
+            return Ok(None);
+        };
+        let mut src_args = Vec::with_capacity(src_params.len());
+        for p in &src_params {
+            let Some(arg) = src_env.get(*p) else {
+                return Ok(None);
+            };
+            let Some(described) = self.describe_arg(arg) else {
+                return Ok(None);
+            };
+            src_args.push(described);
+        }
         let Some((unit, def)) = self.defined_elsewhere(&spelling, true)? else {
             return Ok(None);
         };
         self.in_unit(unit, |p| {
-            let env = p.sema.env_of(def);
-            p.function(def, env)
+            let EntityKind::Function(def_func) = p.sema.entity(def).kind.clone() else {
+                return Ok(None);
+            };
+            let Some(def_params) = def_func.parameters else {
+                return Ok(None);
+            };
+            if def_params.len() != src_args.len() {
+                return Ok(None);
+            }
+            let mut def_env = p.sema.env_of(def).map(|e| (*e).clone()).unwrap_or_default();
+            for (param, desc) in def_params.into_iter().zip(&src_args) {
+                let Some(arg) = p.materialize_arg(desc) else {
+                    return Ok(None);
+                };
+                def_env.bindings.insert(param, arg);
+            }
+            p.function(def, Some(Rc::new(def_env))).map(Some)
         })
-        .map(Some)
+    }
+
+    /// A unit-independent description of template argument `arg` in the
+    /// current unit, for re-binding in another unit.
+    fn describe_arg(&mut self, arg: &Arg) -> Option<LinkedArg> {
+        match arg {
+            Arg::Value(v) | Arg::Written(v, _) => match *v {
+                Value::Integer(bits, ty) => Some(LinkedArg::Integer(bits, self.describe_type(ty)?)),
+                Value::Null => Some(LinkedArg::Null),
+                Value::Address(_) | Value::Object(_) => None,
+            },
+            Arg::Type(t) => Some(LinkedArg::Type(self.describe_type(*t)?)),
+            Arg::Pack(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    out.push(self.describe_arg(item)?);
+                }
+                Some(LinkedArg::Pack(out))
+            }
+            _ => None,
+        }
+    }
+
+    fn describe_type(&mut self, t: TypeId) -> Option<LinkedType> {
+        let c = self.sema.canonical(t);
+        match self.sema.ty(c).clone() {
+            Type::Builtin(b) => Some(LinkedType::Builtin(b)),
+            Type::Qualified {
+                inner,
+                constant,
+                volatile,
+            } => Some(LinkedType::Qualified {
+                inner: Box::new(self.describe_type(inner)?),
+                constant,
+                volatile,
+            }),
+            Type::Pointer(inner) => Some(LinkedType::Pointer(Box::new(self.describe_type(inner)?))),
+            Type::LValueReference(inner) => Some(LinkedType::LValueReference(Box::new(
+                self.describe_type(inner)?,
+            ))),
+            Type::RValueReference(inner) => Some(LinkedType::RValueReference(Box::new(
+                self.describe_type(inner)?,
+            ))),
+            Type::ConstantArray { element, size } => Some(LinkedType::ConstantArray {
+                element: Box::new(self.describe_type(element)?),
+                size,
+            }),
+            Type::IncompleteArray(element) => Some(LinkedType::IncompleteArray(Box::new(
+                self.describe_type(element)?,
+            ))),
+            Type::Record(e) | Type::Enum(e) => {
+                if self.type_declaration_unit_local(e) {
+                    return None;
+                }
+                if let EntityKind::Record(r) = &self.sema.entity(e).kind
+                    && r.arguments.is_some()
+                {
+                    return None;
+                }
+                let path = self
+                    .sema
+                    .qualified_spelling(e)
+                    .split("::")
+                    .map(str::to_string)
+                    .collect();
+                Some(LinkedType::Named(path))
+            }
+            _ => None,
+        }
+    }
+
+    /// Re-creates a template argument described by `desc` in the current unit.
+    fn materialize_arg(&mut self, desc: &LinkedArg) -> Option<Arg> {
+        match desc {
+            LinkedArg::Integer(bits, ty) => {
+                let t = self.materialize_type(ty)?;
+                Some(Arg::Value(Value::Integer(*bits, t)))
+            }
+            LinkedArg::Null => Some(Arg::Value(Value::Null)),
+            LinkedArg::Type(ty) => Some(Arg::Type(self.materialize_type(ty)?)),
+            LinkedArg::Pack(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(self.materialize_arg(item)?);
+                }
+                Some(Arg::Pack(Rc::from(out)))
+            }
+        }
+    }
+
+    fn materialize_type(&mut self, desc: &LinkedType) -> Option<TypeId> {
+        match desc {
+            LinkedType::Builtin(b) => Some(self.sema.intern(Type::Builtin(*b))),
+            LinkedType::Qualified {
+                inner,
+                constant,
+                volatile,
+            } => {
+                let inner = self.materialize_type(inner)?;
+                Some(self.sema.intern(Type::Qualified {
+                    inner,
+                    constant: *constant,
+                    volatile: *volatile,
+                }))
+            }
+            LinkedType::Pointer(inner) => {
+                let inner = self.materialize_type(inner)?;
+                Some(self.sema.intern(Type::Pointer(inner)))
+            }
+            LinkedType::LValueReference(inner) => {
+                let inner = self.materialize_type(inner)?;
+                Some(self.sema.intern(Type::LValueReference(inner)))
+            }
+            LinkedType::RValueReference(inner) => {
+                let inner = self.materialize_type(inner)?;
+                Some(self.sema.intern(Type::RValueReference(inner)))
+            }
+            LinkedType::ConstantArray { element, size } => {
+                let element = self.materialize_type(element)?;
+                Some(self.sema.intern(Type::ConstantArray {
+                    element,
+                    size: *size,
+                }))
+            }
+            LinkedType::IncompleteArray(element) => {
+                let element = self.materialize_type(element)?;
+                Some(self.sema.intern(Type::IncompleteArray(element)))
+            }
+            LinkedType::Named(path) => {
+                let mut scope = EntityId::UNIT;
+                for (idx, part) in path.iter().enumerate() {
+                    let found = self.sema.lookup_in(scope, part);
+                    let next = found.into_iter().find(|&cand| {
+                        let c = self.sema.follow(cand).first().copied().unwrap_or(cand);
+                        if idx + 1 == path.len() {
+                            matches!(
+                                self.sema.entity(c).kind,
+                                EntityKind::Record(_) | EntityKind::Enumeration(_)
+                            )
+                        } else {
+                            matches!(
+                                self.sema.entity(c).kind,
+                                EntityKind::Namespace { .. } | EntityKind::Record(_)
+                            )
+                        }
+                    })?;
+                    scope = self.sema.follow(next).first().copied().unwrap_or(next);
+                }
+                match self.sema.entity(scope).kind {
+                    EntityKind::Record(_) => Some(self.sema.intern(Type::Record(scope))),
+                    EntityKind::Enumeration(_) => Some(self.sema.intern(Type::Enum(scope))),
+                    _ => None,
+                }
+            }
+        }
     }
 }
