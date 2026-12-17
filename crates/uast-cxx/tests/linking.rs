@@ -814,21 +814,40 @@ int api() { return 7; }
 #[test]
 fn raw_string_literals_in_dependent_decltype_stay_distinct() {
     const MAIN: &str = r####"
+extern int picked;
 template <class T> auto pick_raw(T t) -> decltype(t + &R"q("a<b<c> >")q");
+template <class T> auto pick_plain(T t) -> decltype(t + &"ab");
 int main() {
     auto p = pick_raw(0);
-    return (int)sizeof(*p);
+    auto q = pick_plain(0);
+    return (int)sizeof(*p) + (int)sizeof(*q) + picked;
 }
 "####;
     const IMPL: &str = r####"
+int picked = 0;
 template <class T> auto pick_raw(T t) -> decltype(t + &R"q("a<b<c>>")q") {
+    picked += 100;
     return t + &R"q("a<b<c>>")q";
 }
 template const char (*pick_raw<int>(int))[10];
 template <class U> auto pick_raw(U u) -> decltype(u + &R"q("a<b<c> >")q") {
+    picked += 20;
     return u + &R"q("a<b<c> >")q";
 }
 template const char (*pick_raw<int>(int))[11];
+template <class T> auto pick_plain(T t) -> decltype(t + &"a") {
+    picked += 1000;
+    return t + &"a";
+}
+template const char (*pick_plain<int>(int))[2];
+template <class U> auto pick_plain(U u) -> decltype(u + &"ab") {
+    picked += 30;
+    return u + &"ab";
+}
+template const char (*pick_plain<int>(int))[3];
 "####;
-    assert_eq!(evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]), Ok(11));
+    assert_eq!(
+        evaluated(&[("main.cc", MAIN), ("impl.cc", IMPL)]),
+        Ok(11 + 3 + 20 + 30)
+    );
 }

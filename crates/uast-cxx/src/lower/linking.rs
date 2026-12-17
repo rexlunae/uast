@@ -1038,15 +1038,10 @@ fn normalize_expr_text(
     tpl_params: &[(String, usize)],
     fn_params: &[(String, usize)],
 ) -> String {
-    let Ok(tree) =
-        uast_preprocessor::parse(text.as_bytes(), uast_preprocessor::CFamilyLanguage::Cpp)
-    else {
-        return text.to_string();
-    };
-    let lexed = crate::tokens(&tree);
+    let lexed = uast_preprocessor::lex(text.as_bytes());
     let borrowed: Vec<(&str, bool)> = lexed
         .iter()
-        .map(|tok| (&*tok.text, tok.kind == crate::TokenKind::Identifier))
+        .map(|(kind, tok)| (&**tok, *kind == uast_preprocessor::TokenKind::Ident))
         .collect();
     canonicalize_tokens(&borrowed, tpl_params, fn_params, false)
 }

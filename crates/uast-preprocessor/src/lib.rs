@@ -55,6 +55,7 @@ pub use error::Error;
 pub use file_system::FileSystem;
 pub use files::Files;
 pub use kept_constant::KeptConstant;
+pub use lexer::Kind as TokenKind;
 pub use line_mark::LineMark;
 pub use macro_defined::MacroDefined;
 pub use preprocessed::Preprocessed;
@@ -83,6 +84,15 @@ pub(crate) fn position(bytes: &[u8], offset: usize) -> (usize, usize) {
         .map_or(offset, |n| offset - n - 1)
         + 1;
     (line, column)
+}
+
+/// Lexes `source` into preprocessing tokens (kind and spelling) without
+/// parsing directives or expanding macros.
+pub fn lex(source: &[u8]) -> Vec<(TokenKind, Rc<str>)> {
+    lexer::lex(source, 0)
+        .into_iter()
+        .map(|t| (t.kind, t.text))
+        .collect()
 }
 
 /// Preprocesses the translation unit whose main file is `main`.
