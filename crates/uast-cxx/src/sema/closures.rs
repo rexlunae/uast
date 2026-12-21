@@ -113,6 +113,8 @@ impl Sema {
                 is_virtual: false,
                 constexpr: false,
                 parameters: None,
+                asm_label: None,
+                trailing_requires: None,
             })),
             name: call.clone(),
             parent: Some(record),

@@ -84,6 +84,11 @@ impl Body<'_, '_> {
                 self.value(a, at)?;
                 Operand::Value(unit(), void)
             }
+            // A cache prefetch hint: evaluate arguments for side effects only.
+            ("__builtin_prefetch", 1..=3) => {
+                self.for_effects(args, at, out)?;
+                Operand::Value(unit(), void)
+            }
             // A promise that two objects do not overlap: nothing runs.
             ("__builtin_assume_separate_storage", 2) => {
                 for a in args {
@@ -410,6 +415,190 @@ impl Body<'_, '_> {
                     else_body: vec![],
                 });
                 Operand::Value(result, t)
+            }
+            (
+                "__builtin_clz"
+                | "__builtin_clzl"
+                | "__builtin_clzll"
+                | "__builtin_ctz"
+                | "__builtin_ctzl"
+                | "__builtin_ctzll"
+                | "__builtin_popcount"
+                | "__builtin_popcountl"
+                | "__builtin_popcountll",
+                1,
+            )
+            | ("__builtin_clzg" | "__builtin_ctzg", 1 | 2)
+            | ("__builtin_popcountg", 1) => {
+                let mut iter = args.into_iter();
+                let first = iter.next().expect("at least one argument");
+                let zero_fallback = iter.next();
+                let int_vt = self.scalar_of(int, at)?;
+                let (x, width, arg_vt) = if name.ends_with('g') {
+                    let (x, arg_ty) = self.value(first, at)?;
+                    let arg_vt = self.scalar_of(arg_ty, at)?;
+                    let ValueType::Fixed { bits, .. } = arg_vt else {
+                        return Err(self.unsupported(at, &format!("`{name}` of a non-integer")));
+                    };
+                    (x, bits, arg_vt)
+                } else {
+                    let (width, arg_ty) = if name.ends_with("ll") {
+                        (64u16, self.builtin(Builtin::UnsignedLongLong))
+                    } else if name.ends_with('l') {
+                        (64u16, self.builtin(Builtin::UnsignedLong))
+                    } else {
+                        (32u16, self.builtin(Builtin::UnsignedInt))
+                    };
+                    let arg_vt = self.scalar_of(arg_ty, at)?;
+                    let x = self.value_as(first, arg_ty, at, out)?;
+                    (x, width, arg_vt)
+                };
+                let v_name = self.temporary();
+                out.push(Statement::Let {
+                    name: v_name.clone(),
+                    value_type: Some(arg_vt),
+                    value: x,
+                    span: self.span(at),
+                });
+                let n_name = self.temporary();
+                out.push(Statement::Let {
+                    name: n_name.clone(),
+                    value_type: Some(int_vt),
+                    value: constant(0, int_vt, at)?,
+                    span: self.span(at),
+                });
+                let v = super::conversions::name(&v_name);
+                let n = super::conversions::name(&n_name);
+                let one_v = constant(1, arg_vt, at)?;
+                let zero_v = constant(0, arg_vt, at)?;
+                let one_i = constant(1, int_vt, at)?;
+                let bits_i = constant(i128::from(width), int_vt, at)?;
+                if name.starts_with("__builtin_popcount") {
+                    out.push(Statement::While {
+                        label: None,
+                        condition: binary(BinaryOp::NotEqual, v.clone(), zero_v),
+                        body: vec![
+                            Statement::Assign {
+                                name: n_name.clone(),
+                                value: binary(BinaryOp::Add, n.clone(), one_i),
+                                span: self.span(at),
+                            },
+                            Statement::Assign {
+                                name: v_name.clone(),
+                                value: binary(
+                                    BinaryOp::BitAnd,
+                                    v.clone(),
+                                    binary(BinaryOp::Subtract, v, one_v),
+                                ),
+                                span: self.span(at),
+                            },
+                        ],
+                    });
+                } else {
+                    let is_clz = name.starts_with("__builtin_clz");
+                    let mask = if is_clz {
+                        let ValueType::Fixed { bits, signedness } = arg_vt else {
+                            unreachable!();
+                        };
+                        Expression::new(
+                            K::Literal(Literal::Fixed {
+                                value: (1u128 << (u32::from(width) - 1)).to_string(),
+                                bits,
+                                signedness,
+                            }),
+                            Span::EMPTY,
+                        )
+                    } else {
+                        one_v.clone()
+                    };
+                    let shift_op = if is_clz {
+                        BinaryOp::ShiftLeft
+                    } else {
+                        BinaryOp::ShiftRight
+                    };
+                    let loop_stmt = Statement::While {
+                        label: None,
+                        condition: binary(
+                            BinaryOp::And,
+                            binary(BinaryOp::Less, n.clone(), bits_i),
+                            binary(
+                                BinaryOp::Equal,
+                                binary(BinaryOp::BitAnd, v.clone(), mask),
+                                zero_v.clone(),
+                            ),
+                        ),
+                        body: vec![
+                            Statement::Assign {
+                                name: n_name.clone(),
+                                value: binary(BinaryOp::Add, n.clone(), one_i),
+                                span: self.span(at),
+                            },
+                            Statement::Assign {
+                                name: v_name.clone(),
+                                value: binary(shift_op, v.clone(), one_v),
+                                span: self.span(at),
+                            },
+                        ],
+                    };
+                    if let Some(fallback) = zero_fallback {
+                        let fb = self.value_as(fallback, int, at, out)?;
+                        // Evaluate the fallback unconditionally so its side
+                        // effects run even when the input is nonzero.
+                        let fb = self.kept(fb, int_vt, out);
+                        out.push(Statement::If {
+                            condition: binary(BinaryOp::Equal, v, zero_v),
+                            then_body: vec![Statement::Assign {
+                                name: n_name.clone(),
+                                value: fb,
+                                span: self.span(at),
+                            }],
+                            else_body: vec![loop_stmt],
+                        });
+                    } else {
+                        out.push(loop_stmt);
+                    }
+                }
+                Operand::Value(n, int)
+            }
+            ("__builtin_bswap16" | "__builtin_bswap32" | "__builtin_bswap64", 1) => {
+                let (bytes, ty) = match name {
+                    "__builtin_bswap16" => (2usize, self.builtin(Builtin::UnsignedShort)),
+                    "__builtin_bswap32" => (4usize, self.builtin(Builtin::UnsignedInt)),
+                    _ => (8usize, self.builtin(Builtin::UnsignedLongLong)),
+                };
+                let vt = self.scalar_of(ty, at)?;
+                let x = self.value_as(args.into_iter().next().expect("one"), ty, at, out)?;
+                let x = self.kept(x, vt, out);
+                let mut acc: Option<Expression> = None;
+                let byte_mask = constant(0xff, vt, at)?;
+                for i in 0..bytes {
+                    let src_shift = i * 8;
+                    let dst_shift = (bytes - 1 - i) * 8;
+                    let shifted = if src_shift == 0 {
+                        x.clone()
+                    } else {
+                        binary(
+                            BinaryOp::ShiftRight,
+                            x.clone(),
+                            constant(src_shift as i128, vt, at)?,
+                        )
+                    };
+                    let masked = binary(BinaryOp::BitAnd, shifted, byte_mask.clone());
+                    let placed = if dst_shift == 0 {
+                        masked
+                    } else {
+                        binary(
+                            BinaryOp::ShiftLeft,
+                            masked,
+                            constant(dst_shift as i128, vt, at)?,
+                        )
+                    };
+                    acc = Some(match acc {
+                        None => placed,
+                        Some(prev) => binary(BinaryOp::BitOr, prev, placed),
+                    });
+                }
+                Operand::Value(acc.expect("at least 2 bytes"), ty)
             }
             // Zeroes the padding bits of the object: a scalar has none.
             ("__builtin_clear_padding", 1) => {

@@ -303,6 +303,7 @@ impl Body<'_, '_> {
         }
         let (ea, ta) = self.value(a, at)?;
         let (eb, tb) = self.value(b, at)?;
+        let is_zero = |e: &Expression| matches!(&e.kind, K::Literal(Literal::Fixed { value, .. }) if value == "0");
         let ty = if self.bare(ta) == self.bare(tb) {
             self.bare(ta)
         } else if self.p.scalar(ta) == Some(ValueType::Pointer)
@@ -315,6 +316,16 @@ impl Body<'_, '_> {
             } else {
                 self.bare(ta)
             }
+        } else if self.p.scalar(ta) == Some(ValueType::Pointer)
+            && matches!(self.p.scalar(tb), Some(ValueType::Fixed { .. }))
+            && is_zero(&eb)
+        {
+            self.bare(ta)
+        } else if self.p.scalar(tb) == Some(ValueType::Pointer)
+            && matches!(self.p.scalar(ta), Some(ValueType::Fixed { .. }))
+            && is_zero(&ea)
+        {
+            self.bare(tb)
         } else {
             self.p.sema.arithmetic(ta, tb)
         };
@@ -1382,8 +1393,8 @@ impl Body<'_, '_> {
             return Err(self.error("expected `<`"));
         }
         let open = self.pos;
-        let close = self.closing_angle(open)?;
-        let t = self.type_in(open + 1..close)?;
+        let (close, type_end) = self.closing_angle(open)?;
+        let t = self.type_in(open + 1..type_end)?;
         self.pos = close + 1;
         if !self.at("(") {
             return Err(self.error("expected `(`"));
@@ -1403,8 +1414,10 @@ impl Body<'_, '_> {
         self.cast(operand, t, kind == "reinterpret_cast", at, out)
     }
 
-    /// The `>` closing the template argument list whose `<` is at `open`.
-    fn closing_angle(&self, open: usize) -> Result<usize> {
+    /// The `>` (or `>>`, when it closes both an inner template argument list
+    /// and the cast's own `<`) closing the angle list whose `<` is at `open`,
+    /// paired with the exclusive end of the type range inside it.
+    fn closing_angle(&self, open: usize) -> Result<(usize, usize)> {
         let mut depth = 0i32;
         let mut angle = 0i32;
         for i in open..self.end {
@@ -1415,11 +1428,14 @@ impl Body<'_, '_> {
                 ">" if depth == 0 => {
                     angle -= 1;
                     if angle == 0 {
-                        return Ok(i);
+                        return Ok((i, i));
                     }
                 }
                 ">>" if depth == 0 => {
-                    if angle <= 2 {
+                    if angle == 2 {
+                        return Ok((i, i + 1));
+                    }
+                    if angle < 2 {
                         return Err(
                             self.unsupported(i, "`>>` closing template arguments in a cast")
                         );
@@ -1792,6 +1808,10 @@ impl Body<'_, '_> {
                             } else {
                                 let mut args = self.arguments(&items, out)?;
                                 match args.len() {
+                                    0 if self.p.is_void(t) => Operand::Value(
+                                        Expression::new(K::Literal(Literal::Unit), Span::EMPTY),
+                                        self.void_type(),
+                                    ),
                                     0 => {
                                         let vt = self.scalar_of(t, at)?;
                                         Operand::Value(constant(0, vt, at)?, t)
@@ -1965,6 +1985,9 @@ impl Body<'_, '_> {
                         self.temporary_object(t, Init::Braced(items), at, out)?
                     } else {
                         let e = match items.len() {
+                            0 if self.p.is_void(t) => {
+                                Expression::new(K::Literal(Literal::Unit), Span::EMPTY)
+                            }
                             0 => {
                                 let vt = self.scalar_of(t, at)?;
                                 constant(0, vt, at)?
@@ -2270,14 +2293,14 @@ impl Body<'_, '_> {
             || self.peek_at(1) == "<"
                 && self
                     .closing_angle(self.pos + 1)
-                    .is_ok_and(|close| self.text(close + 1) == "::");
+                    .is_ok_and(|(close, _)| self.text(close + 1) == "::");
         if qualified {
             let start = self.pos;
             let mut i = self.pos;
             loop {
                 let mut j = i + 1;
                 if self.text(j) == "<" {
-                    j = self.closing_angle(j)? + 1;
+                    j = self.closing_angle(j)?.0 + 1;
                 }
                 if self.text(j) != "::" {
                     break;
@@ -2341,7 +2364,7 @@ impl Body<'_, '_> {
         let explicit = if self.at("<") && self.p.sema.is_template_entity(first) {
             let written = self.template_arguments_written()?;
             let ctx = self.ctx.clone();
-            Some(Rc::from(self.p.sema.resolve_arguments(&written, &ctx)))
+            Some(Rc::from(self.resolve_arguments_in_body(&written, &ctx)))
         } else {
             None
         };
@@ -2763,7 +2786,7 @@ impl Body<'_, '_> {
                             self.p.sema.seen_at(&mut candidates, name.last().at);
                         }
                         let explicit = name.last().arguments.as_ref().map(|a| -> Rc<[Arg]> {
-                            Rc::from(self.p.sema.resolve_arguments(a, &ctx))
+                            Rc::from(self.resolve_arguments_in_body(a, &ctx))
                         });
                         let unqualified = !name.is_qualified();
                         Ok(Operand::Overload {
@@ -2792,7 +2815,7 @@ impl Body<'_, '_> {
                             && name.last().arguments.is_some() =>
                     {
                         let written = name.last().arguments.clone().expect("arguments");
-                        let args = self.p.sema.resolve_arguments(&written, &ctx);
+                        let args = self.resolve_arguments_in_body(&written, &ctx);
                         let (pattern, env, args) = self
                             .p
                             .sema
@@ -2817,7 +2840,7 @@ impl Body<'_, '_> {
                         if v.parameters.is_some() && name.last().arguments.is_some() =>
                     {
                         let written = name.last().arguments.clone().expect("arguments");
-                        let args = self.p.sema.resolve_arguments(&written, &ctx);
+                        let args = self.resolve_arguments_in_body(&written, &ctx);
                         let value = self
                             .p
                             .sema
@@ -2835,7 +2858,7 @@ impl Body<'_, '_> {
                     // A concept-id: whether the concept holds, a `bool`.
                     EntityKind::Concept if name.last().arguments.is_some() => {
                         let written = name.last().arguments.clone().expect("arguments");
-                        let args = self.p.sema.resolve_arguments(&written, &ctx);
+                        let args = self.resolve_arguments_in_body(&written, &ctx);
                         let value = self.p.sema.concept_value(e, &args).map_err(|err| {
                             self.unsupported(at, &format!("a concept-id not known here ({err:?})"))
                         })?;
@@ -2913,6 +2936,27 @@ impl Body<'_, '_> {
                 Err(self.unsupported(at, &format!("using `{spelled}` here")))
             }
         }
+    }
+
+    /// Resolves template arguments written inside a function body with the
+    /// body's in-scope locals visible to `decltype(...)` and `sizeof(...)`.
+    fn resolve_arguments_in_body(
+        &mut self,
+        written: &[crate::syntax::TemplateArgument],
+        ctx: &crate::sema::Context,
+    ) -> Vec<Arg> {
+        let depth = self.p.sema.named_types.len();
+        for scope in &self.scopes {
+            for local in &scope.locals {
+                self.p
+                    .sema
+                    .named_types
+                    .push((ctx.scope, local.name.clone(), local.declared));
+            }
+        }
+        let args = self.p.sema.resolve_arguments(written, ctx);
+        self.p.sema.named_types.truncate(depth);
+        args
     }
 
     /// A constant's value as an operand.

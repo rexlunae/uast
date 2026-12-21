@@ -58,7 +58,9 @@ impl Evaluator<'_> {
             return Err(EvalError::Dependent);
         }
         let depth = self.sema.named_types.len();
-        self.sema.named_types.extend(names);
+        self.sema
+            .named_types
+            .extend(names.into_iter().map(|(n, t)| (ctx.scope, n, t)));
         let met = self.sema.requirements_met(body, &ctx);
         self.sema.named_types.truncate(depth);
         match met {

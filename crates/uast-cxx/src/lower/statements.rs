@@ -351,7 +351,7 @@ impl Body<'_, '_> {
                     return None;
                 }
                 let local = self.local(text)?;
-                Some((local.name.clone(), local.ty))
+                Some((ctx.scope, local.name.clone(), local.declared))
             })
             .collect();
         let depth = self.p.sema.named_types.len();

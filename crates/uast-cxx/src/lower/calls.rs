@@ -239,10 +239,24 @@ impl Body<'_, '_> {
         // A function declared here and defined in another unit linked
         // with this one is that unit's.
         let defined_here = dynamic || named.is_some() || self.p.sema.with_body(f).is_some();
+        // libc++'s `__libcpp_verbose_abort`, defined in its library as a
+        // variadic C++ function: it writes its message to standard error,
+        // then aborts. Handle it before cross-unit linking so linking
+        // `verbose_abort.cpp` does not turn it into an unsupported variadic
+        // C++ call.
+        if !defined_here && self.p.sema.qualified_spelling(f) == "std::__libcpp_verbose_abort" {
+            let call = self.c_library("abort", &[], ValueType::Unit, vec![], at);
+            out.push(Statement::Evaluate { value: call });
+            let void = self.void_type();
+            return Ok(Operand::Value(
+                Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
+                void,
+            ));
+        }
         let linked = if defined_here {
             None
         } else {
-            self.p.linked_function(f)?
+            self.p.linked_function_with(f, env.as_deref())?
         };
         // A C function declared and not defined is the host's: the C
         // library, which the evaluator's hooks run.
@@ -255,19 +269,7 @@ impl Body<'_, '_> {
                 let new = is_new(&self.p.sema.entity(f).name);
                 return self.allocation_call(new, args, at, out);
             }
-            // libc++'s `__libcpp_verbose_abort`, defined in its library:
-            // it writes its message to the standard error, then aborts.
-            // Without a host for the standard error, the abort.
-            None if self.p.sema.qualified_spelling(f) == "std::__libcpp_verbose_abort" => {
-                let call = self.c_library("abort", &[], ValueType::Unit, vec![], at);
-                out.push(Statement::Evaluate { value: call });
-                let void = self.void_type();
-                return Ok(Operand::Value(
-                    Expression::new(K::Literal(uast_semantic::Literal::Unit), Span::EMPTY),
-                    void,
-                ));
-            }
-            None if self.c_linkage(f) => (f, true),
+            None if self.c_linkage(f) || self.c_asm_label(f).is_some() => (f, true),
             // A function Rust defines for a cxx bridge: the one lowered
             // from the bridge's file, which whatever runs the program
             // gives the name it is declared under.
@@ -548,8 +550,49 @@ impl Body<'_, '_> {
         self.p.sema.c_linkage(f)
     }
 
-    /// The name a call of the C function `f`, of type `ft`, uses: its own,
-    /// declared in the program once.
+    /// The unmangled C `asm("...")` symbol label of namespace-scope
+    /// declaration `f` or any matching same-signature redeclaration in the
+    /// same namespace (as glibc's `<string.h>` and `<wchar.h>` write for their
+    /// `extern "C++"` overloads of `strrchr`, `memchr`, etc.).
+    fn c_asm_label(&mut self, f: EntityId) -> Option<String> {
+        let asm_of = |sema: &crate::sema::Sema, e: EntityId| -> Option<String> {
+            let entity = sema.entity(e);
+            let at_ns = entity.parent.is_some_and(|p| {
+                matches!(
+                    sema.entity(p).kind,
+                    EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_)
+                )
+            });
+            if !at_ns {
+                return None;
+            }
+            match &entity.kind {
+                EntityKind::Function(func) => func
+                    .asm_label
+                    .as_deref()
+                    .filter(|s| !s.is_empty() && !s.starts_with("_Z") && !s.starts_with('?'))
+                    .map(str::to_string),
+                _ => None,
+            }
+        };
+        if let Some(label) = asm_of(self.p.sema, f) {
+            return Some(label);
+        }
+        let sig = self.p.sema.signature(f)?;
+        for g in self.p.namespace_redeclarations(f) {
+            if let Some(label) = asm_of(self.p.sema, g)
+                && self.p.sema.signature(g).as_ref() == Some(&sig)
+            {
+                return Some(label);
+            }
+        }
+        None
+    }
+
+    /// The name a call of the C function `f`, of type `ft`, uses: its bridge
+    /// target, its explicit C `asm("...")` alias (excluding glibc's internal
+    /// `__isoc*` versioned redirects), or its own identifier, declared in the
+    /// program once.
     fn external(
         &mut self,
         f: EntityId,
@@ -559,6 +602,7 @@ impl Body<'_, '_> {
     ) -> Result<String> {
         let name = self
             .bridge_target(f)
+            .or_else(|| self.c_asm_label(f).filter(|s| !s.starts_with("__isoc")))
             .unwrap_or_else(|| self.p.sema.entity(f).name.to_string());
         if self.p.program.declarations.iter().any(|d| d.name == name) {
             return Ok(name);
@@ -586,6 +630,9 @@ impl Body<'_, '_> {
         } else {
             uast_semantic::DeclarationKind::Function
         };
+        if !self.p.reserved_externals.contains(&name) && !self.p.names.insert(name.clone()) {
+            self.p.collided_externals.insert(name.clone());
+        }
         self.p
             .program
             .declarations

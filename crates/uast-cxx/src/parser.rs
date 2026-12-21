@@ -75,7 +75,7 @@ const TYPE_TRANSFORMS: &[&str] = &[
 ];
 
 /// Compiler built-in class templates.
-const BUILTIN_TEMPLATES: &[&str] = &[
+pub(crate) const BUILTIN_TEMPLATES: &[&str] = &[
     "__make_integer_seq",
     "__type_pack_element",
     "__builtin_common_type",
@@ -2457,6 +2457,8 @@ impl<'t> Parser<'t> {
                 initializer: None,
                 definition: Definition::None,
                 virt_specifiers: vec![],
+                asm_label: None,
+                trailing_requires: None,
                 at,
             };
             // Virt-specifiers, `= 0`, a requires-clause, a body.
@@ -2469,12 +2471,26 @@ impl<'t> Parser<'t> {
                         self.bump();
                     }
                     "requires" => {
-                        self.requires_clause()?;
+                        declarator.trailing_requires = self.requires_clause()?;
                     }
                     "asm" | "__asm" | "__asm__" if self.text(1) == "(" => {
-                        // An asm label: the symbol's name.
+                        // An asm label: the symbol's name (adjacent string
+                        // literals concatenated, as glibc's headers write it).
                         self.bump();
-                        self.balanced()?;
+                        let range = self.balanced()?;
+                        let mut bytes = vec![];
+                        for i in range {
+                            if self.tokens[i].kind == TokenKind::String {
+                                bytes.extend_from_slice(&crate::string_literal::string_bytes(
+                                    &self.tokens[i].text,
+                                ));
+                            }
+                        }
+                        if let Ok(label) = String::from_utf8(bytes)
+                            && !label.is_empty()
+                        {
+                            declarator.asm_label = Some(label);
+                        }
                     }
                     "__attribute__" | "__attribute" => {
                         attributes.extend(self.attributes()?);

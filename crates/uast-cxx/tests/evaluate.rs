@@ -6877,3 +6877,155 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn asm_c_symbol_label_calls_host_c_library() {
+    same(
+        "asm_c_symbol_label",
+        r#"
+static int strrchr(int x) { return x + 10; }
+extern "C" {
+extern "C++" {
+extern char* strrchr(char* s, int c) __asm("strrchr");
+extern const char* strrchr(const char* s, int c) __asm("strrchr");
+extern const char* find_last(const char* s, int c) __asm("strrchr");
+extern const char* find_last_late(const char* s, int c);
+extern const char* find_last_late(const char* s, int c) __asm("strrchr");
+}
+}
+int main() {
+    int local = strrchr(5);
+    const char* path = "/usr/local/bin/tool";
+    const char* slash = strrchr(path, '/');
+    const char* aliased = find_last(path, '/');
+    const char* late = find_last_late(path, '/');
+    return local
+        + (slash ? (int)(slash - path) : -1)
+        + (aliased == slash ? 1 : 0)
+        + (late == slash ? 2 : 0);
+}
+"#,
+    );
+}
+
+#[test]
+fn decltype_of_local_in_explicit_template_arguments() {
+    same(
+        "decltype_local_template_arg",
+        r#"
+template <typename T>
+struct pass_through {
+    using type = T;
+};
+template <typename A, typename B>
+int check_gt(A a, B b, const char* msg) {
+    return (a > b) ? (msg[0] == 'x' ? 1 : 2) : 0;
+}
+auto probe(int x) -> decltype(x);
+int probe(int x) { return x; }
+template <typename T>
+int size_of_type() { return (int)sizeof(T); }
+int main() {
+    int first = 9;
+    int second = 4;
+    long x = 100;
+    return check_gt<typename pass_through<decltype(first)>::type,
+                    typename pass_through<decltype(second)>::type>(first, second, "x > y")
+        + size_of_type<decltype(probe(0))>()
+        + (x > 0 ? 1 : 0);
+}
+"#,
+    );
+}
+
+#[test]
+fn conditional_null_pointer_constant_zero_takes_pointer_type() {
+    same(
+        "conditional_zero_pointer",
+        r#"
+struct Iter {
+    int* p;
+    explicit Iter(int* ptr) : p(ptr) {}
+};
+Iter make_iter(bool empty, int* base) {
+    return Iter(empty ? 0 : base + 1);
+}
+template <typename T>
+concept can_mix_nonzero_with_ptr = requires(T v, T* p) { true ? v : p; };
+template <typename T>
+concept can_mix_one_with_ptr = requires(T* p) { true ? 1 : p; };
+template <typename T>
+concept can_mix_zero_with_ptr = requires(T* p) { true ? 0 : p; };
+int main() {
+    int arr[3] = {10, 20, 30};
+    Iter a = make_iter(true, arr);
+    Iter b = make_iter(false, arr);
+    int* c = false ? arr + 2 : 0;
+    return (a.p == nullptr ? 1 : 0)
+        + (b.p ? *b.p : 0)
+        + (c == nullptr ? 3 : 0)
+        + (can_mix_nonzero_with_ptr<int> ? 10 : 0)
+        + (can_mix_one_with_ptr<int> ? 20 : 0)
+        + (can_mix_zero_with_ptr<int> ? 5 : 0);
+}
+"#,
+    );
+}
+
+#[test]
+fn void_value_init_double_angle_cast_and_bit_builtins() {
+    same(
+        "void_cast_and_bit_builtins",
+        r#"
+template <typename T>
+struct unwrap {
+    using type = T;
+};
+template <typename T>
+using unwrap_t = typename unwrap<T>::type;
+int main() {
+    int x = 5;
+    (x > 0) ? void() : void(0);
+    void{};
+    __builtin_prefetch(&x, 0, 3);
+    int y = static_cast<unwrap_t<int>>(x);
+    int a = __builtin_clz(0x00100000u);
+    int b = __builtin_ctz(0x00100000u);
+    int c = __builtin_popcount(0b101101u);
+    int side = 0;
+    auto bump = [&]() {
+        side += 1;
+        return 32;
+    };
+    int d = __builtin_ctzg(0u, bump());
+    int e = __builtin_clzg(0u, bump());
+    int d2 = __builtin_ctzg(4u, bump());
+    int e2 = __builtin_clzg(4u, bump());
+    unsigned short s = __builtin_bswap16(0x1234u);
+    unsigned int w = __builtin_bswap32(0x12345678u);
+    return (y + a + b + c + d + e + d2 + e2 + side + (s == 0x3412u ? 1 : 0) + (w == 0x78563412u ? 2 : 0)) % 251;
+}
+"#,
+    );
+}
+
+#[test]
+fn out_of_class_member_trailing_requires_keeps_definition_parameter_names() {
+    same(
+        "out_of_class_trailing_requires",
+        r#"
+struct S {
+    template <class T>
+    int f(T x) requires (sizeof(decltype(x)) == 4);
+};
+template <class T>
+int S::f(T y) requires (sizeof(decltype(y)) == 4) {
+    return y + 7;
+}
+int main() {
+    S s;
+    return s.f(5);
+}
+"#,
+    );
+}

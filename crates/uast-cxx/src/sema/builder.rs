@@ -470,6 +470,8 @@ impl Builder {
                                 || matches!(d.definition, Definition::Pure),
                             constexpr: specifiers.constexpr || specifiers.consteval,
                             parameters: parameters.clone(),
+                            asm_label: d.asm_label.as_deref().map(Rc::from),
+                            trailing_requires: d.trailing_requires.clone(),
                         }))
                     } else if in_record && !specifiers.static_ {
                         EntityKind::Field(Box::new(Field {
@@ -622,6 +624,8 @@ impl Builder {
                         is_virtual: false,
                         constexpr: false,
                         parameters: parameters.clone(),
+                        asm_label: None,
+                        trailing_requires: None,
                     })),
                     name.clone(),
                     parent,
@@ -913,6 +917,8 @@ impl Builder {
                 is_virtual: false,
                 constexpr: false,
                 parameters: own.clone(),
+                asm_label: d.asm_label.as_deref().map(Rc::from),
+                trailing_requires: d.trailing_requires.clone(),
             })),
             name: spelling(name),
             parent: Some(owner),

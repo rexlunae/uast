@@ -109,6 +109,12 @@ impl Sema {
         };
         f.ty = Rc::new(ty);
         f.definition = given.definition.clone();
+        if given.trailing_requires.is_some() {
+            f.trailing_requires = given.trailing_requires.clone();
+        }
+        if let Some(constraint) = self.constraints.remove(&def) {
+            self.constraints.insert(decl, constraint);
+        }
         // The definition's template parameters, with the defaults the
         // declaration gives them.
         for (q, d) in given
