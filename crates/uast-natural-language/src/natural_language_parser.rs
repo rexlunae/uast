@@ -646,6 +646,16 @@ fn hypothesis_rationale(
                             | "Perm"
                             | "Hung"
                             | "Sidd"
+                            | "Bhks"
+                            | "Shrd"
+                            | "Tirh"
+                            | "Palm"
+                            | "Nbat"
+                            | "Hatr"
+                            | "Sind"
+                            | "Cpmn"
+                            | "Elba"
+                            | "Gran"
                     )
             )
     });

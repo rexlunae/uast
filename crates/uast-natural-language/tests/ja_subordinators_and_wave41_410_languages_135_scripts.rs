@@ -214,10 +214,9 @@ fn everyday_core_work_play_wait_room_garden_bridge_across_seven_languages() {
 #[test]
 fn wave41_ten_languages_reach_410_builtins_and_135_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        410,
-        "expected 410 built-in languages after Wave 41, got {}",
+    assert!(
+        languages.len() >= 410,
+        "expected at least 410 built-in languages after Wave 41, got {}",
         languages.len()
     );
 

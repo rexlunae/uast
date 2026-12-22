@@ -8275,8 +8275,18 @@ impl<'a> Chunker<'a> {
                 }
                 continue;
             }
+            let is_syncretic_adv = word.upos == UPos::Adj
+                && !self.follows_its_head(UniversalRelation::Amod)
+                && self.catalog.lexicon.iter().any(|entry| {
+                    entry.language.is_compatible_with(language)
+                        && entry.upos == Some(UPos::Adv)
+                        && entry
+                            .inflections
+                            .iter()
+                            .any(|inf| inf.form.eq_ignore_ascii_case(&word.form))
+                });
             let relation = match word.upos {
-                UPos::Adj => UniversalRelation::Amod,
+                UPos::Adj if !is_syncretic_adv => UniversalRelation::Amod,
                 UPos::Num => UniversalRelation::Nummod,
                 UPos::Det if self.follows_its_head(UniversalRelation::Det) => {
                     UniversalRelation::Det

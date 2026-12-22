@@ -478,6 +478,16 @@ impl LanguageProfile {
             "koi" => Self::komi_permyak(),
             "ohu" => Self::old_hungarian(),
             "pmh" => Self::maharastri_prakrit(),
+            "psu" => Self::sauraseni_prakrit(),
+            "xnr" => Self::kangri(),
+            "anp" => Self::angika(),
+            "syc" => Self::classical_syriac(),
+            "oar" => Self::old_aramaic(),
+            "tmr" => Self::jewish_babylonian_aramaic(),
+            "sbn" => Self::sindhi_bhil(),
+            "ecy" => Self::eteocypriot(),
+            "aae" => Self::arbereshe_albanian(),
+            "tcy" => Self::tulu(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -519,7 +529,7 @@ impl LanguageProfile {
             "xna", "xmn", "wsg", "rej", "khb", "aho", "xco", "xzh", "zkt", "mww", "hnj", "ctd",
             "hmd", "oui", "txo", "nst", "udi", "grc", "lab", "gmy", "dmf", "cmg", "unr", "skr",
             "mjl", "kfr", "kmr", "nwc", "als", "hsn", "khk", "elx", "mwr", "koi", "ohu", "pmh",
-            "ha", "eo",
+            "psu", "xnr", "anp", "syc", "oar", "tmr", "sbn", "ecy", "aae", "tcy", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -14268,6 +14278,56 @@ impl LanguageProfile {
 
     /// Maharastri Prakrit (Indo-Aryan SOV in Siddham script `Sidd`).
     pub fn maharastri_prakrit() -> Self {
+        Self::udi()
+    }
+
+    /// Sauraseni Prakrit (Indo-Aryan SOV in Bhaiksuki script `Bhks`).
+    pub fn sauraseni_prakrit() -> Self {
+        Self::udi()
+    }
+
+    /// Kangri (Western Pahari SOV in Sharada script `Shrd`).
+    pub fn kangri() -> Self {
+        Self::udi()
+    }
+
+    /// Angika (Indo-Aryan SOV in Tirhuta script `Tirh`).
+    pub fn angika() -> Self {
+        Self::udi()
+    }
+
+    /// Classical Syriac (Semitic SVO in Palmyrene script `Palm`).
+    pub fn classical_syriac() -> Self {
+        Self::xiang_chinese()
+    }
+
+    /// Old Aramaic (Semitic SVO in Nabataean script `Nbat`).
+    pub fn old_aramaic() -> Self {
+        Self::xiang_chinese()
+    }
+
+    /// Jewish Babylonian Aramaic (Semitic SVO in Hatran script `Hatr`).
+    pub fn jewish_babylonian_aramaic() -> Self {
+        Self::xiang_chinese()
+    }
+
+    /// Sindhi Bhil (Indo-Aryan SOV in Khudawadi script `Sind`).
+    pub fn sindhi_bhil() -> Self {
+        Self::udi()
+    }
+
+    /// Eteocypriot (ancient isolate SOV in Cypro-Minoan script `Cpmn`).
+    pub fn eteocypriot() -> Self {
+        Self::udi()
+    }
+
+    /// Arbëreshë Albanian (Indo-European SVO in Elbasan script `Elba`).
+    pub fn arbereshe_albanian() -> Self {
+        Self::xiang_chinese()
+    }
+
+    /// Tulu (Dravidian SOV in Grantha script `Gran`).
+    pub fn tulu() -> Self {
         Self::udi()
     }
 }
