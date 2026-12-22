@@ -698,16 +698,6 @@ impl Linearization {
                             analysis.words[ckid].relation.relation == UniversalRelation::Mark
                         })
                     {
-                        let quote_bounds = children[kid]
-                            .iter()
-                            .copied()
-                            .find(|&ckid| is_opening_quote(&analysis.words[ckid]))
-                            .zip(
-                                children[kid]
-                                    .iter()
-                                    .copied()
-                                    .find(|&ckid| is_closing_quote(&analysis.words[ckid])),
-                            );
                         let has_post_mark = children[kid].iter().any(|&ckid| {
                             analysis.words[ckid].relation.relation == UniversalRelation::Mark
                                 && keys[ckid].0 == Side::After
@@ -720,10 +710,13 @@ impl Linearization {
                         }
                         for search_root in search_roots {
                             if let Some(wh) = children[search_root].iter().copied().find(|&xkid| {
-                                let enclosed_by_quote =
-                                    quote_bounds.is_some_and(|(open_q, close_q)| {
-                                        (open_q < xkid && xkid < close_q) || has_post_mark
-                                    });
+                                let enclosed_by_quote = ccomp_quote_encloses_wh(
+                                    analysis,
+                                    children,
+                                    kid,
+                                    xkid,
+                                    has_post_mark,
+                                );
                                 !enclosed_by_quote
                                     && keys[xkid].0 == Side::Before
                                     && self.fronts_wh(analysis.words[xkid].relation.relation)
@@ -1076,6 +1069,29 @@ fn is_opening_punct(word: &SyntacticWord) -> bool {
         })
 }
 
+/// Whether a dependent is a punctuation token carrying a quotation character.
+fn is_quote_punct(word: &SyntacticWord) -> bool {
+    word.relation.relation == UniversalRelation::Punct
+        && matches!(
+            word.form.as_str(),
+            "\"" | "“"
+                | "”"
+                | "„"
+                | "«"
+                | "»"
+                | "「"
+                | "」"
+                | "『"
+                | "』"
+                | "'"
+                | "‘"
+                | "’"
+                | "‚"
+                | "‹"
+                | "›"
+        )
+}
+
 /// Whether a dependent is an opening quotation mark (`PunctSide=Ini` with a
 /// quotation character, distinct from parentheses or brackets).
 fn is_opening_quote(word: &SyntacticWord) -> bool {
@@ -1098,6 +1114,61 @@ fn is_closing_quote(word: &SyntacticWord) -> bool {
             word.form.as_str(),
             "\"" | "”" | "“" | "»" | "«" | "」" | "』" | "'" | "’" | "‘" | "›" | "‹"
         )
+}
+
+/// Whether a quotation attached to a `ccomp` head `kid` encloses the candidate
+/// interrogative `xkid` (making the complement a direct-speech island).
+///
+/// Uses source byte spans when present so results are independent of word
+/// storage order. Falls back to vector indices only when paired quotes bracket
+/// `kid` in linear token order (as in CoNLL-U trees without spans). Whenever
+/// quote evidence is present — including a trailing quotative marker with a
+/// partially annotated delimiter, or unordered storage without spans — returns
+/// `true` rather than guessing and extracting from inside a quote.
+fn ccomp_quote_encloses_wh(
+    analysis: &DependencyAnalysis,
+    children: &[Vec<usize>],
+    kid: usize,
+    xkid: usize,
+    has_post_mark: bool,
+) -> bool {
+    let quote_kids: Vec<usize> = children[kid]
+        .iter()
+        .copied()
+        .filter(|&ckid| is_quote_punct(&analysis.words[ckid]))
+        .collect();
+    if quote_kids.is_empty() {
+        return false;
+    }
+    if has_post_mark {
+        return true;
+    }
+    let open_q = quote_kids
+        .iter()
+        .copied()
+        .find(|&ckid| is_opening_quote(&analysis.words[ckid]));
+    let close_q = quote_kids
+        .iter()
+        .copied()
+        .rfind(|&ckid| Some(ckid) != open_q && is_closing_quote(&analysis.words[ckid]));
+    let (Some(open_q), Some(close_q)) = (open_q, close_q) else {
+        return true;
+    };
+    if let (Some(open_span), Some(close_span), Some(x_span)) = (
+        analysis.words[open_q].span,
+        analysis.words[close_q].span,
+        analysis.words[xkid].span,
+    ) && open_span.start < open_span.end
+        && close_span.start < close_span.end
+        && x_span.start < x_span.end
+        && open_span.end <= close_span.start
+    {
+        return x_span.start >= open_span.start && x_span.end <= close_span.end;
+    }
+    if open_q < kid && kid < close_q {
+        return open_q < xkid && xkid < close_q;
+    }
+    true
 }
 
 /// Whether `at` or any descendant in its subtree carries `name=value`.
@@ -1598,8 +1669,108 @@ mod tests {
             ]
         );
 
+        // Partially annotated Japanese quotes (missing `PunctSide=Fin` on `」`
+        // OR missing `PunctSide=Ini` on `「`) with a trailing quotative `と`
+        // still keep `どれほど速く` inside the direct quote.
+        for omit_idx in [2usize, 7usize] {
+            let mut partial = ja_quote.clone();
+            partial.words[omit_idx].features.clear();
+            let partial_forms: Vec<&str> = japanese
+                .order(&partial)
+                .expect("orders partially annotated Japanese quote")
+                .into_iter()
+                .map(|i| partial.words[i].form.as_str())
+                .collect();
+            let q_pos = partial_forms
+                .iter()
+                .position(|&f| f == "どれほど")
+                .expect("interrogative present");
+            let subj_pos = partial_forms
+                .iter()
+                .position(|&f| f == "子供")
+                .expect("matrix subject present");
+            let run_pos = partial_forms
+                .iter()
+                .position(|&f| f == "走る")
+                .expect("embedded verb present");
+            assert!(
+                subj_pos < q_pos && q_pos < run_pos,
+                "partially annotated quote (cleared word {omit_idx}) must not extract `どれほど` ahead of matrix subject: {partial_forms:?}"
+            );
+        }
+
+        // Direct quote stored with both delimiters AFTER the complement's words
+        // (matching `chunker`'s quote-attachment storage order) must still keep
+        // the quoted interrogative inside the quote, independent of storage order.
+        let spanish = Linearization::new(
+            vec![
+                Rule::before(UniversalRelation::Punct, 0).only(&["PunctSide=Ini"]),
+                Rule::before(UniversalRelation::Mark, 1),
+                Rule::before(UniversalRelation::Obj, 2).only(&["PronType=Int"]),
+                Rule::before(UniversalRelation::Nsubj, 3),
+                Rule::after(UniversalRelation::Nsubj, 1),
+                Rule::after(UniversalRelation::Ccomp, 5),
+                Rule::after(UniversalRelation::Punct, 8).only(&["PunctSide=Fin"]),
+                Rule::after(UniversalRelation::Punct, 9),
+            ],
+            Side::Before,
+        );
+        // Surface text: `¿Dijo que «qué ve el perro»?`
+        // Storage order intentionally appends `«` and `»` at the end while
+        // preserving source byte spans.
+        let mut es_quote = DependencyAnalysis::from_conllu(
+            "1\t¿\t¿\tPUNCT\t_\tPunctSide=Ini\t2\tpunct\t_\t_\n\
+             2\tDijo\tdecir\tVERB\t_\tMood=Int|Tense=Past\t0\troot\t_\t_\n\
+             3\tque\tque\tSCONJ\t_\t_\t5\tmark\t_\t_\n\
+             4\tqué\tqué\tPRON\t_\tPronType=Int\t5\tobj\t_\t_\n\
+             5\tve\tver\tVERB\t_\tTense=Pres\t2\tccomp\t_\t_\n\
+             6\tel\tel\tDET\t_\t_\t7\tdet\t_\t_\n\
+             7\tperro\tperro\tNOUN\t_\t_\t5\tnsubj\t_\t_\n\
+             8\t?\t?\tPUNCT\t_\tPunctSide=Fin\t2\tpunct\t_\t_\n\
+             9\t«\t«\tPUNCT\t_\tPunctSide=Ini\t5\tpunct\t_\t_\n\
+             10\t»\t»\tPUNCT\t_\tPunctSide=Fin\t5\tpunct\t_\t_\n",
+        )
+        .expect("es quote analysis");
+        let es_spans: [(u64, u64); 10] = [
+            (0, 2),   // ¿
+            (2, 6),   // Dijo
+            (7, 10),  // que
+            (13, 17), // qué (inside «...»)
+            (18, 20), // ve
+            (21, 23), // el
+            (24, 29), // perro
+            (31, 32), // ?
+            (11, 13), // «
+            (29, 31), // »
+        ];
+        for (word, (start, end)) in es_quote.words.iter_mut().zip(es_spans) {
+            word.span = crate::Span::new(start, end);
+        }
+        for with_spans in [true, false] {
+            let mut variant = es_quote.clone();
+            if !with_spans {
+                for word in &mut variant.words {
+                    word.span = None;
+                }
+            }
+            let es_forms: Vec<&str> = spanish
+                .order(&variant)
+                .expect("orders reordered Spanish quote")
+                .into_iter()
+                .map(|i| variant.words[i].form.as_str())
+                .collect();
+            let dijo_pos = es_forms.iter().position(|&f| f == "Dijo").unwrap();
+            let que_wh_pos = es_forms.iter().position(|&f| f == "qué").unwrap();
+            assert!(
+                dijo_pos < que_wh_pos,
+                "quoted `qué` must stay inside complement regardless of storage order (with_spans={with_spans}): {es_forms:?}"
+            );
+        }
+
         // Scare quotes attached only to an embedded verb (`What did she say that
-        // he 'borrowed'?`) do NOT enclose the extracted matrix wh-word `What`.
+        // he 'borrowed'?`) do NOT enclose the extracted matrix wh-word `What`,
+        // both in CoNLL-U token order and when spans are present with quotes
+        // stored at the end.
         let scare_quoted = DependencyAnalysis::from_conllu(
             "1\tWhat\twhat\tPRON\t_\tPronType=Int\t8\tobj\t_\t_\n\
              2\tdid\tdo\tAUX\t_\tTense=Past\t4\taux\t_\t_\n\
@@ -1623,6 +1794,46 @@ mod tests {
             en_scare_forms.first().copied(),
             Some("What"),
             "extracted matrix `What` must still front ahead of `did she say`: {en_scare_forms:?}"
+        );
+        // Same scare-quoted sentence with spans and quotes stored after words.
+        let mut scare_reordered = DependencyAnalysis::from_conllu(
+            "1\tWhat\twhat\tPRON\t_\tPronType=Int\t7\tobj\t_\t_\n\
+             2\tdid\tdo\tAUX\t_\tTense=Past\t4\taux\t_\t_\n\
+             3\tshe\tshe\tPRON\t_\tCase=Nom\t4\tnsubj\t_\t_\n\
+             4\tsay\tsay\tVERB\t_\tMood=Int\t0\troot\t_\t_\n\
+             5\tthat\tthat\tSCONJ\t_\t_\t7\tmark\t_\t_\n\
+             6\the\the\tPRON\t_\tCase=Nom\t7\tnsubj\t_\t_\n\
+             7\tborrowed\tborrow\tVERB\t_\tTense=Past\t4\tccomp\t_\t_\n\
+             8\t?\t?\tPUNCT\t_\t_\t4\tpunct\t_\t_\n\
+             9\t'\t'\tPUNCT\t_\tPunctSide=Ini\t7\tpunct\t_\t_\n\
+             10\t'\t'\tPUNCT\t_\tPunctSide=Fin\t7\tpunct\t_\t_\n",
+        )
+        .expect("reordered scare-quoted analysis");
+        let scare_spans: [(u64, u64); 10] = [
+            (0, 4),   // What
+            (5, 8),   // did
+            (9, 12),  // she
+            (13, 16), // say
+            (17, 21), // that
+            (22, 24), // he
+            (26, 34), // borrowed
+            (35, 36), // ?
+            (25, 26), // '
+            (34, 35), // '
+        ];
+        for (word, (start, end)) in scare_reordered.words.iter_mut().zip(scare_spans) {
+            word.span = crate::Span::new(start, end);
+        }
+        let en_scare_reordered: Vec<&str> = english
+            .order(&scare_reordered)
+            .expect("orders reordered scare-quoted complement")
+            .into_iter()
+            .map(|i| scare_reordered.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            en_scare_reordered.first().copied(),
+            Some("What"),
+            "span-scoped scare quote must still front `What`: {en_scare_reordered:?}"
         );
     }
 }
