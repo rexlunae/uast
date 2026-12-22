@@ -537,6 +537,7 @@ impl<'a> Chunker<'a> {
         mut tokens: Vec<(String, TokenKind, Span)>,
         language: &LanguageTag,
     ) -> Result<DependencyAnalysis, LanguageError> {
+        tokens = self.combine_multiword_sconj_tokens(tokens, language);
         // Check for a leading adverbial subordinate clause (`Because ..., ...`
         // or German `Weil ..., sieht ...`) BEFORE extracting direct quotations,
         // ignoring commas inside quotes, so each clause keeps and attaches its
@@ -1669,6 +1670,171 @@ impl<'a> Chunker<'a> {
                         .iter()
                         .any(|infl| infl.form.eq_ignore_ascii_case(surface) || infl.form == lower))
         })
+    }
+
+    fn combine_multiword_sconj_tokens(
+        &self,
+        tokens: Vec<(String, TokenKind, Span)>,
+        language: &LanguageTag,
+    ) -> Vec<(String, TokenKind, Span)> {
+        let multiword_sconjs: Vec<Vec<String>> = self
+            .catalog
+            .lexicon
+            .iter()
+            .filter(|entry| {
+                entry.language.is_compatible_with(language)
+                    && entry.upos == Some(UPos::Sconj)
+                    && entry.headword.contains(' ')
+            })
+            .map(|entry| {
+                entry
+                    .headword
+                    .split_whitespace()
+                    .map(|part| part.to_lowercase())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|parts| parts.len() >= 2)
+            .collect();
+        if multiword_sconjs.is_empty() {
+            return tokens;
+        }
+        struct MultiwordSconjMatch {
+            consumed: usize,
+            combined: String,
+            merged_span: Span,
+            trailing: Option<(String, Span)>,
+        }
+        let is_fr = language.as_str().split('-').next() == Some("fr");
+        let mut out = Vec::with_capacity(tokens.len());
+        let mut i = 0usize;
+        while i < tokens.len() {
+            if tokens[i].1 != TokenKind::Word {
+                out.push(tokens[i].clone());
+                i += 1;
+                continue;
+            }
+            let mut best: Option<MultiwordSconjMatch> = None;
+            for parts in &multiword_sconjs {
+                let n = parts.len();
+                if i + n > tokens.len() {
+                    continue;
+                }
+                let all_words = tokens[i..i + n]
+                    .iter()
+                    .all(|(_, kind, _)| *kind == TokenKind::Word);
+                if !all_words {
+                    continue;
+                }
+                let exact_match = (0..n).all(|k| tokens[i + k].0.to_lowercase() == parts[k]);
+                if exact_match {
+                    let combined = tokens[i..i + n]
+                        .iter()
+                        .map(|(form, _, _)| form.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let merged_span = Span {
+                        start: tokens[i].2.start,
+                        end: tokens[i + n - 1].2.end,
+                    };
+                    if best.as_ref().is_none_or(|m| n > m.consumed) {
+                        best = Some(MultiwordSconjMatch {
+                            consumed: n,
+                            combined,
+                            merged_span,
+                            trailing: None,
+                        });
+                    }
+                    continue;
+                }
+                // French vowel-elided multi-word `... que` subordinators
+                // (`parce qu'un`, `parce qu'il`, `pendant qu'un`): split the
+                // elided `qu'<rest>` token into `<prefix> que` + `<rest>` when
+                // `<rest>` begins with a French vowel or mute `h`.
+                if is_fr
+                    && parts.last().map(String::as_str) == Some("que")
+                    && (0..n - 1).all(|k| tokens[i + k].0.to_lowercase() == parts[k])
+                {
+                    let last_tok = &tokens[i + n - 1];
+                    let elided = [
+                        ("qu'", 3usize),
+                        ("Qu'", 3usize),
+                        ("qu\u{2019}", "qu\u{2019}".len()),
+                        ("Qu\u{2019}", "Qu\u{2019}".len()),
+                    ]
+                    .into_iter()
+                    .find_map(|(prefix, prefix_len)| {
+                        last_tok
+                            .0
+                            .strip_prefix(prefix)
+                            .filter(|rest| {
+                                rest.chars().next().is_some_and(|ch| {
+                                    matches!(
+                                        ch.to_lowercase().next(),
+                                        Some(
+                                            'a' | 'à'
+                                                | 'â'
+                                                | 'e'
+                                                | 'é'
+                                                | 'è'
+                                                | 'ê'
+                                                | 'ë'
+                                                | 'i'
+                                                | 'î'
+                                                | 'ï'
+                                                | 'o'
+                                                | 'ô'
+                                                | 'u'
+                                                | 'ù'
+                                                | 'û'
+                                                | 'ü'
+                                                | 'y'
+                                                | 'h'
+                                        )
+                                    )
+                                })
+                            })
+                            .map(|rest| (prefix_len, rest.to_string()))
+                    });
+                    if let Some((prefix_len, rest)) = elided {
+                        let mut combined_parts: Vec<&str> = tokens[i..i + n - 1]
+                            .iter()
+                            .map(|(form, _, _)| form.as_str())
+                            .collect();
+                        combined_parts.push("que");
+                        let combined = combined_parts.join(" ");
+                        let split_point =
+                            (last_tok.2.start + prefix_len as u64).min(last_tok.2.end);
+                        let merged_span = Span {
+                            start: tokens[i].2.start,
+                            end: split_point,
+                        };
+                        let rest_span = Span {
+                            start: split_point,
+                            end: last_tok.2.end,
+                        };
+                        if best.as_ref().is_none_or(|m| n > m.consumed) {
+                            best = Some(MultiwordSconjMatch {
+                                consumed: n,
+                                combined,
+                                merged_span,
+                                trailing: Some((rest, rest_span)),
+                            });
+                        }
+                    }
+                }
+            }
+            if let Some(m) = best {
+                out.push((m.combined, TokenKind::Word, m.merged_span));
+                if let Some((rest, rest_span)) = m.trailing {
+                    out.push((rest, TokenKind::Word, rest_span));
+                }
+                i += m.consumed;
+            } else {
+                out.push(tokens[i].clone());
+                i += 1;
+            }
+        }
+        out
     }
 
     fn sconj_candidate(&self, surface: &str, span: Span, language: &LanguageTag) -> Option<Word> {

@@ -556,6 +556,8 @@ fn hypothesis_rationale(
                     | WritingSystem::Mongolian
                     | WritingSystem::Phoenician
                     | WritingSystem::OldTurkic
+                    | WritingSystem::Runic
+                    | WritingSystem::Glagolitic
             )
     });
     if unique.count() > 0

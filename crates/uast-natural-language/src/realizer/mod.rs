@@ -1111,6 +1111,12 @@ impl<'a> Realizer<'a> {
                     } else if forms[at].eq_ignore_ascii_case("que") {
                         width = 2;
                         format!("qu'{}", forms[at + 1])
+                    } else if let Some(prefix) = forms[at]
+                        .strip_suffix(" que")
+                        .or_else(|| forms[at].strip_suffix(" Que"))
+                    {
+                        width = 2;
+                        format!("{prefix} qu'{}", forms[at + 1])
                     } else if forms[at].eq_ignore_ascii_case("ce")
                         && analysis.words[order[at]].upos == UPos::Det
                     {
@@ -2704,6 +2710,9 @@ impl<'a> Realizer<'a> {
                         | "izh"
                         | "vot"
                         | "olo"
+                        | "lud"
+                        | "yrk"
+                        | "evn"
                         | "se"
                         | "smn"
                         | "sma"

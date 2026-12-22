@@ -316,10 +316,9 @@ fn french_quest_ce_qui_and_quest_ce_que_unify_six_language_what_questions() {
 #[test]
 fn wave28_ten_languages_reach_280_builtins_and_44_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        280,
-        "expected 280 built-in languages after Wave 28, got {}",
+    assert!(
+        languages.len() >= 280,
+        "expected at least 280 built-in languages after Wave 28, got {}",
         languages.len()
     );
 

@@ -703,7 +703,7 @@ fn subordinate_clause_preserves_compound_subject_while_object_still_splits_claus
         parsed
             .realize(&en, &ru, &[])
             .expect("en -> ru subordinate compound subject"),
-        "Собака видит дом, ибо ребёнок и человек читают книгу."
+        "Собака видит дом, потому что ребёнок и человек читают книгу."
     );
 
     let obj_clause_coord = "The dog sees the house and the child reads the book.";
