@@ -947,15 +947,20 @@ impl Translator {
         let mut drop_progressive_be = std::collections::HashSet::new();
         let mut carried_from_be: std::collections::HashMap<usize, Vec<Feature>> =
             std::collections::HashMap::new();
-        if from_base == "en" && to_base != "en" {
+        if (from_base == "en" && to_base != "en") || (from_base == "es" && to_base != "es") {
             for (idx, word) in out.words.iter().enumerate() {
                 if word.relation.relation != UniversalRelation::Aux {
                     continue;
                 }
                 let lemma = word.lemma.as_deref().unwrap_or(&word.form);
-                let is_be = word.concept.as_ref() == Some(&ConceptId::COPULA)
-                    || (word.upos == UPos::Aux && lemma == "be");
-                if is_be
+                let is_prog_aux = if from_base == "en" {
+                    word.concept.as_ref() == Some(&ConceptId::COPULA)
+                        || (word.upos == UPos::Aux && lemma == "be")
+                } else {
+                    word.concept.as_ref() == Some(&loc_copula_concept)
+                        || (word.upos == UPos::Aux && lemma == "estar")
+                };
+                if is_prog_aux
                     && let Some(head) = word.head
                     && out.words.get(head).is_some_and(|h| {
                         h.upos == UPos::Verb
@@ -980,9 +985,25 @@ impl Translator {
                                 UniversalRelation::Nsubj | UniversalRelation::Csubj
                             )
                     });
-                    let (subj_person, subj_number) = subject_idx
+                    let (mut subj_person, mut subj_number) = subject_idx
                         .map(|s| subject_agreement(&out.words, s, from, &self.source_lexicon))
                         .unwrap_or((None, None));
+                    if from_base == "es" && subject_idx.is_none() {
+                        if subj_person.is_none() {
+                            subj_person = word
+                                .features
+                                .iter()
+                                .find(|f| f.name == FeatureName::PERSON)
+                                .cloned();
+                        }
+                        if subj_number.is_none() {
+                            subj_number = word
+                                .features
+                                .iter()
+                                .find(|f| f.name == FeatureName::NUMBER)
+                                .cloned();
+                        }
+                    }
                     if let Some(person) = subj_person {
                         carried.push(person);
                     }
@@ -8039,6 +8060,136 @@ impl Translator {
             }
         }
 
+        // Structural insertion 3b: Spanish progressive `estar` + gerundio
+        // (`VerbForm=Ger`, e.g. `El niño está leyendo el libro.`, `El niño
+        // estaba leyendo el libro.`, `El niño no está leyendo el libro.`).
+        if to_base == "es" {
+            let inf_feature: Feature = "VerbForm=Inf".parse().expect("VerbForm=Inf");
+            let ger_feature = Feature::new(FeatureName::VERB_FORM, FeatureValue::GER);
+            let verb_indices: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Verb
+                        && !out.words[idx].features.contains(&inf_feature)
+                        && origins[idx]
+                            .is_some_and(|orig| source_progressive_origins.contains(&orig))
+                })
+                .collect();
+            for verb_idx in verb_indices {
+                let has_aux = out.words.iter().any(|dep| {
+                    dep.head == Some(verb_idx)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Aux | UniversalRelation::Cop
+                        )
+                });
+                if has_aux {
+                    continue;
+                }
+                let verb_lemma = out.words[verb_idx]
+                    .lemma
+                    .clone()
+                    .unwrap_or_else(|| out.words[verb_idx].form.clone());
+                let verb_says = Says {
+                    lexicon,
+                    profile: target,
+                    language: to,
+                    lemma: &verb_lemma,
+                    upos: Some(out.words[verb_idx].upos),
+                    concept: out.words[verb_idx].concept.as_ref(),
+                    entry: None,
+                };
+                if !verb_says.states(std::slice::from_ref(&ger_feature)) {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} has no verified gerund form for {verb_lemma:?} to express progressive aspect"
+                    )));
+                }
+                let verb_is_past = origins[verb_idx]
+                    .is_some_and(|orig| source_past_origins.contains(&orig))
+                    || out.words[verb_idx].features.contains(&past_feature);
+                let tense = if verb_is_past {
+                    past_feature.clone()
+                } else {
+                    pres_feature.clone()
+                };
+                let is_interrogative = origins[verb_idx]
+                    .is_some_and(|orig| source_interrogative_origins.contains(&orig));
+                let subject_idx = out.words.iter().position(|dep| {
+                    dep.head == Some(verb_idx)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Nsubj | UniversalRelation::Csubj
+                        )
+                });
+                let (subject_person, subject_number) = if let Some(subj_idx) = subject_idx {
+                    subject_agreement(&out.words, subj_idx, to, lexicon)
+                } else {
+                    (
+                        out.words[verb_idx]
+                            .features
+                            .iter()
+                            .find(|f| f.name == FeatureName::PERSON)
+                            .cloned(),
+                        out.words[verb_idx]
+                            .features
+                            .iter()
+                            .find(|f| f.name == FeatureName::NUMBER)
+                            .cloned(),
+                    )
+                };
+                let Some(subject_person) = subject_person else {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot choose progressive auxiliary agreement for {:?} whose subject person is unknown",
+                        out.words[verb_idx].form
+                    )));
+                };
+                let mut estar_features = vec![tense, subject_person];
+                if let Some(subject_number) = subject_number {
+                    estar_features.push(subject_number);
+                }
+                if let Some(estar_expr) = self.choose_concept(
+                    to,
+                    &loc_copula_concept,
+                    UPos::Aux,
+                    UniversalRelation::Aux,
+                    &estar_features,
+                    lexicon,
+                ) {
+                    let mut features = estar_expr.features;
+                    for f in estar_features {
+                        if !features.iter().any(|own| own.name == f.name) {
+                            features.push(f);
+                        }
+                    }
+                    let mut verb_features = vec![ger_feature.clone()];
+                    if is_interrogative {
+                        verb_features.push(int_feature.clone());
+                    }
+                    out.words[verb_idx].features = verb_features;
+                    out.words.push(SyntacticWord {
+                        form: estar_expr.lemma.clone(),
+                        lemma: Some(estar_expr.lemma),
+                        upos: estar_expr.upos.unwrap_or(UPos::Aux),
+                        xpos: None,
+                        features,
+                        head: Some(verb_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Aux,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(loc_copula_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                    if let Some(orig) = origins[verb_idx] {
+                        lowered_progressive_origins.insert(orig);
+                    }
+                    decrement_loss(&mut losses, &FeatureName::ASPECT);
+                }
+            }
+        }
+
         // Refuse silent aspect loss when progressive aspect (`Aspect=Prog`) was
         // dropped by the target and not lowered structurally (e.g. English
         // `be` + present participle).
@@ -10953,14 +11104,16 @@ fn japanese_loc_exist_animacy(
         | "uast:glass" | "uast:knife" | "uast:plate" | "uast:ring" | "uast:coat" | "uast:shoe"
         | "uast:lake" | "uast:hill" | "uast:field" | "uast:seed" | "uast:root" | "uast:branch"
         | "uast:wing" | "uast:feather" | "uast:floor" | "uast:roof" | "uast:lamp"
-        | "uast:pillow" | "uast:mirror" | "uast:box" | "uast:bag" | "uast:bell" | "uast:cup"
-        | "uast:chair" | "uast:wall" | "uast:grass" | "uast:leaf" | "uast:cloud" | "uast:song"
-        | "uast:story" | "uast:road" | "uast:name" | "uast:fire" | "uast:snow" | "uast:wind"
-        | "uast:sky" | "uast:earth" | "uast:sun" | "uast:moon" | "uast:star" | "uast:hand"
-        | "uast:eye" | "uast:heart" | "uast:head" | "uast:face" | "uast:year" | "uast:week"
-        | "uast:evening" | "uast:dream" | "uast:ship" | "uast:island" | "uast:country"
-        | "uast:gold" | "uast:silver" | "uast:iron" | "uast:paper" | "uast:day" | "uast:night"
-        | "uast:time" | "uast:word" | "uast:voice" | "uast:question" | "uast:line" => Some(false),
+        | "uast:pillow" | "uast:mirror" | "uast:box" | "uast:bag" | "uast:bell" | "uast:drum"
+        | "uast:flute" | "uast:hammer" | "uast:needle" | "uast:thread" | "uast:basket"
+        | "uast:candle" | "uast:soap" | "uast:cup" | "uast:chair" | "uast:wall" | "uast:grass"
+        | "uast:leaf" | "uast:cloud" | "uast:song" | "uast:story" | "uast:road" | "uast:name"
+        | "uast:fire" | "uast:snow" | "uast:wind" | "uast:sky" | "uast:earth" | "uast:sun"
+        | "uast:moon" | "uast:star" | "uast:hand" | "uast:eye" | "uast:heart" | "uast:head"
+        | "uast:face" | "uast:year" | "uast:week" | "uast:evening" | "uast:dream" | "uast:ship"
+        | "uast:island" | "uast:country" | "uast:gold" | "uast:silver" | "uast:iron"
+        | "uast:paper" | "uast:day" | "uast:night" | "uast:time" | "uast:word" | "uast:voice"
+        | "uast:question" | "uast:line" => Some(false),
         _ => None,
     }
 }

@@ -972,7 +972,7 @@ impl SentenceAnalysis {
                 f.name == FeatureName::VERB_FORM
                     && f.values
                         .iter()
-                        .any(|v| matches!(v.as_str(), "Inf" | "Conv" | "Part"))
+                        .any(|v| matches!(v.as_str(), "Inf" | "Conv" | "Part" | "Ger"))
             });
             for feature in &source.features {
                 let is_reflex_pron = word.upos == UPos::Pron
@@ -1151,7 +1151,10 @@ impl SentenceAnalysis {
                         && ((feature.values.iter().any(|v| v.as_str() == "Inf")
                             && (word.features.iter().any(|f| f.name == FeatureName::TENSE)
                                 || is_cnd_word))
-                            || (feature.values.iter().any(|v| v.as_str() == "Part")
+                            || (feature
+                                .values
+                                .iter()
+                                .any(|v| matches!(v.as_str(), "Part" | "Ger"))
                                 && (word.relation.relation == UniversalRelation::Advcl
                                     || word
                                         .features

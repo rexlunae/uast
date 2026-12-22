@@ -618,6 +618,16 @@ impl LanguageProfile {
             "qvi" => Self::imbabura_highland_quichua(),
             "bzd" => Self::bribri(),
             "jiv" => Self::shuar(),
+            "zap" => Self::zapotec(),
+            "mix" => Self::mixtec(),
+            "ote" => Self::mezquital_otomi(),
+            "maz" => Self::central_mazahua(),
+            "nhe" => Self::eastern_huasteca_nahuatl(),
+            "nhw" => Self::western_huasteca_nahuatl(),
+            "kwi" => Self::awa_cuaiquer(),
+            "cof" => Self::tsafiki(),
+            "cbi" => Self::chapalaa(),
+            "gnw" => Self::western_bolivian_guarani(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -670,7 +680,8 @@ impl LanguageProfile {
             "trp", "cnh", "ndc", "nzi", "ttj", "guz", "dav", "gur", "kcg", "ann", "pwo", "ibb",
             "kqn", "mdh", "mrw", "tsg", "gor", "nia", "tzo", "tzh", "mam", "kek", "cak", "lhu",
             "ahk", "miq", "cni", "agr", "gym", "yrl", "quh", "ayr", "gug", "akl", "kjb", "ixl",
-            "poh", "jac", "bew", "quy", "qvi", "bzd", "jiv", "ha", "eo",
+            "poh", "jac", "bew", "quy", "qvi", "bzd", "jiv", "zap", "mix", "ote", "maz", "nhe",
+            "nhw", "kwi", "cof", "cbi", "gnw", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15165,6 +15176,56 @@ impl LanguageProfile {
 
     /// Shuar (`jiv`): Chicham (Jivaroan) in Latin script.
     pub fn shuar() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Zapotec (`zap`): Otomanguean in Latin script.
+    pub fn zapotec() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Mixtec (`mix`): Otomanguean in Latin script.
+    pub fn mixtec() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Mezquital Otomi (`ote`): Otomanguean in Latin script.
+    pub fn mezquital_otomi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Central Mazahua (`maz`): Otomanguean in Latin script.
+    pub fn central_mazahua() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Eastern Huasteca Nahuatl (`nhe`): Uto-Aztecan in Latin script.
+    pub fn eastern_huasteca_nahuatl() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Western Huasteca Nahuatl (`nhw`): Uto-Aztecan in Latin script.
+    pub fn western_huasteca_nahuatl() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Awa-Cuaiquer (`kwi`): Barbacoan in Latin script.
+    pub fn awa_cuaiquer() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tsafiki (`cof`): Barbacoan in Latin script.
+    pub fn tsafiki() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Cha'palaa (`cbi`): Barbacoan in Latin script.
+    pub fn chapalaa() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Western Bolivian Guaraní (`gnw`): Tupian in Latin script.
+    pub fn western_bolivian_guarani() -> Self {
         Self::medefaidrin()
     }
 }

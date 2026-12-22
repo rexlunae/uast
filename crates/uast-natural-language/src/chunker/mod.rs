@@ -8230,6 +8230,34 @@ impl<'a> Chunker<'a> {
                 }
                 return Ok(());
             }
+            if lang_base == "es"
+                && (words[aux].lemma == "estar"
+                    || words[aux]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:loc_copula"))
+            {
+                let ger_reading = entry.and_then(|lexeme| {
+                    lexeme.matching_inflections(&words[verb].form).find(|inf| {
+                        inf.features.iter().any(|f| {
+                            f.name == FeatureName::VERB_FORM
+                                && f.values.contains(&FeatureValue::GER)
+                        })
+                    })
+                });
+                let Some(ger_inf) = ger_reading else {
+                    return Err(LanguageError::new(format!(
+                        "Spanish auxiliary {:?} requires a gerund or past participle, not {:?}",
+                        words[aux].form, words[verb].form
+                    )));
+                };
+                nodes[verb].features = ger_inf.features.clone();
+                let prog: Feature = "Aspect=Prog".parse().expect("Aspect=Prog");
+                if !nodes[verb].features.contains(&prog) {
+                    nodes[verb].features.push(prog);
+                }
+                return Ok(());
+            }
             let is_modal = is_modal_or_future_aux(&words[aux]);
             if !is_modal || !self.profile.inflects.contains(&FeatureName::VERB_FORM) {
                 return Ok(());
