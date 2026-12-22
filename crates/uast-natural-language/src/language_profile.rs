@@ -1390,6 +1390,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![FeatureName::TENSE, FeatureName::MOOD],
@@ -1596,6 +1597,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::ungrouped(),
             inflects: vec![FeatureName::GENDER, FeatureName::NUMBER],
@@ -1916,6 +1918,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![FeatureName::GENDER, FeatureName::NUMBER, FeatureName::TENSE],
@@ -2183,6 +2186,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::ungrouped(),
             inflects: vec![
@@ -2230,6 +2234,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![FeatureName::NUMBER, FeatureName::TENSE, FeatureName::PERSON],
@@ -2273,6 +2278,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -2350,6 +2356,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -2964,6 +2971,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![FeatureName::GENDER, FeatureName::NUMBER, FeatureName::TENSE],
@@ -3010,6 +3018,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat {
                 decimal_separator: ',',
@@ -3803,6 +3812,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -3854,6 +3864,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -3903,6 +3914,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -3953,6 +3965,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -4003,6 +4016,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -4047,6 +4061,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -4091,6 +4106,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -4136,6 +4152,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -4176,6 +4193,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![FeatureName::TENSE],
@@ -4561,6 +4579,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -4600,6 +4619,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::english(),
             inflects: vec![
@@ -5826,6 +5846,7 @@ impl LanguageProfile {
                 cased: false,
                 absorbs_period_after_quoted_terminal: false,
                 separates_subordinate_clauses_with_comma: false,
+                word_separator: None,
             },
             numbers: NumberFormat::german(),
             inflects: vec![FeatureName::GENDER, FeatureName::CASE, FeatureName::TENSE],
@@ -11015,7 +11036,7 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography {
                 cased: false,
-                ..Orthography::spaced()
+                ..Orthography::spaced().with_word_separator('\u{103D0}')
             },
             numbers: NumberFormat::english(),
             inflects: vec![FeatureName::CASE, FeatureName::TENSE],

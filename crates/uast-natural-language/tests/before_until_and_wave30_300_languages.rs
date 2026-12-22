@@ -1,5 +1,7 @@
 use uast_core::{LanguageTag, WritingSystem};
-use uast_natural_language::{Catalog, LanguageProfile, PackStore, SentenceAnalysis};
+use uast_natural_language::{
+    Catalog, LanguageProfile, PackStore, Realizer, SentenceAnalysis, Translator,
+};
 
 fn tag(code: &str) -> LanguageTag {
     code.parse().expect("valid language tag")
@@ -70,6 +72,24 @@ fn temporal_before_and_until_with_russian_poka_ne_transfer_across_languages() {
         ),
         "Kind liest Buch, bevor Hund Haus sieht."
     );
+    // Russian `до того, как` with an internal comma splits the compound
+    // conjunction without breaking the clause boundary.
+    assert_eq!(
+        translate_one(
+            "ru",
+            "en",
+            "Ребёнок читает книгу до того, как собака видит дом."
+        ),
+        "Child reads book before dog sees house."
+    );
+    assert_eq!(
+        translate_one(
+            "ru",
+            "en",
+            "До того, как собака видит дом, ребёнок читает книгу."
+        ),
+        "Child reads book before dog sees house."
+    );
     assert_eq!(
         translate_one(
             "de",
@@ -88,8 +108,9 @@ fn temporal_before_and_until_with_russian_poka_ne_transfer_across_languages() {
     );
 
     // 2. Temporal `until` (`uast:until`) lowers from one English analysis to
-    //    Russian `пока ... не`, German `bis`, Spanish `hasta que`, and Esperanto `ĝis`,
-    //    while honestly refusing French (`jusqu'à ce que` requires subjunctive).
+    //    Russian perfective `пока ... не`, German `bis`, Spanish `hasta que`,
+    //    and Esperanto `ĝis`, while honestly refusing French (`jusqu'à ce que`
+    //    requires subjunctive).
     let en_until = SentenceAnalysis::read(
         "The child reads the book until the dog sees the house.",
         &en,
@@ -97,7 +118,53 @@ fn temporal_before_and_until_with_russian_poka_ne_transfer_across_languages() {
     .expect("reads English until");
     assert_eq!(
         en_until.realize(&en, &ru, &[]).expect("en->ru until"),
-        "Ребёнок читает книгу, пока собака не видит дом."
+        "Ребёнок читает книгу, пока собака не увидит дом."
+    );
+    // Explicit caller overrides for `until` are honored before built-in Russian
+    // `пока ... не` lowering: replacing `пока` skips expletive `не`, while
+    // retaining `пока` keeps `пока ... не`.
+    assert_eq!(
+        en_until
+            .realize(
+                &en,
+                &ru,
+                &[("until".to_string(), "до того как".to_string())]
+            )
+            .expect("en->ru until override to до того как"),
+        "Ребёнок читает книгу, до того как собака видит дом."
+    );
+    assert_eq!(
+        en_until
+            .realize(&en, &ru, &[("until".to_string(), "пока".to_string())])
+            .expect("en->ru until override keeping пока"),
+        "Ребёнок читает книгу, пока собака не увидит дом."
+    );
+    // Recorded multi-hop EN -> RU -> EN (without reparsing) preserves `uast:until`
+    // and expletive `uast:until_neg_expl`, never drifting into "while ... not".
+    let en_cat = Catalog::seed_english();
+    let ru_cat = Catalog::seed_russian();
+    let en_prof = LanguageProfile::english();
+    let ru_prof = LanguageProfile::russian();
+    let hop_ru = Translator::new()
+        .with_source_lexicon(&en_cat)
+        .with_lexicon(&ru_cat)
+        .in_profile(&en, en_prof.clone())
+        .in_profile(&ru, ru_prof.clone())
+        .translate_recorded(&en_until.analysis, &en, &ru)
+        .expect("en->ru recorded hop");
+    let hop_en = Translator::new()
+        .with_source_lexicon(&ru_cat)
+        .with_lexicon(&en_cat)
+        .in_profile(&ru, ru_prof)
+        .in_profile(&en, en_prof.clone())
+        .translate_recorded(&hop_ru.analysis, &ru, &en)
+        .expect("ru->en recorded hop");
+    let realized_hop_en = Realizer::new(&en_cat)
+        .realize(&hop_en.analysis, &en, &en_prof)
+        .expect("realizes en->ru->en hop");
+    assert_eq!(
+        realized_hop_en.text,
+        "Child reads book until dog sees house."
     );
     assert_eq!(
         en_until.realize(&en, &de, &[]).expect("en->de until"),
@@ -115,11 +182,29 @@ fn temporal_before_and_until_with_russian_poka_ne_transfer_across_languages() {
         en_until.realize(&en, &fr, &[]).is_err(),
         "French `jusqu'à ce que` requires subjunctive and must refuse honestly"
     );
+    // Spanish prospective `hasta que` (imperative / future matrix) requires the
+    // subjunctive mood and must refuse honestly until Spanish subjunctive is modeled.
+    let en_imp_until = SentenceAnalysis::read("Until the dog sees the house, read the book!", &en)
+        .expect("reads imperative until");
+    assert!(
+        en_imp_until.realize(&en, &es, &[]).is_err(),
+        "Spanish imperative + `hasta que` requires subjunctive and must refuse honestly"
+    );
+    let en_fut_until = SentenceAnalysis::read(
+        "The child will read the book until the dog sees the house.",
+        &en,
+    )
+    .expect("reads future until");
+    assert!(
+        en_fut_until.realize(&en, &es, &[]).is_err(),
+        "Spanish future + `hasta que` requires subjunctive and must refuse honestly"
+    );
 
-    // 3. One Russian `пока ... не` analysis lowers to EN `until`, DE `bis`, ES `hasta que`,
-    //    EO `ĝis`, and round-trips to RU `пока ... не` (never dropping into negated `while`).
-    let ru_poka_ne = SentenceAnalysis::read("Пока собака не видит дом, ребёнок читает книгу.", &ru)
-        .expect("reads fronted Russian пока ... не as until");
+    // 3. One Russian perfective `пока ... не` analysis lowers to EN `until`,
+    //    DE `bis`, ES `hasta que`, EO `ĝis`, and round-trips to RU `пока ... не`.
+    let ru_poka_ne =
+        SentenceAnalysis::read("Пока собака не увидит дом, ребёнок читает книгу.", &ru)
+            .expect("reads fronted Russian perfective пока ... не as until");
     assert_eq!(
         ru_poka_ne.realize(&ru, &en, &[]).expect("ru->en until"),
         "Child reads book until dog sees house."
@@ -138,7 +223,24 @@ fn temporal_before_and_until_with_russian_poka_ne_transfer_across_languages() {
     );
     assert_eq!(
         ru_poka_ne.realize(&ru, &ru, &[]).expect("ru->ru until"),
-        "Ребёнок читает книгу, пока собака не видит дом."
+        "Ребёнок читает книгу, пока собака не увидит дом."
+    );
+    // Imperfective Russian `пока ... не` (`читает` is imperfective) preserves
+    // literal negation ("while ... not ...") rather than dropping it to `until`.
+    let ru_impf_poka_ne =
+        SentenceAnalysis::read("Пока ребёнок не читает книгу, собака видит дом.", &ru)
+            .expect("reads imperfective Russian пока ... не as negated while");
+    assert_eq!(
+        ru_impf_poka_ne
+            .realize(&ru, &en, &[])
+            .expect("ru impf пока не -> en"),
+        "Dog sees house while child does not read book."
+    );
+    assert_eq!(
+        ru_impf_poka_ne
+            .realize(&ru, &de, &[])
+            .expect("ru impf пока не -> de"),
+        "Hund sieht Haus, während Kind Buch nicht liest."
     );
 
     // 4. Reverse parsing from German `bis` (+ V2), Spanish `hasta que`, and Esperanto `ĝis`.
@@ -148,7 +250,7 @@ fn temporal_before_and_until_with_russian_poka_ne_transfer_across_languages() {
             "ru",
             "Bis der Hund das Haus sieht, liest das Kind das Buch."
         ),
-        "Ребёнок читает книгу, пока собака не видит дом."
+        "Ребёнок читает книгу, пока собака не увидит дом."
     );
     assert_eq!(
         translate_one(
@@ -156,7 +258,7 @@ fn temporal_before_and_until_with_russian_poka_ne_transfer_across_languages() {
             "ru",
             "Hasta que el perro ve la casa, el niño lee el libro."
         ),
-        "Ребёнок читает книгу, пока собака не видит дом."
+        "Ребёнок читает книгу, пока собака не увидит дом."
     );
     assert_eq!(
         translate_one(
@@ -456,6 +558,36 @@ fn wave30_ten_languages_reach_300_builtins_and_48_world_scripts() {
     assert!(
         SentenceAnalysis::read("𐎶𐎼𐎫𐎡𐎹 𐎱𐎢𐏂𐎶.", &tag("peo")).is_err(),
         "Old Persian accusative object must not be read as a bare nominal predicate"
+    );
+    // Old Persian native word divider (`𐏐`, U+103D0) separates words cleanly
+    // alongside ordinary whitespace and preserves original byte spans.
+    let peo_divider = "𐎿𐎱𐎣\u{103D0}𐎻𐎡𐎰𐎶\u{103D0}𐎺𐎡𐎴𐎫𐎡𐎹.";
+    let peo_div_analysis = SentenceAnalysis::read(peo_divider, &tag("peo"))
+        .expect("reads Old Persian with native U+103D0 word divider");
+    assert_eq!(
+        peo_div_analysis
+            .realize(&tag("peo"), &en, &[])
+            .expect("peo divider -> en"),
+        "Dog sees house."
+    );
+    let peo_div_spans: Vec<&str> = peo_div_analysis
+        .analysis
+        .words
+        .iter()
+        .filter_map(|w| {
+            w.span
+                .map(|s| &peo_divider[s.start as usize..s.end as usize])
+        })
+        .collect();
+    assert_eq!(peo_div_spans, vec!["𐎿𐎱𐎣", "𐎻𐎡𐎰𐎶", "𐎺𐎡𐎴𐎫𐎡𐎹", "."]);
+    assert_eq!(
+        translate_one("peo", "en", "𐎻𐎡𐎰\u{103D0}𐎴𐎡𐎹\u{103D0}𐎺𐏀𐎼𐎣."),
+        "House is not big."
+    );
+    assert_eq!(
+        store.detect_language(peo_divider),
+        Some(tag("peo")),
+        "Old Persian sentence with native word divider auto-detects as peo"
     );
     assert!(
         SentenceAnalysis::read("Бэй куӈав.", &tag("eve")).is_err(),

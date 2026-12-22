@@ -1635,13 +1635,33 @@ impl Translator {
             "uast:until_neg_expl".parse().expect("uast:until_neg_expl");
         let until_concept: ConceptId = "uast:until".parse().expect("uast:until");
         if from_base == "ru" && to_base != "ru" {
+            let mut ru_until_perf_heads: Vec<usize> = Vec::new();
             for (idx, word) in out.words.iter().enumerate() {
                 if word.relation.relation == UniversalRelation::Advmod
                     && word.concept.as_ref() == Some(&ru_until_neg_expl_concept)
                     && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
                 {
                     drop_inf_to.insert(idx);
+                    if let Some(head_idx) = word.head
+                        && out.words[head_idx].relation.relation == UniversalRelation::Advcl
+                        && out.words[head_idx].upos == UPos::Verb
+                        && !out.words[head_idx]
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::TENSE, &FeatureValue::PAST))
+                    {
+                        ru_until_perf_heads.push(head_idx);
+                    }
                 }
+            }
+            // Russian grammatically requires perfective non-past aspect inside
+            // `пока ... не` (`пока собака не увидит дом`); strip that
+            // construction-required `Aspect=Perf` when lowering out of Russian
+            // so non-Slavic targets realize plain present (`until the dog sees`).
+            for head_idx in ru_until_perf_heads {
+                out.words[head_idx]
+                    .features
+                    .retain(|f| !f.has(&FeatureName::ASPECT, &FeatureValue::PERF));
             }
         }
         if to_base != "es" {
@@ -2832,13 +2852,6 @@ impl Translator {
                 out.words[at].lemma = Some("without".to_string());
                 out.words[at].form = "without".to_string();
                 out.words[at].concept = Some(without_concept.clone());
-            } else if to_ru_until_marks.contains(&at) {
-                resolved_lexically = true;
-                explicit_origins.insert(at);
-                out.words[at].upos = UPos::Sconj;
-                out.words[at].lemma = Some("пока".to_string());
-                out.words[at].form = "пока".to_string();
-                out.words[at].concept = None;
             } else if let Some((_, _, phrase)) = entry {
                 resolved_lexically = true;
                 explicit_origins.insert(at);
@@ -2866,6 +2879,13 @@ impl Translator {
                 if !target_expresses_carried {
                     out.words[at].concept = None;
                 }
+            } else if to_ru_until_marks.contains(&at) {
+                resolved_lexically = true;
+                explicit_origins.insert(at);
+                out.words[at].upos = UPos::Sconj;
+                out.words[at].lemma = Some("пока".to_string());
+                out.words[at].form = "пока".to_string();
+                out.words[at].concept = Some(until_concept.clone());
             } else {
                 let concept = out.words[at].concept.clone().or_else(|| {
                     self.source_concept(
@@ -4589,6 +4609,7 @@ impl Translator {
                     })
             };
             let mut need_ru_until_ne: Vec<usize> = Vec::new();
+            let mut preserve_ru_until_marks: Vec<usize> = Vec::new();
             for (idx, word) in out.words.iter().enumerate() {
                 if word.relation.relation != UniversalRelation::Advcl {
                     continue;
@@ -4598,14 +4619,30 @@ impl Translator {
                     .and_then(|o| *o)
                     .is_some_and(|orig| ru_until_advcl_origins.contains(&orig));
                 let advcl_is_neg = is_advcl_neg(&out.words, idx);
+                let ru_poka_mark_idx = out.words.iter().position(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Mark
+                        && dep.lemma.as_deref().unwrap_or(&dep.form).to_lowercase() == "пока"
+                });
                 if came_from_until {
-                    if from_base != "ru" && advcl_is_neg {
-                        return Err(LanguageError::new(
-                            "cannot realize a negated `until`-clause into Russian (`пока не` cannot stack negation)",
-                        ));
-                    }
-                    if !advcl_is_neg {
-                        need_ru_until_ne.push(idx);
+                    // Only apply the built-in `пока ... не` construction when
+                    // the realized marker actually chose `пока` (honoring any
+                    // explicit caller override such as `("until", "до того как")`).
+                    if let Some(mark_idx) = ru_poka_mark_idx {
+                        preserve_ru_until_marks.push(mark_idx);
+                        if from_base != "ru" && advcl_is_neg {
+                            return Err(LanguageError::new(
+                                "cannot realize a negated `until`-clause into Russian (`пока не` cannot stack negation)",
+                            ));
+                        }
+                        if !advcl_is_neg {
+                            if word.upos != UPos::Verb {
+                                return Err(LanguageError::new(
+                                    "Russian `пока ... не` endpoint clauses require a perfective verbal predicate",
+                                ));
+                            }
+                            need_ru_until_ne.push(idx);
+                        }
                     }
                     continue;
                 }
@@ -4624,7 +4661,18 @@ impl Translator {
                     ));
                 }
             }
+            for mark_idx in preserve_ru_until_marks {
+                out.words[mark_idx].concept = Some(until_concept.clone());
+            }
+            let perf_feature = Feature::new(FeatureName::ASPECT, FeatureValue::PERF);
             for head_idx in need_ru_until_ne {
+                if !out.words[head_idx]
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF))
+                {
+                    out.words[head_idx].features.push(perf_feature.clone());
+                }
                 out.words.push(SyntacticWord {
                     form: "не".to_string(),
                     lemma: Some("не".to_string()),
@@ -4638,10 +4686,61 @@ impl Translator {
                     },
                     span: None,
                     misc: None,
-                    concept: Some(not_concept.clone()),
+                    concept: Some(ru_until_neg_expl_concept.clone()),
                     morphemes: Vec::new(),
                 });
                 origins.push(None);
+            }
+        }
+
+        // Guard Spanish `hasta que` (`uast:until`): indicative is valid for
+        // factual/habitual/past endpoints (`El niño lee el libro hasta que el
+        // perro ve la casa.`), whereas prospective endpoints (imperatives,
+        // future, conditional, or prospective control verbs `want`/`must`)
+        // require the Spanish subjunctive mood, which is not yet modeled.
+        if to_base == "es" {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation != UniversalRelation::Advcl {
+                    continue;
+                }
+                let has_until_mark = out.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Mark
+                        && (dep.concept.as_ref() == Some(&until_concept)
+                            || dep.lemma.as_deref().unwrap_or(&dep.form).to_lowercase()
+                                == "hasta que")
+                });
+                if !has_until_mark {
+                    continue;
+                }
+                let Some(matrix_idx) = word.head else {
+                    continue;
+                };
+                let has_prospective_feature = |w: &SyntacticWord| {
+                    w.features.iter().any(|f| {
+                        f.has(&FeatureName::MOOD, &FeatureValue::IMP)
+                            || f.has(&FeatureName::MOOD, &FeatureValue::CND)
+                            || f.has(&FeatureName::TENSE, &FeatureValue::FUT)
+                    })
+                };
+                let matrix = &out.words[matrix_idx];
+                let matrix_is_prospective = has_prospective_feature(matrix)
+                    || matrix.concept.as_ref().is_some_and(|c| {
+                        matches!(c.as_str(), "uast:want" | "uast:must" | "uast:need")
+                    })
+                    || out.words.iter().any(|dep| {
+                        dep.head == Some(matrix_idx)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Aux | UniversalRelation::Cop
+                            )
+                            && has_prospective_feature(dep)
+                    });
+                if matrix_is_prospective {
+                    return Err(LanguageError::new(
+                        "Spanish `hasta que` with a prospective matrix clause requires the subjunctive mood",
+                    ));
+                }
             }
         }
 

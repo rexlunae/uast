@@ -583,13 +583,20 @@ impl SentenceAnalysis {
                     {
                         continue;
                     }
+                    let is_ru_structural_until = target_tag.as_str().split('-').next()
+                        == Some("ru")
+                        && ((concept.as_str() == "uast:until"
+                            && word.lemma.as_deref() == Some("пока"))
+                            || (concept.as_str() == "uast:until_neg_expl"
+                                && word.lemma.as_deref() == Some("не")));
                     let lookup_concept = crate::translate::modal_lookup_concept(
                         target_tag.as_str().split('-').next(),
                         concept,
                     );
-                    let mapped_in_target = target_catalog.lexicon.iter().any(|entry| {
-                        entry.language == target_tag && entry.expresses(&lookup_concept)
-                    });
+                    let mapped_in_target = is_ru_structural_until
+                        || target_catalog.lexicon.iter().any(|entry| {
+                            entry.language == target_tag && entry.expresses(&lookup_concept)
+                        });
                     if !mapped_in_target {
                         return Err(LanguageError::new(format!(
                             "the target catalog has no expression for concept {concept}"

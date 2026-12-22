@@ -25,6 +25,10 @@ pub struct Orthography {
     /// comma (required in German: `Das Haus ist groß, weil ...`).
     #[serde(default)]
     pub separates_subordinate_clauses_with_comma: bool,
+    /// Optional script-specific word-divider punctuation treated as whitespace
+    /// during sentence tokenization (for example Old Persian `𐏐`, U+103D0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_separator: Option<char>,
 }
 
 impl Default for Orthography {
@@ -43,6 +47,7 @@ impl Orthography {
             cased: true,
             absorbs_period_after_quoted_terminal: false,
             separates_subordinate_clauses_with_comma: false,
+            word_separator: None,
         }
     }
 
@@ -53,6 +58,7 @@ impl Orthography {
             cased: false,
             absorbs_period_after_quoted_terminal: false,
             separates_subordinate_clauses_with_comma: false,
+            word_separator: None,
         }
     }
 
@@ -68,6 +74,19 @@ impl Orthography {
     pub fn separating_subordinate_clauses_with_comma(mut self) -> Self {
         self.separates_subordinate_clauses_with_comma = true;
         self
+    }
+
+    /// Sets a script-native word-divider character treated as a word boundary
+    /// when reading sentences (for example Old Persian `𐏐`).
+    pub fn with_word_separator(mut self, separator: char) -> Self {
+        self.word_separator = Some(separator);
+        self
+    }
+
+    /// Whether `token` consists solely of this orthography's word separator.
+    pub fn is_word_separator(&self, token: &str) -> bool {
+        self.word_separator
+            .is_some_and(|sep| !token.is_empty() && token.chars().all(|ch| ch == sep))
     }
 
     /// Whether a space is written between two words.

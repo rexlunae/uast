@@ -48,6 +48,16 @@ impl FeatureValue {
     pub const CMP: Self = Self::known("Cmp");
     /// `Degree=Equ`: equative degree (`as ... as`).
     pub const EQU: Self = Self::known("Equ");
+    /// `Mood=Imp`: imperative mood.
+    pub const IMP: Self = Self::known("Imp");
+    /// `Mood=Cnd`: conditional mood.
+    pub const CND: Self = Self::known("Cnd");
+    /// `Tense=Past`: past tense.
+    pub const PAST: Self = Self::known("Past");
+    /// `Tense=Fut`: future tense.
+    pub const FUT: Self = Self::known("Fut");
+    /// `Aspect=Perf`: perfective aspect.
+    pub const PERF: Self = Self::known("Perf");
     /// `VerbForm=Fin`: a finite verb.
     pub const FIN: Self = Self::known("Fin");
     /// `VerbForm=Inf`: an infinitive.
@@ -82,6 +92,11 @@ impl FeatureValue {
         Self::ORD,
         Self::CMP,
         Self::EQU,
+        Self::IMP,
+        Self::CND,
+        Self::PAST,
+        Self::FUT,
+        Self::PERF,
         Self::FIN,
         Self::INF,
         Self::PART,

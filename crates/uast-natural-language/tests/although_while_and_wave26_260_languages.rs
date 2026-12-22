@@ -305,14 +305,15 @@ fn temporal_while_and_contrastive_whereas_preserve_sense_distinction_and_refuse_
         "explicit `while -> пока` override on a negated clause must still refuse Russian `пока не`"
     );
 
-    // 5. Russian `пока не` means "until", NOT negated "while":
-    //    Russian `пока не` parses as `uast:until` (not negated `while`), while realization of
-    //    temporal negated `mientras` into Russian must refuse honestly and EN/DE/EO realize it cleanly.
+    // 5. Russian `пока ... не` is aspect-governed: perfective (`увидит`) means
+    //    "until" (`uast:until`), while imperfective (`видит`) preserves literal
+    //    negation ("while ... not ..."). Realization of negated `mientras`/`while`
+    //    into Russian still refuses `пока не` honestly while EN/DE/EO realize it cleanly.
     assert_eq!(
         translate_one(
             "ru",
             "en",
-            "Пока собака не видит дом, ребёнок читает книгу."
+            "Пока собака не увидит дом, ребёнок читает книгу."
         ),
         "Child reads book until dog sees house."
     );
@@ -320,9 +321,17 @@ fn temporal_while_and_contrastive_whereas_preserve_sense_distinction_and_refuse_
         translate_one(
             "ru",
             "en",
-            "Ребёнок читает книгу, пока собака не видит дом."
+            "Ребёнок читает книгу, пока собака не увидит дом."
         ),
         "Child reads book until dog sees house."
+    );
+    assert_eq!(
+        translate_one(
+            "ru",
+            "en",
+            "Пока собака не видит дом, ребёнок читает книгу."
+        ),
+        "Child reads book while dog does not see house."
     );
     let es_neg_while =
         SentenceAnalysis::read("El niño lee el libro mientras el perro no ve la casa.", &es)

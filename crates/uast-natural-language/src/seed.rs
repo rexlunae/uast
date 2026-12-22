@@ -6462,6 +6462,26 @@ impl Catalog {
                             ("видит", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("видим", &["Number=Plur", "Person=1", "Tense=Pres"]),
                             ("видят", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            (
+                                "увижу",
+                                &["Aspect=Perf", "Number=Sing", "Person=1", "Tense=Pres"],
+                            ),
+                            (
+                                "увидишь",
+                                &["Aspect=Perf", "Number=Sing", "Person=2", "Tense=Pres"],
+                            ),
+                            (
+                                "увидит",
+                                &["Aspect=Perf", "Number=Sing", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "увидим",
+                                &["Aspect=Perf", "Number=Plur", "Person=1", "Tense=Pres"],
+                            ),
+                            (
+                                "увидят",
+                                &["Aspect=Perf", "Number=Plur", "Person=3", "Tense=Pres"],
+                            ),
                             ("видел", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
                             ("видела", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
                             ("видело", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
@@ -6581,6 +6601,26 @@ impl Catalog {
                             ("читает", &["Number=Sing", "Person=3", "Tense=Pres"]),
                             ("читаем", &["Number=Plur", "Person=1", "Tense=Pres"]),
                             ("читают", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            (
+                                "прочитаю",
+                                &["Aspect=Perf", "Number=Sing", "Person=1", "Tense=Pres"],
+                            ),
+                            (
+                                "прочитаешь",
+                                &["Aspect=Perf", "Number=Sing", "Person=2", "Tense=Pres"],
+                            ),
+                            (
+                                "прочитает",
+                                &["Aspect=Perf", "Number=Sing", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "прочитаем",
+                                &["Aspect=Perf", "Number=Plur", "Person=1", "Tense=Pres"],
+                            ),
+                            (
+                                "прочитают",
+                                &["Aspect=Perf", "Number=Plur", "Person=3", "Tense=Pres"],
+                            ),
                             ("читал", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
                             ("читала", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
                             ("читало", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
@@ -7000,7 +7040,12 @@ impl Catalog {
                     seed_concept("although"),
                 ),
                 concept(
-                    entry_in(ru, UPos::Sconj, "до того как", &[("до того как", &[])]),
+                    entry_in(
+                        ru,
+                        UPos::Sconj,
+                        "до того как",
+                        &[("до того как", &[]), ("до того, как", &[])],
+                    ),
                     seed_concept("before"),
                 ),
                 concept(

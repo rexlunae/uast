@@ -398,13 +398,26 @@ fn clause_is_negated(words: &[SyntacticWord], root: usize) -> bool {
 }
 
 /// Promotes a Russian negated `пока` clause (`пока ... не`) from temporal
-/// `uast:while` to `uast:until` by tagging the single expletive `не` particle
-/// with `uast:until_neg_expl`. Refuses clauses negated by anything other than a
-/// single `не` particle (e.g. existential `нет` or double negation).
+/// `uast:while` to `uast:until` when the subordinate predicate is perfective
+/// (`Aspect=Perf`, e.g. `пока собака не увидит дом`, `пока собака не увидела
+/// дом`), tagging the single expletive `не` particle with
+/// `uast:until_neg_expl`.
+///
+/// Imperfective negated `пока` clauses (`Пока ребёнок не читает книгу, ...`)
+/// carry literal negation ("while ... not ...") rather than an endpoint
+/// reading, so this returns `Ok(false)` and leaves `пока` (`uast:while`) and
+/// `не` (`Polarity=Neg`) intact.
 fn promote_russian_poka_ne_to_until(
     words: &mut [SyntacticWord],
     sub_root: usize,
-) -> Result<(), LanguageError> {
+) -> Result<bool, LanguageError> {
+    let is_perfective = words[sub_root]
+        .features
+        .iter()
+        .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF));
+    if !is_perfective {
+        return Ok(false);
+    }
     let has_neg = |w: &SyntacticWord| {
         w.features
             .iter()
@@ -444,11 +457,11 @@ fn promote_russian_poka_ne_to_until(
         if is_ru_ne {
             words[ne_idx].concept =
                 Some("uast:until_neg_expl".parse().expect("uast:until_neg_expl"));
-            return Ok(());
+            return Ok(true);
         }
     }
     Err(LanguageError::new(
-        "Russian `пока` with non-`не` or multiple negation cannot be read as `until`",
+        "Russian perfective `пока` with non-`не` or multiple negation cannot be read as `until`",
     ))
 }
 
@@ -581,7 +594,9 @@ impl<'a> Chunker<'a> {
                     span,
                 )
             })
-            .filter(|(_, kind, _)| *kind != TokenKind::Whitespace)
+            .filter(|(form, kind, _)| {
+                *kind != TokenKind::Whitespace && !self.profile.orthography.is_word_separator(form)
+            })
             .collect();
 
         self.analyse_tokens(tokens, language)
@@ -699,8 +714,8 @@ impl<'a> Chunker<'a> {
                         .is_some_and(|c| c.as_str() == "uast:while")
                     && let Some(sub_root) = sub_analysis.root()
                     && clause_is_negated(&sub_analysis.words, sub_root)
+                    && promote_russian_poka_ne_to_until(&mut sub_analysis.words, sub_root)?
                 {
-                    promote_russian_poka_ne_to_until(&mut sub_analysis.words, sub_root)?;
                     sconj_word.concept = Some("uast:until".parse().expect("uast:until"));
                 }
                 attach_advcl(&mut main_analysis, sub_analysis, Some(&sconj_word))?;
@@ -1731,24 +1746,39 @@ impl<'a> Chunker<'a> {
         tokens: Vec<(String, TokenKind, Span)>,
         language: &LanguageTag,
     ) -> Vec<(String, TokenKind, Span)> {
-        let multiword_sconjs: Vec<Vec<String>> = self
-            .catalog
-            .lexicon
-            .iter()
-            .filter(|entry| {
-                entry.language.is_compatible_with(language)
-                    && entry.upos == Some(UPos::Sconj)
-                    && entry.headword.contains(' ')
-            })
-            .map(|entry| {
-                entry
-                    .headword
-                    .split_whitespace()
-                    .map(|part| part.to_lowercase())
-                    .collect::<Vec<_>>()
-            })
-            .filter(|parts| parts.len() >= 2)
-            .collect();
+        let split_sconj_surface = |surface: &str| -> Vec<(String, TokenKind)> {
+            let mut parts = Vec::new();
+            for chunk in surface.split_whitespace() {
+                if let Some(word_part) = chunk.strip_suffix(',') {
+                    if !word_part.is_empty() {
+                        parts.push((word_part.to_lowercase(), TokenKind::Word));
+                    }
+                    parts.push((",".to_string(), TokenKind::Symbol));
+                } else {
+                    parts.push((chunk.to_lowercase(), TokenKind::Word));
+                }
+            }
+            parts
+        };
+        let mut multiword_sconjs: Vec<Vec<(String, TokenKind)>> = Vec::new();
+        for entry in self.catalog.lexicon.iter().filter(|entry| {
+            entry.language.is_compatible_with(language) && entry.upos == Some(UPos::Sconj)
+        }) {
+            if entry.headword.contains(' ') {
+                let parts = split_sconj_surface(&entry.headword);
+                if parts.len() >= 2 && !multiword_sconjs.contains(&parts) {
+                    multiword_sconjs.push(parts);
+                }
+            }
+            for infl in &entry.inflections {
+                if infl.form.contains(' ') {
+                    let parts = split_sconj_surface(&infl.form);
+                    if parts.len() >= 2 && !multiword_sconjs.contains(&parts) {
+                        multiword_sconjs.push(parts);
+                    }
+                }
+            }
+        }
         if multiword_sconjs.is_empty() {
             return tokens;
         }
@@ -1773,19 +1803,19 @@ impl<'a> Chunker<'a> {
                 if i + n > tokens.len() {
                     continue;
                 }
-                let all_words = tokens[i..i + n]
-                    .iter()
-                    .all(|(_, kind, _)| *kind == TokenKind::Word);
-                if !all_words {
+                let kinds_match = (0..n).all(|k| tokens[i + k].1 == parts[k].1);
+                if !kinds_match {
                     continue;
                 }
-                let exact_match = (0..n).all(|k| tokens[i + k].0.to_lowercase() == parts[k]);
+                let exact_match = (0..n).all(|k| tokens[i + k].0.to_lowercase() == parts[k].0);
                 if exact_match {
-                    let combined = tokens[i..i + n]
-                        .iter()
-                        .map(|(form, _, _)| form.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                    let mut combined = String::new();
+                    for (idx, (form, kind, _)) in tokens[i..i + n].iter().enumerate() {
+                        if idx > 0 && *kind != TokenKind::Symbol {
+                            combined.push(' ');
+                        }
+                        combined.push_str(form);
+                    }
                     let merged_span = Span {
                         start: tokens[i].2.start,
                         end: tokens[i + n - 1].2.end,
@@ -1805,8 +1835,9 @@ impl<'a> Chunker<'a> {
                 // elided `qu'<rest>` token into `<prefix> que` + `<rest>` when
                 // `<rest>` begins with a French vowel or mute `h`.
                 if is_fr
-                    && parts.last().map(String::as_str) == Some("que")
-                    && (0..n - 1).all(|k| tokens[i + k].0.to_lowercase() == parts[k])
+                    && parts.iter().all(|(_, kind)| *kind == TokenKind::Word)
+                    && parts.last().map(|(p, _)| p.as_str()) == Some("que")
+                    && (0..n - 1).all(|k| tokens[i + k].0.to_lowercase() == parts[k].0)
                 {
                     let last_tok = &tokens[i + n - 1];
                     let elided = last_tok
@@ -3612,7 +3643,7 @@ impl<'a> Chunker<'a> {
         with_subject: bool,
         language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
-        self.clause_inner(words, nodes, at, with_subject, false, language)
+        self.clause_inner(words, nodes, at, with_subject, false, false, language)
     }
 
     fn clitic_inflection(&self, word: &Word) -> Option<Vec<Feature>> {
@@ -3639,6 +3670,7 @@ impl<'a> Chunker<'a> {
             .map(|inf| inf.features.clone())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn clause_inner(
         &self,
         words: &[Word],
@@ -3646,6 +3678,7 @@ impl<'a> Chunker<'a> {
         at: &mut usize,
         with_subject: bool,
         is_question: bool,
+        is_exclamation: bool,
         language: &LanguageTag,
     ) -> Result<usize, LanguageError> {
         // A verb-initial clause opens with its predicate: there is no subject
@@ -4733,6 +4766,7 @@ impl<'a> Chunker<'a> {
             let allowed =
                 words.get(lookahead).is_some_and(|word| {
                     let starts_like_command = !self.profile.orthography.cased
+                        || is_exclamation
                         || word.form.chars().next().is_some_and(char::is_uppercase)
                         || words.iter().any(|w| {
                             w.upos == UPos::Punct && matches!(w.form.as_str(), "!" | "！")
@@ -5299,7 +5333,15 @@ impl<'a> Chunker<'a> {
         while words.get(*at).is_some_and(|word| word.upos == UPos::Cconj) {
             let conjunction = *at;
             *at += 1;
-            let other = self.clause_inner(words, nodes, at, true, is_question, language)?;
+            let other = self.clause_inner(
+                words,
+                nodes,
+                at,
+                true,
+                is_question,
+                is_exclamation,
+                language,
+            )?;
             self.attach(nodes, conjunction, other, UniversalRelation::Cc);
             self.attach(nodes, other, root, UniversalRelation::Conj);
         }
@@ -8309,8 +8351,19 @@ impl<'a> Chunker<'a> {
         let is_question = punctuation
             .iter()
             .any(|(mark, _)| matches!(mark.as_str(), "?" | "？" | "؟"));
+        let is_exclamation = punctuation
+            .iter()
+            .any(|(mark, _)| matches!(mark.as_str(), "!" | "！"));
         let mut at = 0;
-        let root = self.clause_inner(&words, &mut nodes, &mut at, true, is_question, language)?;
+        let root = self.clause_inner(
+            &words,
+            &mut nodes,
+            &mut at,
+            true,
+            is_question,
+            is_exclamation,
+            language,
+        )?;
         self.predicate_agreement(&words, &mut nodes, root, language)?;
         while words.get(at).is_some_and(|word| word.upos == UPos::Sconj) {
             let mark = at;
@@ -8385,8 +8438,8 @@ impl<'a> Chunker<'a> {
                     .as_ref()
                     .is_some_and(|c| c.as_str() == "uast:while")
                 && clause_is_negated(&nodes, sub)
+                && promote_russian_poka_ne_to_until(&mut nodes, sub)?
             {
-                promote_russian_poka_ne_to_until(&mut nodes, sub)?;
                 nodes[mark].concept = Some("uast:until".parse().expect("uast:until"));
             }
             // When `when` (`uast:when_sconj`, e.g. EN `when`, RU `когда`, FR
