@@ -571,6 +571,11 @@ fn hypothesis_rationale(
                     | WritingSystem::Kaithi
                     | WritingSystem::Modi
             )
+            && !matches!(
+                system,
+                WritingSystem::Other(code)
+                    if matches!(code.as_str(), "Avst" | "Armi" | "Adlm" | "Osge" | "Mtei")
+            )
     });
     if unique.count() > 0
         || (language.code == "zh".parse::<LanguageTag>().expect("Chinese tag")

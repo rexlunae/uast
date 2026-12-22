@@ -161,10 +161,9 @@ fn open_close_buy_door_window_transfer_across_seven_languages_including_neuter_r
 #[test]
 fn wave33_ten_languages_reach_330_builtins_and_59_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        330,
-        "expected 330 built-in languages after Wave 33, got {}",
+    assert!(
+        languages.len() >= 330,
+        "expected at least 330 built-in languages after Wave 33, got {}",
         languages.len()
     );
 

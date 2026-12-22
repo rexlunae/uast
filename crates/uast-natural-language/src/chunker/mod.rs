@@ -7673,12 +7673,12 @@ impl<'a> Chunker<'a> {
         words: &[Word],
         nodes: &[SyntacticWord],
         noun: usize,
-        _language: &LanguageTag,
+        language: &LanguageTag,
         case: Option<&Feature>,
     ) -> Result<(bool, NominalCandidates), LanguageError> {
         let mut marked = false;
         let mut candidates = Vec::new();
-        let is_ru_paucal_gen = _language.as_str().split('-').next() == Some("ru")
+        let is_ru_paucal_gen = language.as_str().split('-').next() == Some("ru")
             && matches!(
                 nodes[noun].relation.relation,
                 UniversalRelation::Nsubj | UniversalRelation::Obj
@@ -7698,10 +7698,23 @@ impl<'a> Chunker<'a> {
                         matches!(c.as_str(), "uast:two" | "uast:three" | "uast:four")
                     })
             });
+        let is_es_stressed_a_fem_noun = language.as_str().split('-').next() == Some("es")
+            && matches!(
+                nodes[noun]
+                    .lemma
+                    .as_deref()
+                    .unwrap_or(nodes[noun].form.as_str())
+                    .to_lowercase()
+                    .as_str(),
+                "agua" | "águila" | "alma" | "arma" | "área" | "hacha"
+            );
         for index in std::iter::once(noun).chain((0..nodes.len()).filter(|index| {
             nodes[*index].head == Some(noun)
                 && self.profile.agreement.agrees(&nodes[*index].relation)
                 && !(is_ru_paucal_gen && nodes[*index].relation.relation == UniversalRelation::Amod)
+                && !(is_es_stressed_a_fem_noun
+                    && nodes[*index].relation.relation == UniversalRelation::Det
+                    && nodes[*index].form.eq_ignore_ascii_case("el"))
         })) {
             let word = &nodes[index];
             let entry = self
