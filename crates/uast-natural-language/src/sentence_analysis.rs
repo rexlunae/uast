@@ -665,12 +665,15 @@ impl SentenceAnalysis {
             .map(|idx| {
                 translated.analysis.words.iter().any(|dep| {
                     dep.head == Some(idx)
-                        && dep.relation.relation == UniversalRelation::Advmod
-                        && (dep.features.iter().any(|f| f.name == FeatureName::POLARITY)
-                            || dep
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:never"))
+                        && ((dep.relation.relation == UniversalRelation::Advmod
+                            && (dep.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                                || dep
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:never")))
+                            || dep.concept.as_ref().is_some_and(|c| {
+                                matches!(c.as_str(), "uast:nobody" | "uast:nothing")
+                            }))
                 })
             })
             .collect();
@@ -1053,7 +1056,9 @@ impl SentenceAnalysis {
                     ) || (source.upos == UPos::Pron
                         && source.features.iter().any(|f| {
                             f.name == FeatureName::PRON_TYPE
-                                && f.values.iter().any(|v| matches!(v.as_str(), "Rel" | "Int"))
+                                && f.values.iter().any(|v| {
+                                    matches!(v.as_str(), "Rel" | "Int" | "Ind" | "Tot" | "Neg")
+                                })
                         })));
                 // Verbs and auxiliaries in languages where a given tense does
                 // not inflect `Person` or `Number` (such as English modal `can`

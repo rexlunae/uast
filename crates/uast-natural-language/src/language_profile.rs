@@ -748,6 +748,16 @@ impl LanguageProfile {
             "tyz" => Self::tay(),
             "lic" => Self::hlai(),
             "twh" => Self::tai_don(),
+            "lrc" => Self::northern_luri(),
+            "bqi" => Self::bakhtiari(),
+            "luz" => Self::southern_luri(),
+            "tly" => Self::talysh(),
+            "haz" => Self::hazaragi(),
+            "qxq" => Self::qashqai(),
+            "slr" => Self::salar(),
+            "sce" => Self::dongxiang(),
+            "mjg" => Self::tu_monguor(),
+            "dta" => Self::daur(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -811,7 +821,8 @@ impl LanguageProfile {
             "njh", "ljp", "mui", "btd", "bts", "btm", "sda", "krj", "msb", "sgd", "ami", "bra",
             "bjj", "wbr", "lmn", "sjp", "rkt", "ctg", "gju", "hno", "dty", "kxu", "kxv", "mjt",
             "yeu", "khr", "mtq", "kjg", "kdt", "bdq", "pbv", "tts", "sou", "za", "pcc", "kmc",
-            "swi", "nut", "tyz", "lic", "twh", "ha", "eo",
+            "swi", "nut", "tyz", "lic", "twh", "lrc", "bqi", "luz", "tly", "haz", "qxq", "slr",
+            "sce", "mjg", "dta", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15957,6 +15968,56 @@ impl LanguageProfile {
     /// Tai Dón (`twh`): Tai-Kadai SVO in Latin script.
     pub fn tai_don() -> Self {
         Self::medefaidrin()
+    }
+
+    /// Northern Luri (`lrc`): Iranian/Indo-European SOV in Latin script.
+    pub fn northern_luri() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Bakhtiari (`bqi`): Iranian/Indo-European SOV in Latin script.
+    pub fn bakhtiari() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Southern Luri (`luz`): Iranian/Indo-European SOV in Latin script.
+    pub fn southern_luri() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Talysh (`tly`): Iranian/Indo-European SOV in Latin script.
+    pub fn talysh() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Hazaragi (`haz`): Iranian/Indo-European SOV in Latin script.
+    pub fn hazaragi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Qashqai (`qxq`): Turkic SOV in Latin script.
+    pub fn qashqai() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Salar (`slr`): Turkic SOV in Latin script.
+    pub fn salar() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Dongxiang (`sce`): Mongolic SOV in Latin script.
+    pub fn dongxiang() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Tu / Monguor (`mjg`): Mongolic SOV in Latin script.
+    pub fn tu_monguor() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Daur (`dta`): Mongolic SOV in Latin script.
+    pub fn daur() -> Self {
+        Self::old_hungarian()
     }
 }
 

@@ -547,7 +547,10 @@ impl Translator {
                                             && features.iter().any(|f| {
                                                 f.name == FeatureName::PRON_TYPE
                                                     && f.values.iter().any(|v| {
-                                                        matches!(v.as_str(), "Rel" | "Int")
+                                                        matches!(
+                                                            v.as_str(),
+                                                            "Rel" | "Int" | "Ind" | "Tot" | "Neg"
+                                                        )
                                                     })
                                             })));
                                 !nominal_gender
@@ -1611,11 +1614,12 @@ impl Translator {
                         out.words.iter().enumerate().any(|(other_idx, dep)| {
                             other_idx != idx
                                 && dep.head == Some(head_idx)
-                                && dep.relation.relation == UniversalRelation::Advmod
-                                && (dep.concept.as_ref() == Some(&not_concept)
-                                    || dep.concept.as_ref() == Some(&never_concept)
-                                    || (dep.features.contains(&neg_feature)
-                                        && !dep.features.contains(&clitic_feature)))
+                                && (is_neg_concord_pronoun(dep)
+                                    || (dep.relation.relation == UniversalRelation::Advmod
+                                        && (dep.concept.as_ref() == Some(&not_concept)
+                                            || dep.concept.as_ref() == Some(&never_concept)
+                                            || (dep.features.contains(&neg_feature)
+                                                && !dep.features.contains(&clitic_feature)))))
                         })
                     });
                     if head_has_other_neg {
@@ -1897,8 +1901,9 @@ impl Translator {
                     && let Some(head_idx) = word.head
                     && out.words.iter().any(|sib| {
                         sib.head == Some(head_idx)
-                            && sib.relation.relation == UniversalRelation::Advmod
-                            && sib.concept.as_ref() == Some(&never_concept)
+                            && (is_neg_concord_pronoun(sib)
+                                || (sib.relation.relation == UniversalRelation::Advmod
+                                    && sib.concept.as_ref() == Some(&never_concept)))
                     })
                 {
                     drop_inf_to.insert(idx);
@@ -1932,6 +1937,33 @@ impl Translator {
                         out.words[head_idx].features.push(pres_feature.clone());
                     }
                     source_future_origins.remove(&head_idx);
+                }
+            }
+        }
+        if from_base == "es" && to_base != "es" {
+            // Drop concordant Spanish `no` alongside post-verbal `nadie`/`nada`
+            // (`El niño no ve a nadie.`, `El niño no ve nada.`) when leaving
+            // Spanish so non-concordant targets (`en`, `de`, `eo`) do not
+            // double-negate while `ru`, `fr`, and `ja` emit their own concord.
+            for (idx, word) in out.words.iter().enumerate() {
+                let is_plain_no = word.relation.relation == UniversalRelation::Advmod
+                    && (word.concept.as_ref() == Some(&not_concept)
+                        || word.features.contains(&neg_feature))
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx));
+                if is_plain_no
+                    && let Some(head_idx) = word.head
+                    && out.words.iter().any(|sib| {
+                        sib.head == Some(head_idx)
+                            && matches!(
+                                sib.relation.relation,
+                                UniversalRelation::Obj
+                                    | UniversalRelation::Iobj
+                                    | UniversalRelation::Obl
+                            )
+                            && is_neg_concord_pronoun(sib)
+                    })
+                {
+                    drop_inf_to.insert(idx);
                 }
             }
         }
@@ -2669,12 +2701,14 @@ impl Translator {
                     fold_neg_heads.insert(neg_target);
                 }
             }
-            // Japanese negative-polarity adverb `決して` (`uast:never`) requires
-            // concordant synthetic `Polarity=Neg` on its head verb/adjective
-            // (`子供が本を決して読まない。`).
+            // Japanese negative-polarity adverb `決して` (`uast:never`) and
+            // negative indefinite pronouns (`誰も` `uast:nobody`, `何も`
+            // `uast:nothing`) require concordant synthetic `Polarity=Neg` on
+            // their head verb/adjective (`誰も家を見ない。`, `何も大きくない。`).
             for word in &out.words {
-                if word.relation.relation == UniversalRelation::Advmod
-                    && word.concept.as_ref() == Some(&never_concept)
+                if ((word.relation.relation == UniversalRelation::Advmod
+                    && word.concept.as_ref() == Some(&never_concept))
+                    || is_neg_concord_pronoun(word))
                     && let Some(head) = word.head
                     && let Some(head_word) = out.words.get(head)
                     && matches!(head_word.upos, UPos::Verb | UPos::Adj)
@@ -4141,7 +4175,9 @@ impl Translator {
                 || (out.words[at].upos == UPos::Pron
                     && out.words[at].features.iter().any(|f| {
                         f.name == FeatureName::PRON_TYPE
-                            && f.values.iter().any(|v| matches!(v.as_str(), "Rel" | "Int"))
+                            && f.values.iter().any(|v| {
+                                matches!(v.as_str(), "Rel" | "Int" | "Ind" | "Tot" | "Neg")
+                            })
                     }));
             if inherits_noun_gender {
                 carried.retain(|feature| feature.name != FeatureName::GENDER);
@@ -5523,10 +5559,11 @@ impl Translator {
             };
             let already_negated = out.words.iter().any(|dep| {
                 dep.head == Some(target_head)
-                    && dep.relation.relation == UniversalRelation::Advmod
-                    && (dep.concept.as_ref() == Some(&not_concept)
-                        || dep.concept.as_ref() == Some(&never_concept)
-                        || dep.features.contains(&neg_feature))
+                    && (is_neg_concord_pronoun(dep)
+                        || (dep.relation.relation == UniversalRelation::Advmod
+                            && (dep.concept.as_ref() == Some(&not_concept)
+                                || dep.concept.as_ref() == Some(&never_concept)
+                                || dep.features.contains(&neg_feature))))
             });
             if !already_negated && !neg_targets.contains(&target_head) {
                 neg_targets.push(target_head);
@@ -5637,11 +5674,12 @@ impl Translator {
                 .filter(|&head_idx| {
                     let has_pas = out.words.iter().any(|dep| {
                         dep.head == Some(head_idx)
-                            && dep.relation.relation == UniversalRelation::Advmod
-                            && (dep.concept.as_ref() == Some(&not_concept)
-                                || dep.concept.as_ref() == Some(&never_concept)
-                                || (dep.features.contains(&neg_feature)
-                                    && !dep.features.contains(&clitic_feature)))
+                            && (is_neg_concord_pronoun(dep)
+                                || (dep.relation.relation == UniversalRelation::Advmod
+                                    && (dep.concept.as_ref() == Some(&not_concept)
+                                        || dep.concept.as_ref() == Some(&never_concept)
+                                        || (dep.features.contains(&neg_feature)
+                                            && !dep.features.contains(&clitic_feature)))))
                     });
                     let has_ne = out.words.iter().any(|dep| {
                         dep.head == Some(head_idx)
@@ -5706,8 +5744,9 @@ impl Translator {
                 .filter(|&head_idx| {
                     let has_never = out.words.iter().any(|dep| {
                         dep.head == Some(head_idx)
-                            && dep.relation.relation == UniversalRelation::Advmod
-                            && dep.concept.as_ref() == Some(&never_concept)
+                            && (is_neg_concord_pronoun(dep)
+                                || (dep.relation.relation == UniversalRelation::Advmod
+                                    && dep.concept.as_ref() == Some(&never_concept)))
                     });
                     let has_ne = out.words.iter().any(|dep| {
                         dep.head == Some(head_idx)
@@ -5942,9 +5981,71 @@ impl Translator {
             }
         }
 
-        // Structural insertion 2c: Spanish personal `a` before definite human
-        // direct objects (`ver al hombre`, `ver a la niña`).
+        // Structural insertion 2c: Spanish asymmetric negative concord for
+        // post-verbal `nadie`/`nada` (`El niño no ve a nadie.`, `El niño no ve
+        // nada.`), while pre-verbal subject `Nadie ve la casa.` / `Nada es
+        // grande.` takes no `no`; plus personal `a` before definite human
+        // direct objects (`ver al hombre`, `ver a la niña`, `ver a alguien`,
+        // `ver a todos`, `ver a nadie`).
         if to_base == "es" {
+            let es_postverbal_neg_heads: Vec<usize> = (0..out.words.len())
+                .filter(|&head_idx| {
+                    let has_postverbal_nword = out.words.iter().any(|dep| {
+                        dep.head == Some(head_idx)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Obj
+                                    | UniversalRelation::Iobj
+                                    | UniversalRelation::Obl
+                            )
+                            && is_neg_concord_pronoun(dep)
+                    });
+                    let has_preverbal_nword = out.words.iter().any(|dep| {
+                        dep.head == Some(head_idx)
+                            && dep.relation.relation == UniversalRelation::Nsubj
+                            && is_neg_concord_pronoun(dep)
+                    });
+                    let has_no = out.words.iter().any(|dep| {
+                        dep.head == Some(head_idx)
+                            && dep.relation.relation == UniversalRelation::Advmod
+                            && (dep.concept.as_ref() == Some(&not_concept)
+                                || dep.features.contains(&neg_feature))
+                    });
+                    has_postverbal_nword && !has_preverbal_nword && !has_no
+                })
+                .collect();
+            for head_idx in es_postverbal_neg_heads {
+                if let Some(no_expr) = self.choose_concept(
+                    to,
+                    &not_concept,
+                    UPos::Part,
+                    UniversalRelation::Advmod,
+                    std::slice::from_ref(&neg_feature),
+                    lexicon,
+                ) {
+                    let mut features = no_expr.features;
+                    if !features.contains(&neg_feature) {
+                        features.push(neg_feature.clone());
+                    }
+                    out.words.push(SyntacticWord {
+                        form: no_expr.lemma.clone(),
+                        lemma: Some(no_expr.lemma),
+                        upos: no_expr.upos.unwrap_or(UPos::Part),
+                        xpos: None,
+                        features,
+                        head: Some(head_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Advmod,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(not_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
             let personal_a_targets: Vec<usize> = (0..out.words.len())
                 .filter(|&obj_idx| {
                     let word = &out.words[obj_idx];
@@ -5978,7 +6079,10 @@ impl Translator {
                                     .is_some_and(|l| l.eq_ignore_ascii_case("a")))
                     });
                     if word.concept.as_ref().is_some_and(|c| {
-                        matches!(c.as_str(), "uast:who" | "uast:someone" | "uast:everyone")
+                        matches!(
+                            c.as_str(),
+                            "uast:who" | "uast:someone" | "uast:everyone" | "uast:nobody"
+                        )
                     }) {
                         return !has_case_a;
                     }
@@ -8767,7 +8871,7 @@ impl Translator {
                                 && (dep.concept.as_ref() == Some(&also_concept)
                                     || dep.lemma.as_deref() == Some("も"))))
                     });
-                    if has_marker {
+                    if has_marker || is_neg_concord_pronoun(word) {
                         return None;
                     }
                     match word.relation.relation {
@@ -11239,6 +11343,16 @@ pub(crate) fn lexicon_entry_for_word<'a>(
 /// Whether a Japanese adjective lemma is a plain i-adjective (`形容詞`, ending
 /// in `い` except for the na-adjectives `きれい`/`きらい`) that forms a
 /// complete predicate without the copula `だ`.
+/// Whether a word is a negative indefinite pronoun (`uast:nobody`,
+/// `uast:nothing`) that participates in language-specific negative concord
+/// (`никто ... не`, `personne ne`, post-verbal Spanish `no ... nadie/nada`,
+/// Japanese `誰も/何も ... ない`).
+fn is_neg_concord_pronoun(word: &SyntacticWord) -> bool {
+    word.concept
+        .as_ref()
+        .is_some_and(|c| matches!(c.as_str(), "uast:nobody" | "uast:nothing"))
+}
+
 /// Whether a predicate head in Spanish requires the locative/state copula
 /// `estar` (`uast:loc_copula`) rather than `ser` (`ConceptId::COPULA`).
 fn spanish_requires_estar(words: &[SyntacticWord], head: usize) -> bool {
