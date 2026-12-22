@@ -658,6 +658,16 @@ impl LanguageProfile {
             "ktu" => Self::kituba(),
             "gvf" => Self::golin(),
             "awb" => Self::awa_png(),
+            "kpe" => Self::kpelle(),
+            "tem" => Self::temne(),
+            "dua" => Self::duala(),
+            "bas" => Self::basaa(),
+            "bum" => Self::bulu(),
+            "fan" => Self::fang(),
+            "ebu" => Self::embu(),
+            "ksb" => Self::shambala(),
+            "seh" => Self::sena(),
+            "zdj" => Self::ngazidja_comorian(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -713,8 +723,8 @@ impl LanguageProfile {
             "poh", "jac", "bew", "quy", "qvi", "bzd", "jiv", "zap", "mix", "ote", "maz", "nhe",
             "nhw", "kwi", "cof", "cbi", "gnw", "tvl", "niu", "rar", "wls", "fud", "hif", "pis",
             "meu", "mcf", "cub", "wbp", "pjt", "aer", "tiw", "kjs", "enq", "mel", "tue", "sja",
-            "des", "kue", "gup", "mwp", "djr", "rop", "gcr", "acf", "ktu", "gvf", "awb", "ha",
-            "eo",
+            "des", "kue", "gup", "mwp", "djr", "rop", "gcr", "acf", "ktu", "gvf", "awb", "kpe",
+            "tem", "dua", "bas", "bum", "fan", "ebu", "ksb", "seh", "zdj", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15409,6 +15419,56 @@ impl LanguageProfile {
 
     /// Awa (`awb`): Nuclear Trans New Guinea in Latin script.
     pub fn awa_png() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kpelle (`kpe`): Mande/Niger-Congo in Latin script.
+    pub fn kpelle() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Temne (`tem`): Atlantic-Congo/Niger-Congo in Latin script.
+    pub fn temne() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Duala (`dua`): Bantu/Niger-Congo in Latin script.
+    pub fn duala() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Basaa (`bas`): Bantu/Niger-Congo in Latin script.
+    pub fn basaa() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bulu (`bum`): Bantu/Niger-Congo in Latin script.
+    pub fn bulu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Fang (`fan`): Bantu/Niger-Congo in Latin script.
+    pub fn fang() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Embu (`ebu`): Bantu/Niger-Congo in Latin script.
+    pub fn embu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Shambala (`ksb`): Bantu/Niger-Congo in Latin script.
+    pub fn shambala() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Sena (`seh`): Bantu/Niger-Congo in Latin script.
+    pub fn sena() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ngazidja Comorian (`zdj`): Bantu/Niger-Congo in Latin script.
+    pub fn ngazidja_comorian() -> Self {
         Self::medefaidrin()
     }
 }

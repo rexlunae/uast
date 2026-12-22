@@ -4216,24 +4216,30 @@ pub(crate) fn adposition_governed_case(
         {
             Some("Case=Dat".parse().expect("Case=Dat"))
         }
-        "de" if matches!(adp_lemma, "ohne" | "für" | "durch" | "gegen") => {
+        "de" if matches!(adp_lemma, "ohne" | "für" | "durch" | "gegen" | "um") => {
             Some("Case=Acc".parse().expect("Case=Acc"))
+        }
+        "de" if matches!(adp_lemma, "während" | "trotz" | "wegen") => {
+            Some("Case=Gen".parse().expect("Case=Gen"))
         }
         "de" if matches!(adp_lemma, "als" | "wie") => Some(uast_core::Feature::new(
             FeatureName::CASE,
             uast_core::FeatureValue::NOM,
         )),
-        "ru" if matches!(adp_lemma, "с" | "со" | "под" | "за" | "между") => {
+        "ru" if matches!(adp_lemma, "с" | "со" | "под" | "за" | "между" | "над") => {
             Some("Case=Ins".parse().expect("Case=Ins"))
         }
         "ru" if matches!(
             adp_lemma,
-            "без" | "после" | "из" | "от" | "у" | "до" | "для" | "против"
+            "без" | "после" | "из" | "от" | "у" | "до" | "для" | "против" | "вокруг"
         ) =>
         {
             Some("Case=Gen".parse().expect("Case=Gen"))
         }
-        "ru" if matches!(adp_lemma, "к" | "ко") => Some("Case=Dat".parse().expect("Case=Dat")),
+        "ru" if matches!(adp_lemma, "к" | "ко" | "вопреки") => {
+            Some("Case=Dat".parse().expect("Case=Dat"))
+        }
+        "ru" if adp_lemma == "через" => Some("Case=Acc".parse().expect("Case=Acc")),
         "ru" if matches!(adp_lemma, "в" | "во" | "на" | "о" | "об") => {
             Some("Case=Loc".parse().expect("Case=Loc"))
         }
@@ -4267,6 +4273,11 @@ pub(crate) fn adposition_governed_case(
                 | "por"
                 | "sen"
                 | "kontraŭ"
+                | "tra"
+                | "ĉirkaŭ"
+                | "super"
+                | "dum"
+                | "malgraŭ"
         ) =>
         {
             Some(uast_core::Feature::new(

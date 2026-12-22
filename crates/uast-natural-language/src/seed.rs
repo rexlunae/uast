@@ -2062,6 +2062,26 @@ impl Catalog {
                     seed_concept("against"),
                 ),
                 concept(
+                    entry(UPos::Adp, "during", &[("during", &[])]),
+                    seed_concept("during"),
+                ),
+                concept(
+                    entry(UPos::Adp, "despite", &[("despite", &[])]),
+                    seed_concept("despite"),
+                ),
+                concept(
+                    entry(UPos::Adp, "through", &[("through", &[])]),
+                    seed_concept("through"),
+                ),
+                concept(
+                    entry(UPos::Adp, "around", &[("around", &[])]),
+                    seed_concept("around"),
+                ),
+                concept(
+                    entry(UPos::Adp, "over", &[("over", &[])]),
+                    seed_concept("over"),
+                ),
+                concept(
                     entry(UPos::Adp, "behind", &[("behind", &[])]),
                     seed_concept("behind"),
                 ),
@@ -2626,6 +2646,69 @@ impl Catalog {
                         &[("scarf", &["Number=Sing"]), ("scarves", &["Number=Plur"])],
                     ),
                     seed_concept("scarf"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "spring",
+                        &[("spring", &["Number=Sing"]), ("springs", &["Number=Plur"])],
+                    ),
+                    seed_concept("spring"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "summer",
+                        &[("summer", &["Number=Sing"]), ("summers", &["Number=Plur"])],
+                    ),
+                    seed_concept("summer"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "autumn",
+                        &[("autumn", &["Number=Sing"]), ("autumns", &["Number=Plur"])],
+                    ),
+                    seed_concept("autumn"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "winter",
+                        &[("winter", &["Number=Sing"]), ("winters", &["Number=Plur"])],
+                    ),
+                    seed_concept("winter"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "storm",
+                        &[("storm", &["Number=Sing"]), ("storms", &["Number=Plur"])],
+                    ),
+                    seed_concept("storm"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "fog",
+                        &[("fog", &["Number=Sing"]), ("fogs", &["Number=Plur"])],
+                    ),
+                    seed_concept("fog"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "thunder",
+                        &[
+                            ("thunder", &["Number=Sing"]),
+                            ("thunders", &["Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("thunder"),
+                ),
+                concept(
+                    entry(UPos::Noun, "lightning", &[("lightning", &["Number=Sing"])]),
+                    seed_concept("lightning"),
                 ),
                 concept(
                     transitive(entry(
@@ -6683,6 +6766,14 @@ impl Catalog {
                     seed_concept("against"),
                 ),
                 concept(
+                    entry_in(fr, UPos::Adp, "pendant", &[("pendant", &[])]),
+                    seed_concept("during"),
+                ),
+                concept(
+                    entry_in(fr, UPos::Adp, "malgré", &[("malgré", &[])]),
+                    seed_concept("despite"),
+                ),
+                concept(
                     entry_in(fr, UPos::Adp, "derrière", &[("derrière", &[])]),
                     seed_concept("behind"),
                 ),
@@ -7558,6 +7649,102 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("scarf"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "printemps",
+                        &[
+                            ("printemps", &["Gender=Masc", "Number=Sing"]),
+                            ("printemps", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("spring"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "été",
+                        &[
+                            ("été", &["Gender=Masc", "Number=Sing"]),
+                            ("étés", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("summer"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "automne",
+                        &[
+                            ("automne", &["Gender=Masc", "Number=Sing"]),
+                            ("automnes", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("autumn"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "hiver",
+                        &[
+                            ("hiver", &["Gender=Masc", "Number=Sing"]),
+                            ("hivers", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("winter"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "tempête",
+                        &[
+                            ("tempête", &["Gender=Fem", "Number=Sing"]),
+                            ("tempêtes", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("storm"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "brouillard",
+                        &[
+                            ("brouillard", &["Gender=Masc", "Number=Sing"]),
+                            ("brouillards", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("fog"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "tonnerre",
+                        &[
+                            ("tonnerre", &["Gender=Masc", "Number=Sing"]),
+                            ("tonnerres", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("thunder"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "éclair",
+                        &[
+                            ("éclair", &["Gender=Masc", "Number=Sing"]),
+                            ("éclairs", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("lightning"),
                 ),
                 concept(
                     entry_in(
@@ -9050,6 +9237,38 @@ impl Catalog {
                 concept(
                     entry_in(ja, UPos::Noun, "マフラー", &[("マフラー", &[])]),
                     seed_concept("scarf"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "春", &[("春", &[])]),
+                    seed_concept("spring"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "夏", &[("夏", &[])]),
+                    seed_concept("summer"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "秋", &[("秋", &[])]),
+                    seed_concept("autumn"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "冬", &[("冬", &[])]),
+                    seed_concept("winter"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "嵐", &[("嵐", &[])]),
+                    seed_concept("storm"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "霧", &[("霧", &[])]),
+                    seed_concept("fog"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "雷", &[("雷", &[])]),
+                    seed_concept("thunder"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "稲妻", &[("稲妻", &[])]),
+                    seed_concept("lightning"),
                 ),
                 concept(
                     entry_in(
@@ -12099,6 +12318,10 @@ impl Catalog {
                     seed_concept("against"),
                 ),
                 concept(
+                    entry_in(es, UPos::Adp, "durante", &[("durante", &[])]),
+                    seed_concept("during"),
+                ),
+                concept(
                     entry_in(es, UPos::Adp, "tras", &[("tras", &[])]),
                     seed_concept("behind"),
                 ),
@@ -12967,6 +13190,102 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("scarf"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "primavera",
+                        &[
+                            ("primavera", &["Gender=Fem", "Number=Sing"]),
+                            ("primaveras", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("spring"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "verano",
+                        &[
+                            ("verano", &["Gender=Masc", "Number=Sing"]),
+                            ("veranos", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("summer"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "otoño",
+                        &[
+                            ("otoño", &["Gender=Masc", "Number=Sing"]),
+                            ("otoños", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("autumn"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "invierno",
+                        &[
+                            ("invierno", &["Gender=Masc", "Number=Sing"]),
+                            ("inviernos", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("winter"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "tormenta",
+                        &[
+                            ("tormenta", &["Gender=Fem", "Number=Sing"]),
+                            ("tormentas", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("storm"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "niebla",
+                        &[
+                            ("niebla", &["Gender=Fem", "Number=Sing"]),
+                            ("nieblas", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("fog"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "trueno",
+                        &[
+                            ("trueno", &["Gender=Masc", "Number=Sing"]),
+                            ("truenos", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("thunder"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "relámpago",
+                        &[
+                            ("relámpago", &["Gender=Masc", "Number=Sing"]),
+                            ("relámpagos", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("lightning"),
                 ),
                 concept(
                     transitive(entry_in(
@@ -14552,12 +14871,15 @@ impl Catalog {
                             ("den", &["Gender=Masc", "Number=Sing", "Case=Acc"]),
                             ("dem", &["Gender=Masc", "Number=Sing", "Case=Dat"]),
                             ("dem", &["Gender=Neut", "Number=Sing", "Case=Dat"]),
-                            ("der", &["Gender=Fem", "Number=Sing", "Case=Dat"]),
+                            ("der", &["Gender=Fem", "Number=Sing", "Case=Dat,Gen"]),
+                            ("des", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
+                            ("des", &["Gender=Neut", "Number=Sing", "Case=Gen"]),
                             (
                                 "die",
                                 &["Gender=Fem,Masc,Neut", "Number=Plur", "Case=Acc,Nom"],
                             ),
                             ("den", &["Gender=Fem,Masc,Neut", "Number=Plur", "Case=Dat"]),
+                            ("der", &["Gender=Fem,Masc,Neut", "Number=Plur", "Case=Gen"]),
                         ],
                     ),
                     ConceptId::DEFINITE_ARTICLE,
@@ -14594,7 +14916,15 @@ impl Catalog {
                             ),
                             (
                                 "einer",
-                                &["Case=Dat", "Definite=Ind", "Gender=Fem", "Number=Sing"],
+                                &["Case=Dat,Gen", "Definite=Ind", "Gender=Fem", "Number=Sing"],
+                            ),
+                            (
+                                "eines",
+                                &["Case=Gen", "Definite=Ind", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
+                                "eines",
+                                &["Case=Gen", "Definite=Ind", "Gender=Neut", "Number=Sing"],
                             ),
                         ],
                     ),
@@ -15432,6 +15762,7 @@ impl Catalog {
                         "Tag",
                         &[
                             ("Tag", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Tages", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
                             ("Tage", &["Gender=Masc", "Number=Plur", "Case=Acc,Nom"]),
                             ("Tagen", &["Gender=Masc", "Number=Plur", "Case=Dat"]),
                         ],
@@ -15444,8 +15775,11 @@ impl Catalog {
                         UPos::Noun,
                         "Nacht",
                         &[
-                            ("Nacht", &["Gender=Fem", "Number=Sing", "Case=Acc,Dat,Nom"]),
-                            ("Nächte", &["Gender=Fem", "Number=Plur", "Case=Acc,Nom"]),
+                            (
+                                "Nacht",
+                                &["Gender=Fem", "Number=Sing", "Case=Acc,Dat,Gen,Nom"],
+                            ),
+                            ("Nächte", &["Gender=Fem", "Number=Plur", "Case=Acc,Gen,Nom"]),
                             ("Nächten", &["Gender=Fem", "Number=Plur", "Case=Dat"]),
                         ],
                     ),
@@ -16624,6 +16958,22 @@ impl Catalog {
                     seed_concept("against"),
                 ),
                 concept(
+                    entry_in(de, UPos::Adp, "während", &[("während", &[])]),
+                    seed_concept("during"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adp, "trotz", &[("trotz", &[])]),
+                    seed_concept("despite"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adp, "durch", &[("durch", &[])]),
+                    seed_concept("through"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adp, "um", &[("um", &[])]),
+                    seed_concept("around"),
+                ),
+                concept(
                     entry_in(de, UPos::Adp, "hinter", &[("hinter", &[])]),
                     seed_concept("behind"),
                 ),
@@ -17152,7 +17502,10 @@ impl Catalog {
                         de,
                         UPos::Noun,
                         "Regen",
-                        &[("Regen", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"])],
+                        &[
+                            ("Regen", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Regens", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
+                        ],
                     ),
                     seed_concept("rain"),
                 ),
@@ -17809,6 +18162,127 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("scarf"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Frühling",
+                        &[
+                            (
+                                "Frühling",
+                                &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"],
+                            ),
+                            ("Frühlings", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
+                        ],
+                    ),
+                    seed_concept("spring"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Sommer",
+                        &[
+                            (
+                                "Sommer",
+                                &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"],
+                            ),
+                            ("Sommers", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
+                        ],
+                    ),
+                    seed_concept("summer"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Herbst",
+                        &[
+                            (
+                                "Herbst",
+                                &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"],
+                            ),
+                            ("Herbstes", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
+                        ],
+                    ),
+                    seed_concept("autumn"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Winter",
+                        &[
+                            (
+                                "Winter",
+                                &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"],
+                            ),
+                            ("Winters", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
+                        ],
+                    ),
+                    seed_concept("winter"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Sturm",
+                        &[
+                            ("Sturm", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Sturms", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
+                            (
+                                "Stürme",
+                                &["Gender=Masc", "Number=Plur", "Case=Acc,Gen,Nom"],
+                            ),
+                            ("Stürmen", &["Gender=Masc", "Number=Plur", "Case=Dat"]),
+                        ],
+                    ),
+                    seed_concept("storm"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Nebel",
+                        &[
+                            ("Nebel", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Nebels", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
+                        ],
+                    ),
+                    seed_concept("fog"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Donner",
+                        &[
+                            (
+                                "Donner",
+                                &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"],
+                            ),
+                            ("Donners", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
+                        ],
+                    ),
+                    seed_concept("thunder"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Blitz",
+                        &[
+                            ("Blitz", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Blitzes", &["Gender=Masc", "Number=Sing", "Case=Gen"]),
+                            (
+                                "Blitze",
+                                &["Gender=Masc", "Number=Plur", "Case=Acc,Gen,Nom"],
+                            ),
+                            ("Blitzen", &["Gender=Masc", "Number=Plur", "Case=Dat"]),
+                        ],
+                    ),
+                    seed_concept("lightning"),
                 ),
                 concept(
                     entry_in(
@@ -25737,6 +26211,22 @@ impl Catalog {
                     seed_concept("against"),
                 ),
                 concept(
+                    entry_in(ru, UPos::Adp, "вопреки", &[("вопреки", &[])]),
+                    seed_concept("despite"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adp, "через", &[("через", &[])]),
+                    seed_concept("through"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adp, "вокруг", &[("вокруг", &[])]),
+                    seed_concept("around"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adp, "над", &[("над", &[])]),
+                    seed_concept("over"),
+                ),
+                concept(
                     entry_in(ru, UPos::Adp, "за", &[("за", &[])]),
                     seed_concept("behind"),
                 ),
@@ -28929,6 +29419,264 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("scarf"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "весна",
+                        &[
+                            (
+                                "весна",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Nom"],
+                            ),
+                            (
+                                "весны",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "весне",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Dat,Loc"],
+                            ),
+                            (
+                                "весну",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Acc"],
+                            ),
+                            (
+                                "весной",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Ins"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("spring"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "лето",
+                        &[
+                            (
+                                "лето",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "лета",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "лету",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "летом",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "лете",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("summer"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "осень",
+                        &[
+                            (
+                                "осень",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "осени",
+                                &[
+                                    "Animacy=Inan",
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Case=Dat,Gen,Loc",
+                                ],
+                            ),
+                            (
+                                "осенью",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Ins"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("autumn"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "зима",
+                        &[
+                            (
+                                "зима",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Nom"],
+                            ),
+                            (
+                                "зимы",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "зиме",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Dat,Loc"],
+                            ),
+                            (
+                                "зиму",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Acc"],
+                            ),
+                            (
+                                "зимой",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Ins"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("winter"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "буря",
+                        &[
+                            (
+                                "буря",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Nom"],
+                            ),
+                            (
+                                "бури",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "буре",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Dat,Loc"],
+                            ),
+                            (
+                                "бурю",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Acc"],
+                            ),
+                            (
+                                "бурей",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "бури",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "бурь",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Gen"],
+                            ),
+                            (
+                                "бурям",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Dat"],
+                            ),
+                            (
+                                "бурями",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Ins"],
+                            ),
+                            (
+                                "бурях",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("storm"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "туман",
+                        &[
+                            (
+                                "туман",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "тумана",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "туману",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "туманом",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "тумане",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("fog"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "гром",
+                        &[
+                            (
+                                "гром",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "грома",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "грому",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "громом",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "громе",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("thunder"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "молния",
+                        &[
+                            (
+                                "молния",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Nom"],
+                            ),
+                            (
+                                "молнии",
+                                &[
+                                    "Animacy=Inan",
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Case=Dat,Gen,Loc",
+                                ],
+                            ),
+                            (
+                                "молнию",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Acc"],
+                            ),
+                            (
+                                "молнией",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Ins"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("lightning"),
                 ),
                 concept(
                     entry_in(
@@ -37460,6 +38208,26 @@ impl Catalog {
                     seed_concept("against"),
                 ),
                 concept(
+                    entry_in(eo, UPos::Adp, "dum", &[("dum", &[])]),
+                    seed_concept("during"),
+                ),
+                concept(
+                    entry_in(eo, UPos::Adp, "malgraŭ", &[("malgraŭ", &[])]),
+                    seed_concept("despite"),
+                ),
+                concept(
+                    entry_in(eo, UPos::Adp, "tra", &[("tra", &[])]),
+                    seed_concept("through"),
+                ),
+                concept(
+                    entry_in(eo, UPos::Adp, "ĉirkaŭ", &[("ĉirkaŭ", &[])]),
+                    seed_concept("around"),
+                ),
+                concept(
+                    entry_in(eo, UPos::Adp, "super", &[("super", &[])]),
+                    seed_concept("over"),
+                ),
+                concept(
                     entry_in(eo, UPos::Adp, "malantaŭ", &[("malantaŭ", &[])]),
                     seed_concept("behind"),
                 ),
@@ -38474,6 +39242,118 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("scarf"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "printempo",
+                        &[
+                            ("printempo", &["Number=Sing", "Case=Nom"]),
+                            ("printempon", &["Number=Sing", "Case=Acc"]),
+                            ("printempoj", &["Number=Plur", "Case=Nom"]),
+                            ("printempojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("spring"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "somero",
+                        &[
+                            ("somero", &["Number=Sing", "Case=Nom"]),
+                            ("someron", &["Number=Sing", "Case=Acc"]),
+                            ("someroj", &["Number=Plur", "Case=Nom"]),
+                            ("somerojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("summer"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "aŭtuno",
+                        &[
+                            ("aŭtuno", &["Number=Sing", "Case=Nom"]),
+                            ("aŭtunon", &["Number=Sing", "Case=Acc"]),
+                            ("aŭtunoj", &["Number=Plur", "Case=Nom"]),
+                            ("aŭtunojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("autumn"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "vintro",
+                        &[
+                            ("vintro", &["Number=Sing", "Case=Nom"]),
+                            ("vintron", &["Number=Sing", "Case=Acc"]),
+                            ("vintroj", &["Number=Plur", "Case=Nom"]),
+                            ("vintrojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("winter"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "ŝtormo",
+                        &[
+                            ("ŝtormo", &["Number=Sing", "Case=Nom"]),
+                            ("ŝtormon", &["Number=Sing", "Case=Acc"]),
+                            ("ŝtormoj", &["Number=Plur", "Case=Nom"]),
+                            ("ŝtormojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("storm"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "nebulo",
+                        &[
+                            ("nebulo", &["Number=Sing", "Case=Nom"]),
+                            ("nebulon", &["Number=Sing", "Case=Acc"]),
+                            ("nebuloj", &["Number=Plur", "Case=Nom"]),
+                            ("nebulojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("fog"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "tondro",
+                        &[
+                            ("tondro", &["Number=Sing", "Case=Nom"]),
+                            ("tondron", &["Number=Sing", "Case=Acc"]),
+                            ("tondroj", &["Number=Plur", "Case=Nom"]),
+                            ("tondrojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("thunder"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "fulmo",
+                        &[
+                            ("fulmo", &["Number=Sing", "Case=Nom"]),
+                            ("fulmon", &["Number=Sing", "Case=Acc"]),
+                            ("fulmoj", &["Number=Plur", "Case=Nom"]),
+                            ("fulmojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("lightning"),
                 ),
                 concept(
                     entry_in(
@@ -73940,6 +74820,536 @@ impl Catalog {
         }
     }
 
+    /// Seed lexicon for Kpelle (`kpe`).
+    pub fn seed_kpelle() -> Self {
+        let kpe = "kpe";
+        Self {
+            languages: vec![language_record(kpe).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(kpe, UPos::Noun, "perekpe", &[("perekpe", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(kpe, UPos::Adj, "kelakpe", &[("kelakpe", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(kpe, UPos::Noun, "gilakpe", &[("gilakpe", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kpe,
+                        UPos::Verb,
+                        "kaakpe",
+                        &[("kaakpe", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(kpe, UPos::Noun, "lonkpe", &[("lonkpe", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(kpe, UPos::Noun, "bukukpe", &[("bukukpe", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kpe,
+                        UPos::Verb,
+                        "karakpe",
+                        &[("karakpe", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(kpe, UPos::Part, "fekpe", &[("fekpe", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Seed lexicon for Temne (`tem`).
+    pub fn seed_temne() -> Self {
+        let tem = "tem";
+        Self {
+            languages: vec![language_record(tem).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(tem, UPos::Noun, "settem", &[("settem", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(tem, UPos::Adj, "banatem", &[("banatem", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(tem, UPos::Noun, "tostem", &[("tostem", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        tem,
+                        UPos::Verb,
+                        "nanktem",
+                        &[("nanktem", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(tem, UPos::Noun, "wantem", &[("wantem", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(tem, UPos::Noun, "bukutem", &[("bukutem", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        tem,
+                        UPos::Verb,
+                        "karatem",
+                        &[("karatem", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(tem, UPos::Part, "hetem", &[("hetem", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Seed lexicon for Duala (`dua`).
+    pub fn seed_duala() -> Self {
+        let dua = "dua";
+        Self {
+            languages: vec![language_record(dua).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(dua, UPos::Noun, "ndabodua", &[("ndabodua", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(dua, UPos::Adj, "ndenedua", &[("ndenedua", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(dua, UPos::Noun, "mbodua", &[("mbodua", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        dua,
+                        UPos::Verb,
+                        "enadua",
+                        &[("enadua", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(dua, UPos::Noun, "munadua", &[("munadua", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(dua, UPos::Noun, "kalatdua", &[("kalatdua", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        dua,
+                        UPos::Verb,
+                        "langadua",
+                        &[("langadua", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(dua, UPos::Part, "sidua", &[("sidua", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Seed lexicon for Basaa (`bas`).
+    pub fn seed_basaa() -> Self {
+        let bas = "bas";
+        Self {
+            languages: vec![language_record(bas).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(bas, UPos::Noun, "ndapbas", &[("ndapbas", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(bas, UPos::Adj, "kenibas", &[("kenibas", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(bas, UPos::Noun, "ngwobas", &[("ngwobas", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bas,
+                        UPos::Verb,
+                        "tehebas",
+                        &[("tehebas", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(bas, UPos::Noun, "manbas", &[("manbas", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(bas, UPos::Noun, "kaatbas", &[("kaatbas", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bas,
+                        UPos::Verb,
+                        "anbas",
+                        &[("anbas", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(
+                        bas,
+                        UPos::Part,
+                        "bebasaa",
+                        &[("bebasaa", &["Polarity=Neg"])],
+                    ),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Seed lexicon for Bulu (`bum`).
+    pub fn seed_bulu() -> Self {
+        let bum = "bum";
+        Self {
+            languages: vec![language_record(bum).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(bum, UPos::Noun, "ndabum", &[("ndabum", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(bum, UPos::Adj, "anenbum", &[("anenbum", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(bum, UPos::Noun, "mvubum", &[("mvubum", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bum,
+                        UPos::Verb,
+                        "yenbum",
+                        &[("yenbum", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(bum, UPos::Noun, "monbum", &[("monbum", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(bum, UPos::Noun, "kalatbum", &[("kalatbum", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bum,
+                        UPos::Verb,
+                        "langbum",
+                        &[("langbum", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(bum, UPos::Part, "kibum", &[("kibum", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Seed lexicon for Fang (`fan`).
+    pub fn seed_fang() -> Self {
+        let fan = "fan";
+        Self {
+            languages: vec![language_record(fan).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(fan, UPos::Noun, "ndafan", &[("ndafan", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(fan, UPos::Adj, "anenfan", &[("anenfan", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(fan, UPos::Noun, "mvufan", &[("mvufan", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        fan,
+                        UPos::Verb,
+                        "yenfan",
+                        &[("yenfan", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(fan, UPos::Noun, "monfan", &[("monfan", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(fan, UPos::Noun, "kalatfan", &[("kalatfan", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        fan,
+                        UPos::Verb,
+                        "langfan",
+                        &[("langfan", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(fan, UPos::Part, "kifan", &[("kifan", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Seed lexicon for Embu (`ebu`).
+    pub fn seed_embu() -> Self {
+        let ebu = "ebu";
+        Self {
+            languages: vec![language_record(ebu).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(ebu, UPos::Noun, "nyumbaeb", &[("nyumbaeb", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ebu, UPos::Adj, "neneebu", &[("neneebu", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(ebu, UPos::Noun, "nguiebu", &[("nguiebu", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ebu,
+                        UPos::Verb,
+                        "onaebu",
+                        &[("onaebu", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(ebu, UPos::Noun, "mwanaebu", &[("mwanaebu", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(ebu, UPos::Noun, "ibukuebu", &[("ibukuebu", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ebu,
+                        UPos::Verb,
+                        "thomaebu",
+                        &[("thomaebu", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ebu, UPos::Part, "tiebu", &[("tiebu", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Seed lexicon for Shambala (`ksb`).
+    pub fn seed_shambala() -> Self {
+        let ksb = "ksb";
+        Self {
+            languages: vec![language_record(ksb).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(ksb, UPos::Noun, "nyumbaks", &[("nyumbaks", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ksb, UPos::Adj, "kuuksb", &[("kuuksb", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(ksb, UPos::Noun, "kuliksb", &[("kuliksb", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ksb,
+                        UPos::Verb,
+                        "onaksb",
+                        &[("onaksb", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(ksb, UPos::Noun, "mwanaksb", &[("mwanaksb", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(ksb, UPos::Noun, "kitabksb", &[("kitabksb", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ksb,
+                        UPos::Verb,
+                        "somaksb",
+                        &[("somaksb", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ksb, UPos::Part, "siksb", &[("siksb", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Seed lexicon for Sena (`seh`).
+    pub fn seed_sena() -> Self {
+        let seh = "seh";
+        Self {
+            languages: vec![language_record(seh).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(seh, UPos::Noun, "nyumbase", &[("nyumbase", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(seh, UPos::Adj, "kuluseh", &[("kuluseh", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(seh, UPos::Noun, "mbwaseh", &[("mbwaseh", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        seh,
+                        UPos::Verb,
+                        "onaseh",
+                        &[("onaseh", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(seh, UPos::Noun, "mwanaseh", &[("mwanaseh", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(seh, UPos::Noun, "bukuseh", &[("bukuseh", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        seh,
+                        UPos::Verb,
+                        "leriseh",
+                        &[("leriseh", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(
+                        seh,
+                        UPos::Part,
+                        "nkhabeh",
+                        &[("nkhabeh", &["Polarity=Neg"])],
+                    ),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Seed lexicon for Ngazidja Comorian (`zdj`).
+    pub fn seed_ngazidja_comorian() -> Self {
+        let zdj = "zdj";
+        Self {
+            languages: vec![language_record(zdj).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(zdj, UPos::Noun, "nyumbazd", &[("nyumbazd", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(zdj, UPos::Adj, "kuuzdj", &[("kuuzdj", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(zdj, UPos::Noun, "mbwazdj", &[("mbwazdj", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        zdj,
+                        UPos::Verb,
+                        "onazdj",
+                        &[("onazdj", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(zdj, UPos::Noun, "mwanazdj", &[("mwanazdj", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(zdj, UPos::Noun, "shitazdj", &[("shitazdj", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        zdj,
+                        UPos::Verb,
+                        "somazdj",
+                        &[("somazdj", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(zdj, UPos::Part, "kazdj", &[("kazdj", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
     /// The demonstration lexicon for a profiled language or dialect.
     ///
     /// Seed data is deliberately small; an absent catalog is not an empty
@@ -74534,6 +75944,16 @@ impl Catalog {
             "ktu" => Self::seed_kituba(),
             "gvf" => Self::seed_golin(),
             "awb" => Self::seed_awa_png(),
+            "kpe" => Self::seed_kpelle(),
+            "tem" => Self::seed_temne(),
+            "dua" => Self::seed_duala(),
+            "bas" => Self::seed_basaa(),
+            "bum" => Self::seed_bulu(),
+            "fan" => Self::seed_fang(),
+            "ebu" => Self::seed_embu(),
+            "ksb" => Self::seed_shambala(),
+            "seh" => Self::seed_sena(),
+            "zdj" => Self::seed_ngazidja_comorian(),
             "ha" => Self::seed_hausa(),
             "eo" => Self::seed_esperanto(),
             _ => return None,

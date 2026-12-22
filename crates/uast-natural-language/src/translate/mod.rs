@@ -11103,14 +11103,16 @@ fn japanese_loc_exist_animacy(
         | "uast:pillow" | "uast:mirror" | "uast:box" | "uast:bag" | "uast:bell" | "uast:drum"
         | "uast:flute" | "uast:hammer" | "uast:needle" | "uast:thread" | "uast:basket"
         | "uast:candle" | "uast:soap" | "uast:sugar" | "uast:tea" | "uast:coffee"
-        | "uast:honey" | "uast:spoon" | "uast:fork" | "uast:shirt" | "uast:scarf" | "uast:cup"
-        | "uast:chair" | "uast:wall" | "uast:grass" | "uast:leaf" | "uast:cloud" | "uast:song"
-        | "uast:story" | "uast:road" | "uast:name" | "uast:fire" | "uast:snow" | "uast:wind"
-        | "uast:sky" | "uast:earth" | "uast:sun" | "uast:moon" | "uast:star" | "uast:hand"
-        | "uast:eye" | "uast:heart" | "uast:head" | "uast:face" | "uast:year" | "uast:week"
-        | "uast:evening" | "uast:dream" | "uast:ship" | "uast:island" | "uast:country"
-        | "uast:gold" | "uast:silver" | "uast:iron" | "uast:paper" | "uast:day" | "uast:night"
-        | "uast:time" | "uast:word" | "uast:voice" | "uast:question" | "uast:line" => Some(false),
+        | "uast:honey" | "uast:spoon" | "uast:fork" | "uast:shirt" | "uast:scarf"
+        | "uast:spring" | "uast:summer" | "uast:autumn" | "uast:winter" | "uast:storm"
+        | "uast:fog" | "uast:thunder" | "uast:lightning" | "uast:cup" | "uast:chair"
+        | "uast:wall" | "uast:grass" | "uast:leaf" | "uast:cloud" | "uast:song" | "uast:story"
+        | "uast:road" | "uast:name" | "uast:fire" | "uast:snow" | "uast:wind" | "uast:sky"
+        | "uast:earth" | "uast:sun" | "uast:moon" | "uast:star" | "uast:hand" | "uast:eye"
+        | "uast:heart" | "uast:head" | "uast:face" | "uast:year" | "uast:week" | "uast:evening"
+        | "uast:dream" | "uast:ship" | "uast:island" | "uast:country" | "uast:gold"
+        | "uast:silver" | "uast:iron" | "uast:paper" | "uast:day" | "uast:night" | "uast:time"
+        | "uast:word" | "uast:voice" | "uast:question" | "uast:line" => Some(false),
         _ => None,
     }
 }
