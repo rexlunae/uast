@@ -301,9 +301,9 @@ fn wave31_ten_languages_reach_310_builtins_and_50_world_scripts() {
             code: "sa",
             cop_aff: "गृहम् महत् अस्ति.",
             cop_neg: "गृहम् न महत् अस्ति.",
-            verb_see: "श्वानः गृहम् पश्यति.",
+            verb_see: "श्वा गृहम् पश्यति.",
             verb_read: "बालकः पुस्तकम् पठति.",
-            verb_neg_see: "श्वानः गृहम् न पश्यति.",
+            verb_neg_see: "श्वा गृहम् न पश्यति.",
             expected_script: WritingSystem::Devanagari,
         },
         WaveCase {
@@ -545,16 +545,24 @@ fn wave31_ten_languages_reach_310_builtins_and_50_world_scripts() {
 
     assert_eq!(
         translate_one("en", "sa", "The dog is big."),
-        "श्वानः महान् अस्ति."
+        "श्वा महान् अस्ति."
     );
-    assert_eq!(translate_one("sa", "en", "श्वानः महान् अस्ति."), "Dog is big.");
+    assert_eq!(translate_one("sa", "en", "श्वा महान् अस्ति."), "Dog is big.");
     assert_eq!(
         translate_one("en", "sa", "The dogs see the house."),
-        "श्वानाः गृहम् पश्यन्ति."
+        "श्वानः गृहम् पश्यन्ति."
     );
     assert_eq!(
-        translate_one("sa", "en", "श्वानाः गृहम् पश्यन्ति."),
+        translate_one("sa", "en", "श्वानः गृहम् पश्यन्ति."),
         "Dogs see house."
+    );
+    assert_eq!(
+        translate_one("en", "sa", "The child sees the dogs."),
+        "बालकः शुनः पश्यति."
+    );
+    assert_eq!(
+        translate_one("sa", "en", "बालकः शुनः पश्यति."),
+        "Child sees dogs."
     );
     assert_eq!(
         translate_one("en", "sa", "The houses are big."),

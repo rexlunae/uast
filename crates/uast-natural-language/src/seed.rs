@@ -32111,12 +32111,12 @@ impl Catalog {
                     entry_in(
                         sa,
                         UPos::Noun,
-                        "श्वानः",
+                        "श्वन्",
                         &[
-                            ("श्वानः", &["Gender=Masc", "Case=Nom", "Number=Sing"]),
+                            ("श्वा", &["Gender=Masc", "Case=Nom", "Number=Sing"]),
                             ("श्वानम्", &["Gender=Masc", "Case=Acc", "Number=Sing"]),
-                            ("श्वानाः", &["Gender=Masc", "Case=Nom", "Number=Plur"]),
-                            ("श्वानान्", &["Gender=Masc", "Case=Acc", "Number=Plur"]),
+                            ("श्वानः", &["Gender=Masc", "Case=Nom", "Number=Plur"]),
+                            ("शुनः", &["Gender=Masc", "Case=Acc", "Number=Plur"]),
                         ],
                     ),
                     seed_concept("dog"),
