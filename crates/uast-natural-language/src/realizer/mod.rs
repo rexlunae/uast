@@ -2355,12 +2355,19 @@ impl<'a> Realizer<'a> {
                                             .find(|listed| listed.name == known.name)
                                             .is_none_or(|listed| listed.covers(known))
                                     }) && !inflection.features.iter().any(|listed| {
-                                        matches!(
+                                        (matches!(
                                             listed.name.as_str(),
                                             "Degree" | "Aspect" | "Voice"
-                                        ) && !effective_known
-                                            .iter()
-                                            .any(|known| known.name == listed.name)
+                                        ) || (listed.name == FeatureName::VERB_FORM
+                                            && !listed.values.contains(&FeatureValue::FIN))
+                                            || (listed.name == FeatureName::MOOD
+                                                && !listed
+                                                    .values
+                                                    .iter()
+                                                    .any(|v| v.as_str() == "Ind")))
+                                            && !effective_known
+                                                .iter()
+                                                .any(|known| known.name == listed.name)
                                     })
                                 })
                                 .map(|inflection| inflection.form.clone())

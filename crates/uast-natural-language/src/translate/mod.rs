@@ -1732,9 +1732,22 @@ impl Translator {
         let mut carried_from_perf_aux: std::collections::HashMap<usize, Vec<Feature>> =
             std::collections::HashMap::new();
         let mut source_perf_origins = std::collections::HashSet::new();
+        let yesterday_concept: ConceptId = "uast:yesterday".parse().expect("uast:yesterday");
         for (idx, word) in out.words.iter().enumerate() {
+            // English present perfect (`has written`) is ungrammatical with
+            // definite past temporal adverbs (`yesterday`): keep simple past
+            // (`wrote yesterday`) when lowering Russian `Aspect=Perf, Tense=Past`
+            // with `вчера` into English.
+            let en_definite_past_adv = to_base == "en"
+                && from_base == "ru"
+                && out.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && dep.concept.as_ref() == Some(&yesterday_concept)
+                });
             if word.upos == UPos::Verb
                 && !word.features.contains(&voice_pass_feature)
+                && !en_definite_past_adv
                 && ((word.features.contains(&aspect_perf_feature)
                     && word.features.contains(&past_feature))
                     || out.words.iter().any(|dep| {
@@ -1746,10 +1759,11 @@ impl Translator {
                 source_perf_origins.insert(idx);
             }
         }
-        // Standalone Russian perfective future (`Собака увидит дом.` =
-        // `Aspect=Perf, Tense=Fut`) crosses into non-Slavic targets via its
-        // future tense (`Dog will see house.`) rather than failing as a
-        // Japanese-style nonpast completive.
+        // Standalone Russian perfective futures (`Собака увидит дом.`),
+        // perfective imperatives (`Напиши книгу!`, `Открой дверь!`), and
+        // perfective infinitives (`Человек хочет написать книгу.`) cross into
+        // non-Slavic targets via their future/imperative/infinitive grammar
+        // rather than failing as a Japanese-style nonpast completive.
         let target_has_finite_perf_fut = lexicon.iter().any(|lex| {
             lex.language.is_compatible_with(to)
                 && lex.upos == Some(UPos::Verb)
@@ -1764,9 +1778,14 @@ impl Translator {
         });
         if from_base == "ru" && to_base != "ru" && !target_has_finite_perf_fut {
             for word in &mut out.words {
+                let is_ru_nonpast_perf_form = word.features.contains(&fut_feature)
+                    || word.features.iter().any(|f| {
+                        f.has(&FeatureName::MOOD, &FeatureValue::IMP)
+                            || f.has(&FeatureName::VERB_FORM, &FeatureValue::INF)
+                    });
                 if word.upos == UPos::Verb
                     && word.features.contains(&aspect_perf_feature)
-                    && word.features.contains(&fut_feature)
+                    && is_ru_nonpast_perf_form
                 {
                     word.features
                         .retain(|f| !f.has(&FeatureName::ASPECT, &FeatureValue::PERF));

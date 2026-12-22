@@ -9573,17 +9573,6 @@ impl<'a> Chunker<'a> {
                 };
                 let verb_num = verb.features.iter().find(|f| f.name == FeatureName::NUMBER);
                 let verb_gender = verb.features.iter().find(|f| f.name == FeatureName::GENDER);
-                // Russian quantified subjects (`Пять книг найдено.`, `Две книги
-                // найдено.`) license neuter singular agreement alongside plural.
-                let subj_has_nummod = nodes.iter().any(|dep| {
-                    dep.head == Some(subj_idx) && dep.relation.relation == UniversalRelation::Nummod
-                });
-                let verb_is_neut_sing = verb_num
-                    .is_some_and(|n| n.values.contains(&FeatureValue::SING))
-                    && verb_gender.is_some_and(|g| g.values.iter().any(|v| v.as_str() == "Neut"));
-                if subj_has_nummod && verb_is_neut_sing {
-                    continue;
-                }
                 let conjuncts: Vec<usize> = nodes
                     .iter()
                     .enumerate()
@@ -9646,6 +9635,19 @@ impl<'a> Chunker<'a> {
                             }
                         }
                     }
+                    continue;
+                }
+                // Russian uncoordinated quantified subjects (`Пять книг найдено.`,
+                // `Две книги найдено.`) license neuter singular agreement alongside
+                // plural, while coordinated subjects (`Пять книг и собака найдены.`)
+                // require plural agreement above.
+                let subj_has_nummod = nodes.iter().any(|dep| {
+                    dep.head == Some(subj_idx) && dep.relation.relation == UniversalRelation::Nummod
+                });
+                let verb_is_neut_sing = verb_num
+                    .is_some_and(|n| n.values.contains(&FeatureValue::SING))
+                    && verb_gender.is_some_and(|g| g.values.iter().any(|v| v.as_str() == "Neut"));
+                if subj_has_nummod && verb_is_neut_sing {
                     continue;
                 }
                 let subj_num = nodes[subj_idx]

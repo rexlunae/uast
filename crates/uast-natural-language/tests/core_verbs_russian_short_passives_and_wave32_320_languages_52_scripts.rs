@@ -320,10 +320,9 @@ fn core_verbs_write_build_find_and_russian_short_passives_transfer_across_six_la
 #[test]
 fn wave32_ten_languages_reach_320_builtins_and_52_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        320,
-        "expected 320 built-in languages after Wave 32, got {}",
+    assert!(
+        languages.len() >= 320,
+        "expected at least 320 built-in languages after Wave 32, got {}",
         languages.len()
     );
 

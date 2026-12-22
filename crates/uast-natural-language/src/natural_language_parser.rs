@@ -563,6 +563,13 @@ fn hypothesis_rationale(
                     | WritingSystem::EgyptianHieroglyphs
                     | WritingSystem::InscriptionalParthian
                     | WritingSystem::PhagsPa
+                    | WritingSystem::Javanese
+                    | WritingSystem::Balinese
+                    | WritingSystem::Buginese
+                    | WritingSystem::Batak
+                    | WritingSystem::Sundanese
+                    | WritingSystem::Kaithi
+                    | WritingSystem::Modi
             )
     });
     if unique.count() > 0
