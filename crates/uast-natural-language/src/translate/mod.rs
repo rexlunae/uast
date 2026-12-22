@@ -1675,7 +1675,7 @@ impl Translator {
                             out.words[v_idx]
                                 .concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:give")
+                                .is_some_and(|c| matches!(c.as_str(), "uast:give" | "uast:send"))
                         })
                     {
                         drop_recipient_to.insert(idx);
@@ -3858,7 +3858,11 @@ impl Translator {
                                 matches!(
                                     marker.relation,
                                     Some(UniversalRelation::Nsubj | UniversalRelation::Obj)
-                                )
+                                ) || (marker.relation == Some(UniversalRelation::Iobj)
+                                    && out.words[at].concept.is_none()
+                                    && out.words[at].head.is_some_and(|h| {
+                                        out.words[h].relation.relation == UniversalRelation::Iobj
+                                    }))
                             }))
                         || (out.words[at].relation.relation == UniversalRelation::Discourse
                             && (source_profile.case_marking.marker(&lemma).is_some_and(
@@ -8263,6 +8267,9 @@ impl Translator {
                         UniversalRelation::Obj => {
                             Some((idx, "を", "Case=Acc".parse().expect("Case=Acc")))
                         }
+                        UniversalRelation::Iobj => {
+                            Some((idx, "に", "Case=Dat".parse().expect("Case=Dat")))
+                        }
                         UniversalRelation::Xcomp => {
                             Some((idx, "に", "Case=Dat".parse().expect("Case=Dat")))
                         }
@@ -9484,7 +9491,7 @@ impl Translator {
                         || !v
                             .concept
                             .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:give")
+                            .is_some_and(|c| matches!(c.as_str(), "uast:give" | "uast:send"))
                     {
                         return None;
                     }
@@ -10768,13 +10775,14 @@ fn japanese_loc_exist_animacy(
         | "uast:bread" | "uast:apple" | "uast:milk" | "uast:meat" | "uast:egg" | "uast:cheese"
         | "uast:butter" | "uast:market" | "uast:shop" | "uast:boat" | "uast:rain" | "uast:ice"
         | "uast:glass" | "uast:knife" | "uast:plate" | "uast:ring" | "uast:coat" | "uast:shoe"
-        | "uast:cup" | "uast:chair" | "uast:wall" | "uast:grass" | "uast:leaf" | "uast:cloud"
-        | "uast:song" | "uast:story" | "uast:road" | "uast:name" | "uast:fire" | "uast:snow"
-        | "uast:wind" | "uast:sky" | "uast:earth" | "uast:sun" | "uast:moon" | "uast:star"
-        | "uast:hand" | "uast:eye" | "uast:heart" | "uast:head" | "uast:face" | "uast:year"
-        | "uast:week" | "uast:evening" | "uast:dream" | "uast:ship" | "uast:island"
-        | "uast:country" | "uast:gold" | "uast:silver" | "uast:iron" | "uast:paper"
-        | "uast:day" | "uast:night" | "uast:time" | "uast:word" | "uast:voice"
+        | "uast:lake" | "uast:hill" | "uast:field" | "uast:seed" | "uast:root" | "uast:branch"
+        | "uast:wing" | "uast:feather" | "uast:cup" | "uast:chair" | "uast:wall" | "uast:grass"
+        | "uast:leaf" | "uast:cloud" | "uast:song" | "uast:story" | "uast:road" | "uast:name"
+        | "uast:fire" | "uast:snow" | "uast:wind" | "uast:sky" | "uast:earth" | "uast:sun"
+        | "uast:moon" | "uast:star" | "uast:hand" | "uast:eye" | "uast:heart" | "uast:head"
+        | "uast:face" | "uast:year" | "uast:week" | "uast:evening" | "uast:dream" | "uast:ship"
+        | "uast:island" | "uast:country" | "uast:gold" | "uast:silver" | "uast:iron"
+        | "uast:paper" | "uast:day" | "uast:night" | "uast:time" | "uast:word" | "uast:voice"
         | "uast:question" | "uast:line" => Some(false),
         _ => None,
     }

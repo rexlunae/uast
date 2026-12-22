@@ -588,6 +588,16 @@ impl LanguageProfile {
             "pwo" => Self::pwo_western_karen(),
             "ibb" => Self::ibibio(),
             "kqn" => Self::kaonde(),
+            "mdh" => Self::maguindanaon(),
+            "mrw" => Self::maranao(),
+            "tsg" => Self::tausug(),
+            "gor" => Self::gorontalo(),
+            "nia" => Self::nias(),
+            "tzo" => Self::tzotzil(),
+            "tzh" => Self::tzeltal(),
+            "mam" => Self::mam(),
+            "kek" => Self::kekchi(),
+            "cak" => Self::kaqchikel(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -638,7 +648,8 @@ impl LanguageProfile {
             "lua", "vmw", "yao", "kln", "bgq", "mup", "bhb", "bs", "pnb", "rwr", "kru", "gon",
             "dag", "bin", "xog", "loz", "ksw", "toi", "nyo", "mas", "gaa", "kac", "brx", "grt",
             "trp", "cnh", "ndc", "nzi", "ttj", "guz", "dav", "gur", "kcg", "ann", "pwo", "ibb",
-            "kqn", "ha", "eo",
+            "kqn", "mdh", "mrw", "tsg", "gor", "nia", "tzo", "tzh", "mam", "kek", "cak", "ha",
+            "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -1284,8 +1295,8 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Det, 2),
             Rule::before(UniversalRelation::Nsubj, 3),
             Rule::before(UniversalRelation::Nummod, 3),
-            Rule::before(UniversalRelation::Obj, 4),
-            Rule::before(UniversalRelation::Iobj, 5),
+            Rule::before(UniversalRelation::Iobj, 4),
+            Rule::before(UniversalRelation::Obj, 5),
             Rule::before(UniversalRelation::Amod, 6),
             Rule::before(UniversalRelation::Nmod, 7).only(&["Case=Dat"]),
             Rule::before(UniversalRelation::Nmod, 8),
@@ -14944,6 +14955,56 @@ impl LanguageProfile {
 
     /// Kaonde (`kqn`): Bantu SVO in Latin script.
     pub fn kaonde() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Maguindanaon (`mdh`): Philippine Austronesian SVO in Latin script.
+    pub fn maguindanaon() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Maranao (`mrw`): Philippine Austronesian SVO in Latin script.
+    pub fn maranao() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tausug (`tsg`): Philippine Austronesian SVO in Latin script.
+    pub fn tausug() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Gorontalo (`gor`): Sulawesi Austronesian SVO in Latin script.
+    pub fn gorontalo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nias (`nia`): Sumatra Austronesian SVO in Latin script.
+    pub fn nias() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tzotzil (`tzo`): Mayan SVO in Latin script.
+    pub fn tzotzil() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tzeltal (`tzh`): Mayan SVO in Latin script.
+    pub fn tzeltal() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Mam (`mam`): Mayan SVO in Latin script.
+    pub fn mam() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kekchí (`kek`): Mayan SVO in Latin script.
+    pub fn kekchi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kaqchikel (`cak`): Mayan SVO in Latin script.
+    pub fn kaqchikel() -> Self {
         Self::medefaidrin()
     }
 }

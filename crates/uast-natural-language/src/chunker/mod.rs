@@ -54,7 +54,7 @@ fn is_become_verb(word: &Word) -> bool {
 fn is_ditransitive_verb(word: &Word) -> bool {
     word.concept
         .as_ref()
-        .is_some_and(|c| c.as_str() == "uast:give")
+        .is_some_and(|c| matches!(c.as_str(), "uast:give" | "uast:send"))
         || matches!(
             word.lemma.as_str(),
             "give"
