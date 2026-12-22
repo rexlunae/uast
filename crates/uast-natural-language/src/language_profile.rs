@@ -648,6 +648,16 @@ impl LanguageProfile {
             "tue" => Self::tuyuca(),
             "sja" => Self::epena(),
             "des" => Self::desano(),
+            "kue" => Self::kuman(),
+            "gup" => Self::gunwinggu(),
+            "mwp" => Self::kala_lagaw_ya(),
+            "djr" => Self::djambarrpuyngu(),
+            "rop" => Self::kriol(),
+            "gcr" => Self::guianese_creole_french(),
+            "acf" => Self::saint_lucian_creole_french(),
+            "ktu" => Self::kituba(),
+            "gvf" => Self::golin(),
+            "awb" => Self::awa_png(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -703,7 +713,8 @@ impl LanguageProfile {
             "poh", "jac", "bew", "quy", "qvi", "bzd", "jiv", "zap", "mix", "ote", "maz", "nhe",
             "nhw", "kwi", "cof", "cbi", "gnw", "tvl", "niu", "rar", "wls", "fud", "hif", "pis",
             "meu", "mcf", "cub", "wbp", "pjt", "aer", "tiw", "kjs", "enq", "mel", "tue", "sja",
-            "des", "ha", "eo",
+            "des", "kue", "gup", "mwp", "djr", "rop", "gcr", "acf", "ktu", "gvf", "awb", "ha",
+            "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15348,6 +15359,56 @@ impl LanguageProfile {
 
     /// Desano (`des`): Tucanoan in Latin script.
     pub fn desano() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kuman (`kue`): Nuclear Trans New Guinea in Latin script.
+    pub fn kuman() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Gunwinggu / Bininj Kunwok (`gup`): Gunwinyguan in Latin script.
+    pub fn gunwinggu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kala Lagaw Ya (`mwp`): Pama-Nyungan in Latin script.
+    pub fn kala_lagaw_ya() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Djambarrpuyngu (`djr`): Pama-Nyungan in Latin script.
+    pub fn djambarrpuyngu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kriol (`rop`): Australian English-based creole in Latin script.
+    pub fn kriol() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Guianese Creole French (`gcr`): French-based creole in Latin script.
+    pub fn guianese_creole_french() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Saint Lucian Creole French (`acf`): French-based creole in Latin script.
+    pub fn saint_lucian_creole_french() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kituba (`ktu`): Kikongo-based creole in Latin script.
+    pub fn kituba() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Golin (`gvf`): Nuclear Trans New Guinea in Latin script.
+    pub fn golin() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Awa (`awb`): Nuclear Trans New Guinea in Latin script.
+    pub fn awa_png() -> Self {
         Self::medefaidrin()
     }
 }

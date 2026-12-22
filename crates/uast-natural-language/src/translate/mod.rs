@@ -4233,13 +4233,12 @@ impl Translator {
                                 f.name == FeatureName::VERB_FORM
                                     && f.values.iter().any(|v| v.as_str() == "Inf")
                             });
-                        h.concept.as_ref().is_some_and(|c| {
-                            matches!(c.as_str(), "uast:fear" | "uast:like" | "uast:need")
-                        }) || is_ru_exist_have
-                            || matches!(
-                                h.lemma.as_deref(),
-                                Some("бояться" | "есть" | "нравиться" | "нужен")
-                            )
+                        crate::governs_genitive_object("ru", h.concept.as_ref(), h.lemma.as_deref())
+                            || h.concept
+                                .as_ref()
+                                .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
+                            || is_ru_exist_have
+                            || matches!(h.lemma.as_deref(), Some("есть" | "нравиться" | "нужен"))
                     }))
                     || (to_base != from_base
                         && out.words[role_node].relation.relation == UniversalRelation::Obj
@@ -4360,11 +4359,11 @@ impl Translator {
                     && to_base != from_base
                     && out.words[role_node].relation.relation == UniversalRelation::Obj
                     && out.words[role_node].head.is_some_and(|head| {
-                        out.words[head]
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:manage")
-                            || out.words[head].lemma.as_deref() == Some("управлять")
+                        crate::governs_instrumental_object(
+                            "ru",
+                            out.words[head].concept.as_ref(),
+                            out.words[head].lemma.as_deref(),
+                        )
                     })
             };
             let crosses_iobj = {
@@ -10178,12 +10177,11 @@ impl Translator {
             (0..out.words.len())
                 .filter(|&idx| {
                     out.words[idx].upos == UPos::Verb
-                        && (out.words[idx]
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:fear")
-                            || out.words[idx].lemma.as_deref() == Some("бояться")
-                            || (ru_have_verbs.contains(&idx) && negated_heads.contains(&idx)))
+                        && (crate::governs_genitive_object(
+                            "ru",
+                            out.words[idx].concept.as_ref(),
+                            out.words[idx].lemma.as_deref(),
+                        ) || (ru_have_verbs.contains(&idx) && negated_heads.contains(&idx)))
                 })
                 .collect()
         } else {
@@ -10208,11 +10206,11 @@ impl Translator {
             (0..out.words.len())
                 .filter(|&idx| {
                     out.words[idx].upos == UPos::Verb
-                        && (out.words[idx]
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:manage")
-                            || out.words[idx].lemma.as_deref() == Some("управлять"))
+                        && crate::governs_instrumental_object(
+                            "ru",
+                            out.words[idx].concept.as_ref(),
+                            out.words[idx].lemma.as_deref(),
+                        )
                 })
                 .collect()
         } else {
@@ -11104,14 +11102,15 @@ fn japanese_loc_exist_animacy(
         | "uast:wing" | "uast:feather" | "uast:floor" | "uast:roof" | "uast:lamp"
         | "uast:pillow" | "uast:mirror" | "uast:box" | "uast:bag" | "uast:bell" | "uast:drum"
         | "uast:flute" | "uast:hammer" | "uast:needle" | "uast:thread" | "uast:basket"
-        | "uast:candle" | "uast:soap" | "uast:cup" | "uast:chair" | "uast:wall" | "uast:grass"
-        | "uast:leaf" | "uast:cloud" | "uast:song" | "uast:story" | "uast:road" | "uast:name"
-        | "uast:fire" | "uast:snow" | "uast:wind" | "uast:sky" | "uast:earth" | "uast:sun"
-        | "uast:moon" | "uast:star" | "uast:hand" | "uast:eye" | "uast:heart" | "uast:head"
-        | "uast:face" | "uast:year" | "uast:week" | "uast:evening" | "uast:dream" | "uast:ship"
-        | "uast:island" | "uast:country" | "uast:gold" | "uast:silver" | "uast:iron"
-        | "uast:paper" | "uast:day" | "uast:night" | "uast:time" | "uast:word" | "uast:voice"
-        | "uast:question" | "uast:line" => Some(false),
+        | "uast:candle" | "uast:soap" | "uast:sugar" | "uast:tea" | "uast:coffee"
+        | "uast:honey" | "uast:spoon" | "uast:fork" | "uast:shirt" | "uast:scarf" | "uast:cup"
+        | "uast:chair" | "uast:wall" | "uast:grass" | "uast:leaf" | "uast:cloud" | "uast:song"
+        | "uast:story" | "uast:road" | "uast:name" | "uast:fire" | "uast:snow" | "uast:wind"
+        | "uast:sky" | "uast:earth" | "uast:sun" | "uast:moon" | "uast:star" | "uast:hand"
+        | "uast:eye" | "uast:heart" | "uast:head" | "uast:face" | "uast:year" | "uast:week"
+        | "uast:evening" | "uast:dream" | "uast:ship" | "uast:island" | "uast:country"
+        | "uast:gold" | "uast:silver" | "uast:iron" | "uast:paper" | "uast:day" | "uast:night"
+        | "uast:time" | "uast:word" | "uast:voice" | "uast:question" | "uast:line" => Some(false),
         _ => None,
     }
 }

@@ -1712,19 +1712,19 @@ impl<'a> Realizer<'a> {
                                     })
                             });
                             v.upos == UPos::Verb
-                                && (v.lemma.as_deref() == Some("бояться")
-                                    || v.concept
-                                        .as_ref()
-                                        .is_some_and(|c| c.as_str() == "uast:fear")
-                                    || (v_neg
-                                        && v.lemma.as_deref() != Some("иметь")
-                                        && !v.features.iter().any(|f| {
-                                            f.name == FeatureName::VERB_FORM
-                                                && f.values.iter().any(|val| val.as_str() == "Inf")
-                                        })
-                                        && v.concept.as_ref().is_some_and(|c| {
-                                            matches!(c.as_str(), "uast:have" | "uast:exist")
-                                        })))
+                                && (crate::governs_genitive_object(
+                                    "ru",
+                                    v.concept.as_ref(),
+                                    v.lemma.as_deref(),
+                                ) || (v_neg
+                                    && v.lemma.as_deref() != Some("иметь")
+                                    && !v.features.iter().any(|f| {
+                                        f.name == FeatureName::VERB_FORM
+                                            && f.values.iter().any(|val| val.as_str() == "Inf")
+                                    })
+                                    && v.concept.as_ref().is_some_and(|c| {
+                                        matches!(c.as_str(), "uast:have" | "uast:exist")
+                                    })))
                         });
                     let head_governed_by_ru_have_aff =
                         analysis.words[role_head].head.is_some_and(|v_idx| {
@@ -1768,10 +1768,11 @@ impl<'a> Realizer<'a> {
                         analysis.words[role_head].head.is_some_and(|v_idx| {
                             let v = &analysis.words[v_idx];
                             v.upos == UPos::Verb
-                                && (v.lemma.as_deref() == Some("управлять")
-                                    || v.concept
-                                        .as_ref()
-                                        .is_some_and(|c| c.as_str() == "uast:manage"))
+                                && crate::governs_instrumental_object(
+                                    "ru",
+                                    v.concept.as_ref(),
+                                    v.lemma.as_deref(),
+                                )
                         });
                     if head_governed_by_ru_ins_verb {
                         features.retain(|f| {
@@ -3278,19 +3279,19 @@ impl<'a> Realizer<'a> {
                             })
                     });
                     v.upos == UPos::Verb
-                        && (v.lemma.as_deref() == Some("бояться")
-                            || v.concept
+                        && (crate::governs_genitive_object(
+                            "ru",
+                            v.concept.as_ref(),
+                            v.lemma.as_deref(),
+                        ) || (v_neg
+                            && v.lemma.as_deref() != Some("иметь")
+                            && !v.features.iter().any(|f| {
+                                f.name == FeatureName::VERB_FORM
+                                    && f.values.iter().any(|val| val.as_str() == "Inf")
+                            })
+                            && v.concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:fear")
-                            || (v_neg
-                                && v.lemma.as_deref() != Some("иметь")
-                                && !v.features.iter().any(|f| {
-                                    f.name == FeatureName::VERB_FORM
-                                        && f.values.iter().any(|val| val.as_str() == "Inf")
-                                })
-                                && v.concept.as_ref().is_some_and(|c| {
-                                    matches!(c.as_str(), "uast:have" | "uast:exist")
-                                })))
+                                .is_some_and(|c| matches!(c.as_str(), "uast:have" | "uast:exist"))))
                 });
             let governed_by_ru_have_aff = analysis.words[role_node].relation.relation
                 == UniversalRelation::Obj
@@ -4397,10 +4398,7 @@ fn assign_case(
                                         && f.values.iter().any(|val| val.as_str() == "Neg")
                                 })
                         });
-                        v.lemma.as_deref() == Some("бояться")
-                            || v.concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:fear")
+                        crate::governs_genitive_object("ru", v.concept.as_ref(), v.lemma.as_deref())
                             || (v_neg
                                 && v.lemma.as_deref() != Some("иметь")
                                 && !v.features.iter().any(|f| {
@@ -4470,11 +4468,11 @@ fn assign_case(
                 }
                 if analysis.words[role_node].relation.relation == UniversalRelation::Obj
                     && analysis.words[role_node].head.is_some_and(|h| {
-                        analysis.words[h].lemma.as_deref() == Some("управлять")
-                            || analysis.words[h]
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:manage")
+                        crate::governs_instrumental_object(
+                            "ru",
+                            analysis.words[h].concept.as_ref(),
+                            analysis.words[h].lemma.as_deref(),
+                        )
                     })
                 {
                     return Some("Case=Ins".parse().expect("Case=Ins"));

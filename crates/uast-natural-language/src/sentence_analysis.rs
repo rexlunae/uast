@@ -772,41 +772,45 @@ impl SentenceAnalysis {
                 }
                 let to_base = target_tag.as_str().split('-').next().unwrap_or("");
                 let from_base = source_tag.as_str().split('-').next().unwrap_or("");
-                let is_ru_gen_fear_obj = ((to_base == "ru" || from_base == "ru")
-                    && to_base != from_base
-                    && translated.analysis.words[role_node].relation.relation
-                        == UniversalRelation::Obj
-                    && translated.analysis.words[role_node]
-                        .head
-                        .is_some_and(|clause_head| {
-                            let h = &translated.analysis.words[clause_head];
-                            let is_ru_exist_have =
-                                h.concept.as_ref().is_some_and(|c| {
+                let is_ru_gen_fear_obj =
+                    ((to_base == "ru" || from_base == "ru")
+                        && to_base != from_base
+                        && translated.analysis.words[role_node].relation.relation
+                            == UniversalRelation::Obj
+                        && translated.analysis.words[role_node]
+                            .head
+                            .is_some_and(|clause_head| {
+                                let h = &translated.analysis.words[clause_head];
+                                let is_ru_exist_have = h.concept.as_ref().is_some_and(|c| {
                                     matches!(c.as_str(), "uast:have" | "uast:exist")
                                 }) && h.lemma.as_deref() != Some("иметь")
                                     && !h.features.iter().any(|f| {
                                         f.name == FeatureName::VERB_FORM
                                             && f.values.iter().any(|v| v.as_str() == "Inf")
                                     });
-                            h.concept.as_ref().is_some_and(|c| {
-                                matches!(c.as_str(), "uast:fear" | "uast:like" | "uast:need")
-                            }) || is_ru_exist_have
-                                || matches!(
+                                crate::governs_genitive_object(
+                                    "ru",
+                                    h.concept.as_ref(),
                                     h.lemma.as_deref(),
-                                    Some("бояться" | "есть" | "нравиться" | "нужен" | "gustar")
-                                )
-                        }))
-                    || (to_base != from_base
-                        && translated.analysis.words[role_node].relation.relation
-                            == UniversalRelation::Obj
-                        && translated.analysis.words[role_node]
-                            .head
-                            .is_some_and(|clause_head| {
-                                translated.analysis.words[clause_head]
-                                    .concept
-                                    .as_ref()
-                                    .is_some_and(|c| c.as_str() == "uast:exist")
-                            }));
+                                ) || h.concept.as_ref().is_some_and(|c| {
+                                    matches!(c.as_str(), "uast:like" | "uast:need")
+                                }) || is_ru_exist_have
+                                    || matches!(
+                                        h.lemma.as_deref(),
+                                        Some("есть" | "нравиться" | "нужен" | "gustar")
+                                    )
+                            }))
+                        || (to_base != from_base
+                            && translated.analysis.words[role_node].relation.relation
+                                == UniversalRelation::Obj
+                            && translated.analysis.words[role_node].head.is_some_and(
+                                |clause_head| {
+                                    translated.analysis.words[clause_head]
+                                        .concept
+                                        .as_ref()
+                                        .is_some_and(|c| c.as_str() == "uast:exist")
+                                },
+                            ));
                 let is_es_like_obj = (to_base == "es" || from_base == "es")
                     && to_base != from_base
                     && translated.analysis.words[role_node].relation.relation
@@ -872,12 +876,12 @@ impl SentenceAnalysis {
                     && translated.analysis.words[role_node]
                         .head
                         .is_some_and(|clause_head| {
-                            translated.analysis.words[clause_head]
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:manage")
-                                || translated.analysis.words[clause_head].lemma.as_deref()
-                                    == Some("управлять")
+                            let h = &translated.analysis.words[clause_head];
+                            crate::governs_instrumental_object(
+                                "ru",
+                                h.concept.as_ref(),
+                                h.lemma.as_deref(),
+                            )
                         });
                 is_ru_gen_fear_obj
                     || is_es_like_obj

@@ -85,6 +85,45 @@ pub(crate) fn governs_dative_object(
     }
 }
 
+/// Whether a verb in `lang_base` governs a genitive (`Case=Gen`) direct `Obj`
+/// instead of an accusative direct object.
+pub(crate) fn governs_genitive_object(
+    lang_base: &str,
+    concept: Option<&uast_core::ConceptId>,
+    lemma: Option<&str>,
+) -> bool {
+    match lang_base {
+        "ru" => {
+            concept.is_some_and(|c| {
+                matches!(
+                    c.as_str(),
+                    "uast:fear" | "uast:avoid" | "uast:reach" | "uast:deserve"
+                )
+            }) || matches!(
+                lemma,
+                Some("бояться" | "избегать" | "достигать" | "заслуживать")
+            )
+        }
+        _ => false,
+    }
+}
+
+/// Whether a verb in `lang_base` governs an instrumental (`Case=Ins`) direct
+/// `Obj` instead of an accusative direct object.
+pub(crate) fn governs_instrumental_object(
+    lang_base: &str,
+    concept: Option<&uast_core::ConceptId>,
+    lemma: Option<&str>,
+) -> bool {
+    match lang_base {
+        "ru" => {
+            concept.is_some_and(|c| matches!(c.as_str(), "uast:manage" | "uast:own" | "uast:rule"))
+                || matches!(lemma, Some("управлять" | "владеть" | "править"))
+        }
+        _ => false,
+    }
+}
+
 // The README's examples are compiled and run as doctests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

@@ -9892,11 +9892,11 @@ impl<'a> Chunker<'a> {
             let is_ru_gen_obj_verb = base_lang == Some("ru")
                 && nodes[role_node].relation.relation == UniversalRelation::Obj
                 && nodes[role_node].head.is_some_and(|head| {
-                    nodes[head].lemma.as_deref() == Some("бояться")
-                        || nodes[head]
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:fear")
+                    crate::governs_genitive_object(
+                        "ru",
+                        nodes[head].concept.as_ref(),
+                        nodes[head].lemma.as_deref(),
+                    )
                 });
             let is_ru_have_head = base_lang == Some("ru")
                 && nodes[role_node].relation.relation == UniversalRelation::Obj
@@ -9958,11 +9958,11 @@ impl<'a> Chunker<'a> {
             let is_ru_ins_obj_verb = base_lang == Some("ru")
                 && nodes[role_node].relation.relation == UniversalRelation::Obj
                 && nodes[role_node].head.is_some_and(|head| {
-                    nodes[head]
-                        .concept
-                        .as_ref()
-                        .is_some_and(|c| c.as_str() == "uast:manage")
-                        || nodes[head].lemma.as_deref() == Some("управлять")
+                    crate::governs_instrumental_object(
+                        "ru",
+                        nodes[head].concept.as_ref(),
+                        nodes[head].lemma.as_deref(),
+                    )
                 });
             let is_ce_dat_subj = matches!(base_lang, Some("ce" | "inh" | "av" | "lez"))
                 && nodes[noun].relation.relation == UniversalRelation::Nsubj
