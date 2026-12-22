@@ -458,6 +458,16 @@ impl LanguageProfile {
             "oui" => Self::old_uighur(),
             "txo" => Self::toto(),
             "nst" => Self::tase_naga(),
+            "udi" => Self::udi(),
+            "grc" => Self::ancient_greek(),
+            "lab" => Self::linear_a(),
+            "gmy" => Self::mycenaean_greek(),
+            "dmf" => Self::medefaidrin(),
+            "cmg" => Self::classical_mongolian(),
+            "unr" => Self::mundari(),
+            "skr" => Self::saraiki(),
+            "mjl" => Self::mandeali(),
+            "kfr" => Self::kachhi(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -497,7 +507,8 @@ impl LanguageProfile {
             "srb", "bsq", "syl", "kyu", "pal", "sog", "hoc", "men", "xlc", "naq", "pi", "pgd",
             "saz", "dgo", "esg", "nnp", "txg", "bku", "hnn", "tbw", "xcr", "xld", "hlu", "xmr",
             "xna", "xmn", "wsg", "rej", "khb", "aho", "xco", "xzh", "zkt", "mww", "hnj", "ctd",
-            "hmd", "oui", "txo", "nst", "ha", "eo",
+            "hmd", "oui", "txo", "nst", "udi", "grc", "lab", "gmy", "dmf", "cmg", "unr", "skr",
+            "mjl", "kfr", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -14097,6 +14108,102 @@ impl LanguageProfile {
             predicate: Predicate::Bare,
             articles: ArticleSystem::None,
         }
+    }
+
+    /// Udi (Nakh-Daghestanian SOV in Caucasian Albanian script `Aghb`).
+    pub fn udi() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 2),
+            Rule::before(UniversalRelation::Obj, 3),
+            Rule::before(UniversalRelation::Advmod, 4).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Ancient Greek (Indo-European SOV in Cypriot Syllabary `Cprt`).
+    pub fn ancient_greek() -> Self {
+        Self::udi()
+    }
+
+    /// Linear A (Minoan SOV in Linear A script `Lina`).
+    pub fn linear_a() -> Self {
+        Self::udi()
+    }
+
+    /// Mycenaean Greek (Indo-European SOV in Linear B script `Linb`).
+    pub fn mycenaean_greek() -> Self {
+        Self::udi()
+    }
+
+    /// Medefaidrin (constructed liturgical SVO language in bicameral Medefaidrin script `Medf`).
+    pub fn medefaidrin() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 2),
+            Rule::before(UniversalRelation::Advmod, 3).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Obj, 1),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::SubjectFirst,
+            case_marking: CaseMarking::None,
+            orthography: Orthography::spaced(),
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Classical Mongolian (Mongolic SOV with post-verbal negation in Soyombo script `Soyo`).
+    pub fn classical_mongolian() -> Self {
+        Self::tase_naga()
+    }
+
+    /// Mundari (Austroasiatic Munda SOV in Nag Mundari script `Nagm`).
+    pub fn mundari() -> Self {
+        Self::udi()
+    }
+
+    /// Saraiki (Indo-Aryan SOV in Multani script `Mult`).
+    pub fn saraiki() -> Self {
+        Self::udi()
+    }
+
+    /// Mandeali (Western Pahari SOV in Takri script `Takr`).
+    pub fn mandeali() -> Self {
+        Self::udi()
+    }
+
+    /// Kachhi (Indo-Aryan SOV in Khojki script `Khoj`).
+    pub fn kachhi() -> Self {
+        Self::udi()
     }
 }
 

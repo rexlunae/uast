@@ -626,6 +626,16 @@ fn hypothesis_rationale(
                             | "Ougr"
                             | "Toto"
                             | "Tnsa"
+                            | "Aghb"
+                            | "Cprt"
+                            | "Lina"
+                            | "Linb"
+                            | "Medf"
+                            | "Soyo"
+                            | "Nagm"
+                            | "Mult"
+                            | "Takr"
+                            | "Khoj"
                     )
             )
     });

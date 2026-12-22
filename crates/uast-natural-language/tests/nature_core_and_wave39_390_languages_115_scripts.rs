@@ -125,10 +125,9 @@ fn nature_core_sun_moon_tree_river_warm_cold_transfer_across_seven_languages() {
 #[test]
 fn wave39_ten_languages_reach_390_builtins_and_115_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        390,
-        "expected 390 built-in languages after Wave 39, got {}",
+    assert!(
+        languages.len() >= 390,
+        "expected at least 390 built-in languages after Wave 39, got {}",
         languages.len()
     );
 

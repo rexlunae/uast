@@ -2010,7 +2010,20 @@ impl Translator {
                             .any(|inf| inf.features.contains(&cmp_feature))
                 })
             });
-            if target_has_synth_cmp {
+            let has_cmp_standard = out.words.iter().enumerate().any(|(obl_idx, obl)| {
+                obl.head == Some(adj_idx)
+                    && obl.relation.relation == UniversalRelation::Obl
+                    && (out.words.iter().any(|dep| {
+                        dep.head == Some(obl_idx)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep.concept.as_ref() == Some(&than_concept)
+                    }) || (from_base == "ru"
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(obl_idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                        })))
+            });
+            if target_has_synth_cmp || (to_base == "ja" && has_cmp_standard) {
                 for (adv_idx, dep) in out.words.iter().enumerate() {
                     if dep.head == Some(adj_idx)
                         && dep.relation.relation == UniversalRelation::Advmod
@@ -2019,7 +2032,9 @@ impl Translator {
                         && !(0..out.words.len()).any(|j| out.words[j].head == Some(adv_idx))
                     {
                         drop_cmp_more.insert(adv_idx);
-                        carried_from_cmp_more.insert(adj_idx, vec![cmp_feature.clone()]);
+                        if target_has_synth_cmp {
+                            carried_from_cmp_more.insert(adj_idx, vec![cmp_feature.clone()]);
+                        }
                     }
                 }
             }
@@ -6398,53 +6413,6 @@ impl Translator {
                         .iter()
                         .any(|inf| inf.features.contains(&cmp_feature))
                 });
-                let has_more_dep = out.words.iter().any(|dep| {
-                    dep.head == Some(adj_idx)
-                        && dep.relation.relation == UniversalRelation::Advmod
-                        && (dep.concept.as_ref() == Some(&more_concept)
-                            || dep.features.contains(&cmp_feature))
-                });
-                if !target_has_synth_cmp && !has_more_dep {
-                    if let Some(more_expr) = self.choose_concept(
-                        to,
-                        &more_concept,
-                        UPos::Adv,
-                        UniversalRelation::Advmod,
-                        std::slice::from_ref(&cmp_feature),
-                        lexicon,
-                    ) {
-                        out.words[adj_idx]
-                            .features
-                            .retain(|f| f.name != FeatureName::DEGREE);
-                        let mut more_feats = more_expr.features;
-                        if !more_feats.contains(&cmp_feature) {
-                            more_feats.push(cmp_feature.clone());
-                        }
-                        out.words.push(SyntacticWord {
-                            form: more_expr.lemma.clone(),
-                            lemma: Some(more_expr.lemma),
-                            upos: more_expr.upos.unwrap_or(UPos::Adv),
-                            xpos: None,
-                            features: more_feats,
-                            head: Some(adj_idx),
-                            relation: DependencyRelation {
-                                relation: UniversalRelation::Advmod,
-                                subtype: None,
-                            },
-                            span: None,
-                            misc: None,
-                            concept: Some(more_concept.clone()),
-                            morphemes: Vec::new(),
-                        });
-                        origins.push(None);
-                        decrement_loss(&mut losses, &FeatureName::DEGREE);
-                    } else {
-                        return Err(LanguageError::new(format!(
-                            "target language {to} cannot express comparative degree for {:?}",
-                            out.words[adj_idx].form
-                        )));
-                    }
-                }
                 if to_base != "ru" {
                     let bare_standards: Vec<usize> = (0..out.words.len())
                         .filter(|&obl_idx| {
@@ -6486,6 +6454,70 @@ impl Translator {
                             });
                             origins.push(None);
                         }
+                    }
+                }
+                let has_than_obl = out.words.iter().enumerate().any(|(obl_idx, obl)| {
+                    obl.head == Some(adj_idx)
+                        && obl.relation.relation == UniversalRelation::Obl
+                        && out.words.iter().any(|dep| {
+                            dep.head == Some(obl_idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                                && dep.concept.as_ref() == Some(&than_concept)
+                        })
+                });
+                let has_more_dep = out.words.iter().any(|dep| {
+                    dep.head == Some(adj_idx)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && (dep.concept.as_ref() == Some(&more_concept)
+                            || dep.features.contains(&cmp_feature))
+                });
+                if to_base == "ja" && has_than_obl {
+                    // Japanese comparative clauses with an explicit `より` standard
+                    // (`太陽が月より暖かい`) express comparative degree via `より`
+                    // rather than inflecting the adjective or requiring `もっと`.
+                    out.words[adj_idx]
+                        .features
+                        .retain(|f| f.name != FeatureName::DEGREE);
+                    decrement_loss(&mut losses, &FeatureName::DEGREE);
+                } else if !target_has_synth_cmp && !has_more_dep {
+                    if let Some(more_expr) = self.choose_concept(
+                        to,
+                        &more_concept,
+                        UPos::Adv,
+                        UniversalRelation::Advmod,
+                        std::slice::from_ref(&cmp_feature),
+                        lexicon,
+                    ) {
+                        out.words[adj_idx]
+                            .features
+                            .retain(|f| f.name != FeatureName::DEGREE);
+                        let mut more_feats = more_expr.features;
+                        if !more_feats.contains(&cmp_feature) {
+                            more_feats.push(cmp_feature.clone());
+                        }
+                        out.words.push(SyntacticWord {
+                            form: more_expr.lemma.clone(),
+                            lemma: Some(more_expr.lemma),
+                            upos: more_expr.upos.unwrap_or(UPos::Adv),
+                            xpos: None,
+                            features: more_feats,
+                            head: Some(adj_idx),
+                            relation: DependencyRelation {
+                                relation: UniversalRelation::Advmod,
+                                subtype: None,
+                            },
+                            span: None,
+                            misc: None,
+                            concept: Some(more_concept.clone()),
+                            morphemes: Vec::new(),
+                        });
+                        origins.push(None);
+                        decrement_loss(&mut losses, &FeatureName::DEGREE);
+                    } else {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} cannot express comparative degree for {:?}",
+                            out.words[adj_idx].form
+                        )));
                     }
                 }
             }

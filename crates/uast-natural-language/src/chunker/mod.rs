@@ -3691,6 +3691,27 @@ impl<'a> Chunker<'a> {
                             "predicate adjective cannot combine comparative and equative degree",
                         ));
                     }
+                    if nodes[adj]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
+                        && nodes.iter().any(|dep| {
+                            dep.head == Some(adj)
+                                && dep.relation.relation == UniversalRelation::Advmod
+                                && (dep
+                                    .features
+                                    .iter()
+                                    .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
+                                    || dep
+                                        .concept
+                                        .as_ref()
+                                        .is_some_and(|c| c.as_str() == "uast:more"))
+                        })
+                    {
+                        return Err(LanguageError::new(
+                            "predicate adjective cannot combine analytic and synthetic comparative degree",
+                        ));
+                    }
                     // German postfield comparison standard after verb-final copula
                     // (`Das Kind weiß, dass der Hund so groß ist wie das Haus.`,
                     // `Das Kind weiß, dass der Hund größer ist als das Haus.`).
@@ -5343,6 +5364,22 @@ impl<'a> Chunker<'a> {
                                 "predicate adjective cannot combine comparative and equative degree",
                             ));
                         }
+                        if nodes[predicate]
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
+                            && pre_modifiers.iter().any(|&m| {
+                                words[m]
+                                    .features
+                                    .iter()
+                                    .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
+                                    || self.has_lexicon_concept(&words[m], "uast:more")
+                            })
+                        {
+                            return Err(LanguageError::new(
+                                "predicate adjective cannot combine analytic and synthetic comparative degree",
+                            ));
+                        }
                         if is_than_adp {
                             nodes[*at].concept = Some("uast:than".parse().expect("uast:than"));
                             let std_np = self
@@ -5839,6 +5876,22 @@ impl<'a> Chunker<'a> {
                 if has_cmp && has_strict_equative {
                     return Err(LanguageError::new(
                         "predicate adjective cannot combine comparative and equative degree",
+                    ));
+                }
+                if nodes[adjective]
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
+                    && post_copula_modifiers.iter().any(|&m| {
+                        words[m]
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
+                            || self.has_lexicon_concept(&words[m], "uast:more")
+                    })
+                {
+                    return Err(LanguageError::new(
+                        "predicate adjective cannot combine analytic and synthetic comparative degree",
                     ));
                 }
                 if is_than_adp {
@@ -8172,6 +8225,15 @@ impl<'a> Chunker<'a> {
             {
                 let adv = *at;
                 let adj = *at + 1;
+                if words[adj]
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
+                {
+                    return Err(LanguageError::new(
+                        "attributive adjective cannot combine analytic and synthetic comparative degree",
+                    ));
+                }
                 *at += 2;
                 let has_than = words.get(*at).is_some_and(|w| {
                     w.upos == UPos::Adp && self.has_lexicon_concept(w, "uast:than")
@@ -11711,6 +11773,26 @@ impl<'a> Chunker<'a> {
                 phrases.push(phrase);
                 continue;
             }
+            // Japanese comparative standard particle `より` (`太陽は月より暖かい`):
+            // marks an oblique standard (`uast:than`) of a comparative adjectival
+            // predicate.
+            if at < content_end && is_ja && words[at].form == "より" {
+                nodes[at].upos = UPos::Adp;
+                nodes[at].concept = Some("uast:than".parse().expect("uast:than"));
+                phrase.marker = Some((
+                    at,
+                    crate::CaseMarker {
+                        particle: "より".to_string(),
+                        upos: UPos::Adp,
+                        relation: Some(UniversalRelation::Obl),
+                        feature: "Case=Abl".parse().expect("Case=Abl"),
+                        own: UniversalRelation::Case,
+                    },
+                ));
+                at += 1;
+                phrases.push(phrase);
+                continue;
+            }
             // Nominal change-of-state complement (`子供は犬になる`): `に` before
             // `なる` marks the resultative `xcomp` nominal rather than `iobj`.
             if at < content_end
@@ -11756,6 +11838,46 @@ impl<'a> Chunker<'a> {
         }
 
         self.assign_phrases(&mut nodes, &phrases, clause_root, &words, language)?;
+        // Japanese comparative standard `より` (`uast:than`) marks `Degree=Cmp`
+        // on an adjectival predicate (`太陽は月より暖かい`) and carries no target
+        // morphological `Case=Abl` on the standard noun.
+        if is_ja {
+            let than_obls: Vec<usize> = (0..nodes.len())
+                .filter(|&obl_idx| {
+                    nodes[obl_idx].head == Some(clause_root)
+                        && nodes[obl_idx].relation.relation == UniversalRelation::Obl
+                        && nodes.iter().any(|dep| {
+                            dep.head == Some(obl_idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                                && dep
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:than")
+                        })
+                })
+                .collect();
+            if !than_obls.is_empty() {
+                if nodes[clause_root].upos != UPos::Adj {
+                    return Err(LanguageError::new(
+                        "comparative standard より requires an adjectival predicate",
+                    ));
+                }
+                for obl_idx in than_obls {
+                    nodes[obl_idx]
+                        .features
+                        .retain(|f| f.name != FeatureName::CASE);
+                }
+                if !nodes[clause_root]
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
+                {
+                    nodes[clause_root]
+                        .features
+                        .push(Feature::new(FeatureName::DEGREE, FeatureValue::CMP));
+                }
+            }
+        }
         // Trailing words after the predicate: sentence-final particles (`よ`,
         // `ね`, `か`, `の`) attach as `discourse`, while auxiliaries attach as `aux`.
         for node in &mut nodes[predicate + 1..] {
