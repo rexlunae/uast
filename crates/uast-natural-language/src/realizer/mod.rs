@@ -4091,7 +4091,19 @@ pub(crate) fn adposition_governed_case(
         "en" => Some("Case=Acc".parse().expect("Case=Acc")),
         "de" if matches!(
             adp_lemma,
-            "mit" | "aus" | "bei" | "nach" | "seit" | "von" | "zu" | "in" | "auf" | "über"
+            "mit"
+                | "aus"
+                | "bei"
+                | "nach"
+                | "seit"
+                | "von"
+                | "zu"
+                | "in"
+                | "auf"
+                | "über"
+                | "unter"
+                | "hinter"
+                | "zwischen"
         ) =>
         {
             Some("Case=Dat".parse().expect("Case=Dat"))
@@ -4103,7 +4115,9 @@ pub(crate) fn adposition_governed_case(
             FeatureName::CASE,
             uast_core::FeatureValue::NOM,
         )),
-        "ru" if matches!(adp_lemma, "с" | "со") => Some("Case=Ins".parse().expect("Case=Ins")),
+        "ru" if matches!(adp_lemma, "с" | "со" | "под" | "за" | "между") => {
+            Some("Case=Ins".parse().expect("Case=Ins"))
+        }
         "ru" if matches!(adp_lemma, "без" | "после" | "из" | "от" | "у" | "до") => {
             Some("Case=Gen".parse().expect("Case=Gen"))
         }
@@ -4127,7 +4141,7 @@ pub(crate) fn adposition_governed_case(
         }
         "eo" if matches!(
             adp_lemma,
-            "en" | "el" | "pri" | "kun" | "al" | "ol" | "kiel"
+            "en" | "el" | "pri" | "kun" | "al" | "ol" | "kiel" | "sub" | "malantaŭ" | "inter"
         ) =>
         {
             Some(uast_core::Feature::new(

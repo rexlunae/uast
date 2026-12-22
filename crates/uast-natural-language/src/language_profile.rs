@@ -548,6 +548,16 @@ impl LanguageProfile {
             "mtr" => Self::mewari(),
             "bfy" => Self::bagheli(),
             "bns" => Self::bundeli(),
+            "tw" => Self::twi(),
+            "fuv" => Self::nigerian_fulfulde(),
+            "bci" => Self::baoule(),
+            "lua" => Self::luba_lulua(),
+            "vmw" => Self::makhuwa(),
+            "yao" => Self::yao(),
+            "kln" => Self::kalenjin(),
+            "bgq" => Self::bagri(),
+            "mup" => Self::malvi(),
+            "bhb" => Self::bhili(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -594,7 +604,8 @@ impl LanguageProfile {
             "wof", "kfq", "kfa", "frm", "fil", "xh", "lb", "nn", "tpi", "ckb", "awa", "hne", "bgc",
             "shn", "mnw", "aa", "yue", "nan", "bar", "luy", "kam", "nyn", "ach", "kfy", "gbm",
             "sdh", "wuu", "hak", "tzm", "quz", "frr", "ewo", "cgg", "mer", "teo", "gcf", "shi",
-            "rif", "gan", "cdo", "cjy", "mnp", "dhd", "mtr", "bfy", "bns", "ha", "eo",
+            "rif", "gan", "cdo", "cjy", "mnp", "dhd", "mtr", "bfy", "bns", "tw", "fuv", "bci",
+            "lua", "vmw", "yao", "kln", "bgq", "mup", "bhb", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -14694,6 +14705,56 @@ impl LanguageProfile {
 
     /// Bundeli (Western Hindi Indo-Aryan SOV in Devanagari script).
     pub fn bundeli() -> Self {
+        Self::udi()
+    }
+
+    /// Twi (Kwa Niger-Congo SVO in Latin script).
+    pub fn twi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nigerian Fulfulde (Atlantic Niger-Congo SVO in Latin script).
+    pub fn nigerian_fulfulde() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Baoulé (Kwa Niger-Congo SVO in Latin script).
+    pub fn baoule() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Luba-Lulua / Tshiluba (Bantu Niger-Congo SVO in Latin script).
+    pub fn luba_lulua() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Makhuwa (Bantu Niger-Congo SVO in Latin script).
+    pub fn makhuwa() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Yao / Chiyao (Bantu Niger-Congo SVO in Latin script).
+    pub fn yao() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kalenjin (Southern Nilotic SVO in Latin script).
+    pub fn kalenjin() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bagri (Rajasthani Indo-Aryan SOV in Devanagari script).
+    pub fn bagri() -> Self {
+        Self::udi()
+    }
+
+    /// Malvi (Rajasthani Indo-Aryan SOV in Devanagari script).
+    pub fn malvi() -> Self {
+        Self::udi()
+    }
+
+    /// Bhili (Indo-Aryan SOV in Devanagari script).
+    pub fn bhili() -> Self {
         Self::udi()
     }
 }
