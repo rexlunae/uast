@@ -153,12 +153,12 @@ fn japanese_locative_de_and_ablative_kara_unify_all_seven_languages() {
         "Hundo venas el domo."
     );
 
-    // 5. Honest refusal: copular locative ("The dog is in the house.") must NOT
-    //    emit ungrammatical Japanese `*犬が家でだ。`.
+    // 5. Copular locative ("The dog is in the house.") lowers into authentic
+    //    Japanese animate locative existence `いる` + `に` (never `*犬が家でだ`).
     let cop_loc = SentenceAnalysis::read("The dog is in the house.", &en).expect("reads cop loc");
-    assert!(
-        cop_loc.realize(&en, &ja, &[]).is_err(),
-        "copular locative must not lower to Japanese action-location で"
+    assert_eq!(
+        cop_loc.realize(&en, &ja, &[]).expect("en->ja loc exist"),
+        "犬が家にいる。"
     );
 }
 

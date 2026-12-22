@@ -11876,6 +11876,33 @@ impl<'a> Chunker<'a> {
                 phrases.push(phrase);
                 continue;
             }
+            // Japanese locative existence postposition `に` (`犬が家にいる`,
+            // `本が部屋にある`): marks the location oblique (`uast:in`) of a
+            // lexical `いる`/`ある` predicate (never a `である` copula).
+            if at < content_end
+                && is_ja
+                && words[at].form == "に"
+                && nominal.is_none()
+                && matches!(words[predicate].lemma.as_str(), "ある" | "いる")
+            {
+                nodes[at].upos = UPos::Adp;
+                nodes[at].lemma = Some("に".to_string());
+                nodes[at].features.clear();
+                nodes[at].concept = Some("uast:in".parse().expect("uast:in"));
+                phrase.marker = Some((
+                    at,
+                    crate::CaseMarker {
+                        particle: "に".to_string(),
+                        upos: UPos::Adp,
+                        relation: Some(UniversalRelation::Obl),
+                        feature: "Case=Loc".parse().expect("Case=Loc"),
+                        own: UniversalRelation::Case,
+                    },
+                ));
+                at += 1;
+                phrases.push(phrase);
+                continue;
+            }
             // Nominal change-of-state complement (`子供は犬になる`): `に` before
             // `なる` marks the resultative `xcomp` nominal rather than `iobj`.
             if at < content_end
@@ -12005,6 +12032,25 @@ impl<'a> Chunker<'a> {
                 nodes[obl_idx]
                     .features
                     .retain(|f| f.name != FeatureName::CASE);
+            }
+            if nominal.is_none()
+                && matches!(words[predicate].lemma.as_str(), "ある" | "いる")
+                && nodes.iter().enumerate().any(|(obl_idx, obl)| {
+                    obl.head == Some(clause_root)
+                        && obl.relation.relation == UniversalRelation::Obl
+                        && nodes.iter().any(|dep| {
+                            dep.head == Some(obl_idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                                && dep
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:in")
+                        })
+                })
+            {
+                nodes[clause_root].upos = UPos::Verb;
+                nodes[clause_root].concept =
+                    Some("uast:loc_exist".parse().expect("uast:loc_exist"));
             }
         }
         // Trailing words after the predicate: sentence-final particles (`よ`,

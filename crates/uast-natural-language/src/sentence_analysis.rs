@@ -595,7 +595,9 @@ impl SentenceAnalysis {
                             || (concept.as_str() == "uast:from"
                                 && word.lemma.as_deref() == Some("から"))
                             || (concept.as_str() == "uast:in"
-                                && word.lemma.as_deref() == Some("で")));
+                                && matches!(word.lemma.as_deref(), Some("で" | "に")))
+                            || (concept.as_str() == "uast:loc_exist"
+                                && matches!(word.lemma.as_deref(), Some("いる" | "ある"))));
                     let lookup_concept = crate::translate::modal_lookup_concept(
                         target_tag.as_str().split('-').next(),
                         concept,

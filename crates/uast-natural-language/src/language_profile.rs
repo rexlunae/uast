@@ -538,6 +538,16 @@ impl LanguageProfile {
             "mer" => Self::meru(),
             "teo" => Self::teso(),
             "gcf" => Self::guadeloupean_creole(),
+            "shi" => Self::tachelhit(),
+            "rif" => Self::tarifit(),
+            "gan" => Self::gan_chinese(),
+            "cdo" => Self::min_dong_chinese(),
+            "cjy" => Self::jinyu_chinese(),
+            "mnp" => Self::min_bei_chinese(),
+            "dhd" => Self::dhundari(),
+            "mtr" => Self::mewari(),
+            "bfy" => Self::bagheli(),
+            "bns" => Self::bundeli(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -583,8 +593,8 @@ impl LanguageProfile {
             "xbc", "xme", "onw", "lzh", "ved", "bfq", "enm", "yol", "aln", "bap", "gvr", "suz",
             "wof", "kfq", "kfa", "frm", "fil", "xh", "lb", "nn", "tpi", "ckb", "awa", "hne", "bgc",
             "shn", "mnw", "aa", "yue", "nan", "bar", "luy", "kam", "nyn", "ach", "kfy", "gbm",
-            "sdh", "wuu", "hak", "tzm", "quz", "frr", "ewo", "cgg", "mer", "teo", "gcf", "ha",
-            "eo",
+            "sdh", "wuu", "hak", "tzm", "quz", "frr", "ewo", "cgg", "mer", "teo", "gcf", "shi",
+            "rif", "gan", "cdo", "cjy", "mnp", "dhd", "mtr", "bfy", "bns", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -14635,6 +14645,56 @@ impl LanguageProfile {
     /// Guadeloupean Creole French (Antillean French-lexifier Creole SVO in Latin script).
     pub fn guadeloupean_creole() -> Self {
         Self::medefaidrin()
+    }
+
+    /// Tachelhit / Shilha (Berber Afro-Asiatic SVO in Latin script).
+    pub fn tachelhit() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tarifit (Berber Afro-Asiatic SVO in Latin script).
+    pub fn tarifit() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Gan Chinese (Sino-Tibetan SVO in Latin romanization).
+    pub fn gan_chinese() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Min Dong / Fuzhou Chinese (Sino-Tibetan SVO in Latin Bàng-uâ-cê).
+    pub fn min_dong_chinese() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Jinyu / Jin Chinese (Sino-Tibetan SVO in Latin romanization).
+    pub fn jinyu_chinese() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Min Bei Chinese (Sino-Tibetan SVO in Latin romanization).
+    pub fn min_bei_chinese() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Dhundari / Jaipuri Rajasthani (Indo-Aryan SOV in Devanagari script).
+    pub fn dhundari() -> Self {
+        Self::udi()
+    }
+
+    /// Mewari (Indo-Aryan SOV in Devanagari script).
+    pub fn mewari() -> Self {
+        Self::udi()
+    }
+
+    /// Bagheli (Eastern Hindi Indo-Aryan SOV in Devanagari script).
+    pub fn bagheli() -> Self {
+        Self::udi()
+    }
+
+    /// Bundeli (Western Hindi Indo-Aryan SOV in Devanagari script).
+    pub fn bundeli() -> Self {
+        Self::udi()
     }
 }
 

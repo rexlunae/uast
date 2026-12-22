@@ -167,6 +167,10 @@ fn is_function(word: &SyntacticWord) -> bool {
                         .iter()
                         .any(|value| matches!(value.as_str(), "Cmp" | "Sup")))
         }))
+        || word
+            .concept
+            .as_ref()
+            .is_some_and(|concept| concept.as_str() == "uast:loc_exist")
 }
 
 #[cfg(test)]
