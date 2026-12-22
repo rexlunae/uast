@@ -668,6 +668,16 @@ impl LanguageProfile {
             "ksb" => Self::shambala(),
             "seh" => Self::sena(),
             "zdj" => Self::ngazidja_comorian(),
+            "mgh" => Self::makhuwa_meetto(),
+            "sbp" => Self::sangu(),
+            "bez" => Self::bena(),
+            "asa" => Self::asu(),
+            "rof" => Self::rombo(),
+            "jmc" => Self::machame(),
+            "lag" => Self::langi(),
+            "lgg" => Self::lugbara(),
+            "lun" => Self::lunda(),
+            "tuv" => Self::turkana(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -724,7 +734,8 @@ impl LanguageProfile {
             "nhw", "kwi", "cof", "cbi", "gnw", "tvl", "niu", "rar", "wls", "fud", "hif", "pis",
             "meu", "mcf", "cub", "wbp", "pjt", "aer", "tiw", "kjs", "enq", "mel", "tue", "sja",
             "des", "kue", "gup", "mwp", "djr", "rop", "gcr", "acf", "ktu", "gvf", "awb", "kpe",
-            "tem", "dua", "bas", "bum", "fan", "ebu", "ksb", "seh", "zdj", "ha", "eo",
+            "tem", "dua", "bas", "bum", "fan", "ebu", "ksb", "seh", "zdj", "mgh", "sbp", "bez",
+            "asa", "rof", "jmc", "lag", "lgg", "lun", "tuv", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15469,6 +15480,56 @@ impl LanguageProfile {
 
     /// Ngazidja Comorian (`zdj`): Bantu/Niger-Congo in Latin script.
     pub fn ngazidja_comorian() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Makhuwa-Meetto (`mgh`): Bantu/Niger-Congo in Latin script.
+    pub fn makhuwa_meetto() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Sangu (`sbp`): Bantu/Niger-Congo in Latin script.
+    pub fn sangu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bena (`bez`): Bantu/Niger-Congo in Latin script.
+    pub fn bena() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Asu / Pare (`asa`): Bantu/Niger-Congo in Latin script.
+    pub fn asu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Rombo (`rof`): Bantu/Niger-Congo in Latin script.
+    pub fn rombo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Machame (`jmc`): Bantu/Niger-Congo in Latin script.
+    pub fn machame() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Langi (`lag`): Bantu/Niger-Congo in Latin script.
+    pub fn langi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Lugbara (`lgg`): Central Sudanic in Latin script.
+    pub fn lugbara() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Lunda (`lun`): Bantu/Niger-Congo in Latin script.
+    pub fn lunda() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Turkana (`tuv`): Nilotic in Latin script.
+    pub fn turkana() -> Self {
         Self::medefaidrin()
     }
 }

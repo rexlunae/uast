@@ -888,6 +888,10 @@ impl SentenceAnalysis {
                     || is_ru_have_subj
                     || is_dat_help_obj
                     || is_ru_ins_obj
+                    || (to_base != from_base
+                        && to_base != "ru"
+                        && translated.analysis.words[role_node].relation.relation
+                            == UniversalRelation::Nmod)
                     || (translated.analysis.words[role_node].relation.relation
                         == UniversalRelation::Nsubj
                         && translated.analysis.words[role_node]

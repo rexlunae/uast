@@ -1746,15 +1746,28 @@ impl Translator {
         if to_base == "ru" {
             for (nmod_idx, nmod) in out.words.iter().enumerate() {
                 if nmod.relation.relation == UniversalRelation::Nmod {
+                    let mut has_case_dep = false;
                     for (case_idx, dep) in out.words.iter().enumerate() {
                         if dep.head == Some(nmod_idx)
                             && dep.relation.relation == UniversalRelation::Case
-                            && dep.concept.as_ref() == Some(&of_adp_concept)
-                            && !(0..out.words.len()).any(|j| out.words[j].head == Some(case_idx))
                         {
-                            drop_of_adp.insert(case_idx);
-                            ru_gen_nmod_origins.insert(nmod_idx);
+                            has_case_dep = true;
+                            if dep.concept.as_ref() == Some(&of_adp_concept)
+                                && !(0..out.words.len())
+                                    .any(|j| out.words[j].head == Some(case_idx))
+                            {
+                                drop_of_adp.insert(case_idx);
+                                ru_gen_nmod_origins.insert(nmod_idx);
+                            }
                         }
+                    }
+                    if !has_case_dep
+                        && nmod.features.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Gen")
+                        })
+                    {
+                        ru_gen_nmod_origins.insert(nmod_idx);
                     }
                 }
             }
@@ -4387,7 +4400,9 @@ impl Translator {
                     steps += 1;
                 }
                 to_base != from_base
-                    && out.words[role_node].relation.relation == UniversalRelation::Iobj
+                    && (out.words[role_node].relation.relation == UniversalRelation::Iobj
+                        || (out.words[role_node].relation.relation == UniversalRelation::Nmod
+                            && to_base != "ru"))
             };
             if crosses_ru_dative_modal_subj
                 || crosses_ru_gen_fear_obj
@@ -7244,10 +7259,10 @@ impl Translator {
             }
         }
 
-        // Structural insertion 3c-2: Russian bare-genitive `Nmod` (`собака
-        // ребёнка`, `дом друга`, `книга учителя`) into targets that mark
+        // Structural insertion 3c-2: Russian or German bare-genitive `Nmod`
+        // (`собака ребёнка`, `der Hund des Kindes`) into targets that mark
         // nominal possession with a `uast:of` adposition (`of`/`de`/`von`/`の`).
-        if from_base == "ru" && to_base != "ru" {
+        if matches!(from_base, "ru" | "de") && to_base != "ru" && to_base != from_base {
             let bare_gen_nmods: Vec<usize> = (0..out.words.len())
                 .filter(|&nmod_idx| {
                     out.words[nmod_idx].relation.relation == UniversalRelation::Nmod
@@ -7267,6 +7282,16 @@ impl Translator {
                 out.words[nmod_idx]
                     .features
                     .retain(|f| f.name != FeatureName::CASE);
+                for dep in &mut out.words {
+                    if dep.head == Some(nmod_idx)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Det | UniversalRelation::Amod
+                        )
+                    {
+                        dep.features.retain(|f| f.name != FeatureName::CASE);
+                    }
+                }
                 if to_base == "ja" {
                     out.words.push(SyntacticWord {
                         form: "の".to_string(),
@@ -11105,14 +11130,16 @@ fn japanese_loc_exist_animacy(
         | "uast:candle" | "uast:soap" | "uast:sugar" | "uast:tea" | "uast:coffee"
         | "uast:honey" | "uast:spoon" | "uast:fork" | "uast:shirt" | "uast:scarf"
         | "uast:spring" | "uast:summer" | "uast:autumn" | "uast:winter" | "uast:storm"
-        | "uast:fog" | "uast:thunder" | "uast:lightning" | "uast:cup" | "uast:chair"
-        | "uast:wall" | "uast:grass" | "uast:leaf" | "uast:cloud" | "uast:song" | "uast:story"
-        | "uast:road" | "uast:name" | "uast:fire" | "uast:snow" | "uast:wind" | "uast:sky"
-        | "uast:earth" | "uast:sun" | "uast:moon" | "uast:star" | "uast:hand" | "uast:eye"
-        | "uast:heart" | "uast:head" | "uast:face" | "uast:year" | "uast:week" | "uast:evening"
-        | "uast:dream" | "uast:ship" | "uast:island" | "uast:country" | "uast:gold"
-        | "uast:silver" | "uast:iron" | "uast:paper" | "uast:day" | "uast:night" | "uast:time"
-        | "uast:word" | "uast:voice" | "uast:question" | "uast:line" => Some(false),
+        | "uast:fog" | "uast:thunder" | "uast:lightning" | "uast:hope" | "uast:truth"
+        | "uast:courage" | "uast:joy" | "uast:silence" | "uast:strength" | "uast:memory"
+        | "uast:freedom" | "uast:cup" | "uast:chair" | "uast:wall" | "uast:grass" | "uast:leaf"
+        | "uast:cloud" | "uast:song" | "uast:story" | "uast:road" | "uast:name" | "uast:fire"
+        | "uast:snow" | "uast:wind" | "uast:sky" | "uast:earth" | "uast:sun" | "uast:moon"
+        | "uast:star" | "uast:hand" | "uast:eye" | "uast:heart" | "uast:head" | "uast:face"
+        | "uast:year" | "uast:week" | "uast:evening" | "uast:dream" | "uast:ship"
+        | "uast:island" | "uast:country" | "uast:gold" | "uast:silver" | "uast:iron"
+        | "uast:paper" | "uast:day" | "uast:night" | "uast:time" | "uast:word" | "uast:voice"
+        | "uast:question" | "uast:line" => Some(false),
         _ => None,
     }
 }

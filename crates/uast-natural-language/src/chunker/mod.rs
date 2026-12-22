@@ -8878,6 +8878,71 @@ impl<'a> Chunker<'a> {
                 *at = saved_at;
                 nodes.clone_from_slice(&saved_nodes);
             }
+            if lang_base == "de"
+                && !words[noun].features.iter().any(|f| {
+                    f.name == FeatureName::CASE
+                        && f.values.iter().any(|v| v.as_str() == "Dat")
+                        && !f.values.iter().any(|v| matches!(v.as_str(), "Nom" | "Acc"))
+                })
+                && words.get(*at).is_some_and(|next| {
+                    next.upos == UPos::Det
+                        && matches!(
+                            next.form.to_lowercase().as_str(),
+                            "des" | "eines" | "der" | "einer"
+                        )
+                })
+            {
+                let det_idx = *at;
+                let det_unambiguous_gen =
+                    matches!(words[det_idx].form.to_lowercase().as_str(), "des" | "eines");
+                let clause_has_ditransitive = words.iter().any(|w| {
+                    w.upos == UPos::Verb
+                        && (self.has_lexicon_concept(w, "uast:give")
+                            || self.has_lexicon_concept(w, "uast:send"))
+                });
+                if det_unambiguous_gen || !clause_has_ditransitive {
+                    let saved_at = *at;
+                    let saved_nodes = nodes.to_vec();
+                    if let Ok(poss_np) = self.noun_phrase_inner(
+                        words,
+                        nodes,
+                        at,
+                        language,
+                        stop_before_predicative_adj,
+                        after_predicate,
+                    ) {
+                        let poss_has_gen = words[poss_np].features.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Gen")
+                        });
+                        let det_fem_or_plur_agrees = det_unambiguous_gen
+                            || words[poss_np].features.iter().any(|f| {
+                                (f.name == FeatureName::GENDER
+                                    && f.values.iter().any(|v| v.as_str() == "Fem"))
+                                    || (f.name == FeatureName::NUMBER
+                                        && f.values.iter().any(|v| v.as_str() == "Plur"))
+                            });
+                        if poss_has_gen && det_fem_or_plur_agrees {
+                            nodes[poss_np]
+                                .features
+                                .retain(|f| f.name != FeatureName::CASE);
+                            nodes[poss_np]
+                                .features
+                                .push("Case=Gen".parse().expect("Case=Gen"));
+                            nodes[det_idx]
+                                .features
+                                .retain(|f| f.name != FeatureName::CASE);
+                            nodes[det_idx]
+                                .features
+                                .push("Case=Gen".parse().expect("Case=Gen"));
+                            self.attach(nodes, poss_np, noun, UniversalRelation::Nmod);
+                            continue;
+                        }
+                    }
+                    *at = saved_at;
+                    nodes.clone_from_slice(&saved_nodes);
+                }
+            }
             break;
         }
 
