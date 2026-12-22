@@ -4141,7 +4141,16 @@ pub(crate) fn adposition_governed_case(
         }
         "eo" if matches!(
             adp_lemma,
-            "en" | "el" | "pri" | "kun" | "al" | "ol" | "kiel" | "sub" | "malantaŭ" | "inter"
+            "en" | "el"
+                | "pri"
+                | "kun"
+                | "al"
+                | "ol"
+                | "kiel"
+                | "sub"
+                | "malantaŭ"
+                | "inter"
+                | "de"
         ) =>
         {
             Some(uast_core::Feature::new(

@@ -594,6 +594,10 @@ impl SentenceAnalysis {
                             && word.lemma.as_deref() == Some("に"))
                             || (concept.as_str() == "uast:from"
                                 && word.lemma.as_deref() == Some("から"))
+                            || (concept.as_str() == "uast:to"
+                                && word.lemma.as_deref() == Some("へ"))
+                            || (concept.as_str() == "uast:of"
+                                && word.lemma.as_deref() == Some("の"))
                             || (concept.as_str() == "uast:in"
                                 && matches!(word.lemma.as_deref(), Some("で" | "に")))
                             || (concept.as_str() == "uast:loc_exist"

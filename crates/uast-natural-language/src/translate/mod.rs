@@ -1662,6 +1662,25 @@ impl Translator {
             std::collections::HashMap::new();
         let mut drop_by_agent = std::collections::HashSet::new();
         let mut passive_ins_agent_origins = std::collections::HashSet::new();
+        let of_adp_concept: ConceptId = "uast:of".parse().expect("uast:of");
+        let mut drop_of_adp = std::collections::HashSet::new();
+        let mut ru_gen_nmod_origins = std::collections::HashSet::new();
+        if to_base == "ru" {
+            for (nmod_idx, nmod) in out.words.iter().enumerate() {
+                if nmod.relation.relation == UniversalRelation::Nmod {
+                    for (case_idx, dep) in out.words.iter().enumerate() {
+                        if dep.head == Some(nmod_idx)
+                            && dep.relation.relation == UniversalRelation::Case
+                            && dep.concept.as_ref() == Some(&of_adp_concept)
+                            && !(0..out.words.len()).any(|j| out.words[j].head == Some(case_idx))
+                        {
+                            drop_of_adp.insert(case_idx);
+                            ru_gen_nmod_origins.insert(nmod_idx);
+                        }
+                    }
+                }
+            }
+        }
         let cmp_feature: Feature = "Degree=Cmp".parse().expect("Degree=Cmp");
         let more_concept: ConceptId = "uast:more".parse().expect("uast:more");
         let than_concept: ConceptId = "uast:than".parse().expect("uast:than");
@@ -2932,6 +2951,7 @@ impl Translator {
                 || drop_recipient_to.contains(&at)
                 || drop_passive_aux.contains(&at)
                 || drop_by_agent.contains(&at)
+                || drop_of_adp.contains(&at)
                 || drop_cmp_more.contains(&at)
                 || drop_than_adp.contains(&at)
                 || drop_inf_to.contains(&at)
@@ -3073,6 +3093,14 @@ impl Translator {
                     .features
                     .push("Case=Ins".parse().expect("Case=Ins"));
             }
+            if ru_gen_nmod_origins.contains(&at) {
+                out.words[at]
+                    .features
+                    .retain(|f| f.name != FeatureName::CASE);
+                out.words[at]
+                    .features
+                    .push("Case=Gen".parse().expect("Case=Gen"));
+            }
             // Strip source-governed `Case` on `Xcomp` adjectives/nouns (such as
             // Russian instrumental `большим` under `стать`) so the target
             // language assigns its own predicate case.
@@ -3171,6 +3199,31 @@ impl Translator {
                 out.words[at].form = "に".to_string();
                 out.words[at].features = vec!["Case=Dat".parse().expect("Case=Dat")];
                 out.words[at].concept = Some(by_agent_concept.clone());
+            } else if to_base == "ja"
+                && out.words[at].relation.relation == UniversalRelation::Case
+                && out.words[at]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:to")
+            {
+                resolved_lexically = true;
+                explicit_origins.insert(at);
+                out.words[at].upos = UPos::Adp;
+                out.words[at].lemma = Some("へ".to_string());
+                out.words[at].form = "へ".to_string();
+                out.words[at].features = vec!["Case=All".parse().expect("Case=All")];
+                out.words[at].concept = Some("uast:to".parse().expect("uast:to"));
+            } else if to_base == "ja"
+                && out.words[at].relation.relation == UniversalRelation::Case
+                && out.words[at].concept.as_ref() == Some(&of_adp_concept)
+            {
+                resolved_lexically = true;
+                explicit_origins.insert(at);
+                out.words[at].upos = UPos::Adp;
+                out.words[at].lemma = Some("の".to_string());
+                out.words[at].form = "の".to_string();
+                out.words[at].features = vec!["Case=Gen".parse().expect("Case=Gen")];
+                out.words[at].concept = Some(of_adp_concept.clone());
             } else if to_base == "ja"
                 && out.words[at].relation.relation == UniversalRelation::Case
                 && out.words[at]
@@ -3770,6 +3823,12 @@ impl Translator {
                     && dep.relation.relation == UniversalRelation::Case
                     && dep.upos == UPos::Adp
                     && !drop_by_agent.contains(
+                        &out.words
+                            .iter()
+                            .position(|w| std::ptr::eq(w, dep))
+                            .unwrap_or(usize::MAX),
+                    )
+                    && !drop_of_adp.contains(
                         &out.words
                             .iter()
                             .position(|w| std::ptr::eq(w, dep))
@@ -6606,6 +6665,76 @@ impl Translator {
                             origins.push(None);
                         }
                     }
+                }
+            }
+        }
+
+        // Structural insertion 3c-2: Russian bare-genitive `Nmod` (`собака
+        // ребёнка`, `дом друга`, `книга учителя`) into targets that mark
+        // nominal possession with a `uast:of` adposition (`of`/`de`/`von`/`の`).
+        if from_base == "ru" && to_base != "ru" {
+            let bare_gen_nmods: Vec<usize> = (0..out.words.len())
+                .filter(|&nmod_idx| {
+                    out.words[nmod_idx].relation.relation == UniversalRelation::Nmod
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(nmod_idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                        })
+                        && origins[nmod_idx].is_some_and(|orig| {
+                            source.words[orig].features.iter().any(|f| {
+                                f.name == FeatureName::CASE
+                                    && f.values.iter().any(|v| v.as_str() == "Gen")
+                            })
+                        })
+                })
+                .collect();
+            for nmod_idx in bare_gen_nmods {
+                out.words[nmod_idx]
+                    .features
+                    .retain(|f| f.name != FeatureName::CASE);
+                if to_base == "ja" {
+                    out.words.push(SyntacticWord {
+                        form: "の".to_string(),
+                        lemma: Some("の".to_string()),
+                        upos: UPos::Adp,
+                        xpos: None,
+                        features: vec!["Case=Gen".parse().expect("Case=Gen")],
+                        head: Some(nmod_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Case,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(of_adp_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                } else if let Some(of_expr) = self.choose_concept(
+                    to,
+                    &of_adp_concept,
+                    UPos::Adp,
+                    UniversalRelation::Case,
+                    &[],
+                    lexicon,
+                ) {
+                    out.words.push(SyntacticWord {
+                        form: of_expr.lemma.clone(),
+                        lemma: Some(of_expr.lemma),
+                        upos: of_expr.upos.unwrap_or(UPos::Adp),
+                        xpos: None,
+                        features: of_expr.features,
+                        head: Some(nmod_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Case,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(of_adp_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
                 }
             }
         }
@@ -10120,17 +10249,18 @@ fn japanese_loc_exist_animacy(
     match concept {
         "uast:dog" | "uast:cat" | "uast:child" | "uast:man" | "uast:woman" | "uast:friend"
         | "uast:bird" | "uast:fish" | "uast:mother" | "uast:father" | "uast:teacher"
-        | "uast:person" | "uast:i" | "uast:you" | "uast:you_formal" | "uast:he" | "uast:she"
-        | "uast:we" | "uast:they" | "uast:who" | "uast:someone" | "uast:everyone"
-        | "uast:nobody" => Some(true),
+        | "uast:queen" | "uast:horse" | "uast:wolf" | "uast:person" | "uast:i" | "uast:you"
+        | "uast:you_formal" | "uast:he" | "uast:she" | "uast:we" | "uast:they" | "uast:who"
+        | "uast:someone" | "uast:everyone" | "uast:nobody" => Some(true),
         "uast:house" | "uast:book" | "uast:letter" | "uast:table" | "uast:key" | "uast:door"
         | "uast:window" | "uast:room" | "uast:garden" | "uast:bridge" | "uast:city"
-        | "uast:village" | "uast:school" | "uast:tree" | "uast:river" | "uast:mountain"
-        | "uast:sea" | "uast:forest" | "uast:water" | "uast:bread" | "uast:cup" | "uast:chair"
-        | "uast:wall" | "uast:grass" | "uast:leaf" | "uast:cloud" | "uast:song" | "uast:story"
-        | "uast:road" | "uast:name" | "uast:fire" | "uast:snow" | "uast:wind" | "uast:sky"
-        | "uast:earth" | "uast:sun" | "uast:moon" | "uast:star" | "uast:hand" | "uast:eye"
-        | "uast:heart" | "uast:head" | "uast:face" | "uast:year" | "uast:dream" | "uast:ship"
+        | "uast:village" | "uast:school" | "uast:castle" | "uast:tower" | "uast:tree"
+        | "uast:river" | "uast:mountain" | "uast:sea" | "uast:forest" | "uast:water"
+        | "uast:bread" | "uast:apple" | "uast:cup" | "uast:chair" | "uast:wall" | "uast:grass"
+        | "uast:leaf" | "uast:cloud" | "uast:song" | "uast:story" | "uast:road" | "uast:name"
+        | "uast:fire" | "uast:snow" | "uast:wind" | "uast:sky" | "uast:earth" | "uast:sun"
+        | "uast:moon" | "uast:star" | "uast:hand" | "uast:eye" | "uast:heart" | "uast:head"
+        | "uast:face" | "uast:year" | "uast:week" | "uast:evening" | "uast:dream" | "uast:ship"
         | "uast:island" | "uast:country" | "uast:gold" | "uast:silver" | "uast:iron"
         | "uast:paper" | "uast:day" | "uast:night" | "uast:time" | "uast:word" | "uast:voice"
         | "uast:question" | "uast:line" => Some(false),

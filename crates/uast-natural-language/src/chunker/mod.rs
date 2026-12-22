@@ -8316,6 +8316,115 @@ impl<'a> Chunker<'a> {
             *at += 1;
         }
 
+        // Post-nominal possessive / genitive modifier (`Nmod`):
+        // - Analytic `of` / `de` / `von` (`the dog of the child`, `le chien de
+        //   l'enfant`, `el perro del niño`, `der Hund von dem Kind`, `la hundo
+        //   de la infano`), guarding German `von` from passive agents (`Wird
+        //   das Buch von dem Kind gelesen?`).
+        // - Russian bare-genitive `Nmod` (`собака ребёнка`, `дом друга`, `книга
+        //   учителя`), guarding ditransitive `Dat` + animate `Acc,Gen` objects.
+        loop {
+            let lang_base = language.as_str().split('-').next().unwrap_or("");
+            if let Some(adp_word) = words.get(*at)
+                && adp_word.upos == UPos::Adp
+                && self.has_lexicon_concept(adp_word, "uast:of")
+                && self.follows_its_head(UniversalRelation::Nmod)
+            {
+                let de_passive_von = lang_base == "de"
+                    && adp_word.lemma == "von"
+                    && words.iter().any(|w| {
+                        w.features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::VOICE, &FeatureValue::PASS))
+                            || (w.upos == UPos::Verb
+                                && w.features
+                                    .iter()
+                                    .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART)))
+                    });
+                let eo_passive_de = lang_base == "eo"
+                    && adp_word.lemma == "de"
+                    && words.iter().any(|w| {
+                        w.features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::VOICE, &FeatureValue::PASS))
+                    });
+                if !de_passive_von
+                    && !eo_passive_de
+                    && words.get(*at + 1).is_some_and(|next| {
+                        matches!(
+                            next.upos,
+                            UPos::Det
+                                | UPos::Num
+                                | UPos::Adj
+                                | UPos::Noun
+                                | UPos::Propn
+                                | UPos::Pron
+                        )
+                    })
+                {
+                    let saved_at = *at;
+                    let saved_nodes = nodes.to_vec();
+                    let adp_idx = *at;
+                    *at += 1;
+                    if let Ok(poss_np) = self.noun_phrase_inner(
+                        words,
+                        nodes,
+                        at,
+                        language,
+                        stop_before_predicative_adj,
+                        after_predicate,
+                    ) {
+                        nodes[adp_idx].concept = Some("uast:of".parse().expect("uast:of"));
+                        self.attach(nodes, adp_idx, poss_np, UniversalRelation::Case);
+                        self.attach(nodes, poss_np, noun, UniversalRelation::Nmod);
+                        continue;
+                    }
+                    *at = saved_at;
+                    nodes.clone_from_slice(&saved_nodes);
+                }
+            }
+            if lang_base == "ru"
+                && !words[noun].features.iter().any(|f| {
+                    f.name == FeatureName::CASE && f.values.iter().any(|v| v.as_str() == "Dat")
+                })
+                && words.get(*at).is_some_and(|next| {
+                    matches!(next.upos, UPos::Noun | UPos::Propn | UPos::Adj)
+                        && next.features.iter().any(|f| {
+                            f.name == FeatureName::CASE
+                                && f.values.iter().any(|v| v.as_str() == "Gen")
+                                && !f
+                                    .values
+                                    .iter()
+                                    .any(|v| matches!(v.as_str(), "Nom" | "Dat" | "Ins" | "Loc"))
+                        })
+                })
+            {
+                let saved_at = *at;
+                let saved_nodes = nodes.to_vec();
+                if let Ok(poss_np) = self.noun_phrase_inner(
+                    words,
+                    nodes,
+                    at,
+                    language,
+                    stop_before_predicative_adj,
+                    after_predicate,
+                ) && words[poss_np].features.iter().any(|f| {
+                    f.name == FeatureName::CASE
+                        && f.values.iter().any(|v| v.as_str() == "Gen")
+                        && !f
+                            .values
+                            .iter()
+                            .any(|v| matches!(v.as_str(), "Nom" | "Dat" | "Ins" | "Loc"))
+                }) {
+                    self.attach(nodes, poss_np, noun, UniversalRelation::Nmod);
+                    continue;
+                }
+                *at = saved_at;
+                nodes.clone_from_slice(&saved_nodes);
+            }
+            break;
+        }
+
         loop {
             // A relative clause narrows the noun: the marker is the subject of
             // the clause when none follows it, and its object when one does.
@@ -9078,6 +9187,14 @@ impl<'a> Chunker<'a> {
                         })
                     {
                         nodes[idx].concept = Some("uast:from".parse().expect("uast:from"));
+                    }
+                } else if (lang_base == "de" && adp_lemma == "von")
+                    || (lang_base == "eo" && adp_lemma == "de")
+                {
+                    if nodes[owner].relation.relation == UniversalRelation::Nmod {
+                        nodes[idx].concept = Some("uast:of".parse().expect("uast:of"));
+                    } else if nodes[owner].relation.relation == UniversalRelation::Obl {
+                        nodes[idx].concept = Some("uast:by_agent".parse().expect("uast:by_agent"));
                     }
                 }
             }
@@ -11738,35 +11855,33 @@ impl<'a> Chunker<'a> {
             // one phrase, the possessor 日本 said as a `case` of 活火山. Only の
             // glues: が, を and に name a role, so they end a phrase -- 富士山が
             // 日本に is a subject and a place, and treating が as a linker would
-            // read it as one and leave the に unread.
-            let glues = markers.iter().any(|marker| {
-                marker.particle == words.get(at).map(|word| word.form.as_str()).unwrap_or("")
-                    && marker.own == UniversalRelation::Case
-                    && marker.relation == Some(UniversalRelation::Nmod)
-            });
-            let mut glued = false;
-            if glues
-                && at < content_end
-                && let Some(marker) = markers
-                    .iter()
-                    .find(|marker| marker.particle == words[at].form)
+            // read it as one and leave the に unread. After gluing, fall through
+            // so any role particle on the glued head (`子供の犬が走る`) is still
+            // read onto `phrase`.
+            while at < content_end
+                && let Some(marker) = markers.iter().find(|marker| {
+                    marker.particle == words[at].form
+                        && marker.own == UniversalRelation::Case
+                        && marker.relation == Some(UniversalRelation::Nmod)
+                })
                 && self.starts_noun_phrase(&words, at + 1)
             {
                 let particle = at;
                 at += 1;
                 let head = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
-                self.attach(&mut nodes, particle, noun, marker.own);
-                self.attach(&mut nodes, noun, head, UniversalRelation::Nmod);
-                glued = true;
+                if is_ja && words[particle].form == "の" {
+                    nodes[particle].upos = UPos::Adp;
+                    nodes[particle].lemma = Some("の".to_string());
+                    nodes[particle].features.clear();
+                    nodes[particle].concept = Some("uast:of".parse().expect("uast:of"));
+                }
+                self.attach(&mut nodes, particle, phrase.noun, marker.own);
+                self.attach(&mut nodes, phrase.noun, head, UniversalRelation::Nmod);
                 phrase = Phrase {
                     noun: head,
                     marker: None,
                     focus_also: false,
                 };
-            }
-            if glued {
-                phrases.push(phrase);
-                continue;
             }
             let coordinates = at + 1 < content_end
                 && markers.iter().any(|marker| {
@@ -11869,6 +11984,27 @@ impl<'a> Chunker<'a> {
                         upos: UPos::Adp,
                         relation: Some(UniversalRelation::Obl),
                         feature: "Case=Loc".parse().expect("Case=Loc"),
+                        own: UniversalRelation::Case,
+                    },
+                ));
+                at += 1;
+                phrases.push(phrase);
+                continue;
+            }
+            // Japanese directional allative postposition `へ` (`犬が家へ行く`,
+            // `鳥が山へ飛ぶ`, `友達が村へ来る`): marks an oblique goal (`uast:to`).
+            if at < content_end && is_ja && words[at].form == "へ" {
+                nodes[at].upos = UPos::Adp;
+                nodes[at].lemma = Some("へ".to_string());
+                nodes[at].features.clear();
+                nodes[at].concept = Some("uast:to".parse().expect("uast:to"));
+                phrase.marker = Some((
+                    at,
+                    crate::CaseMarker {
+                        particle: "へ".to_string(),
+                        upos: UPos::Adp,
+                        relation: Some(UniversalRelation::Obl),
+                        feature: "Case=All".parse().expect("Case=All"),
                         own: UniversalRelation::Case,
                     },
                 ));

@@ -558,6 +558,16 @@ impl LanguageProfile {
             "bgq" => Self::bagri(),
             "mup" => Self::malvi(),
             "bhb" => Self::bhili(),
+            "bs" => Self::bosnian(),
+            "pnb" => Self::western_punjabi(),
+            "rwr" => Self::marwari_india(),
+            "kru" => Self::kurukh(),
+            "gon" => Self::gondi(),
+            "dag" => Self::dagbani(),
+            "bin" => Self::edo(),
+            "xog" => Self::soga(),
+            "loz" => Self::lozi(),
+            "ksw" => Self::sgaw_karen(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -605,7 +615,8 @@ impl LanguageProfile {
             "shn", "mnw", "aa", "yue", "nan", "bar", "luy", "kam", "nyn", "ach", "kfy", "gbm",
             "sdh", "wuu", "hak", "tzm", "quz", "frr", "ewo", "cgg", "mer", "teo", "gcf", "shi",
             "rif", "gan", "cdo", "cjy", "mnp", "dhd", "mtr", "bfy", "bns", "tw", "fuv", "bci",
-            "lua", "vmw", "yao", "kln", "bgq", "mup", "bhb", "ha", "eo",
+            "lua", "vmw", "yao", "kln", "bgq", "mup", "bhb", "bs", "pnb", "rwr", "kru", "gon",
+            "dag", "bin", "xog", "loz", "ksw", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -14756,6 +14767,56 @@ impl LanguageProfile {
     /// Bhili (Indo-Aryan SOV in Devanagari script).
     pub fn bhili() -> Self {
         Self::udi()
+    }
+
+    /// Bosnian (`bs`): South Slavic SVO in Latin script.
+    pub fn bosnian() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Western Punjabi (`pnb`): Indo-Aryan SOV in Shahmukhi (Arabic) script.
+    pub fn western_punjabi() -> Self {
+        Self::udi()
+    }
+
+    /// Marwari (`rwr`): Rajasthani Indo-Aryan SOV in Devanagari script.
+    pub fn marwari_india() -> Self {
+        Self::udi()
+    }
+
+    /// Kurukh (`kru`): North Dravidian SOV in Devanagari script.
+    pub fn kurukh() -> Self {
+        Self::udi()
+    }
+
+    /// Gondi (`gon`): South-Central Dravidian SOV in Devanagari script.
+    pub fn gondi() -> Self {
+        Self::udi()
+    }
+
+    /// Dagbani (`dag`): Gur (Niger-Congo) SVO in Latin script.
+    pub fn dagbani() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Edo (`bin`): Edoid (Niger-Congo) SVO in Latin script.
+    pub fn edo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Soga (`xog`): Bantu SVO in Latin script.
+    pub fn soga() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Lozi (`loz`): Bantu SVO in Latin script.
+    pub fn lozi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// S'gaw Karen (`ksw`): Karenic (Sino-Tibetan) SVO in unspaced Myanmar script.
+    pub fn sgaw_karen() -> Self {
+        Self::lao()
     }
 }
 
