@@ -83,6 +83,7 @@ fn is_non_copula_aux(word: &Word) -> bool {
                 | "uast:must_modal"
                 | "uast:may_modal"
                 | "uast:need_modal"
+                | "uast:should_modal"
                 | "uast:prohibit_modal"
                 | "uast:do_aux"
                 | "uast:have_aux"
@@ -100,6 +101,7 @@ fn is_modal_or_future_aux(word: &Word) -> bool {
                 | "uast:must_modal"
                 | "uast:may_modal"
                 | "uast:need_modal"
+                | "uast:should_modal"
                 | "uast:prohibit_modal"
                 | "uast:will_aux"
                 | "uast:would_aux"
@@ -3084,6 +3086,7 @@ impl<'a> Chunker<'a> {
                     "won't" => Some(("will", "not")),
                     "can't" => Some(("can", "not")),
                     "wouldn't" => Some(("would", "not")),
+                    "shouldn't" => Some(("should", "not")),
                     "haven't" => Some(("have", "not")),
                     "hasn't" => Some(("has", "not")),
                     "hadn't" => Some(("had", "not")),
@@ -10226,10 +10229,9 @@ impl<'a> Chunker<'a> {
                     nodes.iter().any(|dep| {
                         dep.head == Some(head)
                             && dep.relation.relation == UniversalRelation::Aux
-                            && dep
-                                .lemma
-                                .as_deref()
-                                .is_some_and(|l| matches!(l, "можно" | "нельзя" | "нужно"))
+                            && dep.lemma.as_deref().is_some_and(|l| {
+                                matches!(l, "можно" | "нельзя" | "нужно" | "следует")
+                            })
                     })
                 });
             let case_adp_owner = if nodes.iter().any(|dep| {
@@ -11435,7 +11437,7 @@ impl<'a> Chunker<'a> {
                     && dep
                         .lemma
                         .as_deref()
-                        .is_some_and(|l| matches!(l, "можно" | "нельзя" | "нужно"))
+                        .is_some_and(|l| matches!(l, "можно" | "нельзя" | "нужно" | "следует"))
             });
         let subject_case = if is_ru_dative_modal_subject {
             Some(&dat_case)

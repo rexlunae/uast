@@ -4596,10 +4596,9 @@ fn assign_case(
                     analysis.words.iter().any(|dep| {
                         dep.head == Some(h)
                             && dep.relation.relation == UniversalRelation::Aux
-                            && dep
-                                .lemma
-                                .as_deref()
-                                .is_some_and(|l| matches!(l, "можно" | "нельзя" | "нужно"))
+                            && dep.lemma.as_deref().is_some_and(|l| {
+                                matches!(l, "можно" | "нельзя" | "нужно" | "следует")
+                            })
                     })
                 })
             {

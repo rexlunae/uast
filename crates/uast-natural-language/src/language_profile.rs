@@ -718,6 +718,16 @@ impl LanguageProfile {
             "msb" => Self::masbatenyo(),
             "sgd" => Self::surigaonon(),
             "ami" => Self::amis(),
+            "bra" => Self::braj(),
+            "bjj" => Self::kanauji(),
+            "wbr" => Self::wagdi(),
+            "lmn" => Self::lambadi(),
+            "sjp" => Self::surjapuri(),
+            "rkt" => Self::rangpuri(),
+            "ctg" => Self::chittagonian(),
+            "gju" => Self::gujari(),
+            "hno" => Self::northern_hindko(),
+            "dty" => Self::dotyali(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -778,8 +788,8 @@ impl LanguageProfile {
             "asa", "rof", "jmc", "lag", "lgg", "lun", "tuv", "adh", "alz", "kdi", "lue", "yav",
             "bss", "bfd", "bkm", "swb", "wni", "wlc", "saq", "vun", "rwk", "mgo", "agq", "nnh",
             "jgo", "ybb", "bbj", "kjp", "blk", "rki", "cfm", "tcz", "njm", "njo", "nsm", "nmf",
-            "njh", "ljp", "mui", "btd", "bts", "btm", "sda", "krj", "msb", "sgd", "ami", "ha",
-            "eo",
+            "njh", "ljp", "mui", "btd", "bts", "btm", "sda", "krj", "msb", "sgd", "ami", "bra",
+            "bjj", "wbr", "lmn", "sjp", "rkt", "ctg", "gju", "hno", "dty", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15775,6 +15785,56 @@ impl LanguageProfile {
     /// Amis (`ami`): Formosan/Austronesian SVO in Latin script.
     pub fn amis() -> Self {
         Self::medefaidrin()
+    }
+
+    /// Braj (`bra`): Indo-Aryan/Indo-European SOV in Latin script.
+    pub fn braj() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Kanauji (`bjj`): Indo-Aryan/Indo-European SOV in Latin script.
+    pub fn kanauji() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Wagdi (`wbr`): Indo-Aryan/Indo-European SOV in Latin script.
+    pub fn wagdi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Lambadi (`lmn`): Indo-Aryan/Indo-European SOV in Latin script.
+    pub fn lambadi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Surjapuri (`sjp`): Indo-Aryan/Indo-European SOV in Latin script.
+    pub fn surjapuri() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Rangpuri (`rkt`): Indo-Aryan/Indo-European SOV in Latin script.
+    pub fn rangpuri() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Chittagonian (`ctg`): Indo-Aryan/Indo-European SOV in Latin script.
+    pub fn chittagonian() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Gujari (`gju`): Indo-Aryan/Indo-European SOV in Latin script.
+    pub fn gujari() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Northern Hindko (`hno`): Indo-Aryan/Indo-European SOV in Latin script.
+    pub fn northern_hindko() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Dotyali (`dty`): Indo-Aryan/Indo-European SOV in Latin script.
+    pub fn dotyali() -> Self {
+        Self::old_hungarian()
     }
 }
 

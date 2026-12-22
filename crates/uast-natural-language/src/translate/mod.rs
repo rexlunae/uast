@@ -1405,6 +1405,7 @@ impl Translator {
                                     | "uast:must_modal"
                                     | "uast:may_modal"
                                     | "uast:need_modal"
+                                    | "uast:should_modal"
                                     | "uast:prohibit_modal"
                                     | "uast:lack_obligation_modal"
                             )
@@ -4216,13 +4217,14 @@ impl Translator {
                                             c.as_str(),
                                             "uast:may_modal"
                                                 | "uast:need_modal"
+                                                | "uast:should_modal"
                                                 | "uast:lack_obligation_modal"
                                         )
                                     }))
                                     || (from_base == "ru"
                                         && to_base != "ru"
                                         && dep.lemma.as_deref().is_some_and(|l| {
-                                            matches!(l, "можно" | "нельзя" | "нужно")
+                                            matches!(l, "можно" | "нельзя" | "нужно" | "следует")
                                         })
                                         || (from_base == "ru"
                                             && to_base != "ru"
@@ -4231,6 +4233,7 @@ impl Translator {
                                                     c.as_str(),
                                                     "uast:may_modal"
                                                         | "uast:need_modal"
+                                                        | "uast:should_modal"
                                                         | "uast:prohibit_modal"
                                                         | "uast:lack_obligation_modal"
                                                 )
@@ -4975,6 +4978,7 @@ impl Translator {
                                     "uast:must_modal"
                                         | "uast:may_modal"
                                         | "uast:need_modal"
+                                        | "uast:should_modal"
                                         | "uast:prohibit_modal"
                                         | "uast:lack_obligation_modal"
                                         | "uast:may_not_ambiguous"
@@ -5876,6 +5880,7 @@ impl Translator {
                                         "uast:must_modal"
                                             | "uast:prohibit_modal"
                                             | "uast:may_modal"
+                                            | "uast:should_modal"
                                             | "uast:want"
                                             | "uast:must"
                                             | "uast:need"
@@ -10228,10 +10233,9 @@ impl Translator {
                     out.words.iter().any(|dep| {
                         dep.head == Some(idx)
                             && dep.relation.relation == UniversalRelation::Aux
-                            && dep
-                                .lemma
-                                .as_deref()
-                                .is_some_and(|l| matches!(l, "можно" | "нельзя" | "нужно"))
+                            && dep.lemma.as_deref().is_some_and(|l| {
+                                matches!(l, "можно" | "нельзя" | "нужно" | "следует")
+                            })
                     })
                 })
                 .collect()
