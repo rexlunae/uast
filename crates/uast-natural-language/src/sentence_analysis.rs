@@ -1081,7 +1081,13 @@ impl SentenceAnalysis {
                     || (feature.name == FeatureName::POLARITY
                         && (has_neg_advmod[word_idx] || has_without_mark[word_idx]))
                     || (feature.name == FeatureName::TENSE
-                        && (has_aux_or_cop_tense[word_idx] || is_cnd_word || under_modal_aux))
+                        && (has_aux_or_cop_tense[word_idx]
+                            || is_cnd_word
+                            || under_modal_aux
+                            || word
+                                .features
+                                .iter()
+                                .any(|f| f.has(&FeatureName::MOOD, &FeatureValue::IMP))))
                     || (feature.name == FeatureName::MOOD && under_modal_aux)
                     || (matches!(feature.name.as_str(), "Person" | "Number" | "Gender")
                         && matches!(word.upos, UPos::Verb | UPos::Aux)

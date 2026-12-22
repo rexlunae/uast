@@ -598,6 +598,16 @@ impl LanguageProfile {
             "mam" => Self::mam(),
             "kek" => Self::kekchi(),
             "cak" => Self::kaqchikel(),
+            "lhu" => Self::lahu(),
+            "ahk" => Self::akha(),
+            "miq" => Self::miskito(),
+            "cni" => Self::ashaninka(),
+            "agr" => Self::aguaruna(),
+            "gym" => Self::ngabere(),
+            "yrl" => Self::nheengatu(),
+            "quh" => Self::south_bolivian_quechua(),
+            "ayr" => Self::central_aymara(),
+            "gug" => Self::paraguayan_guarani(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -648,8 +658,8 @@ impl LanguageProfile {
             "lua", "vmw", "yao", "kln", "bgq", "mup", "bhb", "bs", "pnb", "rwr", "kru", "gon",
             "dag", "bin", "xog", "loz", "ksw", "toi", "nyo", "mas", "gaa", "kac", "brx", "grt",
             "trp", "cnh", "ndc", "nzi", "ttj", "guz", "dav", "gur", "kcg", "ann", "pwo", "ibb",
-            "kqn", "mdh", "mrw", "tsg", "gor", "nia", "tzo", "tzh", "mam", "kek", "cak", "ha",
-            "eo",
+            "kqn", "mdh", "mrw", "tsg", "gor", "nia", "tzo", "tzh", "mam", "kek", "cak", "lhu",
+            "ahk", "miq", "cni", "agr", "gym", "yrl", "quh", "ayr", "gug", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15005,6 +15015,56 @@ impl LanguageProfile {
 
     /// Kaqchikel (`cak`): Mayan SVO in Latin script.
     pub fn kaqchikel() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Lahu (`lhu`): Tibeto-Burman (Sino-Tibetan) in Latin script.
+    pub fn lahu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Akha (`ahk`): Tibeto-Burman (Sino-Tibetan) in Latin script.
+    pub fn akha() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Miskito (`miq`): Misumalpan in Latin script.
+    pub fn miskito() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Asháninka (`cni`): Arawakan in Latin script.
+    pub fn ashaninka() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Aguaruna (`agr`): Chicham (Jivaroan) in Latin script.
+    pub fn aguaruna() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ngäbere (`gym`): Chibchan in Latin script.
+    pub fn ngabere() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nheengatu (`yrl`): Tupian in Latin script.
+    pub fn nheengatu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// South Bolivian Quechua (`quh`): Quechuan in Latin script.
+    pub fn south_bolivian_quechua() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Central Aymara (`ayr`): Aymaran in Latin script.
+    pub fn central_aymara() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Paraguayan Guaraní (`gug`): Tupian in Latin script.
+    pub fn paraguayan_guarani() -> Self {
         Self::medefaidrin()
     }
 }

@@ -295,7 +295,7 @@ fn validate_japanese_features(features: &[Feature], allow_verb_only: bool) -> bo
                 .all(|v| matches!(v.as_str(), "Infm" | "Form")),
             "Mood" => f.values.iter().all(|v| {
                 if allow_verb_only {
-                    matches!(v.as_str(), "Ind" | "Int" | "Pot" | "Cnd" | "Des")
+                    matches!(v.as_str(), "Ind" | "Int" | "Pot" | "Cnd" | "Des" | "Imp")
                 } else {
                     matches!(v.as_str(), "Ind" | "Int" | "Cnd")
                 }
@@ -408,6 +408,7 @@ fn inflect_verb(lemma: &str, features: &[Feature]) -> Option<String> {
     let pot = feature_has(features, "Mood", "Pot");
     let cnd = feature_has(features, "Mood", "Cnd");
     let des = feature_has(features, "Mood", "Des");
+    let imp = feature_has(features, "Mood", "Imp");
     let conv = feature_has(features, "VerbForm", "Conv");
     let perf = feature_has(features, "Aspect", "Perf");
     let prog = feature_has(features, "Aspect", "Prog");
@@ -415,9 +416,45 @@ fn inflect_verb(lemma: &str, features: &[Feature]) -> Option<String> {
     let cau = feature_has(features, "Voice", "Cau");
 
     // Plain non-past citation form.
-    if !neg && !past && !polite && !pot && !cnd && !des && !conv && !perf && !prog && !pass && !cau
+    if !neg
+        && !past
+        && !polite
+        && !pot
+        && !cnd
+        && !des
+        && !imp
+        && !conv
+        && !perf
+        && !prog
+        && !pass
+        && !cau
     {
         return Some(lemma.to_string());
+    }
+
+    // Plain imperative (`読め`/`見ろ`/`行け`/`しろ`/`来い`) and negative
+    // prohibitive (`読むな`/`見るな`/`行くな`/`するな`/`来るな`).
+    if imp {
+        if past || polite || pot || cnd || des || conv || perf || prog || pass || cau {
+            return None;
+        }
+        if neg {
+            return Some(format!("{lemma}な"));
+        }
+        let form = match class {
+            VerbClass::Suru => format!("{stem}しろ"),
+            VerbClass::Kuru => {
+                if lemma.starts_with('来') {
+                    "来い".to_string()
+                } else {
+                    "こい".to_string()
+                }
+            }
+            VerbClass::Iku => format!("{stem}け"),
+            VerbClass::Ichidan => format!("{stem}ろ"),
+            VerbClass::Godan(row) => format!("{stem}{}", row.e()),
+        };
+        return Some(form);
     }
 
     // Special case: `ある` plain negative (`ない`/`なかった`/`なくて`/`なければ`).
@@ -841,6 +878,8 @@ fn deinflect_irregular(surface: &str, out: &mut Vec<Deinflected>) {
         ("された", &["Voice=Pass", "Tense=Past"]),
         ("させる", &["Voice=Cau", "Tense=Pres"]),
         ("させた", &["Voice=Cau", "Tense=Past"]),
+        ("しろ", &["Mood=Imp"]),
+        ("するな", &["Mood=Imp", "Polarity=Neg"]),
     ];
     for &(ending, specs) in SURU_FORMS {
         if let Some(prefix) = surface.strip_suffix(ending)
@@ -934,6 +973,10 @@ fn deinflect_irregular(surface: &str, out: &mut Vec<Deinflected>) {
             "くる",
             &["Aspect=Prog", "Polarity=Neg", "Tense=Pres"],
         ),
+        ("来い", "来る", &["Mood=Imp"]),
+        ("来るな", "来る", &["Mood=Imp", "Polarity=Neg"]),
+        ("こい", "くる", &["Mood=Imp"]),
+        ("くるな", "くる", &["Mood=Imp", "Polarity=Neg"]),
     ];
     for &(form, lemma, specs) in KURU_FORMS {
         if surface == form {
@@ -1532,6 +1575,51 @@ fn deinflect_verb(surface: &str, out: &mut Vec<Deinflected>) {
             }
         }
     }
+
+    // 6. Plain imperative (`読め`/`見ろ`/`行け`) and negative prohibitive
+    //    (`読むな`/`見るな`/`行くな`).
+    if let Some(lemma) = surface.strip_suffix('な')
+        && !lemma.is_empty()
+    {
+        push_verified(
+            out,
+            surface,
+            lemma.to_string(),
+            UPos::Verb,
+            vec![feat("Mood=Imp"), feat("Polarity=Neg")],
+            lemma.len(),
+        );
+    }
+    if let Some(stem) = surface.strip_suffix('ろ')
+        && !stem.is_empty()
+    {
+        push_verified(
+            out,
+            surface,
+            format!("{stem}る"),
+            UPos::Verb,
+            vec![feat("Mood=Imp")],
+            stem.len(),
+        );
+    }
+    if let Some(last) = surface.chars().last() {
+        let base = &surface[..surface.len() - last.len_utf8()];
+        if !base.is_empty() {
+            let imp = vec![feat("Mood=Imp")];
+            for row in GodanRow::ALL {
+                if row.e() == last {
+                    push_verified(
+                        out,
+                        surface,
+                        format!("{base}{}", row.u()),
+                        UPos::Verb,
+                        imp.clone(),
+                        base.len(),
+                    );
+                }
+            }
+        }
+    }
 }
 
 fn deinflect_potential_stem(
@@ -1932,6 +2020,36 @@ mod tests {
             "deinflect(あらず) must recover ある (Polarity=Neg|VerbForm=Conv): {arazu:?}"
         );
 
+        // Plain imperative (`読め`/`見ろ`/`食べろ`/`行け`/`しろ`/`来い`) and
+        // negative prohibitive (`読むな`/`見るな`/`するな`/`来るな`) roundtrip cleanly.
+        for &(lemma, specs, expected) in &[
+            ("読む", &["Mood=Imp"][..], "読め"),
+            ("見る", &["Mood=Imp"][..], "見ろ"),
+            ("食べる", &["Mood=Imp"][..], "食べろ"),
+            ("行く", &["Mood=Imp"][..], "行け"),
+            ("する", &["Mood=Imp"][..], "しろ"),
+            ("来る", &["Mood=Imp"][..], "来い"),
+            ("読む", &["Mood=Imp", "Polarity=Neg"][..], "読むな"),
+            ("見る", &["Mood=Imp", "Polarity=Neg"][..], "見るな"),
+            ("する", &["Mood=Imp", "Polarity=Neg"][..], "するな"),
+            ("来る", &["Mood=Imp", "Polarity=Neg"][..], "来るな"),
+        ] {
+            let features: Vec<Feature> = specs.iter().map(|s| feat(s)).collect();
+            assert_eq!(
+                inflect(lemma, UPos::Verb, &features).as_deref(),
+                Some(expected)
+            );
+            let back = deinflect(expected);
+            assert!(
+                back.iter().any(|c| {
+                    c.lemma == lemma
+                        && c.upos == UPos::Verb
+                        && features.iter().all(|f| c.features.contains(f))
+                }),
+                "deinflect({expected}) did not recover {lemma} with {specs:?}: {back:?}"
+            );
+        }
+
         // Unsupported feature combinations must return `None` rather than
         // silently omitting a requested distinction.
         for &(lemma, upos, specs) in &[
@@ -1939,7 +2057,8 @@ mod tests {
             ("読む", UPos::Verb, &["Mood=Cnd", "Polite=Form"][..]),
             ("読む", UPos::Verb, &["Aspect=Perf", "Polarity=Neg"][..]),
             ("読む", UPos::Verb, &["Voice=Pass", "Mood=Pot"][..]),
-            ("読む", UPos::Verb, &["Mood=Imp"][..]),
+            ("読む", UPos::Verb, &["Mood=Sub"][..]),
+            ("読む", UPos::Verb, &["Mood=Imp", "Tense=Past"][..]),
             ("読む", UPos::Verb, &["Tense=Fut"][..]),
             ("読む", UPos::Verb, &["VerbForm=Inf"][..]),
             ("大きい", UPos::Adj, &["Mood=Cnd", "Tense=Past"][..]),

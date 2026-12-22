@@ -1019,6 +1019,30 @@ impl<'a> Chunker<'a> {
                 .clone()
                 .unwrap_or_else(|| form.clone());
             if has_neg {
+                // In Spanish, a subjectless negated 2nd-person present
+                // subjunctive main verb (`No leas el libro!`, `No comas la
+                // manzana!`, `No abras la puerta!`) is the standard negative
+                // imperative (prohibitive) and normalizes to `Mood=Imp`.
+                let is_es_neg_sub_imp = language.as_str().split('-').next() == Some("es")
+                    && analysis.words[root_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::MOOD, &FeatureValue::SUB))
+                    && analysis.words[root_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::PERSON, &FeatureValue::SECOND))
+                    && analysis.words[root_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::TENSE, &FeatureValue::PRES))
+                    && !analysis.words.iter().any(|dep| {
+                        dep.head == Some(root_idx)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Nsubj | UniversalRelation::Csubj
+                            )
+                    });
                 // In languages whose affirmative imperative form is forbidden
                 // under negation (e.g. Spanish `no lee` = 3sg indicative, not
                 // negative imperative `no leas`), narrow a `Mood=Imp,Ind` verb
@@ -1026,7 +1050,14 @@ impl<'a> Chunker<'a> {
                 let has_imp = analysis.words[root_idx].features.iter().any(|f| {
                     f.name == FeatureName::MOOD && f.values.iter().any(|v| v.as_str() == "Imp")
                 });
-                if has_imp
+                if is_es_neg_sub_imp {
+                    analysis.words[root_idx]
+                        .features
+                        .retain(|f| f.name != FeatureName::MOOD && f.name != FeatureName::TENSE);
+                    analysis.words[root_idx]
+                        .features
+                        .push(Feature::new(FeatureName::MOOD, FeatureValue::IMP));
+                } else if has_imp
                     && matches!(language.as_str().split('-').next(), Some("es" | "ca"))
                     && let Some(ind_features) = self.catalog.lexicon.iter().find_map(|entry| {
                         (entry.language.is_compatible_with(language)
@@ -1781,6 +1812,30 @@ impl<'a> Chunker<'a> {
                 .clone()
                 .unwrap_or_else(|| form.clone());
             if has_neg {
+                // In Spanish, a subjectless negated 2nd-person present
+                // subjunctive main verb (`No leas el libro!`, `No comas la
+                // manzana!`, `No abras la puerta!`) is the standard negative
+                // imperative (prohibitive) and normalizes to `Mood=Imp`.
+                let is_es_neg_sub_imp = language.as_str().split('-').next() == Some("es")
+                    && analysis.words[root_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::MOOD, &FeatureValue::SUB))
+                    && analysis.words[root_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::PERSON, &FeatureValue::SECOND))
+                    && analysis.words[root_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::TENSE, &FeatureValue::PRES))
+                    && !analysis.words.iter().any(|dep| {
+                        dep.head == Some(root_idx)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Nsubj | UniversalRelation::Csubj
+                            )
+                    });
                 // In languages whose affirmative imperative form is forbidden
                 // under negation (e.g. Spanish `no lee` = 3sg indicative, not
                 // negative imperative `no leas`), narrow a `Mood=Imp,Ind` verb
@@ -1788,7 +1843,14 @@ impl<'a> Chunker<'a> {
                 let has_imp = analysis.words[root_idx].features.iter().any(|f| {
                     f.name == FeatureName::MOOD && f.values.iter().any(|v| v.as_str() == "Imp")
                 });
-                if has_imp
+                if is_es_neg_sub_imp {
+                    analysis.words[root_idx]
+                        .features
+                        .retain(|f| f.name != FeatureName::MOOD && f.name != FeatureName::TENSE);
+                    analysis.words[root_idx]
+                        .features
+                        .push(Feature::new(FeatureName::MOOD, FeatureValue::IMP));
+                } else if has_imp
                     && matches!(language.as_str().split('-').next(), Some("es" | "ca"))
                     && let Some(ind_features) = self.catalog.lexicon.iter().find_map(|entry| {
                         (entry.language.is_compatible_with(language)
@@ -6160,6 +6222,24 @@ impl<'a> Chunker<'a> {
                     }
                 }
                 self.license_aux_complement(words, nodes, copula, verb, language)?;
+                if subject.is_none()
+                    && has_post_modal_neg
+                    && words[copula]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:do_aux")
+                {
+                    nodes[copula].features =
+                        vec![Feature::new(FeatureName::MOOD, FeatureValue::IMP)];
+                    nodes[verb].features.retain(|f| {
+                        f.name != FeatureName::VERB_FORM
+                            && f.name != FeatureName::TENSE
+                            && f.name != FeatureName::MOOD
+                    });
+                    nodes[verb]
+                        .features
+                        .push(Feature::new(FeatureName::MOOD, FeatureValue::IMP));
+                }
                 self.attach(nodes, copula, verb, UniversalRelation::Aux);
                 if let Some(cnd_idx) = post_copula_cnd {
                     self.attach(nodes, cnd_idx, verb, UniversalRelation::Aux);

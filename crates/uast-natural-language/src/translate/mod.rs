@@ -880,17 +880,6 @@ impl Translator {
                     && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
                 {
                     drop_dummy_do.insert(idx);
-                    let mut carried: Vec<Feature> = word
-                        .features
-                        .iter()
-                        .filter(|f| f.name == FeatureName::TENSE)
-                        .cloned()
-                        .collect();
-                    // Resolve Person/Number from the clause's subject rather
-                    // than from ambiguous surface `do` (which matches 1st, 2nd,
-                    // and plural 3rd person). Only fall back to `do`'s own
-                    // features when the surface spelling unambiguously fixes
-                    // them (`does` -> 3rd singular).
                     let subject_idx = out.words.iter().position(|dep| {
                         dep.head == Some(head)
                             && matches!(
@@ -898,24 +887,55 @@ impl Translator {
                                 UniversalRelation::Nsubj | UniversalRelation::Csubj
                             )
                     });
-                    let (mut subj_person, mut subj_number) = subject_idx
-                        .map(|idx| subject_agreement(&out.words, idx, from, &self.source_lexicon))
-                        .unwrap_or((None, None));
-                    if word.form.eq_ignore_ascii_case("does") {
-                        if subj_person.is_none() {
-                            subj_person =
-                                Some(Feature::new(FeatureName::PERSON, FeatureValue::THIRD));
+                    let is_imp_do = subject_idx.is_none()
+                        && (word
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::MOOD, &FeatureValue::IMP))
+                            || out.words[head]
+                                .features
+                                .iter()
+                                .any(|f| f.has(&FeatureName::MOOD, &FeatureValue::IMP)));
+                    let mut carried: Vec<Feature> = if is_imp_do {
+                        vec![
+                            Feature::new(FeatureName::MOOD, FeatureValue::IMP),
+                            Feature::new(FeatureName::PERSON, FeatureValue::SECOND),
+                            Feature::new(FeatureName::NUMBER, FeatureValue::SING),
+                        ]
+                    } else {
+                        word.features
+                            .iter()
+                            .filter(|f| f.name == FeatureName::TENSE)
+                            .cloned()
+                            .collect()
+                    };
+                    if !is_imp_do {
+                        // Resolve Person/Number from the clause's subject rather
+                        // than from ambiguous surface `do` (which matches 1st, 2nd,
+                        // and plural 3rd person). Only fall back to `do`'s own
+                        // features when the surface spelling unambiguously fixes
+                        // them (`does` -> 3rd singular).
+                        let (mut subj_person, mut subj_number) = subject_idx
+                            .map(|idx| {
+                                subject_agreement(&out.words, idx, from, &self.source_lexicon)
+                            })
+                            .unwrap_or((None, None));
+                        if word.form.eq_ignore_ascii_case("does") {
+                            if subj_person.is_none() {
+                                subj_person =
+                                    Some(Feature::new(FeatureName::PERSON, FeatureValue::THIRD));
+                            }
+                            if subj_number.is_none() {
+                                subj_number =
+                                    Some(Feature::new(FeatureName::NUMBER, FeatureValue::SING));
+                            }
                         }
-                        if subj_number.is_none() {
-                            subj_number =
-                                Some(Feature::new(FeatureName::NUMBER, FeatureValue::SING));
+                        if let Some(person) = subj_person {
+                            carried.push(person);
                         }
-                    }
-                    if let Some(person) = subj_person {
-                        carried.push(person);
-                    }
-                    if let Some(number) = subj_number {
-                        carried.push(number);
+                        if let Some(number) = subj_number {
+                            carried.push(number);
+                        }
                     }
                     if !carried.is_empty() {
                         carried_from_do.insert(head, carried);
@@ -2402,6 +2422,7 @@ impl Translator {
                                 matches!(
                                     c.as_str(),
                                     "uast:in"
+                                        | "uast:on"
                                         | "uast:with"
                                         | "uast:under"
                                         | "uast:behind"
@@ -5406,6 +5427,63 @@ impl Translator {
             decrement_loss(&mut losses, &FeatureName::POLARITY);
         }
 
+        // Imperative agreement & Spanish negative imperative (`Mood=Sub`):
+        // languages whose imperative does not carry Person/Number (Japanese
+        // `読め`/`読むな`, Esperanto `Legu`/`Ne legu`) supply default 2sg
+        // when targeting a language that inflects Person/Number on imperatives;
+        // Spanish negative imperatives (`No leas el libro!`, `No comas la
+        // manzana!`) lower `Mood=Imp` + negation to 2sg present subjunctive.
+        for verb_idx in 0..out.words.len() {
+            let is_imp_verb = out.words[verb_idx].upos == UPos::Verb
+                && out.words[verb_idx]
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::MOOD, &FeatureValue::IMP));
+            if !is_imp_verb {
+                continue;
+            }
+            out.words[verb_idx]
+                .features
+                .retain(|f| f.name != FeatureName::TENSE);
+            if target.inflects.contains(&FeatureName::PERSON)
+                && !out.words[verb_idx]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::PERSON)
+            {
+                out.words[verb_idx]
+                    .features
+                    .push(Feature::new(FeatureName::PERSON, FeatureValue::SECOND));
+            }
+            if target.inflects.contains(&FeatureName::NUMBER)
+                && !out.words[verb_idx]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::NUMBER)
+            {
+                out.words[verb_idx]
+                    .features
+                    .push(Feature::new(FeatureName::NUMBER, FeatureValue::SING));
+            }
+            if to_base == "es" {
+                let is_negated = out.words.iter().any(|dep| {
+                    dep.head == Some(verb_idx)
+                        && dep.relation.relation == UniversalRelation::Advmod
+                        && (dep.concept.as_ref() == Some(&not_concept)
+                            || dep.features.contains(&neg_feature))
+                });
+                if is_negated {
+                    out.words[verb_idx]
+                        .features
+                        .retain(|f| f.name != FeatureName::MOOD && f.name != FeatureName::TENSE);
+                    out.words[verb_idx]
+                        .features
+                        .push(Feature::new(FeatureName::MOOD, FeatureValue::SUB));
+                    out.words[verb_idx].features.push(pres_feature.clone());
+                }
+            }
+        }
+
         // Structural insertion 2b: French bipartite negation (`ne ... pas`).
         // Whenever a clause head carries a post-verbal negation `pas`
         // (`uast:not`) without a pre-verbal clitic `ne` (`uast:not_pre`),
@@ -7792,10 +7870,7 @@ impl Translator {
                     let do_features = if verb_is_past {
                         vec![past_feature.clone()]
                     } else if is_imperative && subject_idx.is_none() {
-                        vec![
-                            pres_feature.clone(),
-                            Feature::new(FeatureName::PERSON, FeatureValue::SECOND),
-                        ]
+                        vec![Feature::new(FeatureName::MOOD, FeatureValue::IMP)]
                     } else {
                         let subj_idx = subject_idx.expect("non-imperative subject checked above");
                         let subj = &out.words[subj_idx];
@@ -10776,14 +10851,15 @@ fn japanese_loc_exist_animacy(
         | "uast:butter" | "uast:market" | "uast:shop" | "uast:boat" | "uast:rain" | "uast:ice"
         | "uast:glass" | "uast:knife" | "uast:plate" | "uast:ring" | "uast:coat" | "uast:shoe"
         | "uast:lake" | "uast:hill" | "uast:field" | "uast:seed" | "uast:root" | "uast:branch"
-        | "uast:wing" | "uast:feather" | "uast:cup" | "uast:chair" | "uast:wall" | "uast:grass"
-        | "uast:leaf" | "uast:cloud" | "uast:song" | "uast:story" | "uast:road" | "uast:name"
-        | "uast:fire" | "uast:snow" | "uast:wind" | "uast:sky" | "uast:earth" | "uast:sun"
-        | "uast:moon" | "uast:star" | "uast:hand" | "uast:eye" | "uast:heart" | "uast:head"
-        | "uast:face" | "uast:year" | "uast:week" | "uast:evening" | "uast:dream" | "uast:ship"
-        | "uast:island" | "uast:country" | "uast:gold" | "uast:silver" | "uast:iron"
-        | "uast:paper" | "uast:day" | "uast:night" | "uast:time" | "uast:word" | "uast:voice"
-        | "uast:question" | "uast:line" => Some(false),
+        | "uast:wing" | "uast:feather" | "uast:floor" | "uast:roof" | "uast:lamp"
+        | "uast:pillow" | "uast:mirror" | "uast:box" | "uast:bag" | "uast:bell" | "uast:cup"
+        | "uast:chair" | "uast:wall" | "uast:grass" | "uast:leaf" | "uast:cloud" | "uast:song"
+        | "uast:story" | "uast:road" | "uast:name" | "uast:fire" | "uast:snow" | "uast:wind"
+        | "uast:sky" | "uast:earth" | "uast:sun" | "uast:moon" | "uast:star" | "uast:hand"
+        | "uast:eye" | "uast:heart" | "uast:head" | "uast:face" | "uast:year" | "uast:week"
+        | "uast:evening" | "uast:dream" | "uast:ship" | "uast:island" | "uast:country"
+        | "uast:gold" | "uast:silver" | "uast:iron" | "uast:paper" | "uast:day" | "uast:night"
+        | "uast:time" | "uast:word" | "uast:voice" | "uast:question" | "uast:line" => Some(false),
         _ => None,
     }
 }

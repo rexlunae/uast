@@ -54,6 +54,8 @@ impl FeatureValue {
     pub const IMP: Self = Self::known("Imp");
     /// `Mood=Cnd`: conditional mood.
     pub const CND: Self = Self::known("Cnd");
+    /// `Mood=Sub`: subjunctive mood.
+    pub const SUB: Self = Self::known("Sub");
     /// `Tense=Pres`: present tense.
     pub const PRES: Self = Self::known("Pres");
     /// `Tense=Past`: past tense.
