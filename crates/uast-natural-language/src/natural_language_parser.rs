@@ -554,6 +554,8 @@ fn hypothesis_rationale(
                     | WritingSystem::Georgian
                     | WritingSystem::TaiTham
                     | WritingSystem::Mongolian
+                    | WritingSystem::Phoenician
+                    | WritingSystem::OldTurkic
             )
     });
     if unique.count() > 0

@@ -143,9 +143,9 @@ fn french_indirect_ce_que_and_ce_qui_transfer_across_six_languages() {
     );
     let en_direct_what_subj =
         SentenceAnalysis::read("What sees the house?", &en).expect("reads What sees the house?");
-    assert!(
-        en_direct_what_subj.realize(&en, &fr, &[]).is_err(),
-        "French direct subject `what` (`qu'est-ce qui`) must stay honestly refused"
+    assert_eq!(
+        en_direct_what_subj.realize(&en, &fr, &[]).expect("en->fr"),
+        "Qu'est-ce qui voit la maison?"
     );
 }
 

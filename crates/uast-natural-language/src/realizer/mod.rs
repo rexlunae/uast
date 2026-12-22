@@ -419,13 +419,22 @@ impl<'a> Realizer<'a> {
                                 )
                         });
                     let has_direct_wh_obj = (lang_base_pre != "fr" || is_direct_question)
-                        && analysis.words.iter().any(|dep| {
+                        && analysis.words.iter().enumerate().any(|(dep_idx, dep)| {
                             dep.head == Some(v_idx)
                                 && dep.relation.relation == UniversalRelation::Obj
                                 && dep.features.iter().any(|f| {
                                     f.name == FeatureName::PRON_TYPE
                                         && f.values.iter().any(|v| v.as_str() == "Int")
                                 })
+                                && !(lang_base_pre == "fr"
+                                    && analysis.words.iter().any(|expl| {
+                                        expl.head == Some(dep_idx)
+                                            && expl.relation.relation == UniversalRelation::Expl
+                                            && expl
+                                                .concept
+                                                .as_ref()
+                                                .is_some_and(|c| c.as_str() == "uast:quest_ce_expl")
+                                    }))
                         });
                     let has_xcomp_wh_obj = is_direct_question
                         && analysis.words.iter().any(|dep| {
@@ -2660,6 +2669,9 @@ impl<'a> Realizer<'a> {
                         | "krl"
                         | "vep"
                         | "liv"
+                        | "izh"
+                        | "vot"
+                        | "olo"
                         | "se"
                         | "smn"
                         | "sma"
@@ -2690,7 +2702,7 @@ impl<'a> Realizer<'a> {
                     uast_core::Feature::new(FeatureName::POLARITY, uast_core::FeatureValue::NEG);
                 let is_finnic = matches!(
                     language.as_str().split('-').next(),
-                    Some("fi" | "et" | "krl" | "vep" | "liv")
+                    Some("fi" | "et" | "krl" | "vep" | "liv" | "izh" | "vot" | "olo")
                 );
                 let is_uralic_connegative = is_finnic
                     || matches!(

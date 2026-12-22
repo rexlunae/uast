@@ -2274,6 +2274,34 @@ impl<'a> Chunker<'a> {
                     continue;
                 }
             }
+            // French hyphenated periphrastic `qu'est-ce`: the tokenizer splits
+            // `Qu'est-ce` into `["Qu'est", "-", "ce"]` because `-` is a symbol.
+            // Recombine contiguous `qu'est` + `-` + `ce` into one lexicon word.
+            if language.as_str().split('-').next() == Some("fr")
+                && *kind == TokenKind::Word
+                && matches!(form.to_lowercase().as_str(), "qu'est" | "qu\u{2019}est")
+                && let Some((hyphen, TokenKind::Symbol, hyphen_span)) = tokens.get(tok_idx)
+                && hyphen == "-"
+                && span.end == hyphen_span.start
+                && let Some((ce_form, TokenKind::Word, ce_span)) = tokens.get(tok_idx + 1)
+                && ce_form.eq_ignore_ascii_case("ce")
+                && hyphen_span.end == ce_span.start
+            {
+                let combined = format!("{form}-{ce_form}");
+                let merged_span = Span {
+                    start: span.start,
+                    end: ce_span.end,
+                };
+                let is_first = words.is_empty();
+                words.push(self.word_candidates_at(
+                    &combined,
+                    language,
+                    Some(merged_span),
+                    is_first,
+                )?);
+                tok_idx += 2;
+                continue;
+            }
             if *kind != TokenKind::Word {
                 return Err(LanguageError::new(format!(
                     "{form:?} is not a word, so it cannot be read as one"
@@ -2505,11 +2533,11 @@ impl<'a> Chunker<'a> {
             let is_first = words.is_empty();
             words.push(self.word_candidates_at(form, language, Some(*span), is_first)?);
         }
-        // French indirect `what` (`ce que` / `ce qui`) contextual disambiguation:
-        // - `ce` takes `uast:ce_expl` ONLY immediately before `que`/`qui`, and
-        //   never before nouns (`ce livre` stays demonstrative `Det`).
-        // - `qui` takes `uast:what` ONLY immediately after `ce` (`ce qui`), while
-        //   bare `qui` stays `uast:who` / relative pronoun.
+        // French `what` (`ce que`/`ce qui` indirect, `qu'est-ce que`/`qu'est-ce qui` direct)
+        // contextual disambiguation:
+        // - `ce` takes `uast:ce_expl` ONLY immediately before `que`/`qui`.
+        // - `qu'est-ce` takes `uast:quest_ce_expl` ONLY immediately before `que`/`qui`.
+        // - `qui` takes `uast:what` ONLY immediately after `ce` or `qu'est-ce`.
         if language.as_str().split('-').next() == Some("fr") {
             let forms_lower: Vec<String> = words
                 .iter()
@@ -2521,6 +2549,7 @@ impl<'a> Chunker<'a> {
                 })
                 .collect();
             for i in 0..words.len() {
+                let is_qce = |s: &str| matches!(s, "qu'est-ce" | "qu\u{2019}est-ce");
                 if forms_lower[i] == "ce" {
                     let before_que_or_qui = forms_lower
                         .get(i + 1)
@@ -2538,9 +2567,17 @@ impl<'a> Chunker<'a> {
                                 .is_some_and(|c| c.as_str() == "uast:ce_expl")
                         });
                     }
+                } else if is_qce(&forms_lower[i]) {
+                    let before_que_or_qui = forms_lower
+                        .get(i + 1)
+                        .is_some_and(|next| matches!(next.as_str(), "que" | "qui"));
+                    if !before_que_or_qui {
+                        words[i].clear();
+                    }
                 } else if forms_lower[i] == "qui" {
-                    let after_ce = i > 0 && forms_lower[i - 1] == "ce";
-                    if after_ce {
+                    let after_ce_or_qce =
+                        i > 0 && (forms_lower[i - 1] == "ce" || is_qce(&forms_lower[i - 1]));
+                    if after_ce_or_qce {
                         words[i].retain(|w| {
                             w.concept
                                 .as_ref()
@@ -2553,7 +2590,10 @@ impl<'a> Chunker<'a> {
                                 .is_some_and(|c| c.as_str() == "uast:what")
                         });
                     }
-                } else if forms_lower[i] == "que" && i > 0 && forms_lower[i - 1] == "ce" {
+                } else if forms_lower[i] == "que"
+                    && i > 0
+                    && (forms_lower[i - 1] == "ce" || is_qce(&forms_lower[i - 1]))
+                {
                     words[i].retain(|w| {
                         w.concept
                             .as_ref()
@@ -3492,6 +3532,34 @@ impl<'a> Chunker<'a> {
             }
             return Ok(root);
         }
+        // Direct French `qu'est-ce qui` / `qu'est-ce que` (`Qu'est-ce qui voit
+        // la maison?`, `Qu'est-ce qui est grand?`, `Qu'est-ce que le chien voit?`,
+        // `Qu'est-ce qu'il lit?`): only valid in direct questions (`is_question`).
+        let fr_quest_ce = if with_subject
+            && language.as_str().split('-').next() == Some("fr")
+            && words.get(*at).is_some_and(|w| {
+                w.concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:quest_ce_expl")
+            })
+            && words.get(*at + 1).is_some_and(|w| {
+                w.concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:what")
+            }) {
+            if !is_question {
+                return Err(LanguageError::new(
+                    "French `qu'est-ce qui`/`qu'est-ce que` requires a direct question",
+                ));
+            }
+            let qce = *at;
+            let wh = *at + 1;
+            self.attach(nodes, qce, wh, UniversalRelation::Expl);
+            *at += 1;
+            Some((qce, wh))
+        } else {
+            None
+        };
         let mut leading_int_advs = Vec::new();
         let v2_wh_before_aux = self.profile.order.verb_second
             && words.get(*at).is_some_and(|word| {
@@ -3690,8 +3758,11 @@ impl<'a> Chunker<'a> {
         if with_subject
             && leading_int_advs.is_empty()
             && words.get(*at).is_some_and(is_int_pron_word)
-            && (words.get(*at + 1).is_some_and(is_modal_or_do_aux)
+            && ((words.get(*at + 1).is_some_and(is_modal_or_do_aux)
                 && self.starts_noun_phrase(words, *at + 2))
+                || (fr_quest_ce.is_some()
+                    && words[*at].lemma == "que"
+                    && self.starts_noun_phrase(words, *at + 1)))
         {
             leading_int_obj = Some(*at);
             *at += 1;
@@ -3928,7 +3999,11 @@ impl<'a> Chunker<'a> {
         // Hund?`, `Wem hilft das Kind?`, `Что видит собака?`, `Кого видит
         // собака?`, `Кому помогает ребёнок?`, `Кем управляет человек?`,
         // `Que voit le chien ?`, `¿Qué ve el perro?`, `¿A quién ve el perro?`).
-        if with_subject && leading_int_obj.is_none() && leading_int_advs.is_empty() {
+        if with_subject
+            && leading_int_obj.is_none()
+            && leading_int_advs.is_empty()
+            && fr_quest_ce.is_none()
+        {
             let lang_base = language.as_str().split('-').next().unwrap_or("");
             let es_personal_a_wh = lang_base == "es"
                 && words
@@ -4918,6 +4993,9 @@ impl<'a> Chunker<'a> {
                 )));
             }
             self.attach(nodes, cnd_idx, root, UniversalRelation::Aux);
+        }
+        if fr_quest_ce.is_some() {
+            add_mood_int(&mut nodes[root].features);
         }
 
         // Coordination: a conjunction joins another clause to this one, and
