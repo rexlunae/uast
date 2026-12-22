@@ -2098,14 +2098,20 @@ impl Translator {
                     lex.language.is_compatible_with(to)
                         && lex.upos == Some(UPos::Verb)
                         && lex.concepts.contains(c)
-                        && lex.inflections.iter().any(|inf| {
+                        && (lex.inflections.iter().any(|inf| {
                             inf.features.contains(&voice_pass_feature)
                                 && inf.features.contains(&clause_tense)
                                 && !inf.features.iter().any(|f| {
                                     f.name == FeatureName::VERB_FORM
                                         && f.values.contains(&FeatureValue::PART)
                                 })
-                        })
+                        }) || (to_base == "ja"
+                            && crate::morphologies::japanese_inflect(
+                                &lex.headword,
+                                UPos::Verb,
+                                &[clause_tense.clone(), voice_pass_feature.clone()],
+                            )
+                            .is_some()))
                 })
             });
             let target_has_pass_part = verb_concept.as_ref().is_some_and(|c| {
@@ -2159,19 +2165,21 @@ impl Translator {
                         verb_idx,
                         vec![clause_tense.clone(), voice_pass_feature.clone()],
                     );
-                    for (obl_idx, obl) in out.words.iter().enumerate() {
-                        if obl.head == Some(verb_idx)
-                            && obl.relation.relation == UniversalRelation::Obl
-                        {
-                            for (case_idx, dep) in out.words.iter().enumerate() {
-                                if dep.head == Some(obl_idx)
-                                    && dep.relation.relation == UniversalRelation::Case
-                                    && dep.concept.as_ref() == Some(&by_agent_concept)
-                                    && !(0..out.words.len())
-                                        .any(|j| out.words[j].head == Some(case_idx))
-                                {
-                                    drop_by_agent.insert(case_idx);
-                                    passive_ins_agent_origins.insert(obl_idx);
+                    if to_base != "ja" {
+                        for (obl_idx, obl) in out.words.iter().enumerate() {
+                            if obl.head == Some(verb_idx)
+                                && obl.relation.relation == UniversalRelation::Obl
+                            {
+                                for (case_idx, dep) in out.words.iter().enumerate() {
+                                    if dep.head == Some(obl_idx)
+                                        && dep.relation.relation == UniversalRelation::Case
+                                        && dep.concept.as_ref() == Some(&by_agent_concept)
+                                        && !(0..out.words.len())
+                                            .any(|j| out.words[j].head == Some(case_idx))
+                                    {
+                                        drop_by_agent.insert(case_idx);
+                                        passive_ins_agent_origins.insert(obl_idx);
+                                    }
                                 }
                             }
                         }
@@ -2201,19 +2209,21 @@ impl Translator {
                             .features
                             .push(Feature::new(FeatureName::ASPECT, FeatureValue::PERF));
                     }
-                    for (obl_idx, obl) in out.words.iter().enumerate() {
-                        if obl.head == Some(verb_idx)
-                            && obl.relation.relation == UniversalRelation::Obl
-                        {
-                            for (case_idx, dep) in out.words.iter().enumerate() {
-                                if dep.head == Some(obl_idx)
-                                    && dep.relation.relation == UniversalRelation::Case
-                                    && dep.concept.as_ref() == Some(&by_agent_concept)
-                                    && !(0..out.words.len())
-                                        .any(|j| out.words[j].head == Some(case_idx))
-                                {
-                                    drop_by_agent.insert(case_idx);
-                                    passive_ins_agent_origins.insert(obl_idx);
+                    if to_base != "ja" {
+                        for (obl_idx, obl) in out.words.iter().enumerate() {
+                            if obl.head == Some(verb_idx)
+                                && obl.relation.relation == UniversalRelation::Obl
+                            {
+                                for (case_idx, dep) in out.words.iter().enumerate() {
+                                    if dep.head == Some(obl_idx)
+                                        && dep.relation.relation == UniversalRelation::Case
+                                        && dep.concept.as_ref() == Some(&by_agent_concept)
+                                        && !(0..out.words.len())
+                                            .any(|j| out.words[j].head == Some(case_idx))
+                                    {
+                                        drop_by_agent.insert(case_idx);
+                                        passive_ins_agent_origins.insert(obl_idx);
+                                    }
                                 }
                             }
                         }
@@ -2229,6 +2239,37 @@ impl Translator {
                             && out.words[aux_idx].features.contains(&voice_pass_feature)))
                 {
                     rewrite_pass_aux_to.push((aux_idx, ConceptId::COPULA));
+                }
+            } else if to_base == "ru" && from_base != "ru" {
+                // Synthetic passive from a postpositional language (e.g. Japanese
+                // `本が子供に読まれた。` / `手紙は友達に書かれた。`) into Russian:
+                // drop `uast:by_agent` (`に`) and mark `Case=Ins` on the agent `Obl`.
+                let use_ru_short_pass = target_has_pass_part && !target_has_synth_pass;
+                if use_ru_short_pass
+                    && !out.words[verb_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.name == FeatureName::ASPECT)
+                {
+                    out.words[verb_idx]
+                        .features
+                        .push(Feature::new(FeatureName::ASPECT, FeatureValue::PERF));
+                }
+                for (obl_idx, obl) in out.words.iter().enumerate() {
+                    if obl.head == Some(verb_idx) && obl.relation.relation == UniversalRelation::Obl
+                    {
+                        for (case_idx, dep) in out.words.iter().enumerate() {
+                            if dep.head == Some(obl_idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                                && dep.concept.as_ref() == Some(&by_agent_concept)
+                                && !(0..out.words.len())
+                                    .any(|j| out.words[j].head == Some(case_idx))
+                            {
+                                drop_by_agent.insert(case_idx);
+                                passive_ins_agent_origins.insert(obl_idx);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2923,7 +2964,9 @@ impl Translator {
             }
             if let Some(carried) = carried_from_passive_aux.get(&at) {
                 out.words[at].features.retain(|f| {
-                    f.name != FeatureName::VERB_FORM && !carried.iter().any(|c| c.name == f.name)
+                    f.name != FeatureName::VERB_FORM
+                        && !(to_base == "ja" && f.name == FeatureName::ASPECT)
+                        && !carried.iter().any(|c| c.name == f.name)
                 });
                 out.words[at].features.extend(carried.iter().cloned());
             }
@@ -3065,6 +3108,17 @@ impl Translator {
                 out.words[at].lemma = Some("から".to_string());
                 out.words[at].form = "から".to_string();
                 out.words[at].concept = Some(after_concept.clone());
+            } else if to_base == "ja"
+                && out.words[at].relation.relation == UniversalRelation::Case
+                && out.words[at].concept.as_ref() == Some(&by_agent_concept)
+            {
+                resolved_lexically = true;
+                explicit_origins.insert(at);
+                out.words[at].upos = UPos::Adp;
+                out.words[at].lemma = Some("に".to_string());
+                out.words[at].form = "に".to_string();
+                out.words[at].features = vec!["Case=Dat".parse().expect("Case=Dat")];
+                out.words[at].concept = Some(by_agent_concept.clone());
             } else if to_ja_without_marks.contains(&at) {
                 resolved_lexically = true;
                 explicit_origins.insert(at);
@@ -6167,10 +6221,18 @@ impl Translator {
                     .unwrap_or_else(|| out.words[verb_idx].form.clone());
                 let is_ru_bare_short_pass_part = from_base == "ru"
                     && !has_existing_aux
-                    && out.words[verb_idx]
+                    && !origins[verb_idx]
+                        .is_some_and(|orig| carried_from_passive_aux.contains_key(&orig))
+                    && (out.words[verb_idx]
                         .features
                         .iter()
-                        .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART));
+                        .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART))
+                        || origins[verb_idx].is_some_and(|orig| {
+                            source.words[orig]
+                                .features
+                                .iter()
+                                .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART))
+                        }));
                 let clause_tense = if is_ru_bare_short_pass_part {
                     pres_feature.clone()
                 } else {
@@ -6215,170 +6277,220 @@ impl Translator {
                                     })
                             })
                         });
-                    if target_has_synth_pass || target_has_ru_short_pass {
-                        continue;
-                    }
-                    let aux_concept = if to_base == "de" {
-                        will_aux_concept.clone()
-                    } else {
-                        ConceptId::COPULA
-                    };
-                    let subject_idx = out.words.iter().position(|dep| {
-                        dep.head == Some(verb_idx)
-                            && matches!(
-                                dep.relation.relation,
-                                UniversalRelation::Nsubj | UniversalRelation::Csubj
-                            )
-                    });
-                    let (subj_person, subj_number) = subject_idx
-                        .map(|s| subject_agreement(&out.words, s, to, lexicon))
-                        .unwrap_or((None, None));
-                    let mut aux_req = vec![clause_tense.clone()];
-                    if to_base == "de" {
-                        aux_req.push(voice_pass_feature.clone());
-                    }
-                    if let Some(p) = subj_person {
-                        aux_req.push(p);
-                    }
-                    if let Some(n) = subj_number {
-                        aux_req.push(n);
-                    }
-                    let Some(aux_expr) = self.choose_concept(
-                        to,
-                        &aux_concept,
-                        UPos::Aux,
-                        UniversalRelation::Aux,
-                        &aux_req,
-                        lexicon,
-                    ) else {
-                        continue;
-                    };
-                    let mut aux_features = aux_expr.features;
-                    for f in aux_req {
-                        if !aux_features.iter().any(|own| own.name == f.name) {
-                            aux_features.push(f);
-                        }
-                    }
-                    let aux_says = Says {
-                        lexicon,
-                        profile: target,
-                        language: to,
-                        lemma: &aux_expr.lemma,
-                        upos: Some(aux_expr.upos.unwrap_or(UPos::Aux)),
-                        concept: Some(&aux_concept),
-                        entry: None,
-                    };
-                    let writeable_aux = aux_says
-                        .best(&aux_features)
-                        .map_or(aux_features, |c| c.features);
-                    let source_pass_is_perf = out.words[verb_idx]
-                        .features
-                        .iter()
-                        .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF));
-                    out.words[verb_idx].features.retain(|f| {
-                        !matches!(
-                            f.name.as_str(),
-                            "Person" | "Number" | "Tense" | "Gender" | "VerbForm" | "Voice"
+                    let target_has_ja_synth_pass = to_base == "ja"
+                        && crate::morphologies::japanese_inflect(
+                            &verb_lemma,
+                            UPos::Verb,
+                            &[clause_tense.clone(), voice_pass_feature.clone()],
                         )
-                    });
-                    out.words[verb_idx].features.push(part_feature.clone());
-                    if to_base != "eo" || source_pass_is_perf {
-                        out.words[verb_idx].features.push(past_feature.clone());
-                    }
-                    let target_lexeme_has_perf_part = lexicon_entry_for_word(
-                        lexicon,
-                        to,
-                        &verb_lemma,
-                        Some(UPos::Verb),
-                        out.words[verb_idx].concept.as_ref(),
-                    )
-                    .is_some_and(|entry| {
-                        entry.inflections.iter().any(|inf| {
-                            inf.features
-                                .iter()
-                                .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF))
-                                && inf
-                                    .features
-                                    .iter()
-                                    .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART))
-                        })
-                    });
-                    if source_pass_is_perf
-                        && (target.inflects.contains(&FeatureName::ASPECT)
-                            || target_lexeme_has_perf_part)
-                        && !out.words[verb_idx]
+                        .is_some();
+                    if target_has_ja_synth_pass {
+                        out.words[verb_idx].features.retain(|f| {
+                            !matches!(
+                                f.name.as_str(),
+                                "Person" | "Number" | "Gender" | "VerbForm" | "Aspect" | "Tense"
+                            )
+                        });
+                        out.words[verb_idx].features.push(clause_tense.clone());
+                        if !out.words[verb_idx].features.contains(&voice_pass_feature) {
+                            out.words[verb_idx]
+                                .features
+                                .push(voice_pass_feature.clone());
+                        }
+                    } else if target_has_synth_pass
+                        || (target_has_ru_short_pass
+                            && (clause_tense == pres_feature
+                                || origins[verb_idx].is_some_and(|orig| {
+                                    source.words.iter().any(|d| {
+                                        d.head == Some(orig)
+                                            && d.relation.relation == UniversalRelation::Aux
+                                    })
+                                })))
+                    {
+                        continue;
+                    } else {
+                        let aux_concept = if to_base == "de" {
+                            will_aux_concept.clone()
+                        } else {
+                            ConceptId::COPULA
+                        };
+                        let subject_idx = out.words.iter().position(|dep| {
+                            dep.head == Some(verb_idx)
+                                && matches!(
+                                    dep.relation.relation,
+                                    UniversalRelation::Nsubj | UniversalRelation::Csubj
+                                )
+                        });
+                        let (subj_person, subj_number) = subject_idx
+                            .map(|s| subject_agreement(&out.words, s, to, lexicon))
+                            .unwrap_or((None, None));
+                        let mut aux_req = vec![clause_tense.clone()];
+                        if to_base == "de" {
+                            aux_req.push(voice_pass_feature.clone());
+                        }
+                        if let Some(p) = subj_person {
+                            aux_req.push(p);
+                        }
+                        if let Some(n) = subj_number {
+                            aux_req.push(n);
+                        }
+                        let Some(aux_expr) = self.choose_concept(
+                            to,
+                            &aux_concept,
+                            UPos::Aux,
+                            UniversalRelation::Aux,
+                            &aux_req,
+                            lexicon,
+                        ) else {
+                            continue;
+                        };
+                        let mut aux_features = aux_expr.features;
+                        for f in aux_req {
+                            if !aux_features.iter().any(|own| own.name == f.name) {
+                                aux_features.push(f);
+                            }
+                        }
+                        let aux_says = Says {
+                            lexicon,
+                            profile: target,
+                            language: to,
+                            lemma: &aux_expr.lemma,
+                            upos: Some(aux_expr.upos.unwrap_or(UPos::Aux)),
+                            concept: Some(&aux_concept),
+                            entry: None,
+                        };
+                        let writeable_aux = aux_says
+                            .best(&aux_features)
+                            .map_or(aux_features, |c| c.features);
+                        let source_pass_is_perf = out.words[verb_idx]
                             .features
                             .iter()
-                            .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF))
-                    {
+                            .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF));
+                        out.words[verb_idx].features.retain(|f| {
+                            !matches!(
+                                f.name.as_str(),
+                                "Person" | "Number" | "Tense" | "Gender" | "VerbForm" | "Voice"
+                            )
+                        });
+                        out.words[verb_idx].features.push(part_feature.clone());
+                        if to_base != "eo" || source_pass_is_perf {
+                            out.words[verb_idx].features.push(past_feature.clone());
+                        }
+                        let target_lexeme_has_perf_part = lexicon_entry_for_word(
+                            lexicon,
+                            to,
+                            &verb_lemma,
+                            Some(UPos::Verb),
+                            out.words[verb_idx].concept.as_ref(),
+                        )
+                        .is_some_and(|entry| {
+                            entry.inflections.iter().any(|inf| {
+                                inf.features
+                                    .iter()
+                                    .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF))
+                                    && inf.features.iter().any(|f| {
+                                        f.has(&FeatureName::VERB_FORM, &FeatureValue::PART)
+                                    })
+                            })
+                        });
+                        if source_pass_is_perf
+                            && (target.inflects.contains(&FeatureName::ASPECT)
+                                || target_lexeme_has_perf_part)
+                            && !out.words[verb_idx]
+                                .features
+                                .iter()
+                                .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF))
+                        {
+                            out.words[verb_idx]
+                                .features
+                                .push(Feature::new(FeatureName::ASPECT, FeatureValue::PERF));
+                        }
                         out.words[verb_idx]
                             .features
-                            .push(Feature::new(FeatureName::ASPECT, FeatureValue::PERF));
-                    }
-                    out.words[verb_idx]
-                        .features
-                        .push(voice_pass_feature.clone());
-                    out.words.push(SyntacticWord {
-                        form: aux_expr.lemma.clone(),
-                        lemma: Some(aux_expr.lemma),
-                        upos: aux_expr.upos.unwrap_or(UPos::Aux),
-                        xpos: None,
-                        features: writeable_aux,
-                        head: Some(verb_idx),
-                        relation: DependencyRelation {
-                            relation: UniversalRelation::Aux,
-                            subtype: None,
-                        },
-                        span: None,
-                        misc: None,
-                        concept: Some(aux_concept),
-                        morphemes: Vec::new(),
-                    });
-                    origins.push(None);
-                } else if from_base != "ru" || to_base == "ru" {
-                    continue;
-                }
-                // Insert `uast:by_agent` (`by`/`von`/`par`/`por`/`de`) on any
-                // bare agent `Obl` (e.g. Russian instrumental `ребёнком`/`человеком`).
-                let bare_agents: Vec<usize> = (0..out.words.len())
-                    .filter(|&obl_idx| {
-                        out.words[obl_idx].head == Some(verb_idx)
-                            && out.words[obl_idx].relation.relation == UniversalRelation::Obl
-                            && !out.words.iter().any(|dep| {
-                                dep.head == Some(obl_idx)
-                                    && dep.relation.relation == UniversalRelation::Case
-                            })
-                    })
-                    .collect();
-                for obl_idx in bare_agents {
-                    out.words[obl_idx]
-                        .features
-                        .retain(|f| f.name != FeatureName::CASE);
-                    if let Some(by_expr) = self.choose_concept(
-                        to,
-                        &by_agent_concept,
-                        UPos::Adp,
-                        UniversalRelation::Case,
-                        &[],
-                        lexicon,
-                    ) {
+                            .push(voice_pass_feature.clone());
                         out.words.push(SyntacticWord {
-                            form: by_expr.lemma.clone(),
-                            lemma: Some(by_expr.lemma),
-                            upos: by_expr.upos.unwrap_or(UPos::Adp),
+                            form: aux_expr.lemma.clone(),
+                            lemma: Some(aux_expr.lemma),
+                            upos: aux_expr.upos.unwrap_or(UPos::Aux),
                             xpos: None,
-                            features: by_expr.features,
-                            head: Some(obl_idx),
+                            features: writeable_aux,
+                            head: Some(verb_idx),
                             relation: DependencyRelation {
-                                relation: UniversalRelation::Case,
+                                relation: UniversalRelation::Aux,
                                 subtype: None,
                             },
                             span: None,
                             misc: None,
-                            concept: Some(by_agent_concept.clone()),
+                            concept: Some(aux_concept),
                             morphemes: Vec::new(),
                         });
                         origins.push(None);
+                    }
+                } else if from_base != "ru" || to_base == "ru" {
+                    continue;
+                }
+                // Insert `uast:by_agent` (`by`/`von`/`par`/`por`/`de`/`に`) on any
+                // bare agent `Obl` (e.g. Russian instrumental `ребёнком`/`человеком`)
+                // when lowering into a non-Russian target. Russian uses bare `Case=Ins`.
+                if to_base != "ru" {
+                    let bare_agents: Vec<usize> = (0..out.words.len())
+                        .filter(|&obl_idx| {
+                            out.words[obl_idx].head == Some(verb_idx)
+                                && out.words[obl_idx].relation.relation == UniversalRelation::Obl
+                                && !out.words.iter().any(|dep| {
+                                    dep.head == Some(obl_idx)
+                                        && dep.relation.relation == UniversalRelation::Case
+                                })
+                        })
+                        .collect();
+                    for obl_idx in bare_agents {
+                        out.words[obl_idx]
+                            .features
+                            .retain(|f| f.name != FeatureName::CASE);
+                        if to_base == "ja" {
+                            out.words.push(SyntacticWord {
+                                form: "に".to_string(),
+                                lemma: Some("に".to_string()),
+                                upos: UPos::Adp,
+                                xpos: None,
+                                features: vec!["Case=Dat".parse().expect("Case=Dat")],
+                                head: Some(obl_idx),
+                                relation: DependencyRelation {
+                                    relation: UniversalRelation::Case,
+                                    subtype: None,
+                                },
+                                span: None,
+                                misc: None,
+                                concept: Some(by_agent_concept.clone()),
+                                morphemes: Vec::new(),
+                            });
+                            origins.push(None);
+                        } else if let Some(by_expr) = self.choose_concept(
+                            to,
+                            &by_agent_concept,
+                            UPos::Adp,
+                            UniversalRelation::Case,
+                            &[],
+                            lexicon,
+                        ) {
+                            out.words.push(SyntacticWord {
+                                form: by_expr.lemma.clone(),
+                                lemma: Some(by_expr.lemma),
+                                upos: by_expr.upos.unwrap_or(UPos::Adp),
+                                xpos: None,
+                                features: by_expr.features,
+                                head: Some(obl_idx),
+                                relation: DependencyRelation {
+                                    relation: UniversalRelation::Case,
+                                    subtype: None,
+                                },
+                                span: None,
+                                misc: None,
+                                concept: Some(by_agent_concept.clone()),
+                                morphemes: Vec::new(),
+                            });
+                            origins.push(None);
+                        }
                     }
                 }
             }

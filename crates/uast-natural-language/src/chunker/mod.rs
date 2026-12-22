@@ -11843,6 +11843,34 @@ impl<'a> Chunker<'a> {
                 phrases.push(phrase);
                 continue;
             }
+            // Passive agent (`本が子供に読まれた`, `手紙は友達に書かれる`): `に`
+            // before a Japanese passive verb (`Voice=Pass`) marks the oblique
+            // agent (`uast:by_agent`) rather than `iobj`.
+            if at < content_end
+                && is_ja
+                && words[at].form == "に"
+                && words[predicate].upos == UPos::Verb
+                && words[predicate]
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::VOICE, &FeatureValue::PASS))
+            {
+                nodes[at].upos = UPos::Adp;
+                nodes[at].concept = Some("uast:by_agent".parse().expect("uast:by_agent"));
+                phrase.marker = Some((
+                    at,
+                    crate::CaseMarker {
+                        particle: "に".to_string(),
+                        upos: UPos::Adp,
+                        relation: Some(UniversalRelation::Obl),
+                        feature: "Case=Dat".parse().expect("Case=Dat"),
+                        own: UniversalRelation::Case,
+                    },
+                ));
+                at += 1;
+                phrases.push(phrase);
+                continue;
+            }
             if at < content_end && is_ja && words[at].form == "も" && words[at].upos == UPos::Adv {
                 // Additive focus `も` (`私も`, `本も`) attaches to the focused
                 // nominal as `advmod` (`uast:also`) while leaving its syntactic
@@ -11905,6 +11933,25 @@ impl<'a> Chunker<'a> {
                         .features
                         .push(Feature::new(FeatureName::DEGREE, FeatureValue::CMP));
                 }
+            }
+            let by_agent_obls: Vec<usize> = (0..nodes.len())
+                .filter(|&obl_idx| {
+                    nodes[obl_idx].head == Some(clause_root)
+                        && nodes[obl_idx].relation.relation == UniversalRelation::Obl
+                        && nodes.iter().any(|dep| {
+                            dep.head == Some(obl_idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                                && dep
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:by_agent")
+                        })
+                })
+                .collect();
+            for obl_idx in by_agent_obls {
+                nodes[obl_idx]
+                    .features
+                    .retain(|f| f.name != FeatureName::CASE);
             }
         }
         // Trailing words after the predicate: sentence-final particles (`よ`,

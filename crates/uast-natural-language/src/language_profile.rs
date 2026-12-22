@@ -518,6 +518,16 @@ impl LanguageProfile {
             "shn" => Self::shan(),
             "mnw" => Self::mon(),
             "aa" => Self::afar(),
+            "yue" => Self::cantonese(),
+            "nan" => Self::min_nan_chinese(),
+            "bar" => Self::bavarian(),
+            "luy" => Self::luyia(),
+            "kam" => Self::kamba(),
+            "nyn" => Self::nyankole(),
+            "ach" => Self::acoli(),
+            "kfy" => Self::kumaoni(),
+            "gbm" => Self::garhwali(),
+            "sdh" => Self::southern_kurdish(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -562,7 +572,8 @@ impl LanguageProfile {
             "psu", "xnr", "anp", "syc", "oar", "tmr", "sbn", "ecy", "aae", "tcy", "mdr", "omy",
             "xbc", "xme", "onw", "lzh", "ved", "bfq", "enm", "yol", "aln", "bap", "gvr", "suz",
             "wof", "kfq", "kfa", "frm", "fil", "xh", "lb", "nn", "tpi", "ckb", "awa", "hne", "bgc",
-            "shn", "mnw", "aa", "ha", "eo",
+            "shn", "mnw", "aa", "yue", "nan", "bar", "luy", "kam", "nyn", "ach", "kfy", "gbm",
+            "sdh", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -1199,6 +1210,7 @@ impl LanguageProfile {
                 .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
             Rule::before(UniversalRelation::Obl, 2)
                 .when_dependent(UniversalRelation::Discourse, &["Prominence=Top"]),
+            Rule::before(UniversalRelation::Det, 2),
             Rule::before(UniversalRelation::Nsubj, 3),
             Rule::before(UniversalRelation::Nummod, 3),
             Rule::before(UniversalRelation::Obj, 4),
@@ -14512,6 +14524,56 @@ impl LanguageProfile {
     /// Afar (Cushitic Afro-Asiatic SOV in Latin script).
     pub fn afar() -> Self {
         Self::old_hungarian()
+    }
+
+    /// Cantonese (Sino-Tibetan analytic SVO in Latin Jyutping/Yale romanization).
+    pub fn cantonese() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Min Nan Chinese / Hokkien (Sino-Tibetan analytic SVO in Latin Pe̍h-ōe-jī).
+    pub fn min_nan_chinese() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bavarian (West Germanic SVO in Latin script).
+    pub fn bavarian() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Luyia (Bantu Niger-Congo SVO in Latin script).
+    pub fn luyia() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kamba (Bantu Niger-Congo SVO in Latin script).
+    pub fn kamba() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nyankole / Runyankore (Bantu Niger-Congo SVO in Latin script).
+    pub fn nyankole() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Acoli (Western Nilotic SVO in Latin script).
+    pub fn acoli() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kumaoni (Central Pahari Indo-Aryan SOV in Devanagari script).
+    pub fn kumaoni() -> Self {
+        Self::udi()
+    }
+
+    /// Garhwali (Central Pahari Indo-Aryan SOV in Devanagari script).
+    pub fn garhwali() -> Self {
+        Self::udi()
+    }
+
+    /// Southern Kurdish (Northwestern Iranian SOV in Arabic script).
+    pub fn southern_kurdish() -> Self {
+        Self::udi()
     }
 }
 

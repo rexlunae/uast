@@ -2269,6 +2269,27 @@ impl<'a> Realizer<'a> {
                                 }
                             }
                         }
+                        if candidates.len() > 1 {
+                            for det_feat in analysis
+                                .words
+                                .iter()
+                                .filter(|child| {
+                                    child.head == Some(dependent_at)
+                                        && child.relation.relation == UniversalRelation::Det
+                                })
+                                .filter_map(|child| {
+                                    child.features.iter().find(|feature| &feature.name == name)
+                                })
+                            {
+                                let narrowed: Vec<_> = candidates
+                                    .iter()
+                                    .filter_map(|candidate| candidate.intersection(det_feat))
+                                    .collect();
+                                if !narrowed.is_empty() {
+                                    candidates = narrowed;
+                                }
+                            }
+                        }
                         if let Some(copula) = analysis.words.iter().find(|candidate| {
                             candidate.head == Some(at)
                                 && candidate.relation.relation == UniversalRelation::Cop

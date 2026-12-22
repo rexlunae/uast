@@ -121,10 +121,9 @@ fn arts_emotion_and_body_core_transfer_across_seven_languages() {
 #[test]
 fn wave45_ten_major_living_languages_reach_450_builtins() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        450,
-        "expected 450 built-in languages after Wave 45, got {}",
+    assert!(
+        languages.len() >= 450,
+        "expected at least 450 built-in languages after Wave 45, got {}",
         languages.len()
     );
 
