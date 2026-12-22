@@ -2479,7 +2479,7 @@ impl<'a> Realizer<'a> {
                                     }) && !inflection.features.iter().any(|listed| {
                                         (matches!(
                                             listed.name.as_str(),
-                                            "Degree" | "Aspect" | "Voice"
+                                            "Degree" | "Aspect" | "Voice" | "Variant"
                                         ) || (listed.name == FeatureName::VERB_FORM
                                             && !listed.values.contains(&FeatureValue::FIN))
                                             || (listed.name == FeatureName::MOOD
@@ -3142,6 +3142,10 @@ impl<'a> Realizer<'a> {
         if !features
             .iter()
             .any(|feature| feature.name == FeatureName::CASE)
+            && !features.iter().any(|feature| {
+                feature.name.as_str() == "Variant"
+                    && feature.values.iter().any(|v| v.as_str() == "Short")
+            })
             && lexeme.inflections.iter().any(|inflection| {
                 inflection
                     .features

@@ -2508,26 +2508,9 @@ impl Translator {
                 rewritten_cop_indices.insert(idx);
             } else if to_base == "es"
                 && out.words[idx].concept.as_ref() == Some(&ConceptId::COPULA)
-                && out.words[idx].head.is_some_and(|head| {
-                    out.words[head].concept.as_ref().is_some_and(|c| {
-                        matches!(c.as_str(), "uast:where" | "uast:ready" | "uast:happy")
-                    }) || out.words.iter().any(|dep| {
-                        dep.head == Some(head)
-                            && dep.relation.relation == UniversalRelation::Case
-                            && dep.upos == UPos::Adp
-                            && dep.concept.as_ref().is_some_and(|c| {
-                                matches!(
-                                    c.as_str(),
-                                    "uast:in"
-                                        | "uast:on"
-                                        | "uast:with"
-                                        | "uast:under"
-                                        | "uast:behind"
-                                        | "uast:between"
-                                )
-                            })
-                    })
-                })
+                && out.words[idx]
+                    .head
+                    .is_some_and(|head| spanish_requires_estar(&out.words, head))
             {
                 out.words[idx].concept = Some(loc_copula_concept.clone());
                 rewritten_cop_indices.insert(idx);
@@ -4163,7 +4146,9 @@ impl Translator {
                 carried.retain(|feature| feature.name != FeatureName::GENDER);
             }
             if to_base != from_base {
-                carried.retain(|feature| feature.name != FeatureName::NOUN_CLASS);
+                carried.retain(|feature| {
+                    feature.name != FeatureName::NOUN_CLASS && feature.name.as_str() != "Variant"
+                });
             }
             // Adposition-governed nominal case (both obliques like `mit mir` and
             // locative predicates like `im Haus` / `в доме`) is governed by the
@@ -5058,20 +5043,8 @@ impl Translator {
                     }
                     cop_features
                 };
-                let is_locative_pred = to_base == "es"
-                    && (out.words[root_idx]
-                        .concept
-                        .as_ref()
-                        .is_some_and(|c| c.as_str() == "uast:where")
-                        || out.words.iter().any(|dep| {
-                            dep.head == Some(root_idx)
-                                && dep.relation.relation == UniversalRelation::Case
-                                && dep.upos == UPos::Adp
-                                && dep
-                                    .concept
-                                    .as_ref()
-                                    .is_some_and(|c| matches!(c.as_str(), "uast:in" | "uast:with"))
-                        }));
+                let is_locative_pred =
+                    to_base == "es" && spanish_requires_estar(&out.words, root_idx);
                 let cop_concept = if is_locative_pred {
                     &loc_copula_concept
                 } else {
@@ -11217,8 +11190,43 @@ pub(crate) fn lexicon_entry_for_word<'a>(
 /// Whether a Japanese adjective lemma is a plain i-adjective (`形容詞`, ending
 /// in `い` except for the na-adjectives `きれい`/`きらい`) that forms a
 /// complete predicate without the copula `だ`.
+/// Whether a predicate head in Spanish requires the locative/state copula
+/// `estar` (`uast:loc_copula`) rather than `ser` (`ConceptId::COPULA`).
+fn spanish_requires_estar(words: &[SyntacticWord], head: usize) -> bool {
+    words[head].concept.as_ref().is_some_and(|c| {
+        matches!(
+            c.as_str(),
+            "uast:where"
+                | "uast:ready"
+                | "uast:happy"
+                | "uast:full"
+                | "uast:empty"
+                | "uast:tired"
+                | "uast:sick"
+                | "uast:clean"
+                | "uast:dirty"
+                | "uast:busy"
+        )
+    }) || words.iter().any(|dep| {
+        dep.head == Some(head)
+            && dep.relation.relation == UniversalRelation::Case
+            && dep.upos == UPos::Adp
+            && dep.concept.as_ref().is_some_and(|c| {
+                matches!(
+                    c.as_str(),
+                    "uast:in"
+                        | "uast:on"
+                        | "uast:with"
+                        | "uast:under"
+                        | "uast:behind"
+                        | "uast:between"
+                )
+            })
+    })
+}
+
 pub(crate) fn is_japanese_i_adjective(lemma: &str) -> bool {
-    lemma.ends_with('い') && !matches!(lemma, "きれい" | "きらい" | "綺麗" | "嫌い")
+    lemma.ends_with('い') && !matches!(lemma, "きれい" | "きらい" | "綺麗" | "嫌い" | "いっぱい")
 }
 
 /// Determines whether the subject of a locative existence clause takes Japanese

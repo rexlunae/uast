@@ -8634,7 +8634,16 @@ impl<'a> Chunker<'a> {
         let mut degree_mods: Vec<(usize, usize)> = Vec::new();
         while let Some(word) = words.get(*at) {
             match word.upos {
-                UPos::Det | UPos::Num | UPos::Adj => {
+                UPos::Det | UPos::Num => {
+                    before.push(*at);
+                    *at += 1;
+                }
+                UPos::Adj
+                    if !word.features.iter().any(|f| {
+                        f.name.as_str() == "Variant"
+                            && f.values.iter().any(|v| v.as_str() == "Short")
+                    }) =>
+                {
                     before.push(*at);
                     *at += 1;
                 }

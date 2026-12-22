@@ -708,6 +708,16 @@ impl LanguageProfile {
             "nsm" => Self::sumi_naga(),
             "nmf" => Self::tangkhul_naga(),
             "njh" => Self::lotha_naga(),
+            "ljp" => Self::lampung_api(),
+            "mui" => Self::musi(),
+            "btd" => Self::batak_dairi(),
+            "bts" => Self::batak_simalungun(),
+            "btm" => Self::batak_mandailing(),
+            "sda" => Self::toraja_sadan(),
+            "krj" => Self::kinaraya(),
+            "msb" => Self::masbatenyo(),
+            "sgd" => Self::surigaonon(),
+            "ami" => Self::amis(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -768,7 +778,8 @@ impl LanguageProfile {
             "asa", "rof", "jmc", "lag", "lgg", "lun", "tuv", "adh", "alz", "kdi", "lue", "yav",
             "bss", "bfd", "bkm", "swb", "wni", "wlc", "saq", "vun", "rwk", "mgo", "agq", "nnh",
             "jgo", "ybb", "bbj", "kjp", "blk", "rki", "cfm", "tcz", "njm", "njo", "nsm", "nmf",
-            "njh", "ha", "eo",
+            "njh", "ljp", "mui", "btd", "bts", "btm", "sda", "krj", "msb", "sgd", "ami", "ha",
+            "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15714,6 +15725,56 @@ impl LanguageProfile {
     /// Lotha Naga (`njh`): Ao/Sino-Tibetan SOV in Latin script.
     pub fn lotha_naga() -> Self {
         Self::old_hungarian()
+    }
+
+    /// Lampung Api (`ljp`): Lampungic/Austronesian SVO in Latin script.
+    pub fn lampung_api() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Musi (`mui`): Malayic/Austronesian SVO in Latin script.
+    pub fn musi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Batak Dairi (`btd`): Batak/Austronesian SVO in Latin script.
+    pub fn batak_dairi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Batak Simalungun (`bts`): Batak/Austronesian SVO in Latin script.
+    pub fn batak_simalungun() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Batak Mandailing (`btm`): Batak/Austronesian SVO in Latin script.
+    pub fn batak_mandailing() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Toraja-Sa'dan (`sda`): South Sulawesi/Austronesian SVO in Latin script.
+    pub fn toraja_sadan() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kinaray-a (`krj`): Visayan/Austronesian SVO in Latin script.
+    pub fn kinaraya() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Masbatenyo (`msb`): Visayan/Austronesian SVO in Latin script.
+    pub fn masbatenyo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Surigaonon (`sgd`): Visayan/Austronesian SVO in Latin script.
+    pub fn surigaonon() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Amis (`ami`): Formosan/Austronesian SVO in Latin script.
+    pub fn amis() -> Self {
+        Self::medefaidrin()
     }
 }
 

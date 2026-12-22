@@ -1127,6 +1127,94 @@ impl Catalog {
                 concept(
                     entry(
                         UPos::Adj,
+                        "full",
+                        &[
+                            ("full", &["Number=Plur,Sing"]),
+                            ("fuller", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("fullest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("full"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
+                        "empty",
+                        &[
+                            ("empty", &["Number=Plur,Sing"]),
+                            ("emptier", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("emptiest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("empty"),
+                ),
+                concept(
+                    entry(UPos::Adj, "tired", &[("tired", &["Number=Plur,Sing"])]),
+                    seed_concept("tired"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
+                        "sick",
+                        &[
+                            ("sick", &["Number=Plur,Sing"]),
+                            ("sicker", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("sickest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("sick"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
+                        "clean",
+                        &[
+                            ("clean", &["Number=Plur,Sing"]),
+                            ("cleaner", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("cleanest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("clean"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
+                        "dirty",
+                        &[
+                            ("dirty", &["Number=Plur,Sing"]),
+                            ("dirtier", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("dirtiest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("dirty"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
+                        "busy",
+                        &[
+                            ("busy", &["Number=Plur,Sing"]),
+                            ("busier", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("busiest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("busy"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
+                        "healthy",
+                        &[
+                            ("healthy", &["Number=Plur,Sing"]),
+                            ("healthier", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("healthiest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("healthy"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
                         "cold",
                         &[
                             ("cold", &["Number=Plur,Sing"]),
@@ -5713,6 +5801,110 @@ impl Catalog {
                     entry_in(
                         fr,
                         UPos::Adj,
+                        "plein",
+                        &[
+                            ("plein", &["Gender=Masc", "Number=Sing"]),
+                            ("pleine", &["Gender=Fem", "Number=Sing"]),
+                            ("pleins", &["Gender=Masc", "Number=Plur"]),
+                            ("pleines", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("full"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "vide",
+                        &[
+                            ("vide", &["Gender=Fem,Masc", "Number=Sing"]),
+                            ("vides", &["Gender=Fem,Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("empty"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "fatigué",
+                        &[
+                            ("fatigué", &["Gender=Masc", "Number=Sing"]),
+                            ("fatiguée", &["Gender=Fem", "Number=Sing"]),
+                            ("fatigués", &["Gender=Masc", "Number=Plur"]),
+                            ("fatiguées", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("tired"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "malade",
+                        &[
+                            ("malade", &["Gender=Fem,Masc", "Number=Sing"]),
+                            ("malades", &["Gender=Fem,Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("sick"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "propre",
+                        &[
+                            ("propre", &["Gender=Fem,Masc", "Number=Sing"]),
+                            ("propres", &["Gender=Fem,Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("clean"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "sale",
+                        &[
+                            ("sale", &["Gender=Fem,Masc", "Number=Sing"]),
+                            ("sales", &["Gender=Fem,Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("dirty"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "occupé",
+                        &[
+                            ("occupé", &["Gender=Masc", "Number=Sing"]),
+                            ("occupée", &["Gender=Fem", "Number=Sing"]),
+                            ("occupés", &["Gender=Masc", "Number=Plur"]),
+                            ("occupées", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("busy"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "sain",
+                        &[
+                            ("sain", &["Gender=Masc", "Number=Sing"]),
+                            ("saine", &["Gender=Fem", "Number=Sing"]),
+                            ("sains", &["Gender=Masc", "Number=Plur"]),
+                            ("saines", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("healthy"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
                         "froid",
                         &[
                             ("froid", &["Gender=Masc", "Number=Sing"]),
@@ -9224,6 +9416,38 @@ impl Catalog {
                     seed_concept("neck"),
                 ),
                 concept(
+                    entry_in(ja, UPos::Adj, "いっぱい", &[("いっぱい", &[])]),
+                    seed_concept("full"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "空っぽ", &[("空っぽ", &[])]),
+                    seed_concept("empty"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "くたくた", &[("くたくた", &[])]),
+                    seed_concept("tired"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "病気", &[("病気", &[])]),
+                    seed_concept("sick"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "きれい", &[("きれい", &[])]),
+                    seed_concept("clean"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "汚い", &[("汚い", &[])]),
+                    seed_concept("dirty"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "忙しい", &[("忙しい", &[])]),
+                    seed_concept("busy"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "元気", &[("元気", &[])]),
+                    seed_concept("healthy"),
+                ),
+                concept(
                     entry_in(ja, UPos::Adj, "冷たい", &[("冷たい", &[])]),
                     seed_concept("cold"),
                 ),
@@ -10582,6 +10806,8 @@ impl Catalog {
                         &[
                             ("cansado", &["Gender=Masc", "Number=Sing"]),
                             ("cansada", &["Gender=Fem", "Number=Sing"]),
+                            ("cansados", &["Gender=Masc", "Number=Plur"]),
+                            ("cansadas", &["Gender=Fem", "Number=Plur"]),
                         ],
                     ),
                     seed_concept("tired"),
@@ -11800,6 +12026,104 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("neck"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "lleno",
+                        &[
+                            ("lleno", &["Gender=Masc", "Number=Sing"]),
+                            ("llena", &["Gender=Fem", "Number=Sing"]),
+                            ("llenos", &["Gender=Masc", "Number=Plur"]),
+                            ("llenas", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("full"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "vacío",
+                        &[
+                            ("vacío", &["Gender=Masc", "Number=Sing"]),
+                            ("vacía", &["Gender=Fem", "Number=Sing"]),
+                            ("vacíos", &["Gender=Masc", "Number=Plur"]),
+                            ("vacías", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("empty"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "enfermo",
+                        &[
+                            ("enfermo", &["Gender=Masc", "Number=Sing"]),
+                            ("enferma", &["Gender=Fem", "Number=Sing"]),
+                            ("enfermos", &["Gender=Masc", "Number=Plur"]),
+                            ("enfermas", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("sick"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "limpio",
+                        &[
+                            ("limpio", &["Gender=Masc", "Number=Sing"]),
+                            ("limpia", &["Gender=Fem", "Number=Sing"]),
+                            ("limpios", &["Gender=Masc", "Number=Plur"]),
+                            ("limpias", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("clean"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "sucio",
+                        &[
+                            ("sucio", &["Gender=Masc", "Number=Sing"]),
+                            ("sucia", &["Gender=Fem", "Number=Sing"]),
+                            ("sucios", &["Gender=Masc", "Number=Plur"]),
+                            ("sucias", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("dirty"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "ocupado",
+                        &[
+                            ("ocupado", &["Gender=Masc", "Number=Sing"]),
+                            ("ocupada", &["Gender=Fem", "Number=Sing"]),
+                            ("ocupados", &["Gender=Masc", "Number=Plur"]),
+                            ("ocupadas", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("busy"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "sano",
+                        &[
+                            ("sano", &["Gender=Masc", "Number=Sing"]),
+                            ("sana", &["Gender=Fem", "Number=Sing"]),
+                            ("sanos", &["Gender=Masc", "Number=Plur"]),
+                            ("sanas", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("healthy"),
                 ),
                 concept(
                     entry_in(
@@ -17113,6 +17437,85 @@ impl Catalog {
                     entry_in(
                         de,
                         UPos::Adj,
+                        "voll",
+                        &[("voll", &["Number=Plur,Sing"]), ("voller", &["Degree=Cmp"])],
+                    ),
+                    seed_concept("full"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "leer",
+                        &[("leer", &["Number=Plur,Sing"]), ("leerer", &["Degree=Cmp"])],
+                    ),
+                    seed_concept("empty"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adj, "müde", &[("müde", &["Number=Plur,Sing"])]),
+                    seed_concept("tired"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "krank",
+                        &[
+                            ("krank", &["Number=Plur,Sing"]),
+                            ("kränker", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("sick"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "sauber",
+                        &[
+                            ("sauber", &["Number=Plur,Sing"]),
+                            ("sauberer", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("clean"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "schmutzig",
+                        &[
+                            ("schmutzig", &["Number=Plur,Sing"]),
+                            ("schmutziger", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("dirty"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "beschäftigt",
+                        &[("beschäftigt", &["Number=Plur,Sing"])],
+                    ),
+                    seed_concept("busy"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "gesund",
+                        &[
+                            ("gesund", &["Number=Plur,Sing"]),
+                            ("gesünder", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("healthy"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
                         "kalt",
                         &[("kalt", &["Number=Sing"]), ("kälter", &["Degree=Cmp"])],
                     ),
@@ -21602,6 +22005,10 @@ impl Catalog {
                             ("большим", &["Number=Plur", "Case=Dat"]),
                             ("большими", &["Number=Plur", "Case=Ins"]),
                             ("больше", &["Degree=Cmp"]),
+                            ("велик", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("велика", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("велико", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("велики", &["Number=Plur", "Variant=Short"]),
                         ],
                     ),
                     seed_concept("big"),
@@ -24144,6 +24551,10 @@ impl Catalog {
                             ("новым", &["Number=Plur", "Case=Dat"]),
                             ("новыми", &["Number=Plur", "Case=Ins"]),
                             ("новее", &["Degree=Cmp"]),
+                            ("нов", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("нова", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("ново", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("новы", &["Number=Plur", "Variant=Short"]),
                         ],
                     ),
                     seed_concept("new"),
@@ -24182,6 +24593,10 @@ impl Catalog {
                             ("старым", &["Number=Plur", "Case=Dat"]),
                             ("старыми", &["Number=Plur", "Case=Ins"]),
                             ("старше", &["Degree=Cmp"]),
+                            ("стар", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("стара", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("старо", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("стары", &["Number=Plur", "Variant=Short"]),
                         ],
                     ),
                     seed_concept("old"),
@@ -24841,6 +25256,10 @@ impl Catalog {
                             ("тёплые", &["Number=Plur", "Case=Nom"]),
                             ("тёплые", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
                             ("теплее", &["Degree=Cmp"]),
+                            ("тёпел", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("тепла", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("тепло", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("теплы", &["Number=Plur", "Variant=Short"]),
                         ],
                     ),
                     seed_concept("warm"),
@@ -24862,6 +25281,10 @@ impl Catalog {
                             ("сладкие", &["Number=Plur", "Case=Nom"]),
                             ("сладкие", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
                             ("слаще", &["Degree=Cmp"]),
+                            ("сладок", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("сладка", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("сладко", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("сладки", &["Number=Plur", "Variant=Short"]),
                         ],
                     ),
                     seed_concept("sweet"),
@@ -24903,6 +25326,10 @@ impl Catalog {
                             ("острые", &["Number=Plur", "Case=Nom"]),
                             ("острые", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
                             ("острее", &["Degree=Cmp"]),
+                            ("остёр", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("остра", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("остро", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("остры", &["Number=Plur", "Variant=Short"]),
                         ],
                     ),
                     seed_concept("sharp"),
@@ -25296,6 +25723,195 @@ impl Catalog {
                     entry_in(
                         ru,
                         UPos::Adj,
+                        "полный",
+                        &[
+                            ("полный", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "полный",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("полная", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("полную", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("полное", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("полные", &["Number=Plur", "Case=Nom"]),
+                            ("полные", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("полон", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("полна", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("полно", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("полны", &["Number=Plur", "Variant=Short"]),
+                        ],
+                    ),
+                    seed_concept("full"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "пустой",
+                        &[
+                            ("пустой", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "пустой",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("пустая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("пустую", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("пустое", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("пустые", &["Number=Plur", "Case=Nom"]),
+                            ("пустые", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("пуст", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("пуста", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("пусто", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("пусты", &["Number=Plur", "Variant=Short"]),
+                        ],
+                    ),
+                    seed_concept("empty"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "усталый",
+                        &[
+                            ("усталый", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "усталый",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("усталая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("усталую", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("усталое", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("усталые", &["Number=Plur", "Case=Nom"]),
+                            ("усталые", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("tired"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "больной",
+                        &[
+                            ("больной", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "больной",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("больная", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("больную", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("больное", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("больные", &["Number=Plur", "Case=Nom"]),
+                            ("больные", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("болен", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("больна", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("больно", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("больны", &["Number=Plur", "Variant=Short"]),
+                        ],
+                    ),
+                    seed_concept("sick"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "чистый",
+                        &[
+                            ("чистый", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "чистый",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("чистая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("чистую", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("чистое", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("чистые", &["Number=Plur", "Case=Nom"]),
+                            ("чистые", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("чище", &["Degree=Cmp"]),
+                            ("чист", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("чиста", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("чисто", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("чисты", &["Number=Plur", "Variant=Short"]),
+                        ],
+                    ),
+                    seed_concept("clean"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "грязный",
+                        &[
+                            ("грязный", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "грязный",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("грязная", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("грязную", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("грязное", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("грязные", &["Number=Plur", "Case=Nom"]),
+                            ("грязные", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("грязен", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("грязна", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("грязно", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("грязны", &["Number=Plur", "Variant=Short"]),
+                        ],
+                    ),
+                    seed_concept("dirty"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "занятый",
+                        &[
+                            ("занятый", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "занятый",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("занятая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("занятую", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("занятое", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("занятые", &["Number=Plur", "Case=Nom"]),
+                            ("занятые", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("занят", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("занята", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("занято", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("заняты", &["Number=Plur", "Variant=Short"]),
+                        ],
+                    ),
+                    seed_concept("busy"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "здоровый",
+                        &[
+                            ("здоровый", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "здоровый",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("здоровая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("здоровую", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("здоровое", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("здоровые", &["Number=Plur", "Case=Nom"]),
+                            ("здоровые", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("здоров", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("здорова", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("здорово", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("здоровы", &["Number=Plur", "Variant=Short"]),
+                        ],
+                    ),
+                    seed_concept("healthy"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
                         "холодный",
                         &[
                             ("холодный", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
@@ -25309,6 +25925,10 @@ impl Catalog {
                             ("холодные", &["Number=Plur", "Case=Nom"]),
                             ("холодные", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
                             ("холоднее", &["Degree=Cmp"]),
+                            ("холоден", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("холодна", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("холодно", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("холодны", &["Number=Plur", "Variant=Short"]),
                         ],
                     ),
                     seed_concept("cold"),
@@ -26819,6 +27439,10 @@ impl Catalog {
                             ("сильные", &["Number=Plur", "Case=Nom"]),
                             ("сильные", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
                             ("сильнее", &["Degree=Cmp"]),
+                            ("силён", &["Gender=Masc", "Number=Sing", "Variant=Short"]),
+                            ("сильна", &["Gender=Fem", "Number=Sing", "Variant=Short"]),
+                            ("сильно", &["Gender=Neut", "Number=Sing", "Variant=Short"]),
+                            ("сильны", &["Number=Plur", "Variant=Short"]),
                         ],
                     ),
                     seed_concept("strong"),
@@ -39844,6 +40468,118 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("neck"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "plena",
+                        &[
+                            ("plena", &["Number=Sing", "Case=Nom"]),
+                            ("plenan", &["Number=Sing", "Case=Acc"]),
+                            ("plenaj", &["Number=Plur", "Case=Nom"]),
+                            ("plenajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("full"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "malplena",
+                        &[
+                            ("malplena", &["Number=Sing", "Case=Nom"]),
+                            ("malplenan", &["Number=Sing", "Case=Acc"]),
+                            ("malplenaj", &["Number=Plur", "Case=Nom"]),
+                            ("malplenajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("empty"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "laca",
+                        &[
+                            ("laca", &["Number=Sing", "Case=Nom"]),
+                            ("lacan", &["Number=Sing", "Case=Acc"]),
+                            ("lacaj", &["Number=Plur", "Case=Nom"]),
+                            ("lacajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("tired"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "malsana",
+                        &[
+                            ("malsana", &["Number=Sing", "Case=Nom"]),
+                            ("malsanan", &["Number=Sing", "Case=Acc"]),
+                            ("malsanaj", &["Number=Plur", "Case=Nom"]),
+                            ("malsanajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("sick"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "pura",
+                        &[
+                            ("pura", &["Number=Sing", "Case=Nom"]),
+                            ("puran", &["Number=Sing", "Case=Acc"]),
+                            ("puraj", &["Number=Plur", "Case=Nom"]),
+                            ("purajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("clean"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "malpura",
+                        &[
+                            ("malpura", &["Number=Sing", "Case=Nom"]),
+                            ("malpuran", &["Number=Sing", "Case=Acc"]),
+                            ("malpuraj", &["Number=Plur", "Case=Nom"]),
+                            ("malpurajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("dirty"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "okupita",
+                        &[
+                            ("okupita", &["Number=Sing", "Case=Nom"]),
+                            ("okupitan", &["Number=Sing", "Case=Acc"]),
+                            ("okupitaj", &["Number=Plur", "Case=Nom"]),
+                            ("okupitajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("busy"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "sana",
+                        &[
+                            ("sana", &["Number=Sing", "Case=Nom"]),
+                            ("sanan", &["Number=Sing", "Case=Acc"]),
+                            ("sanaj", &["Number=Plur", "Case=Nom"]),
+                            ("sanajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("healthy"),
                 ),
                 concept(
                     entry_in(
@@ -80732,6 +81468,561 @@ impl Catalog {
         }
     }
 
+    /// The Lampung Api (`ljp`, Austronesian SVO) seed.
+    pub fn seed_lampung_api() -> Self {
+        let ljp = "ljp";
+        Self {
+            languages: vec![language_record(ljp).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(ljp, UPos::Noun, "lambanljp", &[("lambanljp", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ljp, UPos::Adj, "balakljp", &[("balakljp", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(ljp, UPos::Noun, "kuyukljp", &[("kuyukljp", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ljp,
+                        UPos::Verb,
+                        "liyakljp",
+                        &[("liyakljp", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(ljp, UPos::Noun, "sanakljp", &[("sanakljp", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(ljp, UPos::Noun, "bukuljp", &[("bukuljp", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ljp,
+                        UPos::Verb,
+                        "bacaljp",
+                        &[("bacaljp", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ljp, UPos::Part, "makljp", &[("makljp", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Musi (`mui`, Austronesian SVO) seed.
+    pub fn seed_musi() -> Self {
+        let mui = "mui";
+        Self {
+            languages: vec![language_record(mui).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(mui, UPos::Noun, "umahmui", &[("umahmui", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(mui, UPos::Adj, "besakmui", &[("besakmui", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(mui, UPos::Noun, "kuyukmui", &[("kuyukmui", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mui,
+                        UPos::Verb,
+                        "jingokmui",
+                        &[("jingokmui", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(mui, UPos::Noun, "budakmui", &[("budakmui", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(mui, UPos::Noun, "bukumui", &[("bukumui", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mui,
+                        UPos::Verb,
+                        "bacomui",
+                        &[("bacomui", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(
+                        mui,
+                        UPos::Part,
+                        "idakmui",
+                        &[("idakmui", &["Polarity=Neg"])],
+                    ),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Batak Dairi (`btd`, Austronesian SVO) seed.
+    pub fn seed_batak_dairi() -> Self {
+        let btd = "btd";
+        Self {
+            languages: vec![language_record(btd).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(btd, UPos::Noun, "sapobtd", &[("sapobtd", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(btd, UPos::Adj, "mbalangbtd", &[("mbalangbtd", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(btd, UPos::Noun, "biangbtd", &[("biangbtd", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        btd,
+                        UPos::Verb,
+                        "idahbtd",
+                        &[("idahbtd", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(btd, UPos::Noun, "dakdanakbtd", &[("dakdanakbtd", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(btd, UPos::Noun, "bukubtd", &[("bukubtd", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        btd,
+                        UPos::Verb,
+                        "bacabtd",
+                        &[("bacabtd", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(btd, UPos::Part, "odabtd", &[("odabtd", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Batak Simalungun (`bts`, Austronesian SVO) seed.
+    pub fn seed_batak_simalungun() -> Self {
+        let bts = "bts";
+        Self {
+            languages: vec![language_record(bts).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(bts, UPos::Noun, "rumahbts", &[("rumahbts", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(bts, UPos::Adj, "banggalbts", &[("banggalbts", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(bts, UPos::Noun, "baliangbts", &[("baliangbts", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bts,
+                        UPos::Verb,
+                        "idahbts",
+                        &[("idahbts", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(bts, UPos::Noun, "dakdanakbts", &[("dakdanakbts", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(bts, UPos::Noun, "bukubts", &[("bukubts", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bts,
+                        UPos::Verb,
+                        "basabts",
+                        &[("basabts", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(
+                        bts,
+                        UPos::Part,
+                        "langbts",
+                        &[("langbts", &["Polarity=Neg"])],
+                    ),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Batak Mandailing (`btm`, Austronesian SVO) seed.
+    pub fn seed_batak_mandailing() -> Self {
+        let btm = "btm";
+        Self {
+            languages: vec![language_record(btm).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(btm, UPos::Noun, "bagasbtm", &[("bagasbtm", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(btm, UPos::Adj, "godangbtm", &[("godangbtm", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(btm, UPos::Noun, "biangbtm", &[("biangbtm", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        btm,
+                        UPos::Verb,
+                        "idabtm",
+                        &[("idabtm", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(btm, UPos::Noun, "dakdanakbtm", &[("dakdanakbtm", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(btm, UPos::Noun, "bukubtm", &[("bukubtm", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        btm,
+                        UPos::Verb,
+                        "bacabtm",
+                        &[("bacabtm", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(
+                        btm,
+                        UPos::Part,
+                        "indabtm",
+                        &[("indabtm", &["Polarity=Neg"])],
+                    ),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Toraja-Sa'dan (`sda`, Austronesian SVO) seed.
+    pub fn seed_toraja_sadan() -> Self {
+        let sda = "sda";
+        Self {
+            languages: vec![language_record(sda).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(sda, UPos::Noun, "banuasda", &[("banuasda", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(sda, UPos::Adj, "kapuasda", &[("kapuasda", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(sda, UPos::Noun, "asusda", &[("asusda", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        sda,
+                        UPos::Verb,
+                        "tirasda",
+                        &[("tirasda", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(sda, UPos::Noun, "piasda", &[("piasda", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(sda, UPos::Noun, "bukusda", &[("bukusda", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        sda,
+                        UPos::Verb,
+                        "basasda",
+                        &[("basasda", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(sda, UPos::Part, "taesda", &[("taesda", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Kinaray-a (`krj`, Austronesian SVO) seed.
+    pub fn seed_kinaraya() -> Self {
+        let krj = "krj";
+        Self {
+            languages: vec![language_record(krj).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(krj, UPos::Noun, "balaykrj", &[("balaykrj", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(krj, UPos::Adj, "bahulkrj", &[("bahulkrj", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(krj, UPos::Noun, "ayamkrj", &[("ayamkrj", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        krj,
+                        UPos::Verb,
+                        "kitakrj",
+                        &[("kitakrj", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(krj, UPos::Noun, "batakrj", &[("batakrj", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(krj, UPos::Noun, "librokrj", &[("librokrj", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        krj,
+                        UPos::Verb,
+                        "basakrj",
+                        &[("basakrj", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(
+                        krj,
+                        UPos::Part,
+                        "bukonkrj",
+                        &[("bukonkrj", &["Polarity=Neg"])],
+                    ),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Masbatenyo (`msb`, Austronesian SVO) seed.
+    pub fn seed_masbatenyo() -> Self {
+        let msb = "msb";
+        Self {
+            languages: vec![language_record(msb).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(msb, UPos::Noun, "balaymsb", &[("balaymsb", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(msb, UPos::Adj, "dakomsb", &[("dakomsb", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(msb, UPos::Noun, "idomsb", &[("idomsb", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        msb,
+                        UPos::Verb,
+                        "kitamsb",
+                        &[("kitamsb", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(msb, UPos::Noun, "batamsb", &[("batamsb", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(msb, UPos::Noun, "libromsb", &[("libromsb", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        msb,
+                        UPos::Verb,
+                        "basamsb",
+                        &[("basamsb", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(
+                        msb,
+                        UPos::Part,
+                        "dilimsb",
+                        &[("dilimsb", &["Polarity=Neg"])],
+                    ),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Surigaonon (`sgd`, Austronesian SVO) seed.
+    pub fn seed_surigaonon() -> Self {
+        let sgd = "sgd";
+        Self {
+            languages: vec![language_record(sgd).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(sgd, UPos::Noun, "baysgd", &[("baysgd", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(sgd, UPos::Adj, "dakosgd", &[("dakosgd", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(sgd, UPos::Noun, "idosgd", &[("idosgd", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        sgd,
+                        UPos::Verb,
+                        "kitasgd",
+                        &[("kitasgd", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(sgd, UPos::Noun, "batasgd", &[("batasgd", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(sgd, UPos::Noun, "librosgd", &[("librosgd", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        sgd,
+                        UPos::Verb,
+                        "basasgd",
+                        &[("basasgd", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(
+                        sgd,
+                        UPos::Part,
+                        "dilisgd",
+                        &[("dilisgd", &["Polarity=Neg"])],
+                    ),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Amis (`ami`, Austronesian SVO) seed.
+    pub fn seed_amis() -> Self {
+        let ami = "ami";
+        Self {
+            languages: vec![language_record(ami).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(ami, UPos::Noun, "lumaami", &[("lumaami", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ami, UPos::Adj, "tataakmi", &[("tataakmi", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(ami, UPos::Noun, "wacoami", &[("wacoami", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ami,
+                        UPos::Verb,
+                        "nengami",
+                        &[("nengami", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(ami, UPos::Noun, "wawaami", &[("wawaami", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(ami, UPos::Noun, "tilidami", &[("tilidami", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ami,
+                        UPos::Verb,
+                        "asipami",
+                        &[("asipami", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(
+                        ami,
+                        UPos::Part,
+                        "caayami",
+                        &[("caayami", &["Polarity=Neg"])],
+                    ),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
     /// The demonstration lexicon for a profiled language or dialect.
     ///
     /// Seed data is deliberately small; an absent catalog is not an empty
@@ -81376,6 +82667,16 @@ impl Catalog {
             "nsm" => Self::seed_sumi_naga(),
             "nmf" => Self::seed_tangkhul_naga(),
             "njh" => Self::seed_lotha_naga(),
+            "ljp" => Self::seed_lampung_api(),
+            "mui" => Self::seed_musi(),
+            "btd" => Self::seed_batak_dairi(),
+            "bts" => Self::seed_batak_simalungun(),
+            "btm" => Self::seed_batak_mandailing(),
+            "sda" => Self::seed_toraja_sadan(),
+            "krj" => Self::seed_kinaraya(),
+            "msb" => Self::seed_masbatenyo(),
+            "sgd" => Self::seed_surigaonon(),
+            "ami" => Self::seed_amis(),
             "ha" => Self::seed_hausa(),
             "eo" => Self::seed_esperanto(),
             _ => return None,
