@@ -4254,11 +4254,11 @@ impl<'a> Chunker<'a> {
             && leading_int_obj.is_none()
             && !self.profile.order.verb_second
             && words.get(*at).is_some_and(is_int_pron_word)
-            // French `ce qui` is the subject of its clause, so a clitic after it
-            // (`ce qui me voit`) is the object, not a fronted-object opener.
+            // French `qui` (after `ce` or `qu'est-ce`, or bare `Qui me voit?`)
+            // is the subject of its clause, so a following clitic pronoun
+            // (`Qu'est-ce qui me voit?`, `ce qui me voit`, `Qui me voit?`) is
+            // the object, not a subject after a fronted object.
             && !(language.as_str().split('-').next() == Some("fr")
-                && *at > 0
-                && words[*at - 1].form.eq_ignore_ascii_case("ce")
                 && words[*at].form.eq_ignore_ascii_case("qui"))
             && match words.get(*at + 1).map(|w| w.upos) {
                 Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => true,
@@ -4999,11 +4999,13 @@ impl<'a> Chunker<'a> {
         }
 
         // Coordination: a conjunction joins another clause to this one, and
-        // the later clause hangs from the first as `conj`.
+        // the later clause hangs from the first as `conj`. Preserve direct-question
+        // context across coordinated questions (e.g. French `Qu'est-ce qui voit
+        // la maison et qu'est-ce qui lit le livre?`).
         while words.get(*at).is_some_and(|word| word.upos == UPos::Cconj) {
             let conjunction = *at;
             *at += 1;
-            let other = self.clause(words, nodes, at, true, language)?;
+            let other = self.clause_inner(words, nodes, at, true, is_question, language)?;
             self.attach(nodes, conjunction, other, UniversalRelation::Cc);
             self.attach(nodes, other, root, UniversalRelation::Conj);
         }
@@ -7928,6 +7930,10 @@ impl<'a> Chunker<'a> {
             if words.get(*at).is_some_and(|word| {
                 word.upos == UPos::Cconj
                     && word.concept.as_ref().map(|c| c.as_str()) != Some("uast:but")
+            }) && !words.get(*at + 1).is_some_and(|w| {
+                w.concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:quest_ce_expl")
             }) && (ClauseOrder::of(self.profile) != ClauseOrder::VerbLast
                 || self.starts_noun_phrase(words, *at + 1))
             {

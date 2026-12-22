@@ -148,6 +148,45 @@ fn french_quest_ce_qui_and_quest_ce_que_unify_six_language_what_questions() {
         translate_one("fr", "en", "Qu'est-ce que le chien ne voit pas?"),
         "What does the dog not see?"
     );
+    // Subject `Qu'est-ce qui` with preverbal object clitic (`me`), `xcomp` infinitive
+    // (`Qu'est-ce que le chien veut voir?` stays SVO while bare `Que veut voir le chien?`
+    // keeps inversion), and coordinated direct questions (`et qu'est-ce qui`).
+    assert_eq!(
+        translate_one("fr", "en", "Qu'est-ce qui me voit?"),
+        "What sees me?"
+    );
+    assert_eq!(
+        translate_one("fr", "fr", "Qu'est-ce qui me voit?"),
+        "Qu'est-ce qui me voit?"
+    );
+    assert_eq!(
+        translate_one("fr", "en", "Qu'est-ce que le chien veut voir?"),
+        "What does the dog want to see?"
+    );
+    assert_eq!(
+        translate_one("fr", "fr", "Qu'est-ce que le chien veut voir?"),
+        "Qu'est-ce que le chien veut voir?"
+    );
+    assert_eq!(
+        translate_one("en", "fr", "What does the dog want to see?"),
+        "Que veut voir le chien?"
+    );
+    assert_eq!(
+        translate_one(
+            "fr",
+            "en",
+            "Qu'est-ce qui voit la maison et qu'est-ce qui lit le livre?"
+        ),
+        "What sees the house and what reads the book?"
+    );
+    assert!(
+        SentenceAnalysis::read(
+            "Qu'est-ce qui voit la maison et qu'est-ce qui lit le livre.",
+            &fr
+        )
+        .is_err(),
+        "coordinated declarative with period must still refuse `qu'est-ce qui`"
+    );
     assert!(
         SentenceAnalysis::read("Qu'est-ce qu'il lit?", &fr).is_ok(),
         "reads elided `Qu'est-ce qu'il lit?`"

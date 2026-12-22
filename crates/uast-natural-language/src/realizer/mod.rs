@@ -418,6 +418,17 @@ impl<'a> Realizer<'a> {
                                     "\"" | "«" | "»" | "„" | "“" | "”" | "「" | "」"
                                 )
                         });
+                    let has_quest_ce_expl = |wh_idx: usize| -> bool {
+                        lang_base_pre == "fr"
+                            && analysis.words.iter().any(|expl| {
+                                expl.head == Some(wh_idx)
+                                    && expl.relation.relation == UniversalRelation::Expl
+                                    && expl
+                                        .concept
+                                        .as_ref()
+                                        .is_some_and(|c| c.as_str() == "uast:quest_ce_expl")
+                            })
+                    };
                     let has_direct_wh_obj = (lang_base_pre != "fr" || is_direct_question)
                         && analysis.words.iter().enumerate().any(|(dep_idx, dep)| {
                             dep.head == Some(v_idx)
@@ -426,18 +437,10 @@ impl<'a> Realizer<'a> {
                                     f.name == FeatureName::PRON_TYPE
                                         && f.values.iter().any(|v| v.as_str() == "Int")
                                 })
-                                && !(lang_base_pre == "fr"
-                                    && analysis.words.iter().any(|expl| {
-                                        expl.head == Some(dep_idx)
-                                            && expl.relation.relation == UniversalRelation::Expl
-                                            && expl
-                                                .concept
-                                                .as_ref()
-                                                .is_some_and(|c| c.as_str() == "uast:quest_ce_expl")
-                                    }))
+                                && !has_quest_ce_expl(dep_idx)
                         });
                     let has_xcomp_wh_obj = is_direct_question
-                        && analysis.words.iter().any(|dep| {
+                        && analysis.words.iter().enumerate().any(|(dep_idx, dep)| {
                             dep.relation.relation == UniversalRelation::Obj
                                 && dep.head.is_some_and(|h| {
                                     analysis.words[h].head == Some(v_idx)
@@ -448,6 +451,7 @@ impl<'a> Realizer<'a> {
                                     f.name == FeatureName::PRON_TYPE
                                         && f.values.iter().any(|v| v.as_str() == "Int")
                                 })
+                                && !has_quest_ce_expl(dep_idx)
                         });
                     let has_wh_obj = has_direct_wh_obj || has_xcomp_wh_obj;
                     let has_aux = analysis.words.iter().any(|dep| {
