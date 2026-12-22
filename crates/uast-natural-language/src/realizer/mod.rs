@@ -393,6 +393,69 @@ impl<'a> Realizer<'a> {
             }
         }
 
+        // Front the location `Obl` subtree before existential predicates
+        // (`uast:exist`) in Russian (`В саду есть собака.`, `В комнате была
+        // книга.`, `В саду нет собаки.`) and Japanese (`庭に犬がいる。`,
+        // `部屋に本があった。`, `庭に犬がいない。`).
+        if matches!(language.as_str().split('-').next(), Some("ru" | "ja")) {
+            let exist_obls: Vec<(usize, usize)> = analysis
+                .words
+                .iter()
+                .enumerate()
+                .filter_map(|(obl_idx, w)| {
+                    if w.relation.relation != UniversalRelation::Obl {
+                        return None;
+                    }
+                    let v_idx = w.head?;
+                    if analysis.words[v_idx]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:exist")
+                    {
+                        Some((v_idx, obl_idx))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for (v_idx, obl_idx) in exist_obls {
+                let in_subtree = |target_root: usize, idx: usize| -> bool {
+                    let mut curr = idx;
+                    let mut steps = 0;
+                    while steps < analysis.words.len() {
+                        if curr == target_root {
+                            return true;
+                        }
+                        let Some(h) = analysis.words[curr].head else {
+                            return false;
+                        };
+                        curr = h;
+                        steps += 1;
+                    }
+                    false
+                };
+                if let Some(clause_start) = order.iter().position(|&idx| in_subtree(v_idx, idx)) {
+                    let obl_tokens: Vec<usize> = order
+                        .iter()
+                        .copied()
+                        .filter(|&idx| in_subtree(obl_idx, idx))
+                        .collect();
+                    let mut insert_at = clause_start;
+                    for &tok in &obl_tokens {
+                        if let Some(pos) = order.iter().position(|&idx| idx == tok) {
+                            order.remove(pos);
+                            if pos < insert_at {
+                                insert_at -= 1;
+                            }
+                        }
+                    }
+                    for (offset, tok) in obl_tokens.into_iter().enumerate() {
+                        order.insert(insert_at + offset, tok);
+                    }
+                }
+            }
+        }
+
         // In French and Spanish object `wh`-questions (`Que voit le chien ?`,
         // `¿Qué ve el perro?`, `¿A quién ve el perro?`), invert the finite verb
         // before its subject immediately after the fronted interrogative `Obj`.
@@ -1369,6 +1432,19 @@ impl<'a> Realizer<'a> {
                     Some(word.upos),
                     Some(&not_concept),
                 )
+            } else if word.concept.as_ref().is_some_and(|c| {
+                matches!(
+                    c.as_str(),
+                    "uast:exist" | "uast:exist_expl" | "uast:exist_loc_clitic" | "uast:there_expl"
+                )
+            }) {
+                lexicon_entry_for_word(
+                    &self.catalog.lexicon,
+                    language,
+                    lemma,
+                    Some(word.upos),
+                    None,
+                )
             } else {
                 None
             }
@@ -1646,9 +1722,9 @@ impl<'a> Realizer<'a> {
                                             f.name == FeatureName::VERB_FORM
                                                 && f.values.iter().any(|val| val.as_str() == "Inf")
                                         })
-                                        && v.concept
-                                            .as_ref()
-                                            .is_some_and(|c| c.as_str() == "uast:have")))
+                                        && v.concept.as_ref().is_some_and(|c| {
+                                            matches!(c.as_str(), "uast:have" | "uast:exist")
+                                        })))
                         });
                     let head_governed_by_ru_have_aff =
                         analysis.words[role_head].head.is_some_and(|v_idx| {
@@ -1670,9 +1746,9 @@ impl<'a> Realizer<'a> {
                                         f.name == FeatureName::VERB_FORM
                                             && f.values.iter().any(|val| val.as_str() == "Inf")
                                     })
-                                    && v.concept
-                                        .as_ref()
-                                        .is_some_and(|c| c.as_str() == "uast:have"))
+                                    && v.concept.as_ref().is_some_and(|c| {
+                                        matches!(c.as_str(), "uast:have" | "uast:exist")
+                                    }))
                                     || v.concept.as_ref().is_some_and(|c| {
                                         matches!(c.as_str(), "uast:like" | "uast:need")
                                     })
@@ -1909,6 +1985,36 @@ impl<'a> Realizer<'a> {
             && word.features.iter().any(|f| {
                 f.name == FeatureName::DEGREE && f.values.iter().any(|v| v.as_str() == "Cmp")
             });
+        let is_en_exist_be = language.as_str().split('-').next() == Some("en")
+            && word.lemma.as_deref() == Some("be")
+            && finite
+            && word
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:exist");
+        if is_en_exist_be {
+            features.retain(|f| !matches!(f.name.as_str(), "Person" | "Number"));
+            features.push("Person=3".parse().expect("Person=3"));
+            if let Some(obj_at) = analysis.words.iter().position(|dep| {
+                dep.head == Some(at) && dep.relation.relation == UniversalRelation::Obj
+            }) {
+                let obj_numbers = subject_number_candidates(
+                    analysis,
+                    obj_at,
+                    &self.catalog.lexicon,
+                    language,
+                    profile,
+                    trust_surface_evidence,
+                )?;
+                if obj_numbers.len() == 1 {
+                    features.push(obj_numbers[0].clone());
+                } else {
+                    features.push("Number=Sing".parse().expect("Number=Sing"));
+                }
+            } else {
+                features.push("Number=Sing".parse().expect("Number=Sing"));
+            }
+        }
         let is_ru_have_verb = language.as_str().split('-').next() == Some("ru")
             && word.upos == UPos::Verb
             && word.lemma.as_deref() != Some("иметь")
@@ -1916,7 +2022,7 @@ impl<'a> Realizer<'a> {
             && word
                 .concept
                 .as_ref()
-                .is_some_and(|c| c.as_str() == "uast:have");
+                .is_some_and(|c| matches!(c.as_str(), "uast:have" | "uast:exist"));
         if is_ru_have_verb {
             features.retain(|f| !matches!(f.name.as_str(), "Person" | "Number" | "Gender"));
             let is_neg = features.iter().any(|f| {
@@ -3181,9 +3287,9 @@ impl<'a> Realizer<'a> {
                                     f.name == FeatureName::VERB_FORM
                                         && f.values.iter().any(|val| val.as_str() == "Inf")
                                 })
-                                && v.concept
-                                    .as_ref()
-                                    .is_some_and(|c| c.as_str() == "uast:have")))
+                                && v.concept.as_ref().is_some_and(|c| {
+                                    matches!(c.as_str(), "uast:have" | "uast:exist")
+                                })))
                 });
             let governed_by_ru_have_aff = analysis.words[role_node].relation.relation
                 == UniversalRelation::Obj
@@ -3208,7 +3314,7 @@ impl<'a> Realizer<'a> {
                             })
                             && v.concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:have"))
+                                .is_some_and(|c| matches!(c.as_str(), "uast:have" | "uast:exist")))
                             || v.concept
                                 .as_ref()
                                 .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
@@ -4292,9 +4398,9 @@ fn assign_case(
                                     f.name == FeatureName::VERB_FORM
                                         && f.values.iter().any(|val| val.as_str() == "Inf")
                                 })
-                                && v.concept
-                                    .as_ref()
-                                    .is_some_and(|c| c.as_str() == "uast:have"))
+                                && v.concept.as_ref().is_some_and(|c| {
+                                    matches!(c.as_str(), "uast:have" | "uast:exist")
+                                }))
                     })
                 {
                     return Some("Case=Gen".parse().expect("Case=Gen"));
@@ -4320,7 +4426,7 @@ fn assign_case(
                             })
                             && v.concept
                                 .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:have"))
+                                .is_some_and(|c| matches!(c.as_str(), "uast:have" | "uast:exist")))
                             || v.concept
                                 .as_ref()
                                 .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
@@ -4364,6 +4470,17 @@ fn assign_case(
                 {
                     return Some("Case=Ins".parse().expect("Case=Ins"));
                 }
+            }
+            if lang_base == "eo"
+                && analysis.words[idx].relation.relation == UniversalRelation::Obj
+                && analysis.words[idx].head.is_some_and(|h| {
+                    analysis.words[h]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:exist")
+                })
+            {
+                return Some("Case=Nom".parse().expect("Case=Nom"));
             }
             if lang_base == "es" {
                 let mut role_node = idx;

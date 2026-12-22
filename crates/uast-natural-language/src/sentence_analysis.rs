@@ -521,7 +521,12 @@ impl SentenceAnalysis {
                 });
                 let aux_allows =
                     finite_aux.is_some_and(|aux| target_profile.null_subject.allows(&aux.features));
+                let is_existential_clause = head
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:exist");
                 if !has_subject
+                    && !is_existential_clause
                     && !target_profile.null_subject.allows(&head.features)
                     && !aux_allows
                 {
@@ -602,12 +607,29 @@ impl SentenceAnalysis {
                                 && matches!(word.lemma.as_deref(), Some("で" | "に")))
                             || (concept.as_str() == "uast:loc_exist"
                                 && matches!(word.lemma.as_deref(), Some("いる" | "ある"))));
+                    let is_exist_structural = matches!(
+                        concept.as_str(),
+                        "uast:exist"
+                            | "uast:there_expl"
+                            | "uast:exist_expl"
+                            | "uast:exist_loc_clitic"
+                    ) && match target_tag.as_str().split('-').next() {
+                        Some("en") => matches!(word.lemma.as_deref(), Some("be" | "there")),
+                        Some("ru") => word.lemma.as_deref() == Some("есть"),
+                        Some("de") => matches!(word.lemma.as_deref(), Some("geben" | "es")),
+                        Some("fr") => matches!(word.lemma.as_deref(), Some("avoir" | "il" | "y")),
+                        Some("es") => word.lemma.as_deref() == Some("haber"),
+                        Some("eo") => word.lemma.as_deref() == Some("esti"),
+                        Some("ja") => matches!(word.lemma.as_deref(), Some("いる" | "ある")),
+                        _ => false,
+                    };
                     let lookup_concept = crate::translate::modal_lookup_concept(
                         target_tag.as_str().split('-').next(),
                         concept,
                     );
                     let mapped_in_target = is_ru_structural_until
                         || is_ja_structural_adp
+                        || is_exist_structural
                         || target_catalog.lexicon.iter().any(|entry| {
                             entry.language == target_tag && entry.expresses(&lookup_concept)
                         });
@@ -746,7 +768,7 @@ impl SentenceAnalysis {
                 }
                 let to_base = target_tag.as_str().split('-').next().unwrap_or("");
                 let from_base = source_tag.as_str().split('-').next().unwrap_or("");
-                let is_ru_gen_fear_obj = (to_base == "ru" || from_base == "ru")
+                let is_ru_gen_fear_obj = ((to_base == "ru" || from_base == "ru")
                     && to_base != from_base
                     && translated.analysis.words[role_node].relation.relation
                         == UniversalRelation::Obj
@@ -754,15 +776,14 @@ impl SentenceAnalysis {
                         .head
                         .is_some_and(|clause_head| {
                             let h = &translated.analysis.words[clause_head];
-                            let is_ru_exist_have = h
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:have")
-                                && h.lemma.as_deref() != Some("иметь")
-                                && !h.features.iter().any(|f| {
-                                    f.name == FeatureName::VERB_FORM
-                                        && f.values.iter().any(|v| v.as_str() == "Inf")
-                                });
+                            let is_ru_exist_have =
+                                h.concept.as_ref().is_some_and(|c| {
+                                    matches!(c.as_str(), "uast:have" | "uast:exist")
+                                }) && h.lemma.as_deref() != Some("иметь")
+                                    && !h.features.iter().any(|f| {
+                                        f.name == FeatureName::VERB_FORM
+                                            && f.values.iter().any(|v| v.as_str() == "Inf")
+                                    });
                             h.concept.as_ref().is_some_and(|c| {
                                 matches!(c.as_str(), "uast:fear" | "uast:like" | "uast:need")
                             }) || is_ru_exist_have
@@ -770,7 +791,18 @@ impl SentenceAnalysis {
                                     h.lemma.as_deref(),
                                     Some("бояться" | "есть" | "нравиться" | "нужен" | "gustar")
                                 )
-                        });
+                        }))
+                    || (to_base != from_base
+                        && translated.analysis.words[role_node].relation.relation
+                            == UniversalRelation::Obj
+                        && translated.analysis.words[role_node]
+                            .head
+                            .is_some_and(|clause_head| {
+                                translated.analysis.words[clause_head]
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:exist")
+                            }));
                 let is_es_like_obj = (to_base == "es" || from_base == "es")
                     && to_base != from_base
                     && translated.analysis.words[role_node].relation.relation
@@ -1033,17 +1065,25 @@ impl SentenceAnalysis {
                         && (has_aux_or_cop_tense[word_idx] || is_cnd_word || under_modal_aux))
                     || (feature.name == FeatureName::MOOD && under_modal_aux)
                     || (matches!(feature.name.as_str(), "Person" | "Number" | "Gender")
-                        && word.upos == UPos::Verb
-                        && (matches!(target_tag.as_str().split('-').next(), Some("ru" | "es"))
-                            || matches!(source_tag.as_str().split('-').next(), Some("ru" | "es")))
+                        && matches!(word.upos, UPos::Verb | UPos::Aux)
                         && target_tag.as_str().split('-').next()
                             != source_tag.as_str().split('-').next()
-                        && (word.concept.as_ref().is_some_and(|c| {
-                            matches!(c.as_str(), "uast:have" | "uast:like" | "uast:need")
-                        }) || matches!(
-                            word.lemma.as_deref(),
-                            Some("нравиться" | "нужен" | "gustar")
-                        )))
+                        && (word
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:exist")
+                            || ((matches!(
+                                target_tag.as_str().split('-').next(),
+                                Some("ru" | "es")
+                            ) || matches!(
+                                source_tag.as_str().split('-').next(),
+                                Some("ru" | "es")
+                            )) && (word.concept.as_ref().is_some_and(|c| {
+                                matches!(c.as_str(), "uast:have" | "uast:like" | "uast:need")
+                            }) || matches!(
+                                word.lemma.as_deref(),
+                                Some("нравиться" | "нужен" | "gustar")
+                            )))))
                     || (feature.name == FeatureName::VOICE && word.upos == UPos::Aux)
                     || (feature.name == FeatureName::ASPECT
                         && target_tag.as_str().split('-').next() == Some("ja")

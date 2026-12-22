@@ -1924,6 +1924,58 @@ impl Catalog {
                     seed_concept("apple"),
                 ),
                 concept(
+                    entry(UPos::Pron, "there", &[("there", &[])]),
+                    seed_concept("there_expl"),
+                ),
+                concept(
+                    entry(UPos::Noun, "milk", &[("milk", &["Number=Sing"])]),
+                    seed_concept("milk"),
+                ),
+                concept(
+                    entry(UPos::Noun, "meat", &[("meat", &["Number=Sing"])]),
+                    seed_concept("meat"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "egg",
+                        &[("egg", &["Number=Sing"]), ("eggs", &["Number=Plur"])],
+                    ),
+                    seed_concept("egg"),
+                ),
+                concept(
+                    entry(UPos::Noun, "cheese", &[("cheese", &["Number=Sing"])]),
+                    seed_concept("cheese"),
+                ),
+                concept(
+                    entry(UPos::Noun, "butter", &[("butter", &["Number=Sing"])]),
+                    seed_concept("butter"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "market",
+                        &[("market", &["Number=Sing"]), ("markets", &["Number=Plur"])],
+                    ),
+                    seed_concept("market"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "shop",
+                        &[("shop", &["Number=Sing"]), ("shops", &["Number=Plur"])],
+                    ),
+                    seed_concept("shop"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "boat",
+                        &[("boat", &["Number=Sing"]), ("boats", &["Number=Plur"])],
+                    ),
+                    seed_concept("boat"),
+                ),
+                concept(
                     transitive(entry(
                         UPos::Verb,
                         "see",
@@ -5880,6 +5932,101 @@ impl Catalog {
                     seed_concept("apple"),
                 ),
                 concept(
+                    entry_in(fr, UPos::Pron, "y", &[("y", &["Clitic=Yes"])]),
+                    seed_concept("exist_loc_clitic"),
+                ),
+                concept(
+                    entry_in(fr, UPos::Adp, "sur", &[("sur", &[])]),
+                    seed_concept("on"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "lait",
+                        &[("lait", &["Gender=Masc", "Number=Sing"])],
+                    ),
+                    seed_concept("milk"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "viande",
+                        &[("viande", &["Gender=Fem", "Number=Sing"])],
+                    ),
+                    seed_concept("meat"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "œuf",
+                        &[
+                            ("œuf", &["Gender=Masc", "Number=Sing"]),
+                            ("œufs", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("egg"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "fromage",
+                        &[
+                            ("fromage", &["Gender=Masc", "Number=Sing"]),
+                            ("fromages", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("cheese"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "beurre",
+                        &[("beurre", &["Gender=Masc", "Number=Sing"])],
+                    ),
+                    seed_concept("butter"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "marché",
+                        &[
+                            ("marché", &["Gender=Masc", "Number=Sing"]),
+                            ("marchés", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("market"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "magasin",
+                        &[
+                            ("magasin", &["Gender=Masc", "Number=Sing"]),
+                            ("magasins", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("shop"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "bateau",
+                        &[
+                            ("bateau", &["Gender=Masc", "Number=Sing"]),
+                            ("bateaux", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("boat"),
+                ),
+                concept(
                     entry_in(
                         fr,
                         UPos::Pron,
@@ -7052,6 +7199,38 @@ impl Catalog {
                         &[("行く", &["Tense=Pres"])],
                     )),
                     seed_concept("go"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "牛乳", &[("牛乳", &[])]),
+                    seed_concept("milk"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "肉", &[("肉", &[])]),
+                    seed_concept("meat"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "卵", &[("卵", &[])]),
+                    seed_concept("egg"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "チーズ", &[("チーズ", &[])]),
+                    seed_concept("cheese"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "バター", &[("バター", &[])]),
+                    seed_concept("butter"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "市場", &[("市場", &[])]),
+                    seed_concept("market"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "店", &[("店", &[])]),
+                    seed_concept("shop"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "舟", &[("舟", &[])]),
+                    seed_concept("boat"),
                 ),
                 concept(
                     entry_in(
@@ -9962,6 +10141,106 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("apple"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        es,
+                        UPos::Verb,
+                        "haber",
+                        &[
+                            ("hay", &["Tense=Pres"]),
+                            ("había", &["Tense=Past"]),
+                            ("habrá", &["Tense=Fut"]),
+                        ],
+                    )),
+                    seed_concept("exist"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "leche",
+                        &[("leche", &["Gender=Fem", "Number=Sing"])],
+                    ),
+                    seed_concept("milk"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "carne",
+                        &[("carne", &["Gender=Fem", "Number=Sing"])],
+                    ),
+                    seed_concept("meat"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "huevo",
+                        &[
+                            ("huevo", &["Gender=Masc", "Number=Sing"]),
+                            ("huevos", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("egg"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "queso",
+                        &[
+                            ("queso", &["Gender=Masc", "Number=Sing"]),
+                            ("quesos", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("cheese"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "mantequilla",
+                        &[("mantequilla", &["Gender=Fem", "Number=Sing"])],
+                    ),
+                    seed_concept("butter"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "mercado",
+                        &[
+                            ("mercado", &["Gender=Masc", "Number=Sing"]),
+                            ("mercados", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("market"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "tienda",
+                        &[
+                            ("tienda", &["Gender=Fem", "Number=Sing"]),
+                            ("tiendas", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("shop"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "bote",
+                        &[
+                            ("bote", &["Gender=Masc", "Number=Sing"]),
+                            ("botes", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("boat"),
                 ),
                 concept(
                     transitive(entry_in(
@@ -13674,6 +13953,108 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("apple"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Pron,
+                        "es",
+                        &[(
+                            "es",
+                            &["Case=Acc,Nom", "Gender=Neut", "Number=Sing", "Person=3"],
+                        )],
+                    ),
+                    seed_concept("exist_expl"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Milch",
+                        &[("Milch", &["Gender=Fem", "Number=Sing", "Case=Acc,Dat,Nom"])],
+                    ),
+                    seed_concept("milk"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Fleisch",
+                        &[(
+                            "Fleisch",
+                            &["Gender=Neut", "Number=Sing", "Case=Acc,Dat,Nom"],
+                        )],
+                    ),
+                    seed_concept("meat"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Ei",
+                        &[
+                            ("Ei", &["Gender=Neut", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Eier", &["Gender=Neut", "Number=Plur", "Case=Acc,Nom"]),
+                            ("Eiern", &["Gender=Neut", "Number=Plur", "Case=Dat"]),
+                        ],
+                    ),
+                    seed_concept("egg"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Käse",
+                        &[("Käse", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"])],
+                    ),
+                    seed_concept("cheese"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Butter",
+                        &[("Butter", &["Gender=Fem", "Number=Sing", "Case=Acc,Dat,Nom"])],
+                    ),
+                    seed_concept("butter"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Markt",
+                        &[
+                            ("Markt", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Märkte", &["Gender=Masc", "Number=Plur", "Case=Acc,Nom"]),
+                            ("Märkten", &["Gender=Masc", "Number=Plur", "Case=Dat"]),
+                        ],
+                    ),
+                    seed_concept("market"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Laden",
+                        &[
+                            ("Laden", &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Läden", &["Gender=Masc", "Number=Plur", "Case=Acc,Dat,Nom"]),
+                        ],
+                    ),
+                    seed_concept("shop"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Boot",
+                        &[
+                            ("Boot", &["Gender=Neut", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Boote", &["Gender=Neut", "Number=Plur", "Case=Acc,Nom"]),
+                            ("Booten", &["Gender=Neut", "Number=Plur", "Case=Dat"]),
+                        ],
+                    ),
+                    seed_concept("boat"),
                 ),
                 concept(
                     entry_in(
@@ -21915,6 +22296,326 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("apple"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "молоко",
+                        &[
+                            (
+                                "молоко",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "молока",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "молоку",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "молоком",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "молоке",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("milk"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "мясо",
+                        &[
+                            (
+                                "мясо",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "мяса",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "мясу",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "мясом",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "мясе",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("meat"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "яйцо",
+                        &[
+                            (
+                                "яйцо",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "яйца",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "яйцу",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "яйцом",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "яйце",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Loc"],
+                            ),
+                            (
+                                "яйца",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Plur", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "яиц",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Plur", "Case=Gen"],
+                            ),
+                            (
+                                "яйцам",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Plur", "Case=Dat"],
+                            ),
+                            (
+                                "яйцами",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Plur", "Case=Ins"],
+                            ),
+                            (
+                                "яйцах",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Plur", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("egg"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "сыр",
+                        &[
+                            (
+                                "сыр",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "сыра",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "сыру",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "сыром",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "сыре",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("cheese"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "масло",
+                        &[
+                            (
+                                "масло",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "масла",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "маслу",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "маслом",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "масле",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("butter"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "рынок",
+                        &[
+                            (
+                                "рынок",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "рынка",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "рынку",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "рынком",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "рынке",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Loc"],
+                            ),
+                            (
+                                "рынки",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "рынков",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Gen"],
+                            ),
+                            (
+                                "рынкам",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Dat"],
+                            ),
+                            (
+                                "рынками",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Ins"],
+                            ),
+                            (
+                                "рынках",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("market"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "магазин",
+                        &[
+                            (
+                                "магазин",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "магазина",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "магазину",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "магазином",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "магазине",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Loc"],
+                            ),
+                            (
+                                "магазины",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "магазинов",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Gen"],
+                            ),
+                            (
+                                "магазинам",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Dat"],
+                            ),
+                            (
+                                "магазинами",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Ins"],
+                            ),
+                            (
+                                "магазинах",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("shop"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "лодка",
+                        &[
+                            (
+                                "лодка",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Nom"],
+                            ),
+                            (
+                                "лодки",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "лодке",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Dat,Loc"],
+                            ),
+                            (
+                                "лодку",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Acc"],
+                            ),
+                            (
+                                "лодкой",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "лодки",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "лодок",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Gen"],
+                            ),
+                            (
+                                "лодкам",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Dat"],
+                            ),
+                            (
+                                "лодками",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Ins"],
+                            ),
+                            (
+                                "лодках",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("boat"),
                 ),
                 concept(
                     entry_in(
@@ -30410,6 +31111,110 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("apple"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "lakto",
+                        &[
+                            ("lakto", &["Number=Sing", "Case=Nom"]),
+                            ("lakton", &["Number=Sing", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("milk"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "viando",
+                        &[
+                            ("viando", &["Number=Sing", "Case=Nom"]),
+                            ("viandon", &["Number=Sing", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("meat"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "ovo",
+                        &[
+                            ("ovo", &["Number=Sing", "Case=Nom"]),
+                            ("ovon", &["Number=Sing", "Case=Acc"]),
+                            ("ovoj", &["Number=Plur", "Case=Nom"]),
+                            ("ovojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("egg"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "fromaĝo",
+                        &[
+                            ("fromaĝo", &["Number=Sing", "Case=Nom"]),
+                            ("fromaĝon", &["Number=Sing", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("cheese"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "butero",
+                        &[
+                            ("butero", &["Number=Sing", "Case=Nom"]),
+                            ("buteron", &["Number=Sing", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("butter"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "merkato",
+                        &[
+                            ("merkato", &["Number=Sing", "Case=Nom"]),
+                            ("merkaton", &["Number=Sing", "Case=Acc"]),
+                            ("merkatoj", &["Number=Plur", "Case=Nom"]),
+                            ("merkatojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("market"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "butiko",
+                        &[
+                            ("butiko", &["Number=Sing", "Case=Nom"]),
+                            ("butikon", &["Number=Sing", "Case=Acc"]),
+                            ("butikoj", &["Number=Plur", "Case=Nom"]),
+                            ("butikojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("shop"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "boato",
+                        &[
+                            ("boato", &["Number=Sing", "Case=Nom"]),
+                            ("boaton", &["Number=Sing", "Case=Acc"]),
+                            ("boatoj", &["Number=Plur", "Case=Nom"]),
+                            ("boatojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("boat"),
                 ),
                 concept(
                     entry_in(
@@ -61066,6 +61871,526 @@ impl Catalog {
         }
     }
 
+    /// Demonstration Tonga (`toi`, Zambia) lexicon.
+    pub fn seed_tonga_zambia() -> Self {
+        let toi = "toi";
+        Self {
+            languages: vec![language_record(toi).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(toi, UPos::Noun, "ŋanda", &[("ŋanda", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(toi, UPos::Adj, "mpati", &[("mpati", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(toi, UPos::Noun, "mubwa", &[("mubwa", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        toi,
+                        UPos::Verb,
+                        "ulabona",
+                        &[("ulabona", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(toi, UPos::Noun, "mwanaa", &[("mwanaa", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(toi, UPos::Noun, "bbuku", &[("bbuku", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        toi,
+                        UPos::Verb,
+                        "ulabala",
+                        &[("ulabala", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(toi, UPos::Part, "takwe", &[("takwe", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Demonstration Nyoro (`nyo`) lexicon.
+    pub fn seed_nyoro() -> Self {
+        let nyo = "nyo";
+        Self {
+            languages: vec![language_record(nyo).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(nyo, UPos::Noun, "enjuu", &[("enjuu", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(nyo, UPos::Adj, "nkooto", &[("nkooto", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(nyo, UPos::Noun, "embwaa", &[("embwaa", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        nyo,
+                        UPos::Verb,
+                        "narora",
+                        &[("narora", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(nyo, UPos::Noun, "omwanaa", &[("omwanaa", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(nyo, UPos::Noun, "ekitaboa", &[("ekitaboa", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        nyo,
+                        UPos::Verb,
+                        "nasoma",
+                        &[("nasoma", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(nyo, UPos::Part, "tirii", &[("tirii", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Demonstration Maasai (`mas`) lexicon.
+    pub fn seed_maasai() -> Self {
+        let mas = "mas";
+        Self {
+            languages: vec![language_record(mas).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(mas, UPos::Noun, "enkaji", &[("enkaji", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(mas, UPos::Adj, "sapuk", &[("sapuk", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(mas, UPos::Noun, "oldia", &[("oldia", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mas,
+                        UPos::Verb,
+                        "edol",
+                        &[("edol", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(mas, UPos::Noun, "enkerai", &[("enkerai", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(mas, UPos::Noun, "embuku", &[("embuku", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mas,
+                        UPos::Verb,
+                        "esoma",
+                        &[("esoma", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(mas, UPos::Part, "mme", &[("mme", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Demonstration Ga (`gaa`) lexicon.
+    pub fn seed_ga() -> Self {
+        let gaa = "gaa";
+        Self {
+            languages: vec![language_record(gaa).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(gaa, UPos::Noun, "shia", &[("shia", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(gaa, UPos::Adj, "agbo", &[("agbo", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(gaa, UPos::Noun, "gbee", &[("gbee", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        gaa,
+                        UPos::Verb,
+                        "enaa",
+                        &[("enaa", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(gaa, UPos::Noun, "gbeke", &[("gbeke", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(gaa, UPos::Noun, "wolo", &[("wolo", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        gaa,
+                        UPos::Verb,
+                        "kane",
+                        &[("kane", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(gaa, UPos::Part, "jeee", &[("jeee", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Demonstration Kachin / Jingpho (`kac`) lexicon.
+    pub fn seed_kachin() -> Self {
+        let kac = "kac";
+        Self {
+            languages: vec![language_record(kac).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(kac, UPos::Noun, "nta", &[("nta", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(kac, UPos::Adj, "kaba", &[("kaba", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(kac, UPos::Noun, "gwi", &[("gwi", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kac,
+                        UPos::Verb,
+                        "muai",
+                        &[("muai", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(kac, UPos::Noun, "maai", &[("maai", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(kac, UPos::Noun, "laika", &[("laika", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kac,
+                        UPos::Verb,
+                        "hti",
+                        &[("hti", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(kac, UPos::Part, "nrai", &[("nrai", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Demonstration Bodo (`brx`) lexicon.
+    pub fn seed_bodo() -> Self {
+        let brx = "brx";
+        Self {
+            languages: vec![language_record(brx).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(brx, UPos::Noun, "नख", &[("नख", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(brx, UPos::Adj, "गेदेर", &[("गेदेर", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(brx, UPos::Noun, "सैमा", &[("सैमा", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        brx,
+                        UPos::Verb,
+                        "नुयो",
+                        &[("नुयो", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(brx, UPos::Noun, "गथ", &[("गथ", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(brx, UPos::Noun, "बिजाब", &[("बिजाब", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        brx,
+                        UPos::Verb,
+                        "फरायो",
+                        &[("फरायो", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(brx, UPos::Part, "नङा", &[("नङा", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Demonstration Garo (`grt`) lexicon.
+    pub fn seed_garo() -> Self {
+        let grt = "grt";
+        Self {
+            languages: vec![language_record(grt).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(grt, UPos::Noun, "nok", &[("nok", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(grt, UPos::Adj, "dalgipa", &[("dalgipa", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(grt, UPos::Noun, "achak", &[("achak", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        grt,
+                        UPos::Verb,
+                        "nika",
+                        &[("nika", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(grt, UPos::Noun, "biisa", &[("biisa", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(grt, UPos::Noun, "kiitap", &[("kiitap", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        grt,
+                        UPos::Verb,
+                        "poraia",
+                        &[("poraia", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(grt, UPos::Part, "dongja", &[("dongja", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Demonstration Kok Borok (`trp`) lexicon.
+    pub fn seed_kok_borok() -> Self {
+        let trp = "trp";
+        Self {
+            languages: vec![language_record(trp).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(trp, UPos::Noun, "noktrp", &[("noktrp", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(trp, UPos::Adj, "kotora", &[("kotora", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(trp, UPos::Noun, "sui", &[("sui", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        trp,
+                        UPos::Verb,
+                        "nugwi",
+                        &[("nugwi", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(trp, UPos::Noun, "chera", &[("chera", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(trp, UPos::Noun, "bijab", &[("bijab", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        trp,
+                        UPos::Verb,
+                        "pori",
+                        &[("pori", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(trp, UPos::Part, "yaak", &[("yaak", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Demonstration Hakha Chin (`cnh`) lexicon.
+    pub fn seed_hakha_chin() -> Self {
+        let cnh = "cnh";
+        Self {
+            languages: vec![language_record(cnh).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(cnh, UPos::Noun, "innpi", &[("innpi", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(cnh, UPos::Adj, "ngan", &[("ngan", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(cnh, UPos::Noun, "uico", &[("uico", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        cnh,
+                        UPos::Verb,
+                        "hmuh",
+                        &[("hmuh", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(cnh, UPos::Noun, "ngakchia", &[("ngakchia", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(cnh, UPos::Noun, "cauk", &[("cauk", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        cnh,
+                        UPos::Verb,
+                        "rel",
+                        &[("rel", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(cnh, UPos::Part, "losi", &[("losi", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Demonstration Ndau (`ndc`) lexicon.
+    pub fn seed_ndau() -> Self {
+        let ndc = "ndc";
+        Self {
+            languages: vec![language_record(ndc).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(ndc, UPos::Noun, "mhatso", &[("mhatso", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ndc, UPos::Adj, "guru", &[("guru", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(ndc, UPos::Noun, "imbwao", &[("imbwao", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ndc,
+                        UPos::Verb,
+                        "unoona",
+                        &[("unoona", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(ndc, UPos::Noun, "mwanand", &[("mwanand", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(ndc, UPos::Noun, "bhukund", &[("bhukund", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ndc,
+                        UPos::Verb,
+                        "unoverenga",
+                        &[("unoverenga", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ndc, UPos::Part, "asina", &[("asina", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
     /// The demonstration lexicon for a profiled language or dialect.
     ///
     /// Seed data is deliberately small; an absent catalog is not an empty
@@ -61570,6 +62895,16 @@ impl Catalog {
             "xog" => Self::seed_soga(),
             "loz" => Self::seed_lozi(),
             "ksw" => Self::seed_sgaw_karen(),
+            "toi" => Self::seed_tonga_zambia(),
+            "nyo" => Self::seed_nyoro(),
+            "mas" => Self::seed_maasai(),
+            "gaa" => Self::seed_ga(),
+            "kac" => Self::seed_kachin(),
+            "brx" => Self::seed_bodo(),
+            "grt" => Self::seed_garo(),
+            "trp" => Self::seed_kok_borok(),
+            "cnh" => Self::seed_hakha_chin(),
+            "ndc" => Self::seed_ndau(),
             "ha" => Self::seed_hausa(),
             "eo" => Self::seed_esperanto(),
             _ => return None,

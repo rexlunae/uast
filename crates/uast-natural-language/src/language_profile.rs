@@ -568,6 +568,16 @@ impl LanguageProfile {
             "xog" => Self::soga(),
             "loz" => Self::lozi(),
             "ksw" => Self::sgaw_karen(),
+            "toi" => Self::tonga_zambia(),
+            "nyo" => Self::nyoro(),
+            "mas" => Self::maasai(),
+            "gaa" => Self::ga(),
+            "kac" => Self::kachin(),
+            "brx" => Self::bodo(),
+            "grt" => Self::garo(),
+            "trp" => Self::kok_borok(),
+            "cnh" => Self::hakha_chin(),
+            "ndc" => Self::ndau(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -616,7 +626,8 @@ impl LanguageProfile {
             "sdh", "wuu", "hak", "tzm", "quz", "frr", "ewo", "cgg", "mer", "teo", "gcf", "shi",
             "rif", "gan", "cdo", "cjy", "mnp", "dhd", "mtr", "bfy", "bns", "tw", "fuv", "bci",
             "lua", "vmw", "yao", "kln", "bgq", "mup", "bhb", "bs", "pnb", "rwr", "kru", "gon",
-            "dag", "bin", "xog", "loz", "ksw", "ha", "eo",
+            "dag", "bin", "xog", "loz", "ksw", "toi", "nyo", "mas", "gaa", "kac", "brx", "grt",
+            "trp", "cnh", "ndc", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -683,6 +694,7 @@ impl LanguageProfile {
     /// imperative may stand without a subject, and pronouns show case.
     pub fn english() -> Self {
         let mut rules = vec![
+            Rule::before(UniversalRelation::Expl, 1),
             Rule::before(UniversalRelation::Nsubj, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
@@ -694,6 +706,9 @@ impl LanguageProfile {
             // follow their head noun.
             Rule::after(UniversalRelation::Amod, 1).when_dependent(UniversalRelation::Obl, &[]),
             Rule::before(UniversalRelation::Amod, 3),
+            Rule::after(UniversalRelation::Advmod, 0)
+                .only(&["Polarity=Neg"])
+                .when_head_upos(&[UPos::Aux]),
             Rule::before(UniversalRelation::Advmod, 8).only(&["Polarity=Neg"]),
         ];
         rules.extend(shared());
@@ -790,6 +805,7 @@ impl LanguageProfile {
     /// morphology remain incomplete.
     pub fn french() -> Self {
         let mut rules = vec![
+            Rule::before(UniversalRelation::Expl, 7).only(&["Clitic=Yes"]),
             Rule::before(UniversalRelation::Expl, 0),
             Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
@@ -1008,6 +1024,7 @@ impl LanguageProfile {
     /// cases.
     pub fn german() -> Self {
         let mut rules = vec![
+            Rule::before(UniversalRelation::Expl, 1).only(&["Case=Nom"]),
             Rule::before(UniversalRelation::Nsubj, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
@@ -14817,6 +14834,56 @@ impl LanguageProfile {
     /// S'gaw Karen (`ksw`): Karenic (Sino-Tibetan) SVO in unspaced Myanmar script.
     pub fn sgaw_karen() -> Self {
         Self::lao()
+    }
+
+    /// Tonga (`toi`, Zambia): Bantu SVO in Latin script.
+    pub fn tonga_zambia() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nyoro (`nyo`): Bantu SVO in Latin script.
+    pub fn nyoro() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Maasai (`mas`): Nilotic SVO in Latin script.
+    pub fn maasai() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ga (`gaa`): Kwa (Niger-Congo) SVO in Latin script.
+    pub fn ga() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kachin / Jingpho (`kac`): Sino-Tibetan SOV in Latin script.
+    pub fn kachin() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Bodo (`brx`): Sino-Tibetan SOV in Devanagari script.
+    pub fn bodo() -> Self {
+        Self::udi()
+    }
+
+    /// Garo (`grt`): Sino-Tibetan SOV in Latin script.
+    pub fn garo() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Kok Borok (`trp`): Sino-Tibetan SOV in Latin script.
+    pub fn kok_borok() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Hakha Chin (`cnh`): Sino-Tibetan SOV in Latin script.
+    pub fn hakha_chin() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Ndau (`ndc`): Bantu SVO in Latin script.
+    pub fn ndau() -> Self {
+        Self::medefaidrin()
     }
 }
 

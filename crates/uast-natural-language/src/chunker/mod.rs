@@ -4283,6 +4283,7 @@ impl<'a> Chunker<'a> {
         // Null-subject languages (such as Spanish *Es grande.* / *Es la casa.*)
         // keep their normal null-subject copular reading.
         if with_subject
+            && !(language.as_str().split('-').next() == Some("eo") && !is_question)
             && words.get(*at).is_some_and(|word| {
                 word.upos == UPos::Aux && !self.profile.null_subject.allows(&word.features)
             })
@@ -4948,6 +4949,352 @@ impl<'a> Chunker<'a> {
                     }
                     ru_poss_root = Some(verb);
                 }
+            }
+            if ru_poss_root.is_none() {
+                *at = saved_at;
+                nodes.clone_from_slice(&saved_nodes);
+            }
+        }
+        // Cross-lingual existential clauses (`uast:exist`):
+        // - EN: `There is/are/was/were [not] <NP> [<PP>]*`
+        // - RU: `[<PP>] (есть | нет | [не] был/была/было/были/будет/будут) <NP> [<PP>]*`
+        // - DE: `Es gibt/gab [nicht] <NP> [<PP>]*`
+        // - FR: `Il [n'] y a/avait [pas] <NP> [<PP>]*`
+        // - ES: `[No] hay/había/habrá <NP> [<PP>]*`
+        // - EO: `[Ne] estas/estis/estos <NP> [<PP>]*`
+        if with_subject && ru_poss_root.is_none() {
+            let lang_base = language.as_str().split('-').next().unwrap_or("");
+            let saved_at = *at;
+            let saved_nodes = nodes.to_vec();
+            let exist_concept: uast_core::ConceptId = "uast:exist".parse().expect("uast:exist");
+            match lang_base {
+                "en" if words
+                    .get(*at)
+                    .is_some_and(|w| w.form.eq_ignore_ascii_case("there"))
+                    && words
+                        .get(*at + 1)
+                        .is_some_and(|w| w.upos == UPos::Aux && w.lemma == "be") =>
+                {
+                    let expl = *at;
+                    let verb = *at + 1;
+                    *at += 2;
+                    let neg_idx = if words.get(*at).is_some_and(|w| {
+                        w.upos == UPos::Part
+                            && w.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                    }) {
+                        let i = *at;
+                        *at += 1;
+                        Some(i)
+                    } else {
+                        None
+                    };
+                    if self.starts_noun_phrase(words, *at)
+                        && let Ok(theme) = self.noun_phrase(words, nodes, at, language)
+                    {
+                        nodes[expl].upos = UPos::Pron;
+                        nodes[expl].lemma = Some("there".to_string());
+                        nodes[expl].concept =
+                            Some("uast:there_expl".parse().expect("uast:there_expl"));
+                        nodes[verb].head = None;
+                        nodes[verb].relation = "root".parse().expect("a relation");
+                        nodes[verb].concept = Some(exist_concept.clone());
+                        self.attach(nodes, expl, verb, UniversalRelation::Expl);
+                        if let Some(n) = neg_idx {
+                            self.attach(nodes, n, verb, UniversalRelation::Advmod);
+                        }
+                        self.attach(nodes, theme, verb, UniversalRelation::Obj);
+                        while words.get(*at).is_some_and(|w| w.upos == UPos::Adp) {
+                            if let Ok(obl) =
+                                self.adpositional_phrase_after_predicate(words, nodes, at, language)
+                            {
+                                self.attach(nodes, obl, verb, UniversalRelation::Obl);
+                            } else {
+                                break;
+                            }
+                        }
+                        if is_question {
+                            add_mood_int(&mut nodes[verb].features);
+                        }
+                        ru_poss_root = Some(verb);
+                    }
+                }
+                "ru" => {
+                    let mut leading_obl = None;
+                    if words
+                        .get(*at)
+                        .is_some_and(|w| w.upos == UPos::Adp && !w.lemma.eq_ignore_ascii_case("у"))
+                        && let Ok(obl) = self.adpositional_phrase(words, nodes, at, language)
+                    {
+                        leading_obl = Some(obl);
+                    }
+                    let maybe_neg = words.get(*at).is_some_and(|w| {
+                        w.upos == UPos::Part
+                            && w.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                    });
+                    let verb_pos = if maybe_neg { *at + 1 } else { *at };
+                    if words
+                        .get(verb_pos)
+                        .is_some_and(|w| w.upos == UPos::Verb && w.lemma.as_str() == "есть")
+                    {
+                        let neg_idx = if maybe_neg {
+                            let i = *at;
+                            *at += 1;
+                            Some(i)
+                        } else {
+                            None
+                        };
+                        let verb = *at;
+                        *at += 1;
+                        if self.starts_noun_phrase(words, *at)
+                            && let Ok(theme) = self.noun_phrase(words, nodes, at, language)
+                        {
+                            nodes[verb].head = None;
+                            nodes[verb].relation = "root".parse().expect("a relation");
+                            nodes[verb].concept = Some(exist_concept.clone());
+                            if let Some(n) = neg_idx {
+                                self.attach(nodes, n, verb, UniversalRelation::Advmod);
+                            }
+                            if let Some(obl) = leading_obl {
+                                self.attach(nodes, obl, verb, UniversalRelation::Obl);
+                            }
+                            self.attach(nodes, theme, verb, UniversalRelation::Obj);
+                            while words.get(*at).is_some_and(|w| w.upos == UPos::Adp) {
+                                if let Ok(obl) = self
+                                    .adpositional_phrase_after_predicate(words, nodes, at, language)
+                                {
+                                    self.attach(nodes, obl, verb, UniversalRelation::Obl);
+                                } else {
+                                    break;
+                                }
+                            }
+                            if is_question {
+                                add_mood_int(&mut nodes[verb].features);
+                            }
+                            ru_poss_root = Some(verb);
+                        }
+                    }
+                }
+                "de" if words
+                    .get(*at)
+                    .is_some_and(|w| w.form.eq_ignore_ascii_case("es"))
+                    && words
+                        .get(*at + 1)
+                        .is_some_and(|w| w.upos == UPos::Verb && w.lemma == "geben") =>
+                {
+                    let expl = *at;
+                    let verb = *at + 1;
+                    *at += 2;
+                    let neg_idx = if words.get(*at).is_some_and(|w| {
+                        w.upos == UPos::Part
+                            && w.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                    }) {
+                        let i = *at;
+                        *at += 1;
+                        Some(i)
+                    } else {
+                        None
+                    };
+                    if self.starts_noun_phrase(words, *at)
+                        && let Ok(theme) = self.noun_phrase(words, nodes, at, language)
+                    {
+                        nodes[expl].upos = UPos::Pron;
+                        nodes[expl].lemma = Some("es".to_string());
+                        nodes[expl].concept =
+                            Some("uast:exist_expl".parse().expect("uast:exist_expl"));
+                        nodes[verb].head = None;
+                        nodes[verb].relation = "root".parse().expect("a relation");
+                        nodes[verb].concept = Some(exist_concept.clone());
+                        self.attach(nodes, expl, verb, UniversalRelation::Expl);
+                        if let Some(n) = neg_idx {
+                            self.attach(nodes, n, verb, UniversalRelation::Advmod);
+                        }
+                        self.attach(nodes, theme, verb, UniversalRelation::Obj);
+                        while words.get(*at).is_some_and(|w| w.upos == UPos::Adp) {
+                            if let Ok(obl) =
+                                self.adpositional_phrase_after_predicate(words, nodes, at, language)
+                            {
+                                self.attach(nodes, obl, verb, UniversalRelation::Obl);
+                            } else {
+                                break;
+                            }
+                        }
+                        if is_question {
+                            add_mood_int(&mut nodes[verb].features);
+                        }
+                        ru_poss_root = Some(verb);
+                    }
+                }
+                "fr" if words
+                    .get(*at)
+                    .is_some_and(|w| w.form.eq_ignore_ascii_case("il")) =>
+                {
+                    let expl_il = *at;
+                    let mut p = *at + 1;
+                    let ne_idx = if words.get(p).is_some_and(|w| {
+                        w.form.eq_ignore_ascii_case("ne") || w.form.eq_ignore_ascii_case("n'")
+                    }) {
+                        let i = p;
+                        p += 1;
+                        Some(i)
+                    } else {
+                        None
+                    };
+                    if words
+                        .get(p)
+                        .is_some_and(|w| w.form.eq_ignore_ascii_case("y"))
+                        && words.get(p + 1).is_some_and(|w| {
+                            w.lemma == "avoir" && matches!(w.upos, UPos::Verb | UPos::Aux)
+                        })
+                    {
+                        let expl_y = p;
+                        let verb = p + 1;
+                        *at = p + 2;
+                        let pas_idx = if words.get(*at).is_some_and(|w| {
+                            w.form.eq_ignore_ascii_case("pas")
+                                && w.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                        }) {
+                            let i = *at;
+                            *at += 1;
+                            Some(i)
+                        } else {
+                            None
+                        };
+                        if self.starts_noun_phrase(words, *at)
+                            && let Ok(theme) = self.noun_phrase(words, nodes, at, language)
+                        {
+                            nodes[expl_il].upos = UPos::Pron;
+                            nodes[expl_il].lemma = Some("il".to_string());
+                            nodes[expl_il].concept =
+                                Some("uast:exist_expl".parse().expect("uast:exist_expl"));
+                            nodes[expl_y].upos = UPos::Pron;
+                            nodes[expl_y].lemma = Some("y".to_string());
+                            nodes[expl_y].concept = Some(
+                                "uast:exist_loc_clitic"
+                                    .parse()
+                                    .expect("uast:exist_loc_clitic"),
+                            );
+                            nodes[verb].upos = UPos::Verb;
+                            nodes[verb].head = None;
+                            nodes[verb].relation = "root".parse().expect("a relation");
+                            nodes[verb].concept = Some(exist_concept.clone());
+                            self.attach(nodes, expl_il, verb, UniversalRelation::Expl);
+                            self.attach(nodes, expl_y, verb, UniversalRelation::Expl);
+                            if let Some(ne) = ne_idx {
+                                self.attach(nodes, ne, verb, UniversalRelation::Advmod);
+                            }
+                            if let Some(pas) = pas_idx {
+                                self.attach(nodes, pas, verb, UniversalRelation::Advmod);
+                            }
+                            self.attach(nodes, theme, verb, UniversalRelation::Obj);
+                            while words.get(*at).is_some_and(|w| w.upos == UPos::Adp) {
+                                if let Ok(obl) = self
+                                    .adpositional_phrase_after_predicate(words, nodes, at, language)
+                                {
+                                    self.attach(nodes, obl, verb, UniversalRelation::Obl);
+                                } else {
+                                    break;
+                                }
+                            }
+                            if is_question {
+                                add_mood_int(&mut nodes[verb].features);
+                            }
+                            ru_poss_root = Some(verb);
+                        }
+                    }
+                }
+                "es" => {
+                    let maybe_neg = words.get(*at).is_some_and(|w| {
+                        w.upos == UPos::Part
+                            && w.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                    });
+                    let verb_pos = if maybe_neg { *at + 1 } else { *at };
+                    if words.get(verb_pos).is_some_and(|w| {
+                        matches!(w.form.to_lowercase().as_str(), "hay" | "había" | "habrá")
+                    }) {
+                        let neg_idx = if maybe_neg {
+                            let i = *at;
+                            *at += 1;
+                            Some(i)
+                        } else {
+                            None
+                        };
+                        let verb = *at;
+                        *at += 1;
+                        if self.starts_noun_phrase(words, *at)
+                            && let Ok(theme) = self.noun_phrase(words, nodes, at, language)
+                        {
+                            nodes[verb].upos = UPos::Verb;
+                            nodes[verb].lemma = Some("haber".to_string());
+                            nodes[verb].head = None;
+                            nodes[verb].relation = "root".parse().expect("a relation");
+                            nodes[verb].concept = Some(exist_concept.clone());
+                            if let Some(n) = neg_idx {
+                                self.attach(nodes, n, verb, UniversalRelation::Advmod);
+                            }
+                            self.attach(nodes, theme, verb, UniversalRelation::Obj);
+                            while words.get(*at).is_some_and(|w| w.upos == UPos::Adp) {
+                                if let Ok(obl) = self
+                                    .adpositional_phrase_after_predicate(words, nodes, at, language)
+                                {
+                                    self.attach(nodes, obl, verb, UniversalRelation::Obl);
+                                } else {
+                                    break;
+                                }
+                            }
+                            if is_question {
+                                add_mood_int(&mut nodes[verb].features);
+                            }
+                            ru_poss_root = Some(verb);
+                        }
+                    }
+                }
+                "eo" => {
+                    let maybe_neg = words.get(*at).is_some_and(|w| {
+                        w.upos == UPos::Part
+                            && w.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                    });
+                    let verb_pos = if maybe_neg { *at + 1 } else { *at };
+                    if words
+                        .get(verb_pos)
+                        .is_some_and(|w| w.upos == UPos::Aux && w.lemma == "esti")
+                    {
+                        let neg_idx = if maybe_neg {
+                            let i = *at;
+                            *at += 1;
+                            Some(i)
+                        } else {
+                            None
+                        };
+                        let verb = *at;
+                        *at += 1;
+                        if self.starts_noun_phrase(words, *at)
+                            && let Ok(theme) = self.noun_phrase(words, nodes, at, language)
+                            && matches!(words[theme].upos, UPos::Noun | UPos::Propn)
+                        {
+                            nodes[verb].head = None;
+                            nodes[verb].relation = "root".parse().expect("a relation");
+                            nodes[verb].concept = Some(exist_concept.clone());
+                            if let Some(n) = neg_idx {
+                                self.attach(nodes, n, verb, UniversalRelation::Advmod);
+                            }
+                            self.attach(nodes, theme, verb, UniversalRelation::Obj);
+                            while words.get(*at).is_some_and(|w| w.upos == UPos::Adp) {
+                                if let Ok(obl) = self
+                                    .adpositional_phrase_after_predicate(words, nodes, at, language)
+                                {
+                                    self.attach(nodes, obl, verb, UniversalRelation::Obl);
+                                } else {
+                                    break;
+                                }
+                            }
+                            if is_question {
+                                add_mood_int(&mut nodes[verb].features);
+                            }
+                            ru_poss_root = Some(verb);
+                        }
+                    }
+                }
+                _ => {}
             }
             if ru_poss_root.is_none() {
                 *at = saved_at;
@@ -9449,7 +9796,7 @@ impl<'a> Chunker<'a> {
                         && nodes[head]
                             .concept
                             .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:have")
+                            .is_some_and(|c| matches!(c.as_str(), "uast:have" | "uast:exist"))
                 });
             let is_ru_have_neg_obj = is_ru_have_head && head_is_negated;
             let is_ru_have_aff_obj = is_ru_have_head && !head_is_negated;
@@ -9472,12 +9819,16 @@ impl<'a> Chunker<'a> {
             let is_ru_like_obj = nodes[role_node].relation.relation == UniversalRelation::Obj
                 && nodes[role_node].head.is_some_and(|head| {
                     let h = &nodes[head];
-                    (base_lang == Some("ru")
-                        && (h
-                            .concept
+                    (base_lang == Some("eo")
+                        && h.concept
                             .as_ref()
-                            .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
-                            || matches!(h.lemma.as_deref(), Some("нравиться" | "нужен"))))
+                            .is_some_and(|c| c.as_str() == "uast:exist"))
+                        || (base_lang == Some("ru")
+                            && (h
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| matches!(c.as_str(), "uast:like" | "uast:need"))
+                                || matches!(h.lemma.as_deref(), Some("нравиться" | "нужен"))))
                         || (base_lang == Some("es")
                             && (h
                                 .concept
@@ -10398,7 +10749,7 @@ impl<'a> Chunker<'a> {
             && nodes[predicate]
                 .concept
                 .as_ref()
-                .is_some_and(|c| c.as_str() == "uast:have");
+                .is_some_and(|c| matches!(c.as_str(), "uast:have" | "uast:exist"));
         if is_ru_have {
             let is_negated = nodes[predicate].features.iter().any(|f| {
                 f.name == FeatureName::POLARITY && f.values.iter().any(|v| v.as_str() == "Neg")
@@ -12171,8 +12522,8 @@ impl<'a> Chunker<'a> {
             }
             if nominal.is_none()
                 && matches!(words[predicate].lemma.as_str(), "ある" | "いる")
-                && nodes.iter().enumerate().any(|(obl_idx, obl)| {
-                    obl.head == Some(clause_root)
+                && let Some(loc_obl_idx) = nodes.iter().enumerate().find_map(|(obl_idx, obl)| {
+                    (obl.head == Some(clause_root)
                         && obl.relation.relation == UniversalRelation::Obl
                         && nodes.iter().any(|dep| {
                             dep.head == Some(obl_idx)
@@ -12181,12 +12532,23 @@ impl<'a> Chunker<'a> {
                                     .concept
                                     .as_ref()
                                     .is_some_and(|c| c.as_str() == "uast:in")
-                        })
+                        }))
+                    .then_some(obl_idx)
                 })
             {
+                let subj_idx = nodes.iter().enumerate().find_map(|(s_idx, s)| {
+                    (s.head == Some(clause_root) && s.relation.relation == UniversalRelation::Nsubj)
+                        .then_some(s_idx)
+                });
                 nodes[clause_root].upos = UPos::Verb;
-                nodes[clause_root].concept =
-                    Some("uast:loc_exist".parse().expect("uast:loc_exist"));
+                if subj_idx.is_some_and(|s| loc_obl_idx < s) {
+                    // Location-initial `庭に犬がいる。` -> presentational existential (`uast:exist`).
+                    nodes[clause_root].concept = Some("uast:exist".parse().expect("uast:exist"));
+                } else {
+                    // Subject-initial `犬が庭にいる。` -> locative existence (`uast:loc_exist`).
+                    nodes[clause_root].concept =
+                        Some("uast:loc_exist".parse().expect("uast:loc_exist"));
+                }
             }
         }
         // Trailing words after the predicate: sentence-final particles (`よ`,

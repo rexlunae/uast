@@ -170,7 +170,7 @@ fn is_function(word: &SyntacticWord) -> bool {
         || word
             .concept
             .as_ref()
-            .is_some_and(|concept| concept.as_str() == "uast:loc_exist")
+            .is_some_and(|concept| matches!(concept.as_str(), "uast:loc_exist" | "uast:exist"))
 }
 
 #[cfg(test)]
