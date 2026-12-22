@@ -636,6 +636,16 @@ fn hypothesis_rationale(
                             | "Mult"
                             | "Takr"
                             | "Khoj"
+                            | "Yezi"
+                            | "Newa"
+                            | "Vith"
+                            | "Nshu"
+                            | "Zanb"
+                            | "Elym"
+                            | "Mahj"
+                            | "Perm"
+                            | "Hung"
+                            | "Sidd"
                     )
             )
     });

@@ -468,6 +468,16 @@ impl LanguageProfile {
             "skr" => Self::saraiki(),
             "mjl" => Self::mandeali(),
             "kfr" => Self::kachhi(),
+            "kmr" => Self::northern_kurdish(),
+            "nwc" => Self::classical_newari(),
+            "als" => Self::tosk_albanian(),
+            "hsn" => Self::xiang_chinese(),
+            "khk" => Self::halh_mongolian(),
+            "elx" => Self::elamite(),
+            "mwr" => Self::marwari(),
+            "koi" => Self::komi_permyak(),
+            "ohu" => Self::old_hungarian(),
+            "pmh" => Self::maharastri_prakrit(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -508,7 +518,8 @@ impl LanguageProfile {
             "saz", "dgo", "esg", "nnp", "txg", "bku", "hnn", "tbw", "xcr", "xld", "hlu", "xmr",
             "xna", "xmn", "wsg", "rej", "khb", "aho", "xco", "xzh", "zkt", "mww", "hnj", "ctd",
             "hmd", "oui", "txo", "nst", "udi", "grc", "lab", "gmy", "dmf", "cmg", "unr", "skr",
-            "mjl", "kfr", "ha", "eo",
+            "mjl", "kfr", "kmr", "nwc", "als", "hsn", "khk", "elx", "mwr", "koi", "ohu", "pmh",
+            "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -14203,6 +14214,60 @@ impl LanguageProfile {
 
     /// Kachhi (Indo-Aryan SOV in Khojki script `Khoj`).
     pub fn kachhi() -> Self {
+        Self::udi()
+    }
+
+    /// Northern Kurdish (Indo-Iranian SOV in Yezidi script `Yezi`).
+    pub fn northern_kurdish() -> Self {
+        Self::udi()
+    }
+
+    /// Classical Newari (Sino-Tibetan SOV in Newa script `Newa`).
+    pub fn classical_newari() -> Self {
+        Self::udi()
+    }
+
+    /// Tosk Albanian (Indo-European SVO in bicameral Vithkuqi script `Vith`).
+    pub fn tosk_albanian() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Xiang Chinese (Sino-Tibetan SVO in Nüshu script `Nshu`).
+    pub fn xiang_chinese() -> Self {
+        let mut p = Self::medefaidrin();
+        p.orthography.cased = false;
+        p
+    }
+
+    /// Halh Mongolian (Mongolic SOV with post-verbal negation in Zanabazar Square `Zanb`).
+    pub fn halh_mongolian() -> Self {
+        Self::classical_mongolian()
+    }
+
+    /// Elamite (ancient isolate SOV in Elymaic script `Elym`).
+    pub fn elamite() -> Self {
+        Self::udi()
+    }
+
+    /// Marwari (Indo-Aryan SOV in Mahajani script `Mahj`).
+    pub fn marwari() -> Self {
+        Self::udi()
+    }
+
+    /// Komi-Permyak (Uralic SOV in Old Permic script `Perm`).
+    pub fn komi_permyak() -> Self {
+        Self::udi()
+    }
+
+    /// Old Hungarian (Uralic SOV in bicameral Old Hungarian script `Hung`).
+    pub fn old_hungarian() -> Self {
+        let mut p = Self::udi();
+        p.orthography.cased = true;
+        p
+    }
+
+    /// Maharastri Prakrit (Indo-Aryan SOV in Siddham script `Sidd`).
+    pub fn maharastri_prakrit() -> Self {
         Self::udi()
     }
 }

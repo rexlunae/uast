@@ -286,10 +286,9 @@ fn everyday_core_send_put_stay_day_night_road_across_seven_languages() {
 #[test]
 fn wave40_ten_languages_reach_400_builtins_and_125_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        400,
-        "expected 400 built-in languages after Wave 40, got {}",
+    assert!(
+        languages.len() >= 400,
+        "expected at least 400 built-in languages after Wave 40, got {}",
         languages.len()
     );
 
