@@ -364,10 +364,9 @@ fn temporal_before_and_until_with_russian_poka_ne_transfer_across_languages() {
 #[test]
 fn wave30_ten_languages_reach_300_builtins_and_48_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        300,
-        "expected 300 built-in languages after Wave 30, got {}",
+    assert!(
+        languages.len() >= 300,
+        "expected at least 300 built-in languages after Wave 30, got {}",
         languages.len()
     );
 

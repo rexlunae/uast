@@ -559,6 +559,8 @@ fn hypothesis_rationale(
                     | WritingSystem::Runic
                     | WritingSystem::Glagolitic
                     | WritingSystem::Ogham
+                    | WritingSystem::Cuneiform
+                    | WritingSystem::EgyptianHieroglyphs
             )
     });
     if unique.count() > 0
