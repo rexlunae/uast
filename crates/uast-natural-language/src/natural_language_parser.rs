@@ -596,6 +596,16 @@ fn hypothesis_rationale(
                             | "Wara"
                             | "Mend"
                             | "Lyci"
+                            | "Brah"
+                            | "Khar"
+                            | "Saur"
+                            | "Dogr"
+                            | "Gonm"
+                            | "Wcho"
+                            | "Tang"
+                            | "Buhd"
+                            | "Hano"
+                            | "Tagb"
                     )
             )
     });

@@ -428,6 +428,16 @@ impl LanguageProfile {
             "men" => Self::mende(),
             "xlc" => Self::lycian(),
             "naq" => Self::khoekhoe(),
+            "pi" => Self::pali(),
+            "pgd" => Self::gandhari(),
+            "saz" => Self::saurashtra(),
+            "dgo" => Self::dogri(),
+            "esg" => Self::aheri_gondi(),
+            "nnp" => Self::wancho(),
+            "txg" => Self::tangut(),
+            "bku" => Self::buhid(),
+            "hnn" => Self::hanunoo(),
+            "tbw" => Self::tagbanwa(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -464,7 +474,8 @@ impl LanguageProfile {
             "goh", "quc", "cho", "mic", "lbe", "rup", "kaw", "sas", "mak", "btx", "osn", "mag",
             "omr", "chk", "lld", "tab", "ae", "arc", "fuf", "osa", "mni", "bjn", "pon", "pau",
             "sid", "nus", "rhg", "ccp", "mro", "uga", "ett", "xsa", "srr", "wal", "kos", "yap",
-            "srb", "bsq", "syl", "kyu", "pal", "sog", "hoc", "men", "xlc", "naq", "ha", "eo",
+            "srb", "bsq", "syl", "kyu", "pal", "sog", "hoc", "men", "xlc", "naq", "pi", "pgd",
+            "saz", "dgo", "esg", "nnp", "txg", "bku", "hnn", "tbw", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -13151,6 +13162,326 @@ impl LanguageProfile {
             clause_order: ClauseOrder::VerbLast,
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Pali: Middle Indo-Aryan SOV in Brahmi script (`Brah`, uncased) with
+    /// pre-nominal adjectives, bare predicates (`𑀕𑁂𑀳 𑀫𑀳𑀦𑁆𑀢.`), and
+    /// pre-predicate negation `𑀦`.
+    pub fn pali() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 2),
+            Rule::before(UniversalRelation::Obj, 3),
+            Rule::before(UniversalRelation::Amod, 4),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Gandhari: Northwestern Prakrit SOV in Kharoshthi script (`Khar`, RTL,
+    /// uncased) with pre-nominal adjectives, bare predicates (`𐨒𐨱 𐨨𐨱𐨟.`), and
+    /// pre-predicate negation `𐨣`.
+    pub fn gandhari() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 2),
+            Rule::before(UniversalRelation::Obj, 3),
+            Rule::before(UniversalRelation::Amod, 4),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Saurashtra: Western Indo-Aryan SOV in Saurashtra script (`Saur`, uncased)
+    /// with pre-nominal adjectives, bare predicates (`ꢕꢬ ꢪꢸꢞꢸ.`), and
+    /// pre-predicate negation `ꢥꢶ`.
+    pub fn saurashtra() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 2),
+            Rule::before(UniversalRelation::Obj, 3),
+            Rule::before(UniversalRelation::Amod, 4),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Dogri: Western Pahari Indo-Aryan SOV in Dogra script (`Dogr`, uncased)
+    /// with pre-nominal adjectives, bare predicates (`𑠌𑠤 𑠠𑠖𑠬.`), and
+    /// pre-predicate negation `𑠝𑠩`.
+    pub fn dogri() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 2),
+            Rule::before(UniversalRelation::Obj, 3),
+            Rule::before(UniversalRelation::Amod, 4),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Aheri Gondi: South-Central Dravidian SOV in Masaram Gondi script (`Gonm`,
+    /// uncased) with pre-nominal adjectives, bare predicates (`𑴤𑴮𑴦 𑴠𑴦𑴮.`), and
+    /// post-predicate negation `𑴜𑴤`.
+    pub fn aheri_gondi() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 2),
+            Rule::before(UniversalRelation::Obj, 3),
+            Rule::before(UniversalRelation::Amod, 4),
+            Rule::after(UniversalRelation::Advmod, 0).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Wancho Naga: Sino-Tibetan SOV in Wancho script (`Wcho`, uncased) with
+    /// post-nominal adjectives, bare predicates (`𞋄𞋁𞋆 𞋂𞋁𞋇.`), and
+    /// post-predicate negation `𞋈𞋁`.
+    pub fn wancho() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 2),
+            Rule::before(UniversalRelation::Obj, 3),
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::after(UniversalRelation::Advmod, 0).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Tangut (Xixia): Qiangic Sino-Tibetan SOV in Tangut logographic script
+    /// (`Tang`, uncased) with post-nominal adjectives, bare predicates (`𗡬 𗊤.`),
+    /// and pre-predicate negation `𗗙`.
+    pub fn tangut() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Nsubj, 2),
+            Rule::before(UniversalRelation::Obj, 3),
+            Rule::after(UniversalRelation::Amod, 1),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::Before),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbLast,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Buhid: Austronesian (South Mangyan) VSO in Buhid script (`Buhd`, uncased)
+    /// with post-nominal adjectives, bare predicates (`ᝇᝃ ᝊᝎ.`), and
+    /// pre-predicate negation `ᝈᝆ`.
+    pub fn buhid() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Nsubj, 0),
+            Rule::after(UniversalRelation::Obj, 1),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbInitial,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Hanunoo: Austronesian (South Mangyan) VSO in Hanunoo script (`Hano`,
+    /// uncased) with post-nominal adjectives, bare predicates (`ᜧᜣ ᜪᜮ.`), and
+    /// pre-predicate negation `ᜨᜦ`.
+    pub fn hanunoo() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Nsubj, 0),
+            Rule::after(UniversalRelation::Obj, 1),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbInitial,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
+            numbers: NumberFormat::english(),
+            inflects: vec![FeatureName::TENSE],
+            predicate: Predicate::Bare,
+            articles: ArticleSystem::None,
+        }
+    }
+
+    /// Tagbanwa: Austronesian (Kalamian/Palawan) VSO in Tagbanwa script (`Tagb`,
+    /// uncased) with post-nominal adjectives, bare predicates (`ᝧᝣ ᝪᝮ.`), and
+    /// pre-predicate negation `ᝨᝦ`.
+    pub fn tagbanwa() -> Self {
+        let mut rules = vec![
+            Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Nsubj, 0),
+            Rule::after(UniversalRelation::Obj, 1),
+            Rule::after(UniversalRelation::Amod, 1),
+        ];
+        rules.extend(shared());
+        Self {
+            order: Linearization::new(rules, Side::After),
+            agreement: Agreement::new(&[], &[]),
+            suffixes: Vec::new(),
+            fusions: Vec::new(),
+            relatives: Vec::new(),
+            case: Vec::new(),
+            null_subject: NullSubject::Always,
+            clause_order: ClauseOrder::VerbInitial,
+            case_marking: CaseMarking::None,
+            orthography: Orthography {
+                cased: false,
+                ..Orthography::spaced()
+            },
             numbers: NumberFormat::english(),
             inflects: vec![FeatureName::TENSE],
             predicate: Predicate::Bare,

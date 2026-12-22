@@ -146,10 +146,9 @@ fn hear_language_word_voice_and_japanese_purpose_clauses_unify_seven_languages()
 #[test]
 fn wave36_ten_languages_reach_360_builtins_and_85_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        360,
-        "expected 360 built-in languages after Wave 36, got {}",
+    assert!(
+        languages.len() >= 360,
+        "expected at least 360 built-in languages after Wave 36, got {}",
         languages.len()
     );
 
