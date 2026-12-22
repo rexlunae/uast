@@ -108,14 +108,46 @@ fn core_verbs_write_build_find_and_russian_short_passives_transfer_across_six_la
         );
     }
 
-    // German `werden` passive lowers cleanly into Russian short passive.
+    // German eventive (`werden`) vs state/resultative (`sein`) passive into Russian:
+    // ongoing `wird gebaut` -> imperfective synthetic `строится`, while completed
+    // state `ist gebaut` -> perfective short participle `построен`.
+    assert_eq!(
+        translate_one("de", "ru", "Das Haus wird jetzt gebaut."),
+        "Дом сейчас строится."
+    );
     assert_eq!(
         translate_one("de", "ru", "Das Buch wird von dem Mann geschrieben."),
-        "Книга написана человеком."
+        "Книга пишется человеком."
     );
     assert_eq!(
         translate_one("de", "ru", "Das Buch wurde von dem Mann geschrieben."),
-        "Книга была написана человеком."
+        "Книга писалась человеком."
+    );
+    assert_eq!(
+        translate_one("de", "ru", "Das Haus ist gebaut."),
+        "Дом построен."
+    );
+    // Modal passive into Russian preserves infinitive `быть` (`Книга может быть написана.`).
+    assert_eq!(
+        translate_one("en", "ru", "The book can be written."),
+        "Книга может быть написана."
+    );
+    // Russian finite perfective active forms (`написал`, `построил`, `нашёл`, `напишет`).
+    assert_eq!(
+        translate_one("ru", "en", "Человек написал книгу."),
+        "Man has written book."
+    );
+    assert_eq!(
+        translate_one("ru", "en", "Человек построил дом."),
+        "Man has built house."
+    );
+    assert_eq!(
+        translate_one("ru", "en", "Ребёнок нашёл книгу."),
+        "Child has found book."
+    );
+    assert_eq!(
+        translate_one("ru", "en", "Человек напишет книгу."),
+        "Man will write book."
     );
 
     // 3. Reverse direction: one Russian bare present short passive analysis
@@ -151,7 +183,25 @@ fn core_verbs_write_build_find_and_russian_short_passives_transfer_across_six_la
         ru_pres_pass
             .realize(&ru, &eo, &[])
             .expect("ru->eo pres pass"),
+        "Libro estas skribita de viro."
+    );
+    // Ongoing Russian `-ся` passive lowers to Esperanto `-at-` (`skribata`),
+    // while completed Esperanto `-it-` (`skribita`) lowers back to Russian `написана`.
+    assert_eq!(
+        translate_one("ru", "eo", "Книга пишется человеком."),
         "Libro estas skribata de viro."
+    );
+    assert_eq!(
+        translate_one("eo", "ru", "La libro estas skribita de la viro."),
+        "Книга написана человеком."
+    );
+    assert_eq!(
+        translate_one("eo", "ru", "La libro estis skribita de la viro."),
+        "Книга была написана человеком."
+    );
+    assert_eq!(
+        translate_one("eo", "ru", "La libro estas skribata de la viro."),
+        "Книга пишется человеком."
     );
 
     // 4. Reverse direction: Russian past short passive WITH `была`
@@ -187,7 +237,7 @@ fn core_verbs_write_build_find_and_russian_short_passives_transfer_across_six_la
         ru_past_pass
             .realize(&ru, &eo, &[])
             .expect("ru->eo past pass"),
-        "Libro estis skribata de viro."
+        "Libro estis skribita de viro."
     );
 
     // Negative, agentless, locative-PP, self-hop, and future Russian short passives.
@@ -221,11 +271,30 @@ fn core_verbs_write_build_find_and_russian_short_passives_transfer_across_six_la
     );
     assert_eq!(
         translate_one("ru", "eo", "Книга будет написана человеком."),
-        "Libro estos skribata de viro."
+        "Libro estos skribita de viro."
     );
     assert_eq!(
         translate_one("ru", "en", "Книга будет написана человеком."),
         "Book will be written by man."
+    );
+    // Postposed subjects (`Найдена книга.`), disjunctive singular subjects
+    // (`Дом или человек найден.`), and quantified neuter singular agreement
+    // (`Пять книг найдено.`) are all valid Russian short passives.
+    assert_eq!(
+        translate_one("ru", "en", "Найдена книга."),
+        "Book is found."
+    );
+    assert_eq!(
+        translate_one("ru", "en", "Дом или человек найден."),
+        "House or man is found."
+    );
+    assert_eq!(
+        translate_one("ru", "en", "Пять книг найдено."),
+        "Five books are found."
+    );
+    assert!(
+        SentenceAnalysis::read("Найдена человеком.", &ru).is_err(),
+        "subjectless Russian short passive participle with only an instrumental oblique must be refused"
     );
 
     // A Russian short-form passive participle must reject a direct object and

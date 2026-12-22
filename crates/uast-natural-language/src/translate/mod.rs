@@ -1734,6 +1734,7 @@ impl Translator {
         let mut source_perf_origins = std::collections::HashSet::new();
         for (idx, word) in out.words.iter().enumerate() {
             if word.upos == UPos::Verb
+                && !word.features.contains(&voice_pass_feature)
                 && ((word.features.contains(&aspect_perf_feature)
                     && word.features.contains(&past_feature))
                     || out.words.iter().any(|dep| {
@@ -1749,7 +1750,19 @@ impl Translator {
         // `Aspect=Perf, Tense=Fut`) crosses into non-Slavic targets via its
         // future tense (`Dog will see house.`) rather than failing as a
         // Japanese-style nonpast completive.
-        if from_base == "ru" && to_base != "ru" && !target.inflects.contains(&FeatureName::ASPECT) {
+        let target_has_finite_perf_fut = lexicon.iter().any(|lex| {
+            lex.language.is_compatible_with(to)
+                && lex.upos == Some(UPos::Verb)
+                && lex.inflections.iter().any(|inf| {
+                    inf.features.contains(&aspect_perf_feature)
+                        && inf.features.contains(&fut_feature)
+                        && !inf
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART))
+                })
+        });
+        if from_base == "ru" && to_base != "ru" && !target_has_finite_perf_fut {
             for word in &mut out.words {
                 if word.upos == UPos::Verb
                     && word.features.contains(&aspect_perf_feature)
@@ -1767,6 +1780,7 @@ impl Translator {
         if from_base != to_base {
             for (idx, word) in out.words.iter().enumerate() {
                 if word.upos == UPos::Verb
+                    && !word.features.contains(&voice_pass_feature)
                     && word.features.contains(&aspect_perf_feature)
                     && !word.features.contains(&past_feature)
                     && !source_perf_origins.contains(&idx)
@@ -2048,7 +2062,37 @@ impl Translator {
                 })
             });
             if let Some(aux_idx) = pass_aux_idx {
-                if target_has_synth_pass {
+                let aux_is_inf = out.words[aux_idx]
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::INF))
+                    && !carried_from_future_aux.contains_key(&aux_idx);
+                let has_other_retained_aux = out.words.iter().enumerate().any(|(j, dep)| {
+                    j != aux_idx
+                        && dep.head == Some(verb_idx)
+                        && dep.relation.relation == UniversalRelation::Aux
+                        && !drop_future_aux.contains(&j)
+                        && !drop_dummy_do.contains(&j)
+                });
+                let is_resultative_source = out.words[verb_idx]
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF))
+                    || (from_base == "de"
+                        && out.words[aux_idx].concept.as_ref() == Some(&ConceptId::COPULA));
+                let is_eventive_source = (from_base == "de"
+                    && (out.words[aux_idx].concept.as_ref() == Some(&pass_aux_concept)
+                        || (out.words[aux_idx].concept.as_ref() == Some(&will_aux_concept)
+                            && out.words[aux_idx].features.contains(&voice_pass_feature))))
+                    || (from_base == "eo" && !is_resultative_source);
+                let use_ru_short_pass_part = to_base == "ru"
+                    && target_has_pass_part
+                    && (!is_eventive_source || aux_is_inf || has_other_retained_aux);
+                if target_has_synth_pass
+                    && !use_ru_short_pass_part
+                    && !aux_is_inf
+                    && !has_other_retained_aux
+                {
                     drop_passive_aux.insert(aux_idx);
                     carried_from_passive_aux.insert(
                         verb_idx,
@@ -2071,12 +2115,14 @@ impl Translator {
                             }
                         }
                     }
-                } else if to_base == "ru" && target_has_pass_part {
+                } else if use_ru_short_pass_part {
                     // Russian short-form past passive participles (`написан/а/о/ы`,
                     // `построен/а/о/ы`, `найден/а/о/ы`): bare instrumental agent,
-                    // zero present copula (`Книга написана человеком.`), overt
-                    // past/future `быть` (`Книга была/будет написана человеком.`).
-                    if clause_tense == pres_feature {
+                    // zero finite present copula (`Книга написана человеком.`),
+                    // retained infinitive copula under modals (`Книга может быть
+                    // написана.`), and overt past/future `быть` (`Книга была/будет
+                    // написана человеком.`).
+                    if clause_tense == pres_feature && !aux_is_inf && !has_other_retained_aux {
                         drop_passive_aux.insert(aux_idx);
                     } else if from_base == "de"
                         && (out.words[aux_idx].concept.as_ref() == Some(&pass_aux_concept)
@@ -2084,6 +2130,15 @@ impl Translator {
                                 && out.words[aux_idx].features.contains(&voice_pass_feature)))
                     {
                         rewrite_pass_aux_to.push((aux_idx, ConceptId::COPULA));
+                    }
+                    if !out.words[verb_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.name == FeatureName::ASPECT)
+                    {
+                        out.words[verb_idx]
+                            .features
+                            .push(Feature::new(FeatureName::ASPECT, FeatureValue::PERF));
                     }
                     for (obl_idx, obl) in out.words.iter().enumerate() {
                         if obl.head == Some(verb_idx)
@@ -6118,6 +6173,10 @@ impl Translator {
                     let writeable_aux = aux_says
                         .best(&aux_features)
                         .map_or(aux_features, |c| c.features);
+                    let source_pass_is_perf = out.words[verb_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF));
                     out.words[verb_idx].features.retain(|f| {
                         !matches!(
                             f.name.as_str(),
@@ -6125,8 +6184,38 @@ impl Translator {
                         )
                     });
                     out.words[verb_idx].features.push(part_feature.clone());
-                    if to_base != "eo" {
+                    if to_base != "eo" || source_pass_is_perf {
                         out.words[verb_idx].features.push(past_feature.clone());
+                    }
+                    let target_lexeme_has_perf_part = lexicon_entry_for_word(
+                        lexicon,
+                        to,
+                        &verb_lemma,
+                        Some(UPos::Verb),
+                        out.words[verb_idx].concept.as_ref(),
+                    )
+                    .is_some_and(|entry| {
+                        entry.inflections.iter().any(|inf| {
+                            inf.features
+                                .iter()
+                                .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF))
+                                && inf
+                                    .features
+                                    .iter()
+                                    .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART))
+                        })
+                    });
+                    if source_pass_is_perf
+                        && (target.inflects.contains(&FeatureName::ASPECT)
+                            || target_lexeme_has_perf_part)
+                        && !out.words[verb_idx]
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF))
+                    {
+                        out.words[verb_idx]
+                            .features
+                            .push(Feature::new(FeatureName::ASPECT, FeatureValue::PERF));
                     }
                     out.words[verb_idx]
                         .features

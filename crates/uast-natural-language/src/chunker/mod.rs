@@ -4763,15 +4763,29 @@ impl<'a> Chunker<'a> {
             }) {
                 lookahead += 1;
             }
-            let allowed =
-                words.get(lookahead).is_some_and(|word| {
-                    let starts_like_command = !self.profile.orthography.cased
-                        || is_exclamation
-                        || word.form.chars().next().is_some_and(char::is_uppercase)
-                        || words.iter().any(|w| {
-                            w.upos == UPos::Punct && matches!(w.form.as_str(), "!" | "！")
-                        });
-                    matches!(word.upos, UPos::Verb | UPos::Aux)
+            let allowed = words.get(lookahead).is_some_and(|word| {
+                let starts_like_command = !self.profile.orthography.cased
+                    || is_exclamation
+                    || word.form.chars().next().is_some_and(char::is_uppercase)
+                    || words
+                        .iter()
+                        .any(|w| w.upos == UPos::Punct && matches!(w.form.as_str(), "!" | "！"));
+                let is_ru_postposed_short_pass = language.as_str().split('-').next() == Some("ru")
+                    && word.upos == UPos::Verb
+                    && word
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART))
+                    && word
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::VOICE, &FeatureValue::PASS))
+                    && words.get(lookahead + 1..).is_some_and(|rest| {
+                        rest.iter()
+                            .any(|w| matches!(w.upos, UPos::Noun | UPos::Propn | UPos::Pron))
+                    });
+                is_ru_postposed_short_pass
+                    || (matches!(word.upos, UPos::Verb | UPos::Aux)
                         && (self.profile.null_subject.allows(&word.features)
                             || (starts_like_command
                                 && self.catalog.lexicon.get(word.lexeme_index).is_some_and(
@@ -4780,8 +4794,8 @@ impl<'a> Chunker<'a> {
                                             self.profile.null_subject.allows(&inf.features)
                                         })
                                     },
-                                )))
-                });
+                                ))))
+            });
             if !allowed {
                 let found = words
                     .get(*at)
@@ -4906,6 +4920,18 @@ impl<'a> Chunker<'a> {
                         )));
                     }
                     let verb = self.verbal(words, nodes, at, subject, language)?;
+                    if is_ru_bare_short_pass_part
+                        && subject.is_none()
+                        && !nodes.iter().any(|dep| {
+                            dep.head == Some(verb)
+                                && dep.relation.relation == UniversalRelation::Nsubj
+                        })
+                    {
+                        return Err(LanguageError::new(format!(
+                            "Russian short passive participle {:?} requires an explicit subject",
+                            words[verb].form
+                        )));
+                    }
                     let is_es_gustar = language.as_str().split('-').next() == Some("es")
                         && (words[verb].lemma.as_str() == "gustar"
                             || words[verb]
@@ -9522,7 +9548,10 @@ impl<'a> Chunker<'a> {
             }
         }
         // Validate Russian short-form passive participle gender/number agreement
-        // with its subject (`*Книга написан человеком.`, `*Книга была написан человеком.`).
+        // with its subject (`*Книга написан человеком.`, `*Книга была написан
+        // человеком.`), respecting additive vs disjunctive coordination (`Дом или
+        // кот найден.`) and quantified neuter singular agreement (`Пять книг
+        // найдено.`).
         if base_lang == Some("ru") {
             for (verb_idx, verb) in nodes.iter().enumerate() {
                 let is_pass_part = verb.upos == UPos::Verb
@@ -9542,30 +9571,92 @@ impl<'a> Chunker<'a> {
                 }) else {
                     continue;
                 };
-                let subj_coordinated = nodes.iter().any(|dep| {
-                    dep.head == Some(subj_idx) && dep.relation.relation == UniversalRelation::Conj
-                });
-                let subj_num = if subj_coordinated {
-                    Some(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR))
-                } else {
-                    nodes[subj_idx]
-                        .features
-                        .iter()
-                        .find(|f| f.name == FeatureName::NUMBER)
-                        .cloned()
-                };
-                let subj_gender = if subj_coordinated {
-                    None
-                } else {
-                    nodes[subj_idx]
-                        .features
-                        .iter()
-                        .find(|f| f.name == FeatureName::GENDER)
-                        .cloned()
-                };
                 let verb_num = verb.features.iter().find(|f| f.name == FeatureName::NUMBER);
                 let verb_gender = verb.features.iter().find(|f| f.name == FeatureName::GENDER);
-                if let (Some(sn), Some(vn)) = (&subj_num, verb_num)
+                // Russian quantified subjects (`Пять книг найдено.`, `Две книги
+                // найдено.`) license neuter singular agreement alongside plural.
+                let subj_has_nummod = nodes.iter().any(|dep| {
+                    dep.head == Some(subj_idx) && dep.relation.relation == UniversalRelation::Nummod
+                });
+                let verb_is_neut_sing = verb_num
+                    .is_some_and(|n| n.values.contains(&FeatureValue::SING))
+                    && verb_gender.is_some_and(|g| g.values.iter().any(|v| v.as_str() == "Neut"));
+                if subj_has_nummod && verb_is_neut_sing {
+                    continue;
+                }
+                let conjuncts: Vec<usize> = nodes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(j, dep)| {
+                        (dep.head == Some(subj_idx)
+                            && dep.relation.relation == UniversalRelation::Conj)
+                            .then_some(j)
+                    })
+                    .collect();
+                if !conjuncts.is_empty() {
+                    let saw_additive = conjuncts.iter().any(|&c_idx| {
+                        nodes.iter().any(|dep| {
+                            dep.head == Some(c_idx)
+                                && dep.relation.relation == UniversalRelation::Cc
+                                && (dep.concept.as_ref().map(|c| c.as_str()) == Some("uast:and")
+                                    || dep.lemma.as_deref().unwrap_or(&dep.form).to_lowercase()
+                                        == "и")
+                        })
+                    });
+                    if saw_additive {
+                        let plur = Feature::new(FeatureName::NUMBER, FeatureValue::PLUR);
+                        if let Some(vn) = verb_num
+                            && plur.intersection(vn).is_none()
+                        {
+                            return Err(LanguageError::new(format!(
+                                "Russian passive participle {:?} must be plural for coordinated subject",
+                                verb.form
+                            )));
+                        }
+                    } else {
+                        let verb_is_plur =
+                            verb_num.is_some_and(|n| n.values.contains(&FeatureValue::PLUR));
+                        if !verb_is_plur {
+                            let matches_any_disjunct = std::iter::once(subj_idx)
+                                .chain(conjuncts.iter().copied())
+                                .any(|d_idx| {
+                                    let dn = nodes[d_idx]
+                                        .features
+                                        .iter()
+                                        .find(|f| f.name == FeatureName::NUMBER);
+                                    let dg = nodes[d_idx]
+                                        .features
+                                        .iter()
+                                        .find(|f| f.name == FeatureName::GENDER);
+                                    let num_ok = match (dn, verb_num) {
+                                        (Some(a), Some(b)) => a.intersection(b).is_some(),
+                                        _ => true,
+                                    };
+                                    let gen_ok = match (dg, verb_gender) {
+                                        (Some(a), Some(b)) => a.intersection(b).is_some(),
+                                        _ => true,
+                                    };
+                                    num_ok && gen_ok
+                                });
+                            if !matches_any_disjunct {
+                                return Err(LanguageError::new(format!(
+                                    "Russian passive participle {:?} disagrees with disjunctive subject",
+                                    verb.form
+                                )));
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let subj_num = nodes[subj_idx]
+                    .features
+                    .iter()
+                    .find(|f| f.name == FeatureName::NUMBER);
+                let subj_gender = nodes[subj_idx]
+                    .features
+                    .iter()
+                    .find(|f| f.name == FeatureName::GENDER);
+                if let (Some(sn), Some(vn)) = (subj_num, verb_num)
                     && sn.intersection(vn).is_none()
                 {
                     return Err(LanguageError::new(format!(
@@ -9573,7 +9664,7 @@ impl<'a> Chunker<'a> {
                         verb.form, nodes[subj_idx].form
                     )));
                 }
-                if let (Some(sg), Some(vg)) = (&subj_gender, verb_gender)
+                if let (Some(sg), Some(vg)) = (subj_gender, verb_gender)
                     && sg.intersection(vg).is_none()
                 {
                     return Err(LanguageError::new(format!(

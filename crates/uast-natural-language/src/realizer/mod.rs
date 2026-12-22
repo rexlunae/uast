@@ -3076,7 +3076,7 @@ impl<'a> Realizer<'a> {
             }
         }
 
-        if !profile.inflects.contains(&FeatureName::ASPECT) {
+        if !profile.inflects.contains(&FeatureName::ASPECT) && !lexeme_marks_aspect {
             features.retain(|f| f.name != FeatureName::ASPECT);
         }
 

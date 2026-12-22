@@ -7464,11 +7464,78 @@ impl Catalog {
                             ("писала", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
                             ("писало", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
                             ("писали", &["Number=Plur", "Tense=Past"]),
+                            (
+                                "напишу",
+                                &["Aspect=Perf", "Number=Sing", "Person=1", "Tense=Fut"],
+                            ),
+                            (
+                                "напишешь",
+                                &["Aspect=Perf", "Number=Sing", "Person=2", "Tense=Fut"],
+                            ),
+                            (
+                                "напишет",
+                                &["Aspect=Perf", "Number=Sing", "Person=3", "Tense=Fut"],
+                            ),
+                            (
+                                "напишем",
+                                &["Aspect=Perf", "Number=Plur", "Person=1", "Tense=Fut"],
+                            ),
+                            (
+                                "напишете",
+                                &["Aspect=Perf", "Number=Plur", "Person=2", "Tense=Fut"],
+                            ),
+                            (
+                                "напишут",
+                                &["Aspect=Perf", "Number=Plur", "Person=3", "Tense=Fut"],
+                            ),
+                            (
+                                "написал",
+                                &["Aspect=Perf", "Gender=Masc", "Number=Sing", "Tense=Past"],
+                            ),
+                            (
+                                "написала",
+                                &["Aspect=Perf", "Gender=Fem", "Number=Sing", "Tense=Past"],
+                            ),
+                            (
+                                "написало",
+                                &["Aspect=Perf", "Gender=Neut", "Number=Sing", "Tense=Past"],
+                            ),
+                            ("написали", &["Aspect=Perf", "Number=Plur", "Tense=Past"]),
                             ("пиши", &["Mood=Imp", "Number=Sing", "Person=2"]),
                             ("пишите", &["Mood=Imp", "Number=Plur", "Person=2"]),
                             (
+                                "напиши",
+                                &["Aspect=Perf", "Mood=Imp", "Number=Sing", "Person=2"],
+                            ),
+                            (
+                                "напишите",
+                                &["Aspect=Perf", "Mood=Imp", "Number=Plur", "Person=2"],
+                            ),
+                            (
+                                "пишется",
+                                &["Number=Sing", "Person=3", "Tense=Pres", "Voice=Pass"],
+                            ),
+                            (
+                                "пишутся",
+                                &["Number=Plur", "Person=3", "Tense=Pres", "Voice=Pass"],
+                            ),
+                            (
+                                "писался",
+                                &["Gender=Masc", "Number=Sing", "Tense=Past", "Voice=Pass"],
+                            ),
+                            (
+                                "писалась",
+                                &["Gender=Fem", "Number=Sing", "Tense=Past", "Voice=Pass"],
+                            ),
+                            (
+                                "писалось",
+                                &["Gender=Neut", "Number=Sing", "Tense=Past", "Voice=Pass"],
+                            ),
+                            ("писались", &["Number=Plur", "Tense=Past", "Voice=Pass"]),
+                            (
                                 "написан",
                                 &[
+                                    "Aspect=Perf",
                                     "Gender=Masc",
                                     "Number=Sing",
                                     "Tense=Past",
@@ -7479,6 +7546,7 @@ impl Catalog {
                             (
                                 "написана",
                                 &[
+                                    "Aspect=Perf",
                                     "Gender=Fem",
                                     "Number=Sing",
                                     "Tense=Past",
@@ -7489,6 +7557,7 @@ impl Catalog {
                             (
                                 "написано",
                                 &[
+                                    "Aspect=Perf",
                                     "Gender=Neut",
                                     "Number=Sing",
                                     "Tense=Past",
@@ -7498,9 +7567,16 @@ impl Catalog {
                             ),
                             (
                                 "написаны",
-                                &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                                &[
+                                    "Aspect=Perf",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
                             ),
                             ("писать", &["VerbForm=Inf"]),
+                            ("написать", &["Aspect=Perf", "VerbForm=Inf"]),
                         ],
                     )),
                     seed_concept("write"),
@@ -7521,11 +7597,78 @@ impl Catalog {
                             ("строила", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
                             ("строило", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
                             ("строили", &["Number=Plur", "Tense=Past"]),
+                            (
+                                "построю",
+                                &["Aspect=Perf", "Number=Sing", "Person=1", "Tense=Fut"],
+                            ),
+                            (
+                                "построишь",
+                                &["Aspect=Perf", "Number=Sing", "Person=2", "Tense=Fut"],
+                            ),
+                            (
+                                "построит",
+                                &["Aspect=Perf", "Number=Sing", "Person=3", "Tense=Fut"],
+                            ),
+                            (
+                                "построим",
+                                &["Aspect=Perf", "Number=Plur", "Person=1", "Tense=Fut"],
+                            ),
+                            (
+                                "построите",
+                                &["Aspect=Perf", "Number=Plur", "Person=2", "Tense=Fut"],
+                            ),
+                            (
+                                "построят",
+                                &["Aspect=Perf", "Number=Plur", "Person=3", "Tense=Fut"],
+                            ),
+                            (
+                                "построил",
+                                &["Aspect=Perf", "Gender=Masc", "Number=Sing", "Tense=Past"],
+                            ),
+                            (
+                                "построила",
+                                &["Aspect=Perf", "Gender=Fem", "Number=Sing", "Tense=Past"],
+                            ),
+                            (
+                                "построило",
+                                &["Aspect=Perf", "Gender=Neut", "Number=Sing", "Tense=Past"],
+                            ),
+                            ("построили", &["Aspect=Perf", "Number=Plur", "Tense=Past"]),
                             ("строй", &["Mood=Imp", "Number=Sing", "Person=2"]),
                             ("стройте", &["Mood=Imp", "Number=Plur", "Person=2"]),
                             (
+                                "построй",
+                                &["Aspect=Perf", "Mood=Imp", "Number=Sing", "Person=2"],
+                            ),
+                            (
+                                "постройте",
+                                &["Aspect=Perf", "Mood=Imp", "Number=Plur", "Person=2"],
+                            ),
+                            (
+                                "строится",
+                                &["Number=Sing", "Person=3", "Tense=Pres", "Voice=Pass"],
+                            ),
+                            (
+                                "строятся",
+                                &["Number=Plur", "Person=3", "Tense=Pres", "Voice=Pass"],
+                            ),
+                            (
+                                "строился",
+                                &["Gender=Masc", "Number=Sing", "Tense=Past", "Voice=Pass"],
+                            ),
+                            (
+                                "строилась",
+                                &["Gender=Fem", "Number=Sing", "Tense=Past", "Voice=Pass"],
+                            ),
+                            (
+                                "строилось",
+                                &["Gender=Neut", "Number=Sing", "Tense=Past", "Voice=Pass"],
+                            ),
+                            ("строились", &["Number=Plur", "Tense=Past", "Voice=Pass"]),
+                            (
                                 "построен",
                                 &[
+                                    "Aspect=Perf",
                                     "Gender=Masc",
                                     "Number=Sing",
                                     "Tense=Past",
@@ -7536,6 +7679,7 @@ impl Catalog {
                             (
                                 "построена",
                                 &[
+                                    "Aspect=Perf",
                                     "Gender=Fem",
                                     "Number=Sing",
                                     "Tense=Past",
@@ -7546,6 +7690,7 @@ impl Catalog {
                             (
                                 "построено",
                                 &[
+                                    "Aspect=Perf",
                                     "Gender=Neut",
                                     "Number=Sing",
                                     "Tense=Past",
@@ -7555,9 +7700,16 @@ impl Catalog {
                             ),
                             (
                                 "построены",
-                                &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                                &[
+                                    "Aspect=Perf",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
                             ),
                             ("строить", &["VerbForm=Inf"]),
+                            ("построить", &["Aspect=Perf", "VerbForm=Inf"]),
                         ],
                     )),
                     seed_concept("build"),
@@ -7578,11 +7730,78 @@ impl Catalog {
                             ("находила", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
                             ("находило", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
                             ("находили", &["Number=Plur", "Tense=Past"]),
+                            (
+                                "найду",
+                                &["Aspect=Perf", "Number=Sing", "Person=1", "Tense=Fut"],
+                            ),
+                            (
+                                "найдёшь",
+                                &["Aspect=Perf", "Number=Sing", "Person=2", "Tense=Fut"],
+                            ),
+                            (
+                                "найдёт",
+                                &["Aspect=Perf", "Number=Sing", "Person=3", "Tense=Fut"],
+                            ),
+                            (
+                                "найдём",
+                                &["Aspect=Perf", "Number=Plur", "Person=1", "Tense=Fut"],
+                            ),
+                            (
+                                "найдёте",
+                                &["Aspect=Perf", "Number=Plur", "Person=2", "Tense=Fut"],
+                            ),
+                            (
+                                "найдут",
+                                &["Aspect=Perf", "Number=Plur", "Person=3", "Tense=Fut"],
+                            ),
+                            (
+                                "нашёл",
+                                &["Aspect=Perf", "Gender=Masc", "Number=Sing", "Tense=Past"],
+                            ),
+                            (
+                                "нашла",
+                                &["Aspect=Perf", "Gender=Fem", "Number=Sing", "Tense=Past"],
+                            ),
+                            (
+                                "нашло",
+                                &["Aspect=Perf", "Gender=Neut", "Number=Sing", "Tense=Past"],
+                            ),
+                            ("нашли", &["Aspect=Perf", "Number=Plur", "Tense=Past"]),
                             ("находи", &["Mood=Imp", "Number=Sing", "Person=2"]),
                             ("находите", &["Mood=Imp", "Number=Plur", "Person=2"]),
                             (
+                                "найди",
+                                &["Aspect=Perf", "Mood=Imp", "Number=Sing", "Person=2"],
+                            ),
+                            (
+                                "найдите",
+                                &["Aspect=Perf", "Mood=Imp", "Number=Plur", "Person=2"],
+                            ),
+                            (
+                                "находится",
+                                &["Number=Sing", "Person=3", "Tense=Pres", "Voice=Pass"],
+                            ),
+                            (
+                                "находятся",
+                                &["Number=Plur", "Person=3", "Tense=Pres", "Voice=Pass"],
+                            ),
+                            (
+                                "находился",
+                                &["Gender=Masc", "Number=Sing", "Tense=Past", "Voice=Pass"],
+                            ),
+                            (
+                                "находилась",
+                                &["Gender=Fem", "Number=Sing", "Tense=Past", "Voice=Pass"],
+                            ),
+                            (
+                                "находилось",
+                                &["Gender=Neut", "Number=Sing", "Tense=Past", "Voice=Pass"],
+                            ),
+                            ("находились", &["Number=Plur", "Tense=Past", "Voice=Pass"]),
+                            (
                                 "найден",
                                 &[
+                                    "Aspect=Perf",
                                     "Gender=Masc",
                                     "Number=Sing",
                                     "Tense=Past",
@@ -7593,6 +7812,7 @@ impl Catalog {
                             (
                                 "найдена",
                                 &[
+                                    "Aspect=Perf",
                                     "Gender=Fem",
                                     "Number=Sing",
                                     "Tense=Past",
@@ -7603,6 +7823,7 @@ impl Catalog {
                             (
                                 "найдено",
                                 &[
+                                    "Aspect=Perf",
                                     "Gender=Neut",
                                     "Number=Sing",
                                     "Tense=Past",
@@ -7612,9 +7833,16 @@ impl Catalog {
                             ),
                             (
                                 "найдены",
-                                &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                                &[
+                                    "Aspect=Perf",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
                             ),
                             ("находить", &["VerbForm=Inf"]),
+                            ("найти", &["Aspect=Perf", "VerbForm=Inf"]),
                         ],
                     )),
                     seed_concept("find"),
@@ -13844,6 +14072,26 @@ impl Catalog {
                                 "skribataj",
                                 &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
                             ),
+                            (
+                                "skribita",
+                                &[
+                                    "Aspect=Perf",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "skribitaj",
+                                &[
+                                    "Aspect=Perf",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
                         ],
                     )),
                     seed_concept("write"),
@@ -13868,6 +14116,26 @@ impl Catalog {
                                 "konstruataj",
                                 &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
                             ),
+                            (
+                                "konstruita",
+                                &[
+                                    "Aspect=Perf",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "konstruitaj",
+                                &[
+                                    "Aspect=Perf",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
                         ],
                     )),
                     seed_concept("build"),
@@ -13891,6 +14159,26 @@ impl Catalog {
                             (
                                 "trovataj",
                                 &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                            ),
+                            (
+                                "trovita",
+                                &[
+                                    "Aspect=Perf",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "trovitaj",
+                                &[
+                                    "Aspect=Perf",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
                             ),
                         ],
                     )),
