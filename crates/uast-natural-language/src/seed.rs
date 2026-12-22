@@ -29795,16 +29795,37 @@ impl Catalog {
                         non,
                         UPos::Noun,
                         "ᚼᚢᛋ",
-                        &[("ᚼᚢᛋ", &["Case=Nom"]), ("ᚼᚢᛋ", &["Case=Acc"])],
+                        &[
+                            ("ᚼᚢᛋ", &["Gender=Neut", "Case=Nom"]),
+                            ("ᚼᚢᛋ", &["Gender=Neut", "Case=Acc"]),
+                        ],
                     ),
                     seed_concept("house"),
                 ),
                 concept(
-                    entry_in(non, UPos::Adj, "ᛘᛁᚴᛁᛚ", &[("ᛘᛁᚴᛁᛚ", &[])]),
+                    entry_in(
+                        non,
+                        UPos::Adj,
+                        "ᛘᛁᚴᛁᛚ",
+                        &[
+                            ("ᛘᛁᚴᛁᛚ", &["Gender=Masc"]),
+                            ("ᛘᛁᚴᛁᛚ", &["Gender=Fem"]),
+                            ("ᛘᛁᚴᛁᛏ", &["Gender=Neut"]),
+                        ],
+                    ),
                     seed_concept("big"),
                 ),
                 concept(
-                    entry_in(non, UPos::Adj, "ᛚᛁᛏᛁᛚ", &[("ᛚᛁᛏᛁᛚ", &[])]),
+                    entry_in(
+                        non,
+                        UPos::Adj,
+                        "ᛚᛁᛏᛁᛚ",
+                        &[
+                            ("ᛚᛁᛏᛁᛚ", &["Gender=Masc"]),
+                            ("ᛚᛁᛏᛁᛚ", &["Gender=Fem"]),
+                            ("ᛚᛁᛏᛁᛏ", &["Gender=Neut"]),
+                        ],
+                    ),
                     seed_concept("small"),
                 ),
                 concept(
@@ -29812,7 +29833,10 @@ impl Catalog {
                         non,
                         UPos::Noun,
                         "ᚼᚢᚾᛏᛦ",
-                        &[("ᚼᚢᚾᛏᛦ", &["Case=Nom"]), ("ᚼᚢᚾᛏ", &["Case=Acc"])],
+                        &[
+                            ("ᚼᚢᚾᛏᛦ", &["Gender=Masc", "Case=Nom"]),
+                            ("ᚼᚢᚾᛏ", &["Gender=Masc", "Case=Acc"]),
+                        ],
                     ),
                     seed_concept("dog"),
                 ),
@@ -29821,7 +29845,10 @@ impl Catalog {
                         non,
                         UPos::Noun,
                         "ᛒᚢᚴ",
-                        &[("ᛒᚢᚴ", &["Case=Nom"]), ("ᛒᚢᚴ", &["Case=Acc"])],
+                        &[
+                            ("ᛒᚢᚴ", &["Gender=Fem", "Case=Nom"]),
+                            ("ᛒᚢᚴ", &["Gender=Fem", "Case=Acc"]),
+                        ],
                     ),
                     seed_concept("book"),
                 ),
@@ -29830,7 +29857,10 @@ impl Catalog {
                         non,
                         UPos::Noun,
                         "ᛒᛅᚱᚾ",
-                        &[("ᛒᛅᚱᚾ", &["Case=Nom"]), ("ᛒᛅᚱᚾ", &["Case=Acc"])],
+                        &[
+                            ("ᛒᛅᚱᚾ", &["Gender=Neut", "Case=Nom"]),
+                            ("ᛒᛅᚱᚾ", &["Gender=Neut", "Case=Acc"]),
+                        ],
                     ),
                     seed_concept("child"),
                 ),
@@ -29839,7 +29869,10 @@ impl Catalog {
                         non,
                         UPos::Noun,
                         "ᛘᛅᚦᛦ",
-                        &[("ᛘᛅᚦᛦ", &["Case=Nom"]), ("ᛘᛅᚾ", &["Case=Acc"])],
+                        &[
+                            ("ᛘᛅᚦᛦ", &["Gender=Masc", "Case=Nom"]),
+                            ("ᛘᛅᚾ", &["Gender=Masc", "Case=Acc"]),
+                        ],
                     ),
                     seed_concept("man"),
                 ),

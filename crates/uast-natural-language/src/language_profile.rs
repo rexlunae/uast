@@ -10633,8 +10633,9 @@ impl LanguageProfile {
     }
 
     /// Old Norse (Norrœnt mál): North Germanic SVO in Younger Futhark Runic
-    /// script (uncased), Nom/Acc case marking, explicit copula `ᛁᛦ`/`ᚢᛅᛦ`, and
-    /// post-verbal / pre-adjectival `ᛅᛁᚴᛁ` negation.
+    /// script (uncased), Nom/Acc case marking, grammatical gender agreement on
+    /// adjectives (`mikill`/`mikit`, `lítill`/`lítit`), explicit copula
+    /// `ᛁᛦ`/`ᚢᛅᛦ`, and post-verbal / pre-adjectival `ᛅᛁᚴᛁ` negation.
     pub fn old_norse() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
@@ -10647,7 +10648,8 @@ impl LanguageProfile {
         rules.extend(shared());
         Self {
             order: Linearization::new(rules, Side::After),
-            agreement: Agreement::new(&[], &[]),
+            agreement: Agreement::new(&[FeatureName::GENDER], &[UniversalRelation::Amod])
+                .taking_from(&[(UniversalRelation::Nsubj, UPos::Adj)]),
             suffixes: Vec::new(),
             fusions: Vec::new(),
             relatives: Vec::new(),
@@ -10663,7 +10665,7 @@ impl LanguageProfile {
                 ..Orthography::spaced()
             },
             numbers: NumberFormat::english(),
-            inflects: vec![FeatureName::CASE, FeatureName::TENSE],
+            inflects: vec![FeatureName::GENDER, FeatureName::CASE, FeatureName::TENSE],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::None,
         }

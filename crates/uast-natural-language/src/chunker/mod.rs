@@ -1755,19 +1755,23 @@ impl<'a> Chunker<'a> {
                     && (0..n - 1).all(|k| tokens[i + k].0.to_lowercase() == parts[k])
                 {
                     let last_tok = &tokens[i + n - 1];
-                    let elided = [
-                        ("qu'", 3usize),
-                        ("Qu'", 3usize),
-                        ("qu\u{2019}", "qu\u{2019}".len()),
-                        ("Qu\u{2019}", "Qu\u{2019}".len()),
-                    ]
-                    .into_iter()
-                    .find_map(|(prefix, prefix_len)| {
-                        last_tok
-                            .0
-                            .strip_prefix(prefix)
-                            .filter(|rest| {
-                                rest.chars().next().is_some_and(|ch| {
+                    let elided = last_tok
+                        .0
+                        .get(..2)
+                        .filter(|p| p.eq_ignore_ascii_case("qu"))
+                        .and_then(|_| {
+                            let after_qu = &last_tok.0[2..];
+                            let apos_len = if after_qu.starts_with('\'') {
+                                1
+                            } else if after_qu.starts_with('\u{2019}') {
+                                '\u{2019}'.len_utf8()
+                            } else {
+                                return None;
+                            };
+                            let rest = &after_qu[apos_len..];
+                            rest.chars()
+                                .next()
+                                .filter(|ch| {
                                     matches!(
                                         ch.to_lowercase().next(),
                                         Some(
@@ -1792,9 +1796,8 @@ impl<'a> Chunker<'a> {
                                         )
                                     )
                                 })
-                            })
-                            .map(|rest| (prefix_len, rest.to_string()))
-                    });
+                                .map(|_| (2 + apos_len, rest.to_string()))
+                        });
                     if let Some((prefix_len, rest)) = elided {
                         let mut combined_parts: Vec<&str> = tokens[i..i + n - 1]
                             .iter()

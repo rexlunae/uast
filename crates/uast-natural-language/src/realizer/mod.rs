@@ -1006,6 +1006,7 @@ impl<'a> Realizer<'a> {
                             .any(|fusion| fusion.writes(&forms[at..at + width]))
                 })
                 .unwrap_or(1);
+            let mut french_split_elision = false;
             let mut token = if width == 1 {
                 if lang_base == "fr"
                     && at + 1 < emit_len
@@ -1116,6 +1117,7 @@ impl<'a> Realizer<'a> {
                         .or_else(|| forms[at].strip_suffix(" Que"))
                     {
                         width = 2;
+                        french_split_elision = true;
                         format!("{prefix} qu'{}", forms[at + 1])
                     } else if forms[at].eq_ignore_ascii_case("ce")
                         && analysis.words[order[at]].upos == UPos::Det
@@ -1244,18 +1246,41 @@ impl<'a> Realizer<'a> {
             let end = text.len() as u64;
             // A fused run's words are written as their token, so they share
             // its span rather than each claiming bytes of it.
-            let span = Span::new(end - token.len() as u64, end).expect("a span written forwards");
-            for slot in &mut spans[at..at + width] {
-                *slot = span;
-            }
-            if width > 1 {
+            let full_start = end - token.len() as u64;
+            let span = Span::new(full_start, end).expect("a span written forwards");
+            if french_split_elision
+                && width == 2
+                && let Some(space_pos) = token.rfind(' ')
+            {
+                // Keep the multi-word French subordinator (`parce qu'un`) as
+                // one semantic unit while aligning the following word (`un`)
+                // and the orthographic fusion token solely to `qu'un`.
+                let fused_offset = space_pos + 1;
+                let fused_start = full_start + fused_offset as u64;
+                let fused_span =
+                    Span::new(fused_start, end).expect("a fused span written forwards");
+                spans[at] = span;
+                spans[at + 1] = fused_span;
                 multiword_tokens.push(MultiwordToken {
-                    form: token,
+                    form: token[fused_offset..].to_string(),
                     first: at,
-                    last: at + width - 1,
-                    span: Some(span),
+                    last: at + 1,
+                    span: Some(fused_span),
                     misc: None,
                 });
+            } else {
+                for slot in &mut spans[at..at + width] {
+                    *slot = span;
+                }
+                if width > 1 {
+                    multiword_tokens.push(MultiwordToken {
+                        form: token,
+                        first: at,
+                        last: at + width - 1,
+                        span: Some(span),
+                        misc: None,
+                    });
+                }
             }
             at += width;
         }

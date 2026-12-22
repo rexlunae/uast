@@ -1,5 +1,5 @@
 use uast_core::{LanguageTag, WritingSystem};
-use uast_natural_language::{Catalog, LanguageProfile, PackStore, SentenceAnalysis};
+use uast_natural_language::{Catalog, LanguageProfile, PackStore, Realizer, SentenceAnalysis};
 
 fn tag(code: &str) -> LanguageTag {
     code.parse().expect("valid language tag")
@@ -75,6 +75,51 @@ fn multiword_subordinators_potomu_chto_parce_que_and_pendant_que_unify_six_langu
             "Parce qu'un enfant lit le livre, le chien voit la maison."
         ),
         "The dog sees the house because a child reads the book."
+    );
+    // Uppercase French elisions with both straight (`'`) and curly (`’`) apostrophes.
+    assert_eq!(
+        translate_one(
+            "fr",
+            "en",
+            "PARCE QU'UN ENFANT LIT LE LIVRE, LE CHIEN VOIT LA MAISON."
+        ),
+        "The dog sees the house because a child reads the book."
+    );
+    assert_eq!(
+        translate_one(
+            "fr",
+            "en",
+            "PARCE QU\u{2019}UN ENFANT LIT LE LIVRE, LE CHIEN VOIT LA MAISON."
+        ),
+        "The dog sees the house because a child reads the book."
+    );
+    // French `parce qu'un` realization aligns the span of `un` strictly to `qu'un`,
+    // not including the separate `parce` token.
+    let fr_elided_analysis = SentenceAnalysis::read(
+        "Le chien voit la maison parce qu'un enfant lit le livre.",
+        &fr,
+    )
+    .expect("reads French parce qu'un");
+    let fr_catalog = Catalog::seed_for(&fr).expect("fr catalog");
+    let fr_profile = LanguageProfile::french();
+    let realized = Realizer::new(&fr_catalog)
+        .realize(&fr_elided_analysis.analysis, &fr, &fr_profile)
+        .expect("realizes French parce qu'un");
+    assert_eq!(
+        realized.text,
+        "Le chien voit la maison parce qu'un enfant lit le livre."
+    );
+    let un_idx = fr_elided_analysis
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.lemma.as_deref() == Some("un"))
+        .expect("un word");
+    let un_span = realized.spans[un_idx];
+    assert_eq!(
+        &realized.text[un_span.start as usize..un_span.end as usize],
+        "qu'un",
+        "span of `un` must cover `qu'un`, not `parce qu'un`"
     );
     assert_eq!(
         translate_one(
@@ -232,8 +277,8 @@ fn wave29_ten_languages_reach_290_builtins_and_46_world_scripts() {
     let cases: &[WaveCase] = &[
         WaveCase {
             code: "non",
-            cop_aff: "ᚼᚢᛋ ᛁᛦ ᛘᛁᚴᛁᛚ.",
-            cop_neg: "ᚼᚢᛋ ᛁᛦ ᛅᛁᚴᛁ ᛘᛁᚴᛁᛚ.",
+            cop_aff: "ᚼᚢᛋ ᛁᛦ ᛘᛁᚴᛁᛏ.",
+            cop_neg: "ᚼᚢᛋ ᛁᛦ ᛅᛁᚴᛁ ᛘᛁᚴᛁᛏ.",
             verb_see: "ᚼᚢᚾᛏᛦ ᛋᛁᛦ ᚼᚢᛋ.",
             verb_read: "ᛒᛅᚱᚾ ᛚᛁᛋᛦ ᛒᚢᚴ.",
             verb_neg_see: "ᚼᚢᚾᛏᛦ ᛋᛁᛦ ᛅᛁᚴᛁ ᚼᚢᛋ.",
@@ -489,6 +534,15 @@ fn wave29_ten_languages_reach_290_builtins_and_46_world_scripts() {
         "Evenki accusative object must not be read as a bare nominal predicate"
     );
     // Negative clauses round-trip cleanly across Runic, Glagolitic, Finnic, Samoyedic, and Tungusic.
+    // Old Norse distinguishes neuter (`hús er mikit/lítit`) from masculine (`hundr er mikill`).
+    assert_eq!(
+        translate_one("en", "non", "The dog is big."),
+        "ᚼᚢᚾᛏᛦ ᛁᛦ ᛘᛁᚴᛁᛚ."
+    );
+    assert_eq!(translate_one("non", "en", "ᚼᚢᚾᛏᛦ ᛁᛦ ᛘᛁᚴᛁᛚ."), "Dog is big.");
+    assert_eq!(translate_one("jam", "non", "Yaad likl."), "ᚼᚢᛋ ᛁᛦ ᛚᛁᛏᛁᛏ.");
+    assert_eq!(translate_one("non", "jam", "ᚼᚢᛋ ᛁᛦ ᛚᛁᛏᛁᛏ."), "Yaad likl.");
+    assert_eq!(translate_one("jam", "non", "Daag likl."), "ᚼᚢᚾᛏᛦ ᛁᛦ ᛚᛁᛏᛁᛚ.");
     for &(code, neg_sent) in &[
         ("non", "ᚼᚢᚾᛏᛦ ᛋᛁᛦ ᛅᛁᚴᛁ ᚼᚢᛋ."),
         ("cu", "Ⱂⱐⱄⱏ ⱀⰵ ⰲⰹⰴⰹⱅⱐ ⰴⱁⰿⱏ."),
