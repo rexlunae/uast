@@ -417,3 +417,347 @@ fn rustgen_shared_cell_typed_map_set_foreach_and_packed_record() {
     // 30 (from shared RefCell via BTreeMap) + (3 + 4 + 5) (from BTreeSet ForEach) = 42
     assert_eq!(code, 42);
 }
+
+#[test]
+fn rustgen_checked_list_index_terminates_and_runs() {
+    let list_ty = ValueType::Reference(TypeId(0));
+    let program = Program {
+        types: vec![TypeDefinition::List { element: I32 }],
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                bind(
+                    "xs",
+                    list_ty,
+                    e(ExpressionKind::Sequence {
+                        value_type: list_ty,
+                        elements: vec![i32_lit(10), i32_lit(20), i32_lit(42)],
+                    }),
+                ),
+                // Indexing with a CheckedBinary expression directly (exercising `mentions` + `fresh`)
+                ret(e(ExpressionKind::Index {
+                    value: Box::new(name("xs")),
+                    index: Box::new(e(ExpressionKind::CheckedBinary {
+                        op: BinaryOp::Add,
+                        left: Box::new(i32_lit(1)),
+                        right: Box::new(i32_lit(1)),
+                        mode: ArithmeticMode::Wrapping,
+                        result_type: None,
+                    })),
+                })),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+
+    let (_src, code) = compile_and_run(&program, "checked_list_index");
+    assert_eq!(code, 42);
+}
+
+#[test]
+fn rustgen_defer_lifo_and_borrow_conflict_declined() {
+    let cell_ty = ValueType::Aggregate(TypeId(0));
+    let cell_get = || {
+        e(ExpressionKind::CellGet {
+            cell: Box::new(name("trace")),
+        })
+    };
+    let append_digit = |d: i32| Statement::Evaluate {
+        value: e(ExpressionKind::CellSet {
+            cell: Box::new(name("trace")),
+            value: Box::new(e(ExpressionKind::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(e(ExpressionKind::Binary {
+                    op: BinaryOp::Multiply,
+                    left: Box::new(cell_get()),
+                    right: Box::new(i32_lit(10)),
+                })),
+                right: Box::new(i32_lit(d)),
+            })),
+        }),
+    };
+
+    // Two defers appending 1 then 2, followed by body appending 3 -> must record 321 (not 123)!
+    // Checked inside a helper block (if true { ... }) so defers run before returning `trace - 279` == 42!
+    let program = Program {
+        types: vec![TypeDefinition::Cell {
+            inner: I32,
+            kind: CellKind::Copy,
+        }],
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                bind(
+                    "trace",
+                    cell_ty,
+                    e(ExpressionKind::CellNew {
+                        value_type: cell_ty,
+                        value: Box::new(i32_lit(0)),
+                    }),
+                ),
+                Statement::If {
+                    condition: e(ExpressionKind::Literal(Literal::Boolean(true))),
+                    then_body: vec![
+                        Statement::Defer {
+                            body: vec![append_digit(1)],
+                        },
+                        Statement::Defer {
+                            body: vec![append_digit(2)],
+                        },
+                        append_digit(3),
+                    ],
+                    else_body: vec![],
+                },
+                // 321 - 279 = 42
+                ret(e(ExpressionKind::Binary {
+                    op: BinaryOp::Subtract,
+                    left: Box::new(cell_get()),
+                    right: Box::new(i32_lit(279)),
+                })),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+
+    let (src, code) = compile_and_run(&program, "defer_lifo");
+    assert!(src.contains("__UastDefer"));
+    assert_eq!(code, 42);
+
+    // A defer mutating a plain local variable that is also used later in the block
+    // must be declined cleanly rather than emitting broken Rust.
+    let conflicting = Program {
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                bind("x", I32, i32_lit(0)),
+                Statement::Defer {
+                    body: vec![Statement::Assign {
+                        name: "x".into(),
+                        value: i32_lit(1),
+                        span: Span::EMPTY,
+                    }],
+                },
+                ret(name("x")),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    conflicting.check().expect("checks semantically");
+    let err =
+        uast_rustgen::compile_program(&conflicting, &HashSet::new(), Some("run"), "defer_conflict")
+            .expect_err("defer mutating plain local also read later must be declined");
+    assert!(err.to_string().contains("defer mutates `x`"));
+}
+
+#[test]
+fn rustgen_typed_try_matching_returns_and_finally() {
+    let cell_ty = ValueType::Aggregate(TypeId(0));
+    let shared_cell_ty = ValueType::Reference(TypeId(1));
+    let bump = |n: i32| Statement::Evaluate {
+        value: e(ExpressionKind::CellSet {
+            cell: Box::new(name("fin")),
+            value: Box::new(e(ExpressionKind::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(e(ExpressionKind::CellGet {
+                    cell: Box::new(name("fin")),
+                })),
+                right: Box::new(i32_lit(n)),
+            })),
+        }),
+    };
+
+    // Exercises all three TypedTry invariants in one compiled & executed binary:
+    // 1. `early_return`: return 7 inside TypedTry with catch-all + finally updating shared cell (+3).
+    //    Must run finally AND return 7 (not fall through to return 2!).
+    // 2. `typed_dispatch`: inner try raises i32(20) with only Boolean handler + finally (+4);
+    //    unmatched i32(20) propagates to outer try with Boolean handler first, i32 handler second.
+    //    Must run inner finally (+4), skip both Boolean handlers, and bind 20 in outer i32 handler!
+    // 3. `handler_raises`: try raises bool(true); bool handler raises i32(8); finally still runs (+5);
+    //    outer try catches i32(8).
+    // 4. `finally_overrides`: try returns 99, finally returns 10 -> must return 10!
+    let program = Program {
+        types: vec![
+            TypeDefinition::Cell {
+                inner: I32,
+                kind: CellKind::Copy,
+            },
+            TypeDefinition::Access {
+                target: cell_ty,
+                hold: Hold::Shared { atomic: false },
+                nullable: false,
+            },
+        ],
+        functions: vec![
+            Function {
+                name: "early_return".into(),
+                parameters: vec![Parameter::new("fin", shared_cell_ty, Span::EMPTY)],
+                return_type: I32,
+                body: vec![
+                    Statement::TypedTry {
+                        body: vec![ret(i32_lit(7))],
+                        handlers: vec![TypedHandler {
+                            exception_type: None,
+                            name: None,
+                            body: vec![ret(i32_lit(99))],
+                        }],
+                        finally_body: vec![bump(3)],
+                    },
+                    ret(i32_lit(2)),
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "finally_overrides".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    Statement::TypedTry {
+                        body: vec![ret(i32_lit(99))],
+                        handlers: vec![],
+                        finally_body: vec![ret(i32_lit(10))],
+                    },
+                    ret(i32_lit(0)),
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind(
+                        "fin",
+                        shared_cell_ty,
+                        e(ExpressionKind::Share {
+                            value_type: shared_cell_ty,
+                            value: Box::new(e(ExpressionKind::CellNew {
+                                value_type: cell_ty,
+                                value: Box::new(i32_lit(0)),
+                            })),
+                        }),
+                    ),
+                    bind(
+                        "a",
+                        I32,
+                        e(ExpressionKind::Call {
+                            function: "early_return".into(),
+                            arguments: vec![e(ExpressionKind::CloneRef {
+                                reference: Box::new(name("fin")),
+                            })],
+                        }),
+                    ),
+                    // Inner try raises i32(20); Boolean handler doesn't match; finally bumps +4;
+                    // outer try skips Boolean handler and catches i32(20).
+                    bind("b", I32, i32_lit(0)),
+                    Statement::TypedTry {
+                        body: vec![Statement::TypedTry {
+                            body: vec![Statement::TypedRaise { value: i32_lit(20) }],
+                            handlers: vec![TypedHandler {
+                                exception_type: Some(ValueType::Boolean),
+                                name: Some("flag".into()),
+                                body: vec![Statement::Assign {
+                                    name: "b".into(),
+                                    value: i32_lit(999),
+                                    span: Span::EMPTY,
+                                }],
+                            }],
+                            finally_body: vec![bump(4)],
+                        }],
+                        handlers: vec![
+                            TypedHandler {
+                                exception_type: Some(ValueType::Boolean),
+                                name: None,
+                                body: vec![Statement::Assign {
+                                    name: "b".into(),
+                                    value: i32_lit(888),
+                                    span: Span::EMPTY,
+                                }],
+                            },
+                            TypedHandler {
+                                exception_type: Some(I32),
+                                name: Some("v".into()),
+                                body: vec![Statement::Assign {
+                                    name: "b".into(),
+                                    value: name("v"),
+                                    span: Span::EMPTY,
+                                }],
+                            },
+                        ],
+                        finally_body: vec![],
+                    },
+                    // Handler itself raises i32(8); finally still bumps +5; outer catches i32(8).
+                    bind("c", I32, i32_lit(0)),
+                    Statement::TypedTry {
+                        body: vec![Statement::TypedTry {
+                            body: vec![Statement::TypedRaise {
+                                value: e(ExpressionKind::Literal(Literal::Boolean(true))),
+                            }],
+                            handlers: vec![TypedHandler {
+                                exception_type: Some(ValueType::Boolean),
+                                name: None,
+                                body: vec![Statement::TypedRaise { value: i32_lit(8) }],
+                            }],
+                            finally_body: vec![bump(5)],
+                        }],
+                        handlers: vec![TypedHandler {
+                            exception_type: Some(I32),
+                            name: Some("v".into()),
+                            body: vec![Statement::Assign {
+                                name: "c".into(),
+                                value: name("v"),
+                                span: Span::EMPTY,
+                            }],
+                        }],
+                        finally_body: vec![],
+                    },
+                    bind(
+                        "d",
+                        I32,
+                        e(ExpressionKind::Call {
+                            function: "finally_overrides".into(),
+                            arguments: vec![],
+                        }),
+                    ),
+                    // a(7) + b(20) + c(8) + d(10) + fin(3 + 4 + 5) - 15 = 42
+                    ret(e(ExpressionKind::Binary {
+                        op: BinaryOp::Subtract,
+                        left: Box::new(e(ExpressionKind::Binary {
+                            op: BinaryOp::Add,
+                            left: Box::new(e(ExpressionKind::Binary {
+                                op: BinaryOp::Add,
+                                left: Box::new(e(ExpressionKind::Binary {
+                                    op: BinaryOp::Add,
+                                    left: Box::new(name("a")),
+                                    right: Box::new(name("b")),
+                                })),
+                                right: Box::new(e(ExpressionKind::Binary {
+                                    op: BinaryOp::Add,
+                                    left: Box::new(name("c")),
+                                    right: Box::new(name("d")),
+                                })),
+                            })),
+                            right: Box::new(e(ExpressionKind::CellGet {
+                                cell: Box::new(name("fin")),
+                            })),
+                        })),
+                        right: Box::new(i32_lit(15)),
+                    })),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+
+    let (_src, code) = compile_and_run(&program, "typed_try_full");
+    assert_eq!(code, 42);
+}

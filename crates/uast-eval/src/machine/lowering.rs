@@ -2,7 +2,9 @@ use super::operation::Operation as O;
 use super::owner_parts::OwnerParts;
 use super::owner_walk::Walk;
 use super::piece::Piece;
-use super::scalar::Scalar;
+use super::scalar::{
+    Scalar, arithmetic_mode_name, checked_binary_op_name, checked_unary_op_name, encode_value_type,
+};
 use super::variable::Variable;
 use std::collections::{HashMap, HashSet};
 use uast_core::{ByteOrder, Span};
@@ -786,17 +788,35 @@ impl<'p> Lowering<'p> {
                 body: self.nested(body),
                 handlers: handlers
                     .into_iter()
-                    .map(|h| uast_semantic::TypedHandler {
-                        exception_type: h.exception_type,
-                        name: h.name,
-                        body: self.nested(h.body),
+                    .map(|h| {
+                        self.scopes.push(HashMap::new());
+                        if let (Some(name), Some(ty)) = (&h.name, h.exception_type)
+                            && let Some(scope) = self.scopes.last_mut()
+                        {
+                            scope.insert(name.clone(), Variable::Value(ty));
+                        }
+                        let body = h.body.into_iter().flat_map(|s| self.statement(s)).collect();
+                        self.scopes.pop();
+                        uast_semantic::TypedHandler {
+                            exception_type: h.exception_type,
+                            name: h.name,
+                            body,
+                        }
                     })
                     .collect(),
                 finally_body: self.nested(finally_body),
             },
-            S::TypedRaise { value } => S::TypedRaise {
-                value: self.expression(&value).0,
-            },
+            S::TypedRaise { value } => {
+                let span = value.span;
+                let (v, ty, _) = self.expression(&value);
+                if let Some(ty) = ty {
+                    S::Evaluate {
+                        value: call(O::TypedRaise, vec![v, string(&encode_value_type(ty))], span),
+                    }
+                } else {
+                    S::TypedRaise { value: v }
+                }
+            }
             S::VolatileStore {
                 address,
                 value,
@@ -832,11 +852,36 @@ impl<'p> Lowering<'p> {
             S::Select { arms, default_body } => S::Select {
                 arms: arms
                     .into_iter()
-                    .map(|arm| uast_semantic::SelectArm {
-                        channel: self.expression(&arm.channel).0,
-                        binding: arm.binding,
-                        send_value: arm.send_value.map(|v| self.escaping(&v)),
-                        body: self.nested(arm.body),
+                    .map(|arm| {
+                        let (channel, ch_ty, _) = self.expression(&arm.channel);
+                        let send_value = arm.send_value.map(|v| self.escaping(&v));
+                        let elem_ty = match ch_ty {
+                            Some(ValueType::Aggregate(id) | ValueType::Reference(id)) => {
+                                match self.shape.definition(id) {
+                                    Some(TypeDefinition::Channel { element, .. }) => Some(*element),
+                                    _ => None,
+                                }
+                            }
+                            _ => None,
+                        };
+                        self.scopes.push(HashMap::new());
+                        if let (Some(binding), Some(ty)) = (&arm.binding, elem_ty)
+                            && let Some(scope) = self.scopes.last_mut()
+                        {
+                            scope.insert(binding.clone(), Variable::Value(ty));
+                        }
+                        let body = arm
+                            .body
+                            .into_iter()
+                            .flat_map(|s| self.statement(s))
+                            .collect();
+                        self.scopes.pop();
+                        uast_semantic::SelectArm {
+                            channel,
+                            binding: arm.binding,
+                            send_value,
+                            body,
+                        }
                     })
                     .collect(),
                 default_body: default_body.map(|b| self.nested(b)),
@@ -2101,7 +2146,41 @@ impl<'p> Lowering<'p> {
                 result_type,
             } => {
                 let (l, a, _) = self.expression(left);
-                let (r, _, _) = self.expression(right);
+                let (r, b, _) = self.expression(right);
+                let operand_ty = a.or(b).or_else(|| {
+                    if *mode != uast_semantic::ArithmeticMode::Checked {
+                        *result_type
+                    } else {
+                        None
+                    }
+                });
+                let fixed_width = match operand_ty {
+                    Some(ValueType::Fixed { bits, signedness }) => {
+                        Some((bits, signedness == Signedness::Signed))
+                    }
+                    Some(ValueType::Pointer) => Some((64, false)),
+                    _ => None,
+                };
+                if let (Some((bits, signed)), Some(op_name)) =
+                    (fixed_width, checked_binary_op_name(*op))
+                {
+                    return (
+                        call(
+                            O::CheckedBinary,
+                            vec![
+                                string(op_name),
+                                string(arithmetic_mode_name(*mode)),
+                                l,
+                                r,
+                                int(u64::from(bits)),
+                                boolean(signed),
+                            ],
+                            span,
+                        ),
+                        result_type.or(operand_ty),
+                        false,
+                    );
+                }
                 (
                     rebuilt(K::CheckedBinary {
                         op: *op,
@@ -2121,6 +2200,39 @@ impl<'p> Lowering<'p> {
                 result_type,
             } => {
                 let (v, a, _) = self.expression(operand);
+                let operand_ty = a.or_else(|| {
+                    if *mode != uast_semantic::ArithmeticMode::Checked {
+                        *result_type
+                    } else {
+                        None
+                    }
+                });
+                let fixed_width = match operand_ty {
+                    Some(ValueType::Fixed { bits, signedness }) => {
+                        Some((bits, signedness == Signedness::Signed))
+                    }
+                    Some(ValueType::Pointer) => Some((64, false)),
+                    _ => None,
+                };
+                if let (Some((bits, signed)), Some(op_name)) =
+                    (fixed_width, checked_unary_op_name(*op))
+                {
+                    return (
+                        call(
+                            O::CheckedUnary,
+                            vec![
+                                string(op_name),
+                                string(arithmetic_mode_name(*mode)),
+                                v,
+                                int(u64::from(bits)),
+                                boolean(signed),
+                            ],
+                            span,
+                        ),
+                        result_type.or(operand_ty),
+                        false,
+                    );
+                }
                 (
                     rebuilt(K::CheckedUnary {
                         op: *op,

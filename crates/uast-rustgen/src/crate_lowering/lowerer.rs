@@ -21,6 +21,18 @@ pub(crate) struct Lowerer<'a> {
     /// Whether an element of text that is UTF-8 was read, through the
     /// function the crate then holds for it.
     pub(crate) uses_text_element: std::cell::Cell<bool>,
+    /// Whether any function lowered a [`Statement::Defer`] through the RAII
+    /// `__UastDefer` guard item.
+    pub(crate) uses_defer: std::cell::Cell<bool>,
+    /// Monotonic counter for unique RAII defer guard bindings.
+    pub(crate) defer_counter: std::cell::Cell<usize>,
+    /// Monotonic counter for unique `TypedTry` temporaries.
+    pub(crate) try_counter: std::cell::Cell<usize>,
+    /// Return type of the function currently being lowered.
+    pub(crate) current_return_type: ValueType,
+    /// Whether `Statement::Return` currently exits a `TypedTry` closure
+    /// returning `Option<RetTy>` instead of returning directly from the function.
+    pub(crate) in_try_closure: bool,
     /// The functions whose address the program takes: each is `extern
     /// "C"`, as those the system defines are, so that a call through an
     /// address calls either alike and an address passed to or from the
@@ -625,6 +637,8 @@ impl<'a> Lowerer<'a> {
         children.push(tok("fn"));
         children.push(S::leaf("identifier", name).at("name"));
         self.receiver = None;
+        self.current_return_type = f.return_type;
+        self.in_try_closure = false;
         self.lent = self.storage_lent(&f.body)?;
         let mut parameters = vec![tok("(")];
         for (i, p) in f.parameters.iter().enumerate() {
@@ -688,9 +702,16 @@ impl<'a> Lowerer<'a> {
 
     fn statements(&mut self, body: &[Statement]) -> Result<Vec<S>> {
         self.scopes.push(HashMap::new());
-        let result = body.iter().map(|s| self.statement(s)).collect();
+        let mut out = Vec::with_capacity(body.len());
+        for (i, s) in body.iter().enumerate() {
+            if let Statement::Defer { body: defer_body } = s {
+                out.push(self.lower_defer(defer_body, &body[i + 1..])?);
+            } else {
+                out.push(self.statement(s)?);
+            }
+        }
         self.scopes.pop();
-        result
+        Ok(out)
     }
 
     fn statement(&mut self, s: &Statement) -> Result<S> {
@@ -783,11 +804,26 @@ impl<'a> Lowerer<'a> {
                 statement(S::node(&format!("{keyword}_expression"), children))
             }
             Statement::Return { value } => {
-                let mut children = vec![tok("return")];
-                if !matches!(value.kind, K::Literal(Literal::Unit)) {
-                    children.push(self.expression(value)?);
+                if self.in_try_closure {
+                    let ret_val = if matches!(value.kind, K::Literal(Literal::Unit)) {
+                        S::node("unit_expression", vec![tok("("), tok(")")])
+                    } else {
+                        self.expression(value)?
+                    };
+                    statement(S::node(
+                        "return_expression",
+                        vec![
+                            tok("return"),
+                            call(S::leaf("identifier", "Some"), vec![ret_val]),
+                        ],
+                    ))
+                } else {
+                    let mut children = vec![tok("return")];
+                    if !matches!(value.kind, K::Literal(Literal::Unit)) {
+                        children.push(self.expression(value)?);
+                    }
+                    statement(S::node("return_expression", children))
                 }
-                statement(S::node("return_expression", children))
             }
             // An owner moved out of its variable for nothing else: its
             // value ends here, by the prelude's `drop`, named by its path
@@ -994,57 +1030,15 @@ impl<'a> Lowerer<'a> {
                     ],
                 ))
             }
-            Statement::Defer { body } => statement(block(self.statements(body)?)),
+            Statement::Defer { body } => self.lower_defer(body, &[])?,
             Statement::TypedTry {
                 body,
                 handlers,
                 finally_body,
-            } => {
-                let mut stmts = vec![];
-                if handlers.is_empty() {
-                    stmts.extend(self.statements(body)?);
-                } else {
-                    let try_closure = S::node(
-                        "closure_expression",
-                        vec![
-                            S::node("closure_parameters", vec![tok("|"), tok("|")]),
-                            block(self.statements(body)?),
-                        ],
-                    );
-                    let catch_call = call(
-                        scoped(&["std", "panic", "catch_unwind"]),
-                        vec![call(
-                            scoped(&["std", "panic", "AssertUnwindSafe"]),
-                            vec![try_closure],
-                        )],
-                    );
-                    let mut handler_stmts = vec![];
-                    if let Some(h) = handlers.first() {
-                        self.scopes.push(HashMap::new());
-                        if let (Some(name), Some(ty)) = (&h.name, h.exception_type) {
-                            self.scopes
-                                .last_mut()
-                                .context("scope")?
-                                .insert(name.clone(), ty);
-                        }
-                        handler_stmts.extend(self.statements(&h.body)?);
-                        self.scopes.pop();
-                    }
-                    stmts.push(statement(S::node(
-                        "if_expression",
-                        vec![
-                            tok("if"),
-                            method(catch_call, "is_err", vec![]).at("condition"),
-                            block(handler_stmts).at("consequence"),
-                        ],
-                    )));
-                }
-                if !finally_body.is_empty() {
-                    stmts.extend(self.statements(finally_body)?);
-                }
-                statement(block(stmts))
-            }
+            } => self.lower_typed_try(body, handlers, finally_body)?,
             Statement::TypedRaise { value } => {
+                let ty = self.type_of(value)?;
+                self.check_unwind_safe_exception_type(ty)?;
                 let v = self.expression(value)?;
                 statement(call(scoped(&["std", "panic", "panic_any"]), vec![v]))
             }
@@ -2197,6 +2191,1175 @@ impl<'a> Lowerer<'a> {
                 S::node("or_pattern", children)
             }
         })
+    }
+    /// Lowers a [`Statement::Defer`] to a RAII drop guard (`__UastDefer`) so it
+    /// runs in LIFO order on normal block exit, early return/break/continue, and
+    /// unwind. Declines when the deferred body jumps out of an enclosing loop or
+    /// captures a local variable whose borrow would conflict with later uses in
+    /// the same block.
+    #[inline(never)]
+    fn lower_defer(&mut self, defer_body: &[Statement], rest: &[Statement]) -> Result<S> {
+        if has_unenclosed_control_flow(defer_body, true) {
+            bail!("defer body with return or non-local break/continue has no sound Rust lowering");
+        }
+        let mut defer_reads = HashSet::new();
+        let mut defer_writes = HashSet::new();
+        let mut defer_locals = HashSet::new();
+        collect_block_rw(
+            self.program,
+            defer_body,
+            &mut defer_locals,
+            &mut defer_reads,
+            &mut defer_writes,
+        );
+        let mut rest_reads = HashSet::new();
+        let mut rest_writes = HashSet::new();
+        let mut rest_locals = HashSet::new();
+        collect_block_rw(
+            self.program,
+            rest,
+            &mut rest_locals,
+            &mut rest_reads,
+            &mut rest_writes,
+        );
+        for v in &defer_writes {
+            if rest_reads.contains(v) || rest_writes.contains(v) {
+                bail!(
+                    "defer mutates `{v}`, which is also used later in the same block; \
+                     use a Cell/RefCell/Mutex for shared deferred mutation"
+                );
+            }
+        }
+        for v in &defer_reads {
+            if rest_writes.contains(v) {
+                bail!(
+                    "defer reads `{v}`, which is mutated later in the same block; \
+                     use a Cell/RefCell/Mutex for shared deferred state"
+                );
+            }
+        }
+        self.uses_defer.set(true);
+        let id = self.defer_counter.get();
+        self.defer_counter.set(id + 1);
+        let guard_name = format!("__uast_defer_{id}");
+        let prev_in_try = self.in_try_closure;
+        self.in_try_closure = false;
+        let lowered = self.statements(defer_body);
+        self.in_try_closure = prev_in_try;
+        let lowered = lowered?;
+        let closure = S::node(
+            "closure_expression",
+            vec![
+                S::node("closure_parameters", vec![tok("|"), tok("|")]).at("parameters"),
+                block(lowered).at("body"),
+            ],
+        );
+        let guard = S::node(
+            "struct_expression",
+            vec![
+                S::leaf("type_identifier", "__UastDefer").at("name"),
+                S::node(
+                    "field_initializer_list",
+                    vec![
+                        tok("{"),
+                        S::node(
+                            "field_initializer",
+                            vec![
+                                S::leaf("field_identifier", "run").at("field"),
+                                tok(":"),
+                                call(S::leaf("identifier", "Some"), vec![closure]).at("value"),
+                            ],
+                        ),
+                        tok("}"),
+                    ],
+                )
+                .at("body"),
+            ],
+        );
+        Ok(S::node(
+            "let_declaration",
+            vec![
+                tok("let"),
+                S::leaf("identifier", guard_name).at("pattern"),
+                tok("="),
+                guard.at("value"),
+                tok(";"),
+            ],
+        ))
+    }
+
+    /// Ensures `ty` can be carried through `std::panic::panic_any` / `Any::downcast`
+    /// (`Send + 'static`).
+    fn check_unwind_safe_exception_type(&self, ty: ValueType) -> Result<()> {
+        if let ValueType::Reference(id) = ty
+            && let Ok(TypeDefinition::Access { hold, .. }) = self.definition(id)
+        {
+            match hold {
+                uast_semantic::Hold::Borrowed { .. } => {
+                    bail!("borrowed exception type {ty:?} is not 'static for Rust unwinding");
+                }
+                uast_semantic::Hold::Shared { atomic: false }
+                | uast_semantic::Hold::Weak { atomic: false } => {
+                    bail!("non-atomic shared exception type {ty:?} is not Send for Rust unwinding");
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Lowers [`Statement::TypedTry`] preserving:
+    /// 1. Ordered typed exception matching (`Any::downcast::<T>`) and payload binding,
+    /// 2. Propagation of unmatched exceptions (`resume_unwind`),
+    /// 3. Non-local `Return` across `catch_unwind` closure boundaries,
+    /// 4. Unconditional `finally_body` execution on normal exit, early return,
+    ///    unmatched exception, and exceptions raised inside handlers, with `finally`
+    ///    able to override the pending outcome.
+    #[inline(never)]
+    fn lower_typed_try(
+        &mut self,
+        body: &[Statement],
+        handlers: &[uast_semantic::TypedHandler],
+        finally_body: &[Statement],
+    ) -> Result<S> {
+        if handlers.is_empty() && finally_body.is_empty() {
+            return Ok(statement(block(self.statements(body)?)));
+        }
+        if has_unenclosed_control_flow(body, false)
+            || handlers
+                .iter()
+                .any(|h| has_unenclosed_control_flow(&h.body, false))
+        {
+            bail!("break or continue crossing a try/catch boundary has no sound Rust lowering");
+        }
+        for h in handlers {
+            if let Some(ex_ty) = h.exception_type {
+                self.check_unwind_safe_exception_type(ex_ty)?;
+            } else if h.name.is_some() {
+                bail!("named catch-all exception handler has no static Rust type");
+            }
+        }
+
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let outcome_name = format!("__uast_try_outcome_{id}");
+        let exc_name = format!("__uast_try_exc_{id}");
+        let box_name = format!("__uast_try_box_{id}");
+        let ret_name = format!("__uast_try_ret_{id}");
+        let ok_name = format!("__uast_try_ok_{id}");
+
+        let ret_ty = if self.current_return_type == ValueType::Unit {
+            S::node("unit_type", vec![tok("("), tok(")")])
+        } else {
+            self.ty(self.current_return_type)?
+        };
+        let opt_ret_ty = S::node(
+            "generic_type",
+            vec![
+                S::leaf("type_identifier", "Option").at("type"),
+                S::node("type_arguments", vec![tok("<"), ret_ty, tok(">")]).at("type_arguments"),
+            ],
+        );
+        let result_ty = S::node(
+            "generic_type",
+            vec![
+                S::node(
+                    "scoped_type_identifier",
+                    vec![
+                        S::node(
+                            "scoped_identifier",
+                            vec![
+                                S::leaf("identifier", "std").at("path"),
+                                tok("::"),
+                                S::leaf("identifier", "thread").at("name"),
+                            ],
+                        )
+                        .at("path"),
+                        tok("::"),
+                        S::leaf("type_identifier", "Result").at("name"),
+                    ],
+                )
+                .at("type"),
+                S::node(
+                    "type_arguments",
+                    vec![tok("<"), opt_ret_ty.clone(), tok(">")],
+                )
+                .at("type_arguments"),
+            ],
+        );
+
+        let outer_in_try = self.in_try_closure;
+        let mut stmts = vec![];
+
+        // Step 1: Run `body` inside `catch_unwind`, encoding `Return(v)` as `Some(v)`.
+        self.in_try_closure = true;
+        let try_body_res = self.statements(body);
+        self.in_try_closure = outer_in_try;
+        let mut try_body_stmts = try_body_res?;
+        try_body_stmts.push(S::leaf("identifier", "None"));
+        let try_closure = S::node(
+            "closure_expression",
+            vec![
+                S::node("closure_parameters", vec![tok("|"), tok("|")]).at("parameters"),
+                tok("->"),
+                opt_ret_ty.clone().at("return_type"),
+                block(try_body_stmts).at("body"),
+            ],
+        );
+        let catch_try = call(
+            scoped(&["std", "panic", "catch_unwind"]),
+            vec![call(
+                scoped(&["std", "panic", "AssertUnwindSafe"]),
+                vec![try_closure],
+            )],
+        );
+        stmts.push(S::node(
+            "let_declaration",
+            vec![
+                tok("let"),
+                S::leaf("identifier", outcome_name.clone()).at("pattern"),
+                tok(":"),
+                result_ty.clone().at("type"),
+                tok("="),
+                catch_try.at("value"),
+                tok(";"),
+            ],
+        ));
+
+        // Step 2: If there are handlers and Step 1 panicked, dispatch handlers in order
+        // inside `catch_unwind` so unmatched exceptions and handler-raised exceptions
+        // both remain in `outcome` until `finally_body` has run.
+        if !handlers.is_empty() {
+            let mut dispatch = block(vec![statement(call(
+                scoped(&["std", "panic", "resume_unwind"]),
+                vec![S::leaf("identifier", exc_name.clone())],
+            ))]);
+            for h in handlers.iter().rev() {
+                self.scopes.push(HashMap::new());
+                if let (Some(name), Some(ex_ty)) = (&h.name, h.exception_type) {
+                    self.scopes
+                        .last_mut()
+                        .context("scope")?
+                        .insert(name.clone(), ex_ty);
+                }
+                self.in_try_closure = true;
+                let h_stmts_res = self.statements(&h.body);
+                self.in_try_closure = outer_in_try;
+                self.scopes.pop();
+                let mut h_stmts = h_stmts_res?;
+                if let Some(ex_ty) = h.exception_type {
+                    let ex_ty_node = self.ty(ex_ty)?;
+                    let bind_stmt = if let Some(name) = &h.name {
+                        S::node(
+                            "let_declaration",
+                            vec![
+                                tok("let"),
+                                S::leaf("mutable_specifier", "mut"),
+                                self.names.ident(name)?.at("pattern"),
+                                tok(":"),
+                                ex_ty_node.clone().at("type"),
+                                tok("="),
+                                S::node(
+                                    "unary_expression",
+                                    vec![tok("*"), S::leaf("identifier", box_name.clone())],
+                                )
+                                .at("value"),
+                                tok(";"),
+                            ],
+                        )
+                    } else {
+                        S::node(
+                            "let_declaration",
+                            vec![
+                                tok("let"),
+                                tok("_").at("pattern"),
+                                tok("="),
+                                S::leaf("identifier", box_name.clone()).at("value"),
+                                tok(";"),
+                            ],
+                        )
+                    };
+                    h_stmts.insert(0, bind_stmt);
+                    h_stmts.push(S::leaf("identifier", "None"));
+                    let downcast_call = S::node(
+                        "call_expression",
+                        vec![
+                            S::node(
+                                "generic_function",
+                                vec![
+                                    S::node(
+                                        "field_expression",
+                                        vec![
+                                            S::leaf("identifier", exc_name.clone()).at("value"),
+                                            tok("."),
+                                            S::leaf("field_identifier", "downcast").at("field"),
+                                        ],
+                                    )
+                                    .at("function"),
+                                    tok("::"),
+                                    S::node("type_arguments", vec![tok("<"), ex_ty_node, tok(">")])
+                                        .at("type_arguments"),
+                                ],
+                            )
+                            .at("function"),
+                            arguments(vec![]),
+                        ],
+                    );
+                    dispatch = S::node(
+                        "match_expression",
+                        vec![
+                            tok("match"),
+                            downcast_call.at("value"),
+                            S::node(
+                                "match_block",
+                                vec![
+                                    tok("{"),
+                                    S::node(
+                                        "match_arm",
+                                        vec![
+                                            S::node(
+                                                "match_pattern",
+                                                vec![S::node(
+                                                    "tuple_struct_pattern",
+                                                    vec![
+                                                        S::leaf("identifier", "Ok").at("type"),
+                                                        tok("("),
+                                                        S::leaf("identifier", box_name.clone()),
+                                                        tok(")"),
+                                                    ],
+                                                )],
+                                            )
+                                            .at("pattern"),
+                                            tok("=>"),
+                                            block(h_stmts).at("value"),
+                                        ],
+                                    ),
+                                    S::node(
+                                        "match_arm",
+                                        vec![
+                                            S::node(
+                                                "match_pattern",
+                                                vec![S::node(
+                                                    "tuple_struct_pattern",
+                                                    vec![
+                                                        S::leaf("identifier", "Err").at("type"),
+                                                        tok("("),
+                                                        S::leaf("identifier", exc_name.clone()),
+                                                        tok(")"),
+                                                    ],
+                                                )],
+                                            )
+                                            .at("pattern"),
+                                            tok("=>"),
+                                            dispatch.at("value"),
+                                        ],
+                                    ),
+                                    tok("}"),
+                                ],
+                            )
+                            .at("body"),
+                        ],
+                    );
+                } else {
+                    // Catch-all handler (`exception_type: None`).
+                    h_stmts.insert(
+                        0,
+                        S::node(
+                            "let_declaration",
+                            vec![
+                                tok("let"),
+                                tok("_").at("pattern"),
+                                tok("="),
+                                S::leaf("identifier", exc_name.clone()).at("value"),
+                                tok(";"),
+                            ],
+                        ),
+                    );
+                    h_stmts.push(S::leaf("identifier", "None"));
+                    dispatch = block(h_stmts);
+                }
+            }
+            let handler_body = if dispatch.kind == "block" {
+                dispatch
+            } else {
+                block(vec![statement(dispatch)])
+            };
+            let handler_closure = S::node(
+                "closure_expression",
+                vec![
+                    S::node("closure_parameters", vec![tok("|"), tok("|")]).at("parameters"),
+                    tok("->"),
+                    opt_ret_ty.at("return_type"),
+                    handler_body.at("body"),
+                ],
+            );
+            let catch_handler = call(
+                scoped(&["std", "panic", "catch_unwind"]),
+                vec![call(
+                    scoped(&["std", "panic", "AssertUnwindSafe"]),
+                    vec![handler_closure],
+                )],
+            );
+            let match_outcome = S::node(
+                "match_expression",
+                vec![
+                    tok("match"),
+                    S::leaf("identifier", outcome_name.clone()).at("value"),
+                    S::node(
+                        "match_block",
+                        vec![
+                            tok("{"),
+                            S::node(
+                                "match_arm",
+                                vec![
+                                    S::node(
+                                        "match_pattern",
+                                        vec![S::node(
+                                            "tuple_struct_pattern",
+                                            vec![
+                                                S::leaf("identifier", "Ok").at("type"),
+                                                tok("("),
+                                                S::leaf("identifier", ok_name.clone()),
+                                                tok(")"),
+                                            ],
+                                        )],
+                                    )
+                                    .at("pattern"),
+                                    tok("=>"),
+                                    call(
+                                        S::leaf("identifier", "Ok"),
+                                        vec![S::leaf("identifier", ok_name)],
+                                    )
+                                    .at("value"),
+                                    tok(","),
+                                ],
+                            ),
+                            S::node(
+                                "match_arm",
+                                vec![
+                                    S::node(
+                                        "match_pattern",
+                                        vec![S::node(
+                                            "tuple_struct_pattern",
+                                            vec![
+                                                S::leaf("identifier", "Err").at("type"),
+                                                tok("("),
+                                                S::leaf("identifier", exc_name.clone()),
+                                                tok(")"),
+                                            ],
+                                        )],
+                                    )
+                                    .at("pattern"),
+                                    tok("=>"),
+                                    catch_handler.at("value"),
+                                    tok(","),
+                                ],
+                            ),
+                            tok("}"),
+                        ],
+                    )
+                    .at("body"),
+                ],
+            );
+            stmts.push(S::node(
+                "let_declaration",
+                vec![
+                    tok("let"),
+                    S::leaf("identifier", outcome_name.clone()).at("pattern"),
+                    tok(":"),
+                    result_ty.at("type"),
+                    tok("="),
+                    match_outcome.at("value"),
+                    tok(";"),
+                ],
+            ));
+        }
+
+        // Step 3: Run `finally_body` unconditionally at the enclosing level.
+        if !finally_body.is_empty() {
+            stmts.extend(self.statements(finally_body)?);
+        }
+
+        // Step 4: Resume the pending return or unhandled exception.
+        let resume_return = if outer_in_try {
+            statement(S::node(
+                "return_expression",
+                vec![
+                    tok("return"),
+                    call(
+                        S::leaf("identifier", "Some"),
+                        vec![S::leaf("identifier", ret_name.clone())],
+                    ),
+                ],
+            ))
+        } else if self.current_return_type == ValueType::Unit {
+            statement(S::node("return_expression", vec![tok("return")]))
+        } else {
+            statement(S::node(
+                "return_expression",
+                vec![tok("return"), S::leaf("identifier", ret_name.clone())],
+            ))
+        };
+        let ok_some_pat = if !outer_in_try && self.current_return_type == ValueType::Unit {
+            tok("_")
+        } else {
+            S::leaf("identifier", ret_name)
+        };
+        stmts.push(statement(S::node(
+            "match_expression",
+            vec![
+                tok("match"),
+                S::leaf("identifier", outcome_name).at("value"),
+                S::node(
+                    "match_block",
+                    vec![
+                        tok("{"),
+                        S::node(
+                            "match_arm",
+                            vec![
+                                S::node(
+                                    "match_pattern",
+                                    vec![S::node(
+                                        "tuple_struct_pattern",
+                                        vec![
+                                            S::leaf("identifier", "Ok").at("type"),
+                                            tok("("),
+                                            S::node(
+                                                "tuple_struct_pattern",
+                                                vec![
+                                                    S::leaf("identifier", "Some").at("type"),
+                                                    tok("("),
+                                                    ok_some_pat,
+                                                    tok(")"),
+                                                ],
+                                            ),
+                                            tok(")"),
+                                        ],
+                                    )],
+                                )
+                                .at("pattern"),
+                                tok("=>"),
+                                block(vec![resume_return]).at("value"),
+                            ],
+                        ),
+                        S::node(
+                            "match_arm",
+                            vec![
+                                S::node(
+                                    "match_pattern",
+                                    vec![S::node(
+                                        "tuple_struct_pattern",
+                                        vec![
+                                            S::leaf("identifier", "Ok").at("type"),
+                                            tok("("),
+                                            S::leaf("identifier", "None"),
+                                            tok(")"),
+                                        ],
+                                    )],
+                                )
+                                .at("pattern"),
+                                tok("=>"),
+                                block(vec![]).at("value"),
+                            ],
+                        ),
+                        S::node(
+                            "match_arm",
+                            vec![
+                                S::node(
+                                    "match_pattern",
+                                    vec![S::node(
+                                        "tuple_struct_pattern",
+                                        vec![
+                                            S::leaf("identifier", "Err").at("type"),
+                                            tok("("),
+                                            S::leaf("identifier", exc_name.clone()),
+                                            tok(")"),
+                                        ],
+                                    )],
+                                )
+                                .at("pattern"),
+                                tok("=>"),
+                                block(vec![statement(call(
+                                    scoped(&["std", "panic", "resume_unwind"]),
+                                    vec![S::leaf("identifier", exc_name)],
+                                ))])
+                                .at("value"),
+                            ],
+                        ),
+                        tok("}"),
+                    ],
+                )
+                .at("body"),
+            ],
+        )));
+
+        Ok(statement(block(stmts)))
+    }
+}
+
+/// Whether `stmts` contains a `Break` or `Continue` targeting a loop outside
+/// `stmts` (or a `Return` when `forbid_return` is true).
+fn has_unenclosed_control_flow(stmts: &[Statement], forbid_return: bool) -> bool {
+    fn walk(
+        stmts: &[Statement],
+        loop_labels: &mut Vec<Option<String>>,
+        forbid_return: bool,
+    ) -> bool {
+        for s in stmts {
+            let found = match s {
+                Statement::Return { .. } => forbid_return,
+                Statement::Break { label } | Statement::Continue { label } => {
+                    let in_local_loop = match label {
+                        None => !loop_labels.is_empty(),
+                        Some(l) => loop_labels.iter().any(|k| k.as_deref() == Some(l.as_str())),
+                    };
+                    !in_local_loop
+                }
+                Statement::While { body, label, .. } | Statement::ForEach { body, label, .. } => {
+                    loop_labels.push(label.clone());
+                    let found = walk(body, loop_labels, forbid_return);
+                    loop_labels.pop();
+                    found
+                }
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    walk(then_body, loop_labels, forbid_return)
+                        || walk(else_body, loop_labels, forbid_return)
+                }
+                Statement::Match { arms, .. } => arms
+                    .iter()
+                    .any(|a| walk(&a.body, loop_labels, forbid_return)),
+                Statement::Defer { body } => walk(body, loop_labels, true),
+                Statement::TypedTry {
+                    body,
+                    handlers,
+                    finally_body,
+                } => {
+                    walk(body, loop_labels, forbid_return)
+                        || handlers
+                            .iter()
+                            .any(|h| walk(&h.body, loop_labels, forbid_return))
+                        || walk(finally_body, loop_labels, forbid_return)
+                }
+                Statement::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    walk(body, loop_labels, forbid_return)
+                        || handlers
+                            .iter()
+                            .any(|h| walk(&h.body, loop_labels, forbid_return))
+                        || walk(else_body, loop_labels, forbid_return)
+                        || walk(finally_body, loop_labels, forbid_return)
+                }
+                Statement::Select { arms, default_body } => {
+                    arms.iter()
+                        .any(|a| walk(&a.body, loop_labels, forbid_return))
+                        || default_body
+                            .as_deref()
+                            .is_some_and(|d| walk(d, loop_labels, forbid_return))
+                }
+                _ => false,
+            };
+            if found {
+                return true;
+            }
+        }
+        false
+    }
+    walk(stmts, &mut Vec::new(), forbid_return)
+}
+
+/// Collects outer variable names read and mutated by `stmts` (excluding bindings
+/// introduced inside `stmts` itself).
+fn collect_block_rw(
+    program: &Program,
+    stmts: &[Statement],
+    locals: &mut HashSet<String>,
+    reads: &mut HashSet<String>,
+    writes: &mut HashSet<String>,
+) {
+    fn visit_expr(
+        program: &Program,
+        e: &Expression,
+        locals: &HashSet<String>,
+        reads: &mut HashSet<String>,
+        writes: &mut HashSet<String>,
+    ) {
+        match &e.kind {
+            K::Name(n) => {
+                if !locals.contains(n) {
+                    reads.insert(n.clone());
+                }
+            }
+            K::Literal(_) | K::Zero(_) | K::Text { .. } | K::FunctionAddress { .. } => {}
+            K::None { .. } | K::ChannelNew { .. } | K::Import { .. } => {}
+            K::Binary { left, right, .. } | K::CheckedBinary { left, right, .. } => {
+                visit_expr(program, left, locals, reads, writes);
+                visit_expr(program, right, locals, reads, writes);
+            }
+            K::Unary { operand, .. } | K::CheckedUnary { operand, .. } => {
+                visit_expr(program, operand, locals, reads, writes);
+            }
+            K::Call { arguments, .. } => {
+                for a in arguments {
+                    visit_expr(program, a, locals, reads, writes);
+                }
+            }
+            K::CallAddress {
+                address, arguments, ..
+            } => {
+                visit_expr(program, address, locals, reads, writes);
+                for a in arguments {
+                    visit_expr(program, a, locals, reads, writes);
+                }
+            }
+            K::Convert { value, .. }
+            | K::Field { value, .. }
+            | K::Length { value, .. }
+            | K::Own { value, .. }
+            | K::Some { value, .. }
+            | K::Share { value, .. }
+            | K::CellNew { value, .. }
+            | K::IsInstance { value, .. }
+            | K::Downcast { value, .. }
+            | K::Yield { value } => visit_expr(program, value, locals, reads, writes),
+            K::Target { reference }
+            | K::CloneRef { reference }
+            | K::Downgrade { reference, .. }
+            | K::Upgrade { reference, .. } => visit_expr(program, reference, locals, reads, writes),
+            K::Load { address, .. } | K::VolatileLoad { address, .. } => {
+                visit_expr(program, address, locals, reads, writes);
+            }
+            K::Index { value, index } => {
+                visit_expr(program, value, locals, reads, writes);
+                visit_expr(program, index, locals, reads, writes);
+            }
+            K::New { fields, .. } | K::Record { fields, .. } | K::Variant { fields, .. } => {
+                for (_, v) in fields {
+                    visit_expr(program, v, locals, reads, writes);
+                }
+            }
+            K::Sequence { elements, .. }
+            | K::Tuple { elements }
+            | K::TypedTuple { elements, .. }
+            | K::SetLiteral { elements, .. } => {
+                for v in elements {
+                    visit_expr(program, v, locals, reads, writes);
+                }
+            }
+            K::Array { elements, .. } => {
+                for (_, v) in elements {
+                    visit_expr(program, v, locals, reads, writes);
+                }
+            }
+            K::Repeat { value, count, .. } => {
+                visit_expr(program, value, locals, reads, writes);
+                visit_expr(program, count, locals, reads, writes);
+            }
+            K::Resize {
+                place,
+                value,
+                count,
+            } => {
+                if !locals.contains(&place.root) {
+                    writes.insert(place.root.clone());
+                }
+                visit_place_indices(program, place, locals, reads, writes);
+                visit_expr(program, value, locals, reads, writes);
+                visit_expr(program, count, locals, reads, writes);
+            }
+            K::Borrow { place, value_type } => {
+                let mutable = matches!(
+                    value_type,
+                    ValueType::Reference(id)
+                        if matches!(
+                            program.types.get(id.0 as usize),
+                            Some(TypeDefinition::Access { hold, .. }) if hold.writes()
+                        )
+                );
+                if !locals.contains(&place.root) {
+                    if mutable {
+                        writes.insert(place.root.clone());
+                    } else {
+                        reads.insert(place.root.clone());
+                    }
+                }
+                visit_place_indices(program, place, locals, reads, writes);
+            }
+            K::Move { place } | K::Address(place) => {
+                if !locals.contains(&place.root) {
+                    writes.insert(place.root.clone());
+                }
+                visit_place_indices(program, place, locals, reads, writes);
+            }
+            K::Measure { place, .. } | K::Count { place, .. } | K::Duplicate { place, .. } => {
+                if !locals.contains(&place.root) {
+                    reads.insert(place.root.clone());
+                }
+                visit_place_indices(program, place, locals, reads, writes);
+            }
+            K::Closure { captures, .. } => {
+                for c in captures {
+                    if !locals.contains(&c.name) {
+                        if matches!(c.mode, uast_semantic::CaptureMode::ByMutBorrow) {
+                            writes.insert(c.name.clone());
+                        } else {
+                            reads.insert(c.name.clone());
+                        }
+                    }
+                }
+            }
+            K::CallValue { callee, arguments }
+            | K::Spawn {
+                callee, arguments, ..
+            } => {
+                visit_expr(program, callee, locals, reads, writes);
+                for a in arguments {
+                    visit_expr(program, a, locals, reads, writes);
+                }
+            }
+            K::CellGet { cell } => visit_expr(program, cell, locals, reads, writes),
+            K::CellSet { cell, value } => {
+                visit_expr(program, cell, locals, reads, writes);
+                visit_expr(program, value, locals, reads, writes);
+            }
+            K::Await { future } => visit_expr(program, future, locals, reads, writes),
+            K::Atomic {
+                address,
+                value,
+                expected,
+                ..
+            } => {
+                visit_expr(program, address, locals, reads, writes);
+                if let Some(v) = value {
+                    visit_expr(program, v, locals, reads, writes);
+                }
+                if let Some(v) = expected {
+                    visit_expr(program, v, locals, reads, writes);
+                }
+            }
+            K::Join { handle } => visit_expr(program, handle, locals, reads, writes),
+            K::Send { channel, value } => {
+                visit_expr(program, channel, locals, reads, writes);
+                visit_expr(program, value, locals, reads, writes);
+            }
+            K::Receive { channel, .. } => visit_expr(program, channel, locals, reads, writes),
+            K::Map { entries } | K::TypedMap { entries, .. } => {
+                for (k, v) in entries {
+                    visit_expr(program, k, locals, reads, writes);
+                    visit_expr(program, v, locals, reads, writes);
+                }
+            }
+            K::MapGet { map, key, .. } => {
+                visit_expr(program, map, locals, reads, writes);
+                visit_expr(program, key, locals, reads, writes);
+            }
+            K::MapContains { container, key } => {
+                visit_expr(program, container, locals, reads, writes);
+                visit_expr(program, key, locals, reads, writes);
+            }
+            K::ContainerLen { container, .. } => {
+                visit_expr(program, container, locals, reads, writes)
+            }
+            K::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                visit_expr(program, condition, locals, reads, writes);
+                visit_expr(program, then_value, locals, reads, writes);
+                visit_expr(program, else_value, locals, reads, writes);
+            }
+            K::Slice {
+                value,
+                start,
+                stop,
+                step,
+            } => {
+                visit_expr(program, value, locals, reads, writes);
+                if let Some(s) = start {
+                    visit_expr(program, s, locals, reads, writes);
+                }
+                if let Some(s) = stop {
+                    visit_expr(program, s, locals, reads, writes);
+                }
+                if let Some(s) = step {
+                    visit_expr(program, s, locals, reads, writes);
+                }
+            }
+            K::Assign { name, value } => {
+                if !locals.contains(name) {
+                    writes.insert(name.clone());
+                }
+                visit_expr(program, value, locals, reads, writes);
+            }
+            K::Bound { name } => {
+                if !locals.contains(name) {
+                    reads.insert(name.clone());
+                }
+            }
+            K::Invoke {
+                callee, arguments, ..
+            } => {
+                visit_expr(program, callee, locals, reads, writes);
+                for a in arguments {
+                    match a {
+                        uast_semantic::Argument::Positional(e)
+                        | uast_semantic::Argument::Keyword(_, e)
+                        | uast_semantic::Argument::Spread(e)
+                        | uast_semantic::Argument::SpreadKeywords(e) => {
+                            visit_expr(program, e, locals, reads, writes);
+                        }
+                    }
+                }
+            }
+            K::Function { .. } | K::Namespace { .. } => {}
+            K::Class { bases, .. } => {
+                for b in bases {
+                    visit_expr(program, b, locals, reads, writes);
+                }
+            }
+        }
+    }
+
+    fn visit_place_indices(
+        program: &Program,
+        place: &uast_semantic::Place,
+        locals: &HashSet<String>,
+        reads: &mut HashSet<String>,
+        writes: &mut HashSet<String>,
+    ) {
+        for step in &place.path {
+            if let uast_semantic::Projection::Index(idx) = step {
+                visit_expr(program, idx, locals, reads, writes);
+            }
+        }
+    }
+
+    fn visit_pattern(pat: &uast_semantic::Pattern, locals: &mut HashSet<String>) {
+        match pat {
+            uast_semantic::Pattern::Binding(n) => {
+                locals.insert(n.clone());
+            }
+            uast_semantic::Pattern::Variant { bindings, .. } => {
+                for (_, p) in bindings {
+                    visit_pattern(p, locals);
+                }
+            }
+            uast_semantic::Pattern::Some(p) => visit_pattern(p, locals),
+            uast_semantic::Pattern::Tuple(ps) | uast_semantic::Pattern::Or(ps) => {
+                for p in ps {
+                    visit_pattern(p, locals);
+                }
+            }
+            uast_semantic::Pattern::Wildcard
+            | uast_semantic::Pattern::Literal(_)
+            | uast_semantic::Pattern::Range { .. }
+            | uast_semantic::Pattern::None => {}
+        }
+    }
+
+    let mut inner_locals = locals.clone();
+    for s in stmts {
+        match s {
+            Statement::Let { name, value, .. } => {
+                visit_expr(program, value, &inner_locals, reads, writes);
+                inner_locals.insert(name.clone());
+            }
+            Statement::Assign { name, value, .. } => {
+                if !inner_locals.contains(name) {
+                    writes.insert(name.clone());
+                }
+                visit_expr(program, value, &inner_locals, reads, writes);
+            }
+            Statement::Set { place, value, .. } => {
+                if !inner_locals.contains(&place.root) {
+                    writes.insert(place.root.clone());
+                }
+                visit_place_indices(program, place, &inner_locals, reads, writes);
+                visit_expr(program, value, &inner_locals, reads, writes);
+            }
+            Statement::Push { list, value } => {
+                if let K::Name(n) = &list.kind
+                    && !inner_locals.contains(n)
+                {
+                    writes.insert(n.clone());
+                }
+                visit_expr(program, list, &inner_locals, reads, writes);
+                visit_expr(program, value, &inner_locals, reads, writes);
+            }
+            Statement::MapInsert { map, key, value } => {
+                if let K::Name(n) = &map.kind
+                    && !inner_locals.contains(n)
+                {
+                    writes.insert(n.clone());
+                }
+                visit_expr(program, map, &inner_locals, reads, writes);
+                visit_expr(program, key, &inner_locals, reads, writes);
+                visit_expr(program, value, &inner_locals, reads, writes);
+            }
+            Statement::SetInsert { set, value } => {
+                if let K::Name(n) = &set.kind
+                    && !inner_locals.contains(n)
+                {
+                    writes.insert(n.clone());
+                }
+                visit_expr(program, set, &inner_locals, reads, writes);
+                visit_expr(program, value, &inner_locals, reads, writes);
+            }
+            Statement::ContainerRemove { container, key }
+            | Statement::Remove { container, key } => {
+                if let K::Name(n) = &container.kind
+                    && !inner_locals.contains(n)
+                {
+                    writes.insert(n.clone());
+                }
+                visit_expr(program, container, &inner_locals, reads, writes);
+                visit_expr(program, key, &inner_locals, reads, writes);
+            }
+            Statement::Evaluate { value }
+            | Statement::Return { value }
+            | Statement::TypedRaise { value } => {
+                visit_expr(program, value, &inner_locals, reads, writes);
+            }
+            Statement::Store { address, value, .. }
+            | Statement::VolatileStore { address, value, .. } => {
+                visit_expr(program, address, &inner_locals, reads, writes);
+                visit_expr(program, value, &inner_locals, reads, writes);
+            }
+            Statement::If {
+                condition,
+                then_body,
+                else_body,
+            } => {
+                visit_expr(program, condition, &inner_locals, reads, writes);
+                collect_block_rw(program, then_body, &mut inner_locals.clone(), reads, writes);
+                collect_block_rw(program, else_body, &mut inner_locals.clone(), reads, writes);
+            }
+            Statement::While {
+                condition, body, ..
+            } => {
+                visit_expr(program, condition, &inner_locals, reads, writes);
+                collect_block_rw(program, body, &mut inner_locals.clone(), reads, writes);
+            }
+            Statement::ForEach {
+                name,
+                iterable,
+                body,
+                ..
+            } => {
+                visit_expr(program, iterable, &inner_locals, reads, writes);
+                let mut loop_locals = inner_locals.clone();
+                loop_locals.insert(name.clone());
+                collect_block_rw(program, body, &mut loop_locals, reads, writes);
+            }
+            Statement::Match { scrutinee, arms } => {
+                visit_expr(program, scrutinee, &inner_locals, reads, writes);
+                for arm in arms {
+                    let mut arm_locals = inner_locals.clone();
+                    visit_pattern(&arm.pattern, &mut arm_locals);
+                    if let Some(g) = &arm.guard {
+                        visit_expr(program, g, &arm_locals, reads, writes);
+                    }
+                    collect_block_rw(program, &arm.body, &mut arm_locals, reads, writes);
+                }
+            }
+            Statement::Defer { body } => {
+                collect_block_rw(program, body, &mut inner_locals.clone(), reads, writes);
+            }
+            Statement::TypedTry {
+                body,
+                handlers,
+                finally_body,
+            } => {
+                collect_block_rw(program, body, &mut inner_locals.clone(), reads, writes);
+                for h in handlers {
+                    let mut h_locals = inner_locals.clone();
+                    if let Some(n) = &h.name {
+                        h_locals.insert(n.clone());
+                    }
+                    collect_block_rw(program, &h.body, &mut h_locals, reads, writes);
+                }
+                collect_block_rw(
+                    program,
+                    finally_body,
+                    &mut inner_locals.clone(),
+                    reads,
+                    writes,
+                );
+            }
+            Statement::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                collect_block_rw(program, body, &mut inner_locals.clone(), reads, writes);
+                for h in handlers {
+                    let mut h_locals = inner_locals.clone();
+                    if let Some(n) = &h.name {
+                        h_locals.insert(n.clone());
+                    }
+                    collect_block_rw(program, &h.body, &mut h_locals, reads, writes);
+                }
+                collect_block_rw(program, else_body, &mut inner_locals.clone(), reads, writes);
+                collect_block_rw(
+                    program,
+                    finally_body,
+                    &mut inner_locals.clone(),
+                    reads,
+                    writes,
+                );
+            }
+            Statement::Select { arms, default_body } => {
+                for arm in arms {
+                    visit_expr(program, &arm.channel, &inner_locals, reads, writes);
+                    if let Some(sv) = &arm.send_value {
+                        visit_expr(program, sv, &inner_locals, reads, writes);
+                    }
+                    let mut arm_locals = inner_locals.clone();
+                    if let Some(b) = &arm.binding {
+                        arm_locals.insert(b.clone());
+                    }
+                    collect_block_rw(program, &arm.body, &mut arm_locals, reads, writes);
+                }
+                if let Some(d) = default_body {
+                    collect_block_rw(program, d, &mut inner_locals.clone(), reads, writes);
+                }
+            }
+            Statement::Print { values } => {
+                for v in values {
+                    visit_expr(program, v, &inner_locals, reads, writes);
+                }
+            }
+            Statement::Assert { condition } => {
+                visit_expr(program, condition, &inner_locals, reads, writes);
+            }
+            Statement::Raise { value } => {
+                if let Some(v) = value {
+                    visit_expr(program, v, &inner_locals, reads, writes);
+                }
+            }
+            Statement::Spread { from, .. } => {
+                visit_expr(program, from, &inner_locals, reads, writes);
+            }
+            Statement::Unbind { name } => {
+                if !inner_locals.contains(name) {
+                    writes.insert(name.clone());
+                }
+            }
+            Statement::Break { .. }
+            | Statement::Continue { .. }
+            | Statement::Label { .. }
+            | Statement::Goto { .. }
+            | Statement::Fence { .. } => {}
+        }
     }
 }
 

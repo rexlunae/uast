@@ -1,4 +1,6 @@
-use uast_semantic::{Signedness, ValueType};
+use uast_semantic::{
+    ArithmeticMode, BinaryOp, FloatFormat, Signedness, TypeId, UnaryOp, ValueType,
+};
 
 /// A value memory holds in its own bytes, as a load or store names it: an
 /// integer of a width and signedness, a pointer, a float or a Boolean.
@@ -95,6 +97,203 @@ pub(crate) fn wrap(value: i128, bits: u16, signed: bool) -> i128 {
     } else {
         low as i128
     }
+}
+
+/// Canonical string encoding for an [`ArithmeticMode`] passed to `$machine` ops.
+pub(crate) fn arithmetic_mode_name(mode: ArithmeticMode) -> &'static str {
+    match mode {
+        ArithmeticMode::Wrapping => "wrapping",
+        ArithmeticMode::Checked => "checked",
+        ArithmeticMode::Saturating => "saturating",
+        ArithmeticMode::Trapping => "trapping",
+        ArithmeticMode::UndefinedOnOverflow => "undefined",
+    }
+}
+
+/// Parses an [`ArithmeticMode`] encoded by [`arithmetic_mode_name`].
+pub(crate) fn arithmetic_mode_from_name(name: &str) -> Option<ArithmeticMode> {
+    Some(match name {
+        "wrapping" => ArithmeticMode::Wrapping,
+        "checked" => ArithmeticMode::Checked,
+        "saturating" => ArithmeticMode::Saturating,
+        "trapping" => ArithmeticMode::Trapping,
+        "undefined" => ArithmeticMode::UndefinedOnOverflow,
+        _ => return None,
+    })
+}
+
+/// Canonical string encoding for a checked binary operator passed to `$machine`.
+pub(crate) fn checked_binary_op_name(op: BinaryOp) -> Option<&'static str> {
+    Some(match op {
+        BinaryOp::Add => "add",
+        BinaryOp::Subtract => "sub",
+        BinaryOp::Multiply => "mul",
+        BinaryOp::Divide => "div",
+        BinaryOp::Remainder => "rem",
+        BinaryOp::ShiftLeft => "shl",
+        BinaryOp::ShiftRight => "shr",
+        _ => return None,
+    })
+}
+
+/// Parses a checked binary operator encoded by [`checked_binary_op_name`].
+pub(crate) fn checked_binary_op_from_name(name: &str) -> Option<BinaryOp> {
+    Some(match name {
+        "add" => BinaryOp::Add,
+        "sub" => BinaryOp::Subtract,
+        "mul" => BinaryOp::Multiply,
+        "div" => BinaryOp::Divide,
+        "rem" => BinaryOp::Remainder,
+        "shl" => BinaryOp::ShiftLeft,
+        "shr" => BinaryOp::ShiftRight,
+        _ => return None,
+    })
+}
+
+/// Canonical string encoding for a checked unary operator passed to `$machine`.
+pub(crate) fn checked_unary_op_name(op: UnaryOp) -> Option<&'static str> {
+    Some(match op {
+        UnaryOp::Negate => "neg",
+        _ => return None,
+    })
+}
+
+/// Parses a checked unary operator encoded by [`checked_unary_op_name`].
+pub(crate) fn checked_unary_op_from_name(name: &str) -> Option<UnaryOp> {
+    Some(match name {
+        "neg" => UnaryOp::Negate,
+        _ => return None,
+    })
+}
+
+fn float_format_name(format: FloatFormat) -> &'static str {
+    match format {
+        FloatFormat::F16 => "f16",
+        FloatFormat::F32 => "f32",
+        FloatFormat::F64 => "f64",
+        FloatFormat::F128 => "f128",
+    }
+}
+
+fn float_format_from_name(name: &str) -> Option<FloatFormat> {
+    Some(match name {
+        "f16" => FloatFormat::F16,
+        "f32" => FloatFormat::F32,
+        "f64" => FloatFormat::F64,
+        "f128" => FloatFormat::F128,
+        _ => return None,
+    })
+}
+
+/// Lossless string encoding of a [`ValueType`] for `$machine.typed_raise`.
+pub(crate) fn encode_value_type(ty: ValueType) -> String {
+    match ty {
+        ValueType::Integer => "int".into(),
+        ValueType::Float => "f64".into(),
+        ValueType::Float32 => "f32".into(),
+        ValueType::Boolean => "bool".into(),
+        ValueType::String => "str".into(),
+        ValueType::Bytes => "bytes".into(),
+        ValueType::Unit => "unit".into(),
+        ValueType::Fixed { bits, signedness } => format!(
+            "fixed:{}:{}",
+            if signedness == Signedness::Signed {
+                's'
+            } else {
+                'u'
+            },
+            bits
+        ),
+        ValueType::Vector {
+            lanes,
+            bits,
+            signedness,
+        } => format!(
+            "vec:{lanes}:{}:{}",
+            if signedness == Signedness::Signed {
+                's'
+            } else {
+                'u'
+            },
+            bits
+        ),
+        ValueType::Pointer => "ptr".into(),
+        ValueType::Aggregate(id) => format!("agg:{}", id.0),
+        ValueType::Reference(id) => format!("ref:{}", id.0),
+        ValueType::Dynamic => "dyn".into(),
+        ValueType::Char => "char".into(),
+        ValueType::Never => "never".into(),
+        ValueType::Float16 => "f16".into(),
+        ValueType::Float128 => "f128".into(),
+        ValueType::Decimal { precision, scale } => format!("dec:{precision}:{scale}"),
+        ValueType::Complex { format } => format!("cplx:{}", float_format_name(format)),
+        ValueType::FloatVector { lanes, format } => {
+            format!("fvec:{lanes}:{}", float_format_name(format))
+        }
+        ValueType::TypeParam(idx) => format!("tparam:{idx}"),
+    }
+}
+
+/// Decodes a [`ValueType`] produced by [`encode_value_type`].
+pub(crate) fn decode_value_type(encoded: &str) -> Option<ValueType> {
+    Some(match encoded {
+        "int" => ValueType::Integer,
+        "f64" => ValueType::Float,
+        "f32" => ValueType::Float32,
+        "bool" => ValueType::Boolean,
+        "str" => ValueType::String,
+        "bytes" => ValueType::Bytes,
+        "unit" => ValueType::Unit,
+        "ptr" => ValueType::Pointer,
+        "dyn" => ValueType::Dynamic,
+        "char" => ValueType::Char,
+        "never" => ValueType::Never,
+        "f16" => ValueType::Float16,
+        "f128" => ValueType::Float128,
+        _ => {
+            let mut parts = encoded.split(':');
+            match parts.next()? {
+                "fixed" => {
+                    let signedness = match parts.next()? {
+                        "s" => Signedness::Signed,
+                        "u" => Signedness::Unsigned,
+                        _ => return None,
+                    };
+                    let bits = parts.next()?.parse().ok()?;
+                    ValueType::Fixed { bits, signedness }
+                }
+                "vec" => {
+                    let lanes = parts.next()?.parse().ok()?;
+                    let signedness = match parts.next()? {
+                        "s" => Signedness::Signed,
+                        "u" => Signedness::Unsigned,
+                        _ => return None,
+                    };
+                    let bits = parts.next()?.parse().ok()?;
+                    ValueType::Vector {
+                        lanes,
+                        bits,
+                        signedness,
+                    }
+                }
+                "agg" => ValueType::Aggregate(TypeId(parts.next()?.parse().ok()?)),
+                "ref" => ValueType::Reference(TypeId(parts.next()?.parse().ok()?)),
+                "dec" => ValueType::Decimal {
+                    precision: parts.next()?.parse().ok()?,
+                    scale: parts.next()?.parse().ok()?,
+                },
+                "cplx" => ValueType::Complex {
+                    format: float_format_from_name(parts.next()?)?,
+                },
+                "fvec" => ValueType::FloatVector {
+                    lanes: parts.next()?.parse().ok()?,
+                    format: float_format_from_name(parts.next()?)?,
+                },
+                "tparam" => ValueType::TypeParam(parts.next()?.parse().ok()?),
+                _ => return None,
+            }
+        }
+    })
 }
 
 #[cfg(test)]

@@ -1364,6 +1364,172 @@ impl Lowerer<'_> {
         )
     }
 
+    /// The RAII guard struct and `Drop` impl used to lower [`Statement::Defer`]
+    /// in LIFO order on normal exit, early return/break/continue, and unwind.
+    pub(crate) fn defer_items(&self) -> Vec<S> {
+        let fn_once_bound = S::node(
+            "function_type",
+            vec![
+                S::leaf("type_identifier", "FnOnce").at("trait"),
+                S::node("parameters", vec![tok("("), tok(")")]).at("parameters"),
+            ],
+        );
+        let type_params = S::node(
+            "type_parameters",
+            vec![
+                tok("<"),
+                S::node(
+                    "type_parameter",
+                    vec![
+                        S::leaf("type_identifier", "F").at("name"),
+                        S::node("trait_bounds", vec![tok(":"), fn_once_bound]).at("bounds"),
+                    ],
+                ),
+                tok(">"),
+            ],
+        )
+        .at("type_parameters");
+        let option_f = S::node(
+            "generic_type",
+            vec![
+                S::leaf("type_identifier", "Option").at("type"),
+                S::node(
+                    "type_arguments",
+                    vec![tok("<"), S::leaf("type_identifier", "F"), tok(">")],
+                )
+                .at("type_arguments"),
+            ],
+        );
+        let struct_item = S::node(
+            "struct_item",
+            vec![
+                tok("struct"),
+                S::leaf("type_identifier", "__UastDefer").at("name"),
+                type_params.clone(),
+                S::node(
+                    "field_declaration_list",
+                    vec![
+                        tok("{"),
+                        S::node(
+                            "field_declaration",
+                            vec![
+                                S::leaf("field_identifier", "run").at("name"),
+                                tok(":"),
+                                option_f.at("type"),
+                            ],
+                        ),
+                        tok("}"),
+                    ],
+                )
+                .at("body"),
+            ],
+        );
+        let self_run_take = method(
+            S::node(
+                "field_expression",
+                vec![
+                    S::leaf("self", "self").at("value"),
+                    tok("."),
+                    S::leaf("field_identifier", "run").at("field"),
+                ],
+            ),
+            "take",
+            vec![],
+        );
+        let match_take = S::node(
+            "match_expression",
+            vec![
+                tok("match"),
+                self_run_take.at("value"),
+                S::node(
+                    "match_block",
+                    vec![
+                        tok("{"),
+                        S::node(
+                            "match_arm",
+                            vec![
+                                S::node(
+                                    "match_pattern",
+                                    vec![S::node(
+                                        "tuple_struct_pattern",
+                                        vec![
+                                            S::leaf("identifier", "Some").at("type"),
+                                            tok("("),
+                                            S::leaf("identifier", "f"),
+                                            tok(")"),
+                                        ],
+                                    )],
+                                )
+                                .at("pattern"),
+                                tok("=>"),
+                                block(vec![statement(call(S::leaf("identifier", "f"), vec![]))])
+                                    .at("value"),
+                            ],
+                        ),
+                        S::node(
+                            "match_arm",
+                            vec![
+                                S::node("match_pattern", vec![S::leaf("identifier", "None")])
+                                    .at("pattern"),
+                                tok("=>"),
+                                block(vec![]).at("value"),
+                            ],
+                        ),
+                        tok("}"),
+                    ],
+                )
+                .at("body"),
+            ],
+        );
+        let drop_fn = S::node(
+            "function_item",
+            vec![
+                tok("fn"),
+                S::leaf("identifier", "drop").at("name"),
+                S::node(
+                    "parameters",
+                    vec![
+                        tok("("),
+                        S::node(
+                            "self_parameter",
+                            vec![
+                                tok("&"),
+                                S::leaf("mutable_specifier", "mut"),
+                                S::leaf("self", "self"),
+                            ],
+                        ),
+                        tok(")"),
+                    ],
+                )
+                .at("parameters"),
+                block(vec![statement(match_take)]).at("body"),
+            ],
+        );
+        let defer_f = S::node(
+            "generic_type",
+            vec![
+                S::leaf("type_identifier", "__UastDefer").at("type"),
+                S::node(
+                    "type_arguments",
+                    vec![tok("<"), S::leaf("type_identifier", "F"), tok(">")],
+                )
+                .at("type_arguments"),
+            ],
+        );
+        let impl_item = S::node(
+            "impl_item",
+            vec![
+                tok("impl"),
+                type_params,
+                S::leaf("type_identifier", "Drop").at("trait"),
+                tok("for"),
+                defer_f.at("type"),
+                S::node("declaration_list", vec![tok("{"), drop_fn, tok("}")]).at("body"),
+            ],
+        );
+        vec![struct_item, impl_item]
+    }
+
     /// The function [`text_element`](Self::text_element) calls.
     pub(crate) fn text_element_item(&self) -> S {
         let name = |name: &str| S::leaf("identifier", name);
@@ -2042,48 +2208,83 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
                     Projection::Field(_) | Projection::Target | Projection::TupleIndex(_) => false,
                 })
         }
-        // `check` rejects dynamic expressions before lowering; assume the worst.
-        K::Map { .. }
-        | K::Tuple { .. }
-        | K::Function { .. }
-        | K::Invoke { .. }
-        | K::Conditional { .. }
-        | K::Slice { .. }
-        | K::Import { .. }
-        | K::Namespace { .. }
-        | K::Class { .. }
-        | K::Bound { .. }
-        | K::Assign { .. }
-        | K::CheckedBinary { .. }
-        | K::CheckedUnary { .. }
-        | K::Variant { .. }
-        | K::Some { .. }
-        | K::None { .. }
-        | K::Closure { .. }
-        | K::CallValue { .. }
-        | K::Share { .. }
-        | K::CloneRef { .. }
-        | K::Downgrade { .. }
-        | K::Upgrade { .. }
-        | K::CellNew { .. }
-        | K::CellGet { .. }
-        | K::CellSet { .. }
-        | K::IsInstance { .. }
-        | K::Downcast { .. }
-        | K::Await { .. }
-        | K::Yield { .. }
-        | K::Atomic { .. }
-        | K::VolatileLoad { .. }
-        | K::Spawn { .. }
-        | K::Join { .. }
-        | K::ChannelNew { .. }
-        | K::Send { .. }
-        | K::Receive { .. }
-        | K::TypedTuple { .. }
-        | K::TypedMap { .. }
-        | K::SetLiteral { .. }
-        | K::MapGet { .. }
-        | K::MapContains { .. }
-        | K::ContainerLen { .. } => true,
+        K::Map { entries } | K::TypedMap { entries, .. } => entries
+            .iter()
+            .any(|(k, v)| mentions(k, name) || mentions(v, name)),
+        K::Tuple { elements } | K::TypedTuple { elements, .. } | K::SetLiteral { elements, .. } => {
+            elements.iter().any(|v| mentions(v, name))
+        }
+        K::CheckedBinary { left, right, .. } => mentions(left, name) || mentions(right, name),
+        K::CheckedUnary { operand, .. } => mentions(operand, name),
+        K::Variant { fields, .. } => fields.iter().any(|(_, v)| mentions(v, name)),
+        K::Some { value, .. }
+        | K::Share { value, .. }
+        | K::CellNew { value, .. }
+        | K::IsInstance { value, .. }
+        | K::Downcast { value, .. }
+        | K::Yield { value } => mentions(value, name),
+        K::None { .. } | K::ChannelNew { .. } | K::Import { .. } => false,
+        K::Closure { captures, .. } => captures.iter().any(|c| c.name == name),
+        K::CallValue { callee, arguments }
+        | K::Spawn {
+            callee, arguments, ..
+        } => mentions(callee, name) || arguments.iter().any(|a| mentions(a, name)),
+        K::CloneRef { reference }
+        | K::Downgrade { reference, .. }
+        | K::Upgrade { reference, .. } => mentions(reference, name),
+        K::CellGet { cell } => mentions(cell, name),
+        K::CellSet { cell, value } => mentions(cell, name) || mentions(value, name),
+        K::Await { future } => mentions(future, name),
+        K::Atomic {
+            address,
+            value,
+            expected,
+            ..
+        } => {
+            mentions(address, name)
+                || value.as_deref().is_some_and(|v| mentions(v, name))
+                || expected.as_deref().is_some_and(|v| mentions(v, name))
+        }
+        K::VolatileLoad { address, .. } => mentions(address, name),
+        K::Join { handle } => mentions(handle, name),
+        K::Send { channel, value } => mentions(channel, name) || mentions(value, name),
+        K::Receive { channel, .. } => mentions(channel, name),
+        K::MapGet { map, key, .. } => mentions(map, name) || mentions(key, name),
+        K::MapContains { container, key } => mentions(container, name) || mentions(key, name),
+        K::ContainerLen { container, .. } => mentions(container, name),
+        K::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => mentions(condition, name) || mentions(then_value, name) || mentions(else_value, name),
+        K::Slice {
+            value,
+            start,
+            stop,
+            step,
+        } => {
+            mentions(value, name)
+                || start.as_deref().is_some_and(|e| mentions(e, name))
+                || stop.as_deref().is_some_and(|e| mentions(e, name))
+                || step.as_deref().is_some_and(|e| mentions(e, name))
+        }
+        K::Invoke {
+            callee, arguments, ..
+        } => {
+            mentions(callee, name)
+                || arguments.iter().any(|a| match a {
+                    uast_semantic::Argument::Positional(e)
+                    | uast_semantic::Argument::Keyword(_, e)
+                    | uast_semantic::Argument::Spread(e)
+                    | uast_semantic::Argument::SpreadKeywords(e) => mentions(e, name),
+                })
+        }
+        K::Assign {
+            name: target,
+            value,
+        } => target == name || mentions(value, name),
+        K::Bound { name: target } => target == name,
+        K::Function { .. } | K::Namespace { .. } => false,
+        K::Class { bases, .. } => bases.iter().any(|b| mentions(b, name)),
     }
 }

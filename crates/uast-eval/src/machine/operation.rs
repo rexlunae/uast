@@ -62,6 +62,12 @@ pub(crate) enum Operation {
     Remainder,
     /// A `Fixed` comparison: the operands' order, as -1, 0 or 1.
     Compare,
+    /// `Fixed` binary arithmetic with an explicit overflow mode.
+    CheckedBinary,
+    /// `Fixed` unary arithmetic with an explicit overflow mode.
+    CheckedUnary,
+    /// Raises a typed exception preserving its semantic [`uast_semantic::ValueType`].
+    TypedRaise,
     /// An index checked against an array's length.
     Index,
     /// The address of the element of a run at an index, checked to lie
@@ -193,7 +199,7 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 76] = [
+    const ALL: [Self; 79] = [
         Self::Alloc,
         Self::Free,
         Self::Load,
@@ -218,6 +224,9 @@ impl Operation {
         Self::Divide,
         Self::Remainder,
         Self::Compare,
+        Self::CheckedBinary,
+        Self::CheckedUnary,
+        Self::TypedRaise,
         Self::Index,
         Self::Element,
         Self::Repeat,
@@ -299,6 +308,9 @@ impl Operation {
             Self::Divide => "divide",
             Self::Remainder => "remainder",
             Self::Compare => "compare",
+            Self::CheckedBinary => "checked_binary",
+            Self::CheckedUnary => "checked_unary",
+            Self::TypedRaise => "typed_raise",
             Self::Index => "index",
             Self::Element => "element",
             Self::Repeat => "repeat",

@@ -101,6 +101,10 @@ fn needs(program: &Program) -> bool {
                         ..
                     }
                     | K::Zero(ValueType::Float32)
+                    | K::CheckedBinary { .. }
+                    | K::CheckedUnary { .. }
+                    | K::VolatileLoad { .. }
+                    | K::Atomic { .. }
             );
         })
     };
@@ -124,7 +128,10 @@ fn needs(program: &Program) -> bool {
 /// writes the value a reference reaches.
 fn writes_memory(body: &[Statement]) -> bool {
     body.iter().any(|s| match s {
-        Statement::Store { .. } => true,
+        Statement::Store { .. }
+        | Statement::VolatileStore { .. }
+        | Statement::TypedTry { .. }
+        | Statement::TypedRaise { .. } => true,
         Statement::Set { place, .. } => place
             .path
             .iter()
@@ -134,7 +141,14 @@ fn writes_memory(body: &[Statement]) -> bool {
             else_body,
             ..
         } => writes_memory(then_body) || writes_memory(else_body),
-        Statement::While { body, .. } | Statement::ForEach { body, .. } => writes_memory(body),
+        Statement::While { body, .. }
+        | Statement::ForEach { body, .. }
+        | Statement::Defer { body } => writes_memory(body),
+        Statement::Match { arms, .. } => arms.iter().any(|a| writes_memory(&a.body)),
+        Statement::Select { arms, default_body } => {
+            arms.iter().any(|a| writes_memory(&a.body))
+                || default_body.as_deref().is_some_and(writes_memory)
+        }
         Statement::Try {
             body,
             handlers,

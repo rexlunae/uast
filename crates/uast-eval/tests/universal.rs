@@ -463,3 +463,425 @@ fn eval_shared_cell_map_set_channel_and_spawn_join() {
     // 20 (cell via map) + 5 (channel) + 100 (spawn/join) = 125
     assert!(matches!(run_fn(program, "test"), Value::Int(125)));
 }
+
+#[test]
+fn eval_fixed_width_checked_arithmetic_and_div_by_zero() {
+    let opt_i32 = ValueType::Aggregate(TypeId(0));
+    let u8_ty = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Unsigned,
+    };
+    let opt_u8 = ValueType::Aggregate(TypeId(1));
+    let i128_ty = ValueType::Fixed {
+        bits: 128,
+        signedness: Signedness::Signed,
+    };
+    let opt_i128 = ValueType::Aggregate(TypeId(2));
+
+    let u8_lit = |n: u8| {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: n.to_string(),
+            bits: 8,
+            signedness: Signedness::Unsigned,
+        }))
+    };
+    let i128_lit = |n: i128| {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: n.to_string(),
+            bits: 128,
+            signedness: Signedness::Signed,
+        }))
+    };
+
+    // 1. i32::MAX + 1 checked -> None; wrapping -> i32::MIN; saturating -> i32::MAX.
+    //    u8::MAX + 1 checked -> None; wrapping -> 0; saturating -> 255.
+    //    i128 upper bits preserved: (1 << 100) + (1 << 100) == (1 << 101).
+    //    i32::MIN checked unary negate -> None.
+    let program = Program {
+        types: vec![
+            TypeDefinition::Optional { value: I32 },
+            TypeDefinition::Optional { value: u8_ty },
+            TypeDefinition::Optional { value: i128_ty },
+        ],
+        functions: vec![Function {
+            name: "test".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                bind("score", I32, i32_lit(0)),
+                // Checked i32::MAX + 1 must be None!
+                bind(
+                    "c32",
+                    opt_i32,
+                    e(ExpressionKind::CheckedBinary {
+                        op: BinaryOp::Add,
+                        left: Box::new(i32_lit(i32::MAX)),
+                        right: Box::new(i32_lit(1)),
+                        mode: ArithmeticMode::Checked,
+                        result_type: Some(opt_i32),
+                    }),
+                ),
+                Statement::Match {
+                    scrutinee: name("c32"),
+                    arms: vec![
+                        MatchArm {
+                            pattern: Pattern::None,
+                            guard: None,
+                            body: vec![Statement::Assign {
+                                name: "score".into(),
+                                value: e(ExpressionKind::Binary {
+                                    op: BinaryOp::Add,
+                                    left: Box::new(name("score")),
+                                    right: Box::new(i32_lit(1)),
+                                }),
+                                span: Span::EMPTY,
+                            }],
+                        },
+                        MatchArm {
+                            pattern: Pattern::Some(Box::new(Pattern::Wildcard)),
+                            guard: None,
+                            body: vec![],
+                        },
+                    ],
+                },
+                // Checked u8::MAX + 1 must be None!
+                bind(
+                    "cu8",
+                    opt_u8,
+                    e(ExpressionKind::CheckedBinary {
+                        op: BinaryOp::Add,
+                        left: Box::new(u8_lit(255)),
+                        right: Box::new(u8_lit(1)),
+                        mode: ArithmeticMode::Checked,
+                        result_type: Some(opt_u8),
+                    }),
+                ),
+                Statement::Match {
+                    scrutinee: name("cu8"),
+                    arms: vec![
+                        MatchArm {
+                            pattern: Pattern::None,
+                            guard: None,
+                            body: vec![Statement::Assign {
+                                name: "score".into(),
+                                value: e(ExpressionKind::Binary {
+                                    op: BinaryOp::Add,
+                                    left: Box::new(name("score")),
+                                    right: Box::new(i32_lit(2)),
+                                }),
+                                span: Span::EMPTY,
+                            }],
+                        },
+                        MatchArm {
+                            pattern: Pattern::Some(Box::new(Pattern::Wildcard)),
+                            guard: None,
+                            body: vec![],
+                        },
+                    ],
+                },
+                // Saturating u8(250) + u8(20) == 255.
+                bind(
+                    "su8",
+                    u8_ty,
+                    e(ExpressionKind::CheckedBinary {
+                        op: BinaryOp::Add,
+                        left: Box::new(u8_lit(250)),
+                        right: Box::new(u8_lit(20)),
+                        mode: ArithmeticMode::Saturating,
+                        result_type: None,
+                    }),
+                ),
+                Statement::If {
+                    condition: e(ExpressionKind::Binary {
+                        op: BinaryOp::Equal,
+                        left: Box::new(name("su8")),
+                        right: Box::new(u8_lit(255)),
+                    }),
+                    then_body: vec![Statement::Assign {
+                        name: "score".into(),
+                        value: e(ExpressionKind::Binary {
+                            op: BinaryOp::Add,
+                            left: Box::new(name("score")),
+                            right: Box::new(i32_lit(4)),
+                        }),
+                        span: Span::EMPTY,
+                    }],
+                    else_body: vec![],
+                },
+                // 128-bit arithmetic keeps upper bits intact.
+                bind(
+                    "big",
+                    i128_ty,
+                    e(ExpressionKind::CheckedBinary {
+                        op: BinaryOp::Add,
+                        left: Box::new(i128_lit(1i128 << 100)),
+                        right: Box::new(i128_lit(1i128 << 100)),
+                        mode: ArithmeticMode::Wrapping,
+                        result_type: None,
+                    }),
+                ),
+                Statement::If {
+                    condition: e(ExpressionKind::Binary {
+                        op: BinaryOp::Equal,
+                        left: Box::new(name("big")),
+                        right: Box::new(i128_lit(1i128 << 101)),
+                    }),
+                    then_body: vec![Statement::Assign {
+                        name: "score".into(),
+                        value: e(ExpressionKind::Binary {
+                            op: BinaryOp::Add,
+                            left: Box::new(name("score")),
+                            right: Box::new(i32_lit(8)),
+                        }),
+                        span: Span::EMPTY,
+                    }],
+                    else_body: vec![],
+                },
+                // Checked i32::MIN unary negate must be None.
+                bind(
+                    "neg32",
+                    opt_i32,
+                    e(ExpressionKind::CheckedUnary {
+                        op: uast_semantic::UnaryOp::Negate,
+                        operand: Box::new(i32_lit(i32::MIN)),
+                        mode: ArithmeticMode::Checked,
+                        result_type: Some(opt_i32),
+                    }),
+                ),
+                Statement::Match {
+                    scrutinee: name("neg32"),
+                    arms: vec![
+                        MatchArm {
+                            pattern: Pattern::None,
+                            guard: None,
+                            body: vec![Statement::Assign {
+                                name: "score".into(),
+                                value: e(ExpressionKind::Binary {
+                                    op: BinaryOp::Add,
+                                    left: Box::new(name("score")),
+                                    right: Box::new(i32_lit(16)),
+                                }),
+                                span: Span::EMPTY,
+                            }],
+                        },
+                        MatchArm {
+                            pattern: Pattern::Some(Box::new(Pattern::Wildcard)),
+                            guard: None,
+                            body: vec![],
+                        },
+                    ],
+                },
+                // Checked i128::MAX + 1 must be None.
+                bind(
+                    "c128",
+                    opt_i128,
+                    e(ExpressionKind::CheckedBinary {
+                        op: BinaryOp::Add,
+                        left: Box::new(i128_lit(i128::MAX)),
+                        right: Box::new(i128_lit(1)),
+                        mode: ArithmeticMode::Checked,
+                        result_type: Some(opt_i128),
+                    }),
+                ),
+                Statement::Match {
+                    scrutinee: name("c128"),
+                    arms: vec![
+                        MatchArm {
+                            pattern: Pattern::None,
+                            guard: None,
+                            body: vec![Statement::Assign {
+                                name: "score".into(),
+                                value: e(ExpressionKind::Binary {
+                                    op: BinaryOp::Add,
+                                    left: Box::new(name("score")),
+                                    right: Box::new(i32_lit(32)),
+                                }),
+                                span: Span::EMPTY,
+                            }],
+                        },
+                        MatchArm {
+                            pattern: Pattern::Some(Box::new(Pattern::Wildcard)),
+                            guard: None,
+                            body: vec![],
+                        },
+                    ],
+                },
+                ret(name("score")),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    program.check().expect("checks");
+    assert!(matches!(run_fn(program, "test"), Value::Int(63)));
+
+    // 2. Saturating division by zero returns ZeroDivision error (does not panic!).
+    let mut div_zero = Program {
+        functions: vec![Function {
+            name: "test".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![ret(e(ExpressionKind::CheckedBinary {
+                op: BinaryOp::Divide,
+                left: Box::new(i32_lit(10)),
+                right: Box::new(i32_lit(0)),
+                mode: ArithmeticMode::Saturating,
+                result_type: None,
+            }))],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    div_zero.check().expect("checks");
+    div_zero.body.push(Statement::Evaluate {
+        value: e(ExpressionKind::Call {
+            function: "test".into(),
+            arguments: vec![],
+        }),
+    });
+    let mut interp = Interpreter::new(BareHost);
+    let err = interp
+        .run(div_zero)
+        .expect_err("saturating division by zero must error cleanly");
+    assert_eq!(err.kind, Some(uast_eval::ErrorKind::ZeroDivision));
+}
+
+#[test]
+fn eval_select_receive_can_send_back_and_typed_try_matches_types() {
+    let ch_ty = ValueType::Aggregate(TypeId(0));
+    let opt_i32 = ValueType::Aggregate(TypeId(1));
+    let program = Program {
+        types: vec![
+            TypeDefinition::Channel {
+                element: I32,
+                capacity: Some(4),
+            },
+            TypeDefinition::Optional { value: I32 },
+        ],
+        functions: vec![Function {
+            name: "test".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                // Select receive arm sends back to the same channel without RefCell panic.
+                bind(
+                    "ch",
+                    ch_ty,
+                    e(ExpressionKind::ChannelNew { value_type: ch_ty }),
+                ),
+                Statement::Evaluate {
+                    value: e(ExpressionKind::Send {
+                        channel: Box::new(name("ch")),
+                        value: Box::new(i32_lit(10)),
+                    }),
+                },
+                Statement::Select {
+                    arms: vec![SelectArm {
+                        channel: name("ch"),
+                        binding: Some("msg".into()),
+                        send_value: None,
+                        body: vec![Statement::Evaluate {
+                            value: e(ExpressionKind::Send {
+                                channel: Box::new(name("ch")),
+                                value: Box::new(e(ExpressionKind::Binary {
+                                    op: BinaryOp::Add,
+                                    left: Box::new(name("msg")),
+                                    right: Box::new(i32_lit(5)),
+                                })),
+                            }),
+                        }],
+                    }],
+                    default_body: None,
+                },
+                bind("from_ch", I32, i32_lit(0)),
+                bind(
+                    "from_ch_opt",
+                    opt_i32,
+                    e(ExpressionKind::Receive {
+                        channel: Box::new(name("ch")),
+                        result_type: opt_i32,
+                    }),
+                ),
+                Statement::Match {
+                    scrutinee: name("from_ch_opt"),
+                    arms: vec![
+                        MatchArm {
+                            pattern: Pattern::Some(Box::new(Pattern::Binding("v".into()))),
+                            guard: None,
+                            body: vec![Statement::Assign {
+                                name: "from_ch".into(),
+                                value: name("v"),
+                                span: Span::EMPTY,
+                            }],
+                        },
+                        MatchArm {
+                            pattern: Pattern::None,
+                            guard: None,
+                            body: vec![],
+                        },
+                    ],
+                },
+                // TypedTry: outer catches I32; inner has ONLY Boolean handler + finally.
+                // Raising I32(20) must NOT enter Boolean handler, MUST run finally (+7),
+                // and MUST propagate I32(20) to outer handler!
+                bind("fin", I32, i32_lit(0)),
+                bind("caught", I32, i32_lit(0)),
+                Statement::TypedTry {
+                    body: vec![Statement::TypedTry {
+                        body: vec![Statement::TypedRaise { value: i32_lit(20) }],
+                        handlers: vec![TypedHandler {
+                            exception_type: Some(ValueType::Boolean),
+                            name: Some("b".into()),
+                            body: vec![Statement::Assign {
+                                name: "caught".into(),
+                                value: i32_lit(999),
+                                span: Span::EMPTY,
+                            }],
+                        }],
+                        finally_body: vec![Statement::Assign {
+                            name: "fin".into(),
+                            value: i32_lit(7),
+                            span: Span::EMPTY,
+                        }],
+                    }],
+                    handlers: vec![
+                        TypedHandler {
+                            exception_type: Some(ValueType::Boolean),
+                            name: None,
+                            body: vec![Statement::Assign {
+                                name: "caught".into(),
+                                value: i32_lit(888),
+                                span: Span::EMPTY,
+                            }],
+                        },
+                        TypedHandler {
+                            exception_type: Some(I32),
+                            name: Some("code".into()),
+                            body: vec![Statement::Assign {
+                                name: "caught".into(),
+                                value: name("code"),
+                                span: Span::EMPTY,
+                            }],
+                        },
+                    ],
+                    finally_body: vec![],
+                },
+                // 15 (select roundtrip) + 20 (caught I32) + 7 (inner finally) = 42
+                ret(e(ExpressionKind::Binary {
+                    op: BinaryOp::Add,
+                    left: Box::new(e(ExpressionKind::Binary {
+                        op: BinaryOp::Add,
+                        left: Box::new(name("from_ch")),
+                        right: Box::new(name("caught")),
+                    })),
+                    right: Box::new(name("fin")),
+                })),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+
+    program.check().expect("checks");
+    assert!(matches!(run_fn(program, "test"), Value::Int(42)));
+}

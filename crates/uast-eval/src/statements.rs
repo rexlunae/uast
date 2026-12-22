@@ -36,7 +36,11 @@ impl Interpreter {
             }
             if !deferred.is_empty() && !outcome.as_ref().is_err_and(Exception::ends) {
                 for defer_body in deferred.into_iter().rev() {
-                    self.nested(code, defer_body, scope)?;
+                    match self.nested(code, defer_body, scope) {
+                        Ok(Flow::Normal) => {}
+                        Err(e) if e.ends() => return Err(e),
+                        other => outcome = other,
+                    }
                 }
             }
             outcome
@@ -291,12 +295,15 @@ impl Interpreter {
                                 chan.queue.borrow_mut().push_back(v);
                                 return self.nested(code, &arm.body, scope);
                             }
-                        } else if let Some(msg) = chan.queue.borrow_mut().pop_front() {
-                            let inner = Scope::child(scope);
-                            if let Some(binding) = &arm.binding {
-                                inner.define(binding, msg);
+                        } else {
+                            let msg = chan.queue.borrow_mut().pop_front();
+                            if let Some(msg) = msg {
+                                let inner = Scope::child(scope);
+                                if let Some(binding) = &arm.binding {
+                                    inner.define(binding, msg);
+                                }
+                                return self.block(code, &arm.body, &inner);
                             }
-                            return self.block(code, &arm.body, &inner);
                         }
                     }
                 }
@@ -419,7 +426,10 @@ impl Interpreter {
             Ok(flow) => Ok(flow),
             Err(exception) if exception.ends() => Err(exception),
             Err(exception) => {
-                if let Some(h) = handlers.first() {
+                if let Some(h) = handlers
+                    .iter()
+                    .find(|h| typed_handler_matches(h, &exception))
+                {
                     let inner = Scope::child(scope);
                     if let Some(name) = &h.name {
                         inner.define(name, exception.value.clone());
@@ -665,4 +675,41 @@ impl Interpreter {
             other => self.host().matches(value, other),
         }
     }
+}
+
+/// Whether a [`TypedHandler`] catches `exception`.
+fn typed_handler_matches(handler: &TypedHandler, exception: &Exception) -> bool {
+    let Some(expected) = handler.exception_type else {
+        // Catch-all handler (`exception_type: None`).
+        return true;
+    };
+    if let Some(actual) = exception.value_type {
+        return actual == expected;
+    }
+    // Fallback when an unlowered or runtime exception carries no semantic tag:
+    // match conservatively by the runtime value's kind.
+    matches!(
+        (&exception.value, expected),
+        (Value::Bool(_), uast_semantic::ValueType::Boolean)
+            | (
+                Value::Int(_),
+                uast_semantic::ValueType::Integer
+                    | uast_semantic::ValueType::Fixed { .. }
+                    | uast_semantic::ValueType::Pointer,
+            )
+            | (
+                Value::Float(_),
+                uast_semantic::ValueType::Float
+                    | uast_semantic::ValueType::Float32
+                    | uast_semantic::ValueType::Float16
+                    | uast_semantic::ValueType::Float128,
+            )
+            | (
+                Value::Str(_),
+                uast_semantic::ValueType::String | uast_semantic::ValueType::Char
+            )
+            | (Value::Bytes(_), uast_semantic::ValueType::Bytes)
+            | (Value::None, uast_semantic::ValueType::Unit)
+            | (_, uast_semantic::ValueType::Dynamic)
+    )
 }

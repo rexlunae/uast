@@ -16,8 +16,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use uast_semantic::{
-    Argument, ArithmeticMode, BinaryOp, Expression, ExpressionKind as K, Literal, UnaryOp,
-    ValueType,
+    Argument, BinaryOp, Expression, ExpressionKind as K, Literal, UnaryOp, ValueType,
 };
 
 impl Interpreter {
@@ -283,62 +282,7 @@ impl Interpreter {
                         "checked binary arithmetic requires integer operands",
                     ));
                 };
-                // Evaluate in 64-bit signed space when no explicit width is lowered,
-                // or use exact i64 checked/saturating/wrapping arithmetic.
-                let (ai, bi) = (*a as i64, *b as i64);
-                let checked: Option<i64> = match op {
-                    BinaryOp::Add => ai.checked_add(bi),
-                    BinaryOp::Subtract => ai.checked_sub(bi),
-                    BinaryOp::Multiply => ai.checked_mul(bi),
-                    BinaryOp::Divide => ai.checked_div(bi),
-                    BinaryOp::Remainder => ai.checked_rem(bi),
-                    BinaryOp::ShiftLeft => u32::try_from(bi).ok().and_then(|s| ai.checked_shl(s)),
-                    BinaryOp::ShiftRight => u32::try_from(bi).ok().and_then(|s| ai.checked_shr(s)),
-                    _ => None,
-                };
-                match mode {
-                    ArithmeticMode::Checked => Value::Opaque(Rc::new(OptionalValue(
-                        checked.map(|v| Value::Int(i128::from(v))),
-                    ))),
-                    ArithmeticMode::Wrapping | ArithmeticMode::UndefinedOnOverflow => {
-                        let res = match op {
-                            BinaryOp::Add => ai.wrapping_add(bi),
-                            BinaryOp::Subtract => ai.wrapping_sub(bi),
-                            BinaryOp::Multiply => ai.wrapping_mul(bi),
-                            BinaryOp::Divide => checked.ok_or_else(|| {
-                                self.error(ErrorKind::ZeroDivision, "integer division overflow")
-                            })?,
-                            BinaryOp::Remainder => checked.ok_or_else(|| {
-                                self.error(ErrorKind::ZeroDivision, "integer remainder overflow")
-                            })?,
-                            BinaryOp::ShiftLeft => ai.wrapping_shl(bi as u32),
-                            BinaryOp::ShiftRight => ai.wrapping_shr(bi as u32),
-                            _ => {
-                                return Err(self.error(
-                                    ErrorKind::Unsupported,
-                                    "unsupported checked binary operator",
-                                ));
-                            }
-                        };
-                        Value::Int(i128::from(res))
-                    }
-                    ArithmeticMode::Saturating => {
-                        let res = match op {
-                            BinaryOp::Add => ai.saturating_add(bi),
-                            BinaryOp::Subtract => ai.saturating_sub(bi),
-                            BinaryOp::Multiply => ai.saturating_mul(bi),
-                            BinaryOp::Divide => ai.saturating_div(bi),
-                            _ => checked.unwrap_or(if ai < 0 { i64::MIN } else { i64::MAX }),
-                        };
-                        Value::Int(i128::from(res))
-                    }
-                    ArithmeticMode::Trapping => match checked {
-                        Some(v) => Value::Int(i128::from(v)),
-                        None => {
-                            return Err(self.error(ErrorKind::Overflow, "arithmetic overflow"));
-                        }
-                    },
-                }
+                self.eval_fixed_checked_binary(*op, *mode, *a, *b, 128, true)?
             }
             K::CheckedUnary {
                 op, operand, mode, ..
@@ -350,26 +294,7 @@ impl Interpreter {
                         "checked unary arithmetic requires an integer operand",
                     ));
                 };
-                let ai = a as i64;
-                let checked = match op {
-                    UnaryOp::Negate => ai.checked_neg(),
-                    _ => None,
-                };
-                match mode {
-                    ArithmeticMode::Checked => Value::Opaque(Rc::new(OptionalValue(
-                        checked.map(|x| Value::Int(i128::from(x))),
-                    ))),
-                    ArithmeticMode::Wrapping | ArithmeticMode::UndefinedOnOverflow => {
-                        Value::Int(i128::from(ai.wrapping_neg()))
-                    }
-                    ArithmeticMode::Saturating => Value::Int(i128::from(ai.saturating_neg())),
-                    ArithmeticMode::Trapping => match checked {
-                        Some(x) => Value::Int(i128::from(x)),
-                        None => {
-                            return Err(self.error(ErrorKind::Overflow, "unary negation overflow"));
-                        }
-                    },
-                }
+                self.eval_fixed_checked_unary(*op, *mode, a, 128, true)?
             }
             K::Variant {
                 variant, fields, ..

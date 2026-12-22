@@ -604,6 +604,11 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         uses_simd: std::cell::Cell::new(false),
         needs_simd_level: std::cell::Cell::new(false),
         uses_text_element: std::cell::Cell::new(false),
+        uses_defer: std::cell::Cell::new(false),
+        defer_counter: std::cell::Cell::new(0),
+        try_counter: std::cell::Cell::new(0),
+        current_return_type: ValueType::Unit,
+        in_try_closure: false,
         addressed: addressed::addressed(program),
         positions: shape.positions,
         members: program
@@ -677,6 +682,9 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
     items.extend(functions);
     if lowerer.uses_text_element.get() {
         items.push(lowerer.text_element_item());
+    }
+    if lowerer.uses_defer.get() {
+        items.extend(lowerer.defer_items());
     }
     if let Some(entry) = shape.entry {
         let entry_function = lowerer

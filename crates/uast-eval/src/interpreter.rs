@@ -341,6 +341,7 @@ impl Interpreter {
     pub fn error(&mut self, kind: ErrorKind, message: &str) -> Exception {
         Exception {
             value: self.host.exception(kind, message),
+            value_type: None,
             kind: Some(kind),
             message: message.to_string(),
             trace: vec![],
@@ -358,6 +359,7 @@ impl Interpreter {
         {
             return Exception {
                 value,
+                value_type: None,
                 kind: Some(kind),
                 message,
                 trace: vec![],
@@ -412,6 +414,7 @@ impl Interpreter {
     pub fn missing_key(&mut self, key: &Value) -> Exception {
         Exception {
             value: self.host.missing_key(key),
+            value_type: None,
             kind: Some(ErrorKind::Key),
             message: format!("{key:?}"),
             trace: vec![],
