@@ -6973,14 +6973,27 @@ impl Catalog {
                                 &["Case=Nom", "Degree=Equ", "Gender=Masc", "Number=Sing"],
                             ),
                             (
+                                "таким",
+                                &["Case=Ins", "Degree=Equ", "Gender=Masc", "Number=Sing"],
+                            ),
+                            (
                                 "такая",
                                 &["Case=Nom", "Degree=Equ", "Gender=Fem", "Number=Sing"],
+                            ),
+                            (
+                                "такой",
+                                &["Case=Ins", "Degree=Equ", "Gender=Fem", "Number=Sing"],
                             ),
                             (
                                 "такое",
                                 &["Case=Nom", "Degree=Equ", "Gender=Neut", "Number=Sing"],
                             ),
+                            (
+                                "таким",
+                                &["Case=Ins", "Degree=Equ", "Gender=Neut", "Number=Sing"],
+                            ),
                             ("такие", &["Case=Nom", "Degree=Equ", "Number=Plur"]),
+                            ("такими", &["Case=Ins", "Degree=Equ", "Number=Plur"]),
                         ],
                     ),
                     seed_concept("equative_as"),

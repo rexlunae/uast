@@ -128,6 +128,27 @@ fn equative_comparisons_transfer_across_six_languages_from_one_analysis() {
         "The child knows that the dog is as big as the house."
     );
     assert_eq!(
+        translate_one(
+            "de",
+            "en",
+            "Das Kind weiß, dass der Hund so groß ist wie das Haus."
+        ),
+        "The child knows that the dog is as big as the house."
+    );
+    // Russian instrumental past equative (`Собака была такой же большой, как дом.`).
+    assert_eq!(
+        translate_one("ru", "en", "Собака была такой же большой, как дом."),
+        "Dog was as big as house."
+    );
+    assert_eq!(
+        translate_one("ru", "ru", "Собака была такой же большой, как дом."),
+        "Собака была такой же большой, как дом."
+    );
+    assert!(
+        SentenceAnalysis::read("Собака была такой же большая, как дом.", &ru).is_err(),
+        "Russian equative case mismatch (Ins `такой` + Nom `большая`) must be refused"
+    );
+    assert_eq!(
         translate_one("fr", "en", "Le chien est aussi grand que la maison."),
         "The dog is as big as the house."
     );
@@ -153,6 +174,38 @@ fn equative_comparisons_transfer_across_six_languages_from_one_analysis() {
     assert_eq!(
         translate_one("fr", "en", "Le chien est aussi un enfant."),
         "The dog is a child also."
+    );
+    //    - Standalone French `Aussi.` keeps its additive reading (`Also.`).
+    assert_eq!(translate_one("fr", "en", "Aussi."), "Also.");
+    //    - French `aussi plus grand que` parses as additive `also` + comparative `bigger than`.
+    assert_eq!(
+        translate_one("fr", "en", "Le chien est aussi plus grand que l'enfant."),
+        "The dog is also bigger than the child."
+    );
+    //    - French attributive comparative keeps its `que` standard attached to `grand`, not `voit`.
+    let fr_attr_cmp =
+        SentenceAnalysis::read("L'enfant voit un homme plus grand que le chien.", &fr)
+            .expect("reads French attributive comparative");
+    let grand_idx = fr_attr_cmp
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.lemma.as_deref() == Some("grand"))
+        .expect("grand");
+    let chien_idx = fr_attr_cmp
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.lemma.as_deref() == Some("chien"))
+        .expect("chien");
+    assert_eq!(
+        fr_attr_cmp.analysis.words[chien_idx].head,
+        Some(grand_idx),
+        "French attributive comparative standard `que le chien` must attach to `grand`"
+    );
+    assert_eq!(
+        fr_attr_cmp.realize(&fr, &en, &[]).expect("fr->en attr cmp"),
+        "The child sees a man bigger than the dog."
     );
     //    - Incomplete English equative (`as big` without `as NP`) is refused honestly.
     assert!(
@@ -428,4 +481,26 @@ fn wave27_ten_languages_reach_270_builtins_and_42_world_scripts() {
         translate_one("en", "liv", "The house was not big."),
         "Kuodā äb ūond sūr."
     );
+
+    // Bare nominal predicates round-trip in all 5 new bare-predicate SOV languages.
+    for &(code, nom_sent) in &[
+        ("sjo", "ᠨᡳᠶᠠᠯᠮᠠ ᠵᡠᡳ."),
+        ("crh", "Адам бала."),
+        ("cjs", "Кижи пала."),
+        ("kca", "Ху няврэм."),
+        ("mns", "Хум няврам."),
+    ] {
+        assert_eq!(
+            translate_one("en", code, "The man is a child."),
+            nom_sent,
+            "en -> {code} bare nominal predicate"
+        );
+        assert!(
+            matches!(
+                translate_one(code, "en", nom_sent).as_str(),
+                "The man is a child." | "Man is child." | "The man is the child."
+            ),
+            "{code} -> en bare nominal round-trip failed for {nom_sent:?}"
+        );
+    }
 }

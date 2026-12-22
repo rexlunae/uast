@@ -1395,6 +1395,23 @@ impl<'a> Realizer<'a> {
             // in its paradigm, and a determiner agreeing with it needs that,
             // not nothing. The tree's own word comes first, the lexicon's after.
             let mut head_features = analysis.words[effective_head].features.clone();
+            // For Russian agreeing equative modifiers (`такой же` / `такая же`
+            // / `таким же` / `такой же`), inherit Case from the predicate
+            // adjective itself (`Case=Ins` in `была такой же большой`) rather
+            // than the subject's nominative case.
+            if effective_head != head
+                && word
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::DEGREE, &uast_core::FeatureValue::EQU))
+                && let Some(adj_case) = analysis.words[head]
+                    .features
+                    .iter()
+                    .find(|f| f.name == FeatureName::CASE)
+            {
+                head_features.retain(|f| f.name != FeatureName::CASE);
+                head_features.push(adj_case.clone());
+            }
             if effective_head != head
                 && !head_features
                     .iter()

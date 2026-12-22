@@ -1237,7 +1237,20 @@ fn single_word_analysis(text: &str, catalog: &Catalog) -> Option<DependencyAnaly
         .iter()
         .filter(|entry| entry.upos.is_some())
         .find_map(|entry| entry.match_word(word).map(|matched| (entry, matched)))?;
-    let concept = crate::translate::unique_concept_for_forms(&catalog.lexicon, None, &[word], None);
+    let mut concept =
+        crate::translate::unique_concept_for_forms(&catalog.lexicon, None, &[word], None);
+    // Standalone polysemous additive/equative adverbs (e.g. French `Aussi.`)
+    // have no syntactic context licensing the equative degree reading and
+    // preserve their additive (`uast:also`) reading.
+    if concept.is_none()
+        && entry.concepts.iter().any(|c| c.as_str() == "uast:also")
+        && entry
+            .concepts
+            .iter()
+            .any(|c| c.as_str() == "uast:equative_as")
+    {
+        concept = Some("uast:also".parse().expect("uast:also"));
+    }
     let analysis = DependencyAnalysis {
         words: vec![SyntacticWord {
             form: word.to_string(),

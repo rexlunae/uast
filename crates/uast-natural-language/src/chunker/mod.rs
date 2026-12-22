@@ -3160,14 +3160,54 @@ impl<'a> Chunker<'a> {
                     for modifier in pre_modifiers {
                         self.attach(nodes, modifier, adj, UniversalRelation::Advmod);
                     }
-                    if nodes.iter().any(|dep| {
+                    let has_equative = nodes.iter().any(|dep| {
                         dep.head == Some(adj)
                             && dep.relation.relation == UniversalRelation::Advmod
                             && dep
                                 .features
                                 .iter()
                                 .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::EQU))
-                    }) {
+                    });
+                    let has_cmp = nodes[adj]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
+                        || nodes.iter().any(|dep| {
+                            dep.head == Some(adj)
+                                && dep.relation.relation == UniversalRelation::Advmod
+                                && dep
+                                    .features
+                                    .iter()
+                                    .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
+                        });
+                    if has_equative && has_cmp {
+                        return Err(LanguageError::new(
+                            "predicate adjective cannot combine comparative and equative degree",
+                        ));
+                    }
+                    // German postfield comparison standard after verb-final copula
+                    // (`Das Kind weiß, dass der Hund so groß ist wie das Haus.`,
+                    // `Das Kind weiß, dass der Hund größer ist als das Haus.`).
+                    let post_as_std = has_equative
+                        && words.get(*at).is_some_and(|w| {
+                            w.upos == UPos::Adp && self.has_lexicon_concept(w, "uast:as_standard")
+                        });
+                    let post_than = has_cmp
+                        && words.get(*at).is_some_and(|w| {
+                            w.upos == UPos::Adp && self.has_lexicon_concept(w, "uast:than")
+                        });
+                    if post_as_std {
+                        nodes[*at].concept =
+                            Some("uast:as_standard".parse().expect("uast:as_standard"));
+                        let std_np =
+                            self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
+                        self.attach(nodes, std_np, adj, UniversalRelation::Obl);
+                    } else if post_than {
+                        nodes[*at].concept = Some("uast:than".parse().expect("uast:than"));
+                        let std_np =
+                            self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
+                        self.attach(nodes, std_np, adj, UniversalRelation::Obl);
+                    } else if has_equative {
                         return Err(LanguageError::new(
                             "equative predicate adjective requires an equative comparison standard",
                         ));
@@ -4711,7 +4751,24 @@ impl<'a> Chunker<'a> {
                                 .iter()
                                 .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
                             && self.starts_noun_phrase(words, *at);
-                        if is_as_std_adp {
+                        if has_cmp && has_strict_equative {
+                            return Err(LanguageError::new(
+                                "predicate adjective cannot combine comparative and equative degree",
+                            ));
+                        }
+                        if is_than_adp {
+                            nodes[*at].concept = Some("uast:than".parse().expect("uast:than"));
+                            let std_np = self
+                                .adpositional_phrase_after_predicate(words, nodes, at, language)?;
+                            self.attach(nodes, std_np, predicate, UniversalRelation::Obl);
+                            if let Some(eq_idx) = equative_mod
+                                && nodes[eq_idx].concept.is_none()
+                                && self.has_lexicon_concept(&words[eq_idx], "uast:also")
+                            {
+                                nodes[eq_idx].concept =
+                                    Some("uast:also".parse().expect("uast:also"));
+                            }
+                        } else if !has_cmp && is_as_std_adp {
                             if let Some(eq_idx) = equative_mod {
                                 nodes[eq_idx].concept =
                                     Some("uast:equative_as".parse().expect("uast:equative_as"));
@@ -4722,11 +4779,6 @@ impl<'a> Chunker<'a> {
                             }
                             nodes[*at].concept =
                                 Some("uast:as_standard".parse().expect("uast:as_standard"));
-                            let std_np = self
-                                .adpositional_phrase_after_predicate(words, nodes, at, language)?;
-                            self.attach(nodes, std_np, predicate, UniversalRelation::Obl);
-                        } else if is_than_adp {
-                            nodes[*at].concept = Some("uast:than".parse().expect("uast:than"));
                             let std_np = self
                                 .adpositional_phrase_after_predicate(words, nodes, at, language)?;
                             self.attach(nodes, std_np, predicate, UniversalRelation::Obl);
@@ -5120,7 +5172,23 @@ impl<'a> Chunker<'a> {
                         .iter()
                         .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::CMP))
                     && self.starts_noun_phrase(words, *at);
-                if is_as_std_adp {
+                if has_cmp && has_strict_equative {
+                    return Err(LanguageError::new(
+                        "predicate adjective cannot combine comparative and equative degree",
+                    ));
+                }
+                if is_than_adp {
+                    nodes[*at].concept = Some("uast:than".parse().expect("uast:than"));
+                    let std_np =
+                        self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
+                    self.attach(nodes, std_np, adjective, UniversalRelation::Obl);
+                    if let Some(eq_idx) = equative_mod
+                        && nodes[eq_idx].concept.is_none()
+                        && self.has_lexicon_concept(&words[eq_idx], "uast:also")
+                    {
+                        nodes[eq_idx].concept = Some("uast:also".parse().expect("uast:also"));
+                    }
+                } else if !has_cmp && is_as_std_adp {
                     if let Some(eq_idx) = equative_mod {
                         nodes[eq_idx].concept =
                             Some("uast:equative_as".parse().expect("uast:equative_as"));
@@ -5131,11 +5199,6 @@ impl<'a> Chunker<'a> {
                     }
                     nodes[*at].concept =
                         Some("uast:as_standard".parse().expect("uast:as_standard"));
-                    let std_np =
-                        self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
-                    self.attach(nodes, std_np, adjective, UniversalRelation::Obl);
-                } else if is_than_adp {
-                    nodes[*at].concept = Some("uast:than".parse().expect("uast:than"));
                     let std_np =
                         self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
                     self.attach(nodes, std_np, adjective, UniversalRelation::Obl);
@@ -7434,10 +7497,7 @@ impl<'a> Chunker<'a> {
                 let adj = *at + 1;
                 *at += 2;
                 let has_than = words.get(*at).is_some_and(|w| {
-                    w.upos == UPos::Adp
-                        && w.concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:than")
+                    w.upos == UPos::Adp && self.has_lexicon_concept(w, "uast:than")
                 });
                 let noun_has_def_det = nodes.iter().any(|dep| {
                     dep.head == Some(noun)
@@ -7464,6 +7524,7 @@ impl<'a> Chunker<'a> {
                 self.attach(nodes, adj, noun, UniversalRelation::Amod);
                 self.attach(nodes, adv, adj, UniversalRelation::Advmod);
                 if has_than {
+                    nodes[*at].concept = Some("uast:than".parse().expect("uast:than"));
                     let std_np = self.adpositional_phrase_inner(
                         words,
                         nodes,
@@ -9775,10 +9836,15 @@ impl<'a> Chunker<'a> {
                 ));
             }
         }
+        let pred_cases: Vec<Feature> = readings
+            .iter()
+            .filter_map(|r| r.iter().find(|f| f.name == FeatureName::CASE).cloned())
+            .collect();
         candidates.push((target, readings));
         // Agreeing equative modifiers on predicate adjectives (e.g. Russian
-        // `Собака такая же большая, как дом.` / `Дом такой же большой, как собака.`)
-        // must also agree with the subject in Gender/Number.
+        // `Собака такая же большая, как дом.` / `Собака была такой же большой, как дом.`)
+        // must agree with the subject in Gender/Number and with the predicate
+        // adjective in Case (Nom or Ins).
         if nodes[target].upos == UPos::Adj {
             for (dep_idx, dep) in nodes.iter().enumerate() {
                 if dep.head == Some(target)
@@ -9794,13 +9860,26 @@ impl<'a> Chunker<'a> {
                             .any(|f| f.name == FeatureName::GENDER || f.name == FeatureName::NUMBER)
                     })
                 {
-                    let eq_readings: Vec<Vec<Feature>> = entry
+                    let mut eq_readings: Vec<Vec<Feature>> = entry
                         .matching_inflections(&words[dep_idx].form)
                         .map(|inf| inf.features.clone())
                         .collect();
-                    if !eq_readings.is_empty() {
-                        candidates.push((dep_idx, eq_readings));
+                    if !pred_cases.is_empty() {
+                        eq_readings.retain(|reading| {
+                            reading
+                                .iter()
+                                .find(|f| f.name == FeatureName::CASE)
+                                .is_none_or(|c| {
+                                    pred_cases.iter().any(|pc| pc.intersection(c).is_some())
+                                })
+                        });
                     }
+                    if eq_readings.is_empty() {
+                        return Err(LanguageError::new(
+                            "equative modifier does not match the predicate adjective's case",
+                        ));
+                    }
+                    candidates.push((dep_idx, eq_readings));
                 }
             }
         }
@@ -9943,7 +10022,14 @@ impl<'a> Chunker<'a> {
                 }
             }
             UPos::Noun | UPos::Propn
-                if trailing_cop.is_some() || has_pre_pred_cop || !post_pred_mods.is_empty() =>
+                if trailing_cop.is_some()
+                    || has_pre_pred_cop
+                    || !post_pred_mods.is_empty()
+                    || (!self.profile.predicate.needs_a_verb()
+                        && tail >= 2
+                        && words[..tail - 1]
+                            .iter()
+                            .any(|w| matches!(w.upos, UPos::Noun | UPos::Propn | UPos::Pron))) =>
             {
                 tail -= 1;
                 tail
