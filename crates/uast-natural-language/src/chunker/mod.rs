@@ -11598,7 +11598,12 @@ impl<'a> Chunker<'a> {
             )
         };
         let mut predicate_start = predicate;
-        while predicate_start > 0 && copular(predicate_start - 1) {
+        while predicate_start > 0
+            && copular(predicate_start - 1)
+            && !(is_ja
+                && words[predicate_start - 1].form == "で"
+                && words[predicate].lemma != "ある")
+        {
             predicate_start -= 1;
         }
         // A nominal taken in is the copula's: 富士山は活火山だ says what the
@@ -11822,6 +11827,55 @@ impl<'a> Chunker<'a> {
                 phrases.push(phrase);
                 continue;
             }
+            // Japanese ablative postposition `から` (`犬が家から来る`, `子供が森から走る`):
+            // following a noun phrase (clausal `から` was already split above),
+            // marks an oblique source (`uast:from`).
+            if at < content_end && is_ja && words[at].form == "から" {
+                nodes[at].upos = UPos::Adp;
+                nodes[at].lemma = Some("から".to_string());
+                nodes[at].features.clear();
+                nodes[at].concept = Some("uast:from".parse().expect("uast:from"));
+                phrase.marker = Some((
+                    at,
+                    crate::CaseMarker {
+                        particle: "から".to_string(),
+                        upos: UPos::Adp,
+                        relation: Some(UniversalRelation::Obl),
+                        feature: "Case=Abl".parse().expect("Case=Abl"),
+                        own: UniversalRelation::Case,
+                    },
+                ));
+                at += 1;
+                phrases.push(phrase);
+                continue;
+            }
+            // Japanese action-location postposition `で` (`子供が庭で遊ぶ`, `犬が家で寝る`):
+            // following a noun phrase before a verbal predicate (never a `である`
+            // nominal predicate), marks an oblique location (`uast:in`).
+            if at < content_end
+                && is_ja
+                && words[at].form == "で"
+                && words[predicate].upos == UPos::Verb
+                && nominal.is_none()
+            {
+                nodes[at].upos = UPos::Adp;
+                nodes[at].lemma = Some("で".to_string());
+                nodes[at].features.clear();
+                nodes[at].concept = Some("uast:in".parse().expect("uast:in"));
+                phrase.marker = Some((
+                    at,
+                    crate::CaseMarker {
+                        particle: "で".to_string(),
+                        upos: UPos::Adp,
+                        relation: Some(UniversalRelation::Obl),
+                        feature: "Case=Loc".parse().expect("Case=Loc"),
+                        own: UniversalRelation::Case,
+                    },
+                ));
+                at += 1;
+                phrases.push(phrase);
+                continue;
+            }
             // Nominal change-of-state complement (`子供は犬になる`): `に` before
             // `なる` marks the resultative `xcomp` nominal rather than `iobj`.
             if at < content_end
@@ -11934,21 +11988,20 @@ impl<'a> Chunker<'a> {
                         .push(Feature::new(FeatureName::DEGREE, FeatureValue::CMP));
                 }
             }
-            let by_agent_obls: Vec<usize> = (0..nodes.len())
+            let stripped_case_obls: Vec<usize> = (0..nodes.len())
                 .filter(|&obl_idx| {
                     nodes[obl_idx].head == Some(clause_root)
                         && nodes[obl_idx].relation.relation == UniversalRelation::Obl
                         && nodes.iter().any(|dep| {
                             dep.head == Some(obl_idx)
                                 && dep.relation.relation == UniversalRelation::Case
-                                && dep
-                                    .concept
-                                    .as_ref()
-                                    .is_some_and(|c| c.as_str() == "uast:by_agent")
+                                && dep.concept.as_ref().is_some_and(|c| {
+                                    matches!(c.as_str(), "uast:by_agent" | "uast:from" | "uast:in")
+                                })
                         })
                 })
                 .collect();
-            for obl_idx in by_agent_obls {
+            for obl_idx in stripped_case_obls {
                 nodes[obl_idx]
                     .features
                     .retain(|f| f.name != FeatureName::CASE);

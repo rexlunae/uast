@@ -3119,6 +3119,40 @@ impl Translator {
                 out.words[at].form = "に".to_string();
                 out.words[at].features = vec!["Case=Dat".parse().expect("Case=Dat")];
                 out.words[at].concept = Some(by_agent_concept.clone());
+            } else if to_base == "ja"
+                && out.words[at].relation.relation == UniversalRelation::Case
+                && out.words[at]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:from")
+            {
+                resolved_lexically = true;
+                explicit_origins.insert(at);
+                out.words[at].upos = UPos::Adp;
+                out.words[at].lemma = Some("から".to_string());
+                out.words[at].form = "から".to_string();
+                out.words[at].features.clear();
+                out.words[at].concept = Some("uast:from".parse().expect("uast:from"));
+            } else if to_base == "ja"
+                && out.words[at].relation.relation == UniversalRelation::Case
+                && out.words[at]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:in")
+                && out.words[at].head.is_some_and(|obl_idx| {
+                    out.words[obl_idx].relation.relation == UniversalRelation::Obl
+                        && out.words[obl_idx]
+                            .head
+                            .is_some_and(|pred_idx| out.words[pred_idx].upos == UPos::Verb)
+                })
+            {
+                resolved_lexically = true;
+                explicit_origins.insert(at);
+                out.words[at].upos = UPos::Adp;
+                out.words[at].lemma = Some("で".to_string());
+                out.words[at].form = "で".to_string();
+                out.words[at].features.clear();
+                out.words[at].concept = Some("uast:in".parse().expect("uast:in"));
             } else if to_ja_without_marks.contains(&at) {
                 resolved_lexically = true;
                 explicit_origins.insert(at);

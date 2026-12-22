@@ -528,6 +528,16 @@ impl LanguageProfile {
             "kfy" => Self::kumaoni(),
             "gbm" => Self::garhwali(),
             "sdh" => Self::southern_kurdish(),
+            "wuu" => Self::wu_chinese(),
+            "hak" => Self::hakka_chinese(),
+            "tzm" => Self::central_atlas_tamazight(),
+            "quz" => Self::cusco_quechua(),
+            "frr" => Self::northern_frisian(),
+            "ewo" => Self::ewondo(),
+            "cgg" => Self::chiga(),
+            "mer" => Self::meru(),
+            "teo" => Self::teso(),
+            "gcf" => Self::guadeloupean_creole(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -573,7 +583,8 @@ impl LanguageProfile {
             "xbc", "xme", "onw", "lzh", "ved", "bfq", "enm", "yol", "aln", "bap", "gvr", "suz",
             "wof", "kfq", "kfa", "frm", "fil", "xh", "lb", "nn", "tpi", "ckb", "awa", "hne", "bgc",
             "shn", "mnw", "aa", "yue", "nan", "bar", "luy", "kam", "nyn", "ach", "kfy", "gbm",
-            "sdh", "ha", "eo",
+            "sdh", "wuu", "hak", "tzm", "quz", "frr", "ewo", "cgg", "mer", "teo", "gcf", "ha",
+            "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -14574,6 +14585,56 @@ impl LanguageProfile {
     /// Southern Kurdish (Northwestern Iranian SOV in Arabic script).
     pub fn southern_kurdish() -> Self {
         Self::udi()
+    }
+
+    /// Wu Chinese / Shanghainese (Sino-Tibetan SVO in Latin Wugniu romanization).
+    pub fn wu_chinese() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Hakka Chinese (Sino-Tibetan SVO in Latin Pha̍k-fa-sṳ).
+    pub fn hakka_chinese() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Central Atlas Tamazight (Berber Afro-Asiatic SVO in Latin script).
+    pub fn central_atlas_tamazight() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Cusco Quechua (Quechuan SOV in Latin script).
+    pub fn cusco_quechua() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Northern Frisian (West Germanic SVO in Latin script).
+    pub fn northern_frisian() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ewondo (Bantu Niger-Congo SVO in Latin script).
+    pub fn ewondo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Chiga / Rukiga (Bantu Niger-Congo SVO in Latin script).
+    pub fn chiga() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Meru / Kimeru (Bantu Niger-Congo SVO in Latin script).
+    pub fn meru() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Teso / Ateso (Eastern Nilotic SVO in Latin script).
+    pub fn teso() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Guadeloupean Creole French (Antillean French-lexifier Creole SVO in Latin script).
+    pub fn guadeloupean_creole() -> Self {
+        Self::medefaidrin()
     }
 }
 

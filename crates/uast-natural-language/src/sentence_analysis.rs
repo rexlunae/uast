@@ -589,16 +589,19 @@ impl SentenceAnalysis {
                             && word.lemma.as_deref() == Some("пока"))
                             || (concept.as_str() == "uast:until_neg_expl"
                                 && word.lemma.as_deref() == Some("не")));
-                    let is_ja_structural_by_agent = target_tag.as_str().split('-').next()
-                        == Some("ja")
-                        && concept.as_str() == "uast:by_agent"
-                        && word.lemma.as_deref() == Some("に");
+                    let is_ja_structural_adp = target_tag.as_str().split('-').next() == Some("ja")
+                        && ((concept.as_str() == "uast:by_agent"
+                            && word.lemma.as_deref() == Some("に"))
+                            || (concept.as_str() == "uast:from"
+                                && word.lemma.as_deref() == Some("から"))
+                            || (concept.as_str() == "uast:in"
+                                && word.lemma.as_deref() == Some("で")));
                     let lookup_concept = crate::translate::modal_lookup_concept(
                         target_tag.as_str().split('-').next(),
                         concept,
                     );
                     let mapped_in_target = is_ru_structural_until
-                        || is_ja_structural_by_agent
+                        || is_ja_structural_adp
                         || target_catalog.lexicon.iter().any(|entry| {
                             entry.language == target_tag && entry.expresses(&lookup_concept)
                         });
