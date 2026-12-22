@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
+use uast_semantic::TypeDefinition;
 
 pub(crate) struct Lowerer<'a> {
     pub(crate) program: &'a Program,
@@ -377,6 +378,13 @@ impl<'a> Lowerer<'a> {
                 Literal::Integer(_) => ValueType::Integer,
                 Literal::String(_) => ValueType::String,
                 Literal::Bytes(_) => ValueType::Bytes,
+                Literal::Char(_) => ValueType::Char,
+                Literal::Decimal {
+                    precision, scale, ..
+                } => ValueType::Decimal {
+                    precision: *precision,
+                    scale: *scale,
+                },
             },
             K::Name(n) => match self.scopes.iter().rev().find_map(|s| s.get(n)) {
                 Some(t) => *t,
@@ -436,12 +444,95 @@ impl<'a> Lowerer<'a> {
                 }
             },
             K::Convert { to, .. } => *to,
-            K::Load { value_type, .. } => *value_type,
+            K::Load { value_type, .. }
+            | K::VolatileLoad { value_type, .. }
+            | K::Variant { value_type, .. }
+            | K::Some { value_type, .. }
+            | K::None { value_type }
+            | K::Closure { value_type, .. }
+            | K::Share { value_type, .. }
+            | K::Downgrade { value_type, .. }
+            | K::Upgrade { value_type, .. }
+            | K::CellNew { value_type, .. }
+            | K::Atomic { value_type, .. }
+            | K::ChannelNew { value_type }
+            | K::TypedTuple { value_type, .. }
+            | K::TypedMap { value_type, .. }
+            | K::SetLiteral { value_type, .. }
+            | K::ContainerLen { value_type, .. } => *value_type,
+            K::Downcast { result_type, .. }
+            | K::Spawn { result_type, .. }
+            | K::Receive { result_type, .. }
+            | K::MapGet { result_type, .. } => *result_type,
+            K::Conditional { then_value, .. } => self.type_of(then_value)?,
+            K::CheckedBinary {
+                result_type, left, ..
+            } => match result_type {
+                Some(rt) => *rt,
+                None => self.type_of(left)?,
+            },
+            K::CheckedUnary {
+                result_type,
+                operand,
+                ..
+            } => match result_type {
+                Some(rt) => *rt,
+                None => self.type_of(operand)?,
+            },
+            K::CloneRef { reference } => self.type_of(reference)?,
+            K::CellGet { cell } => {
+                let cty = self.type_of(cell)?;
+                let cell_ty = match cty {
+                    ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::Access { target, .. } => *target,
+                        _ => cty,
+                    },
+                    other => other,
+                };
+                match cell_ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::Cell { inner, .. } => *inner,
+                        _ => bail!("{cty:?} is not a Cell"),
+                    },
+                    _ => bail!("{cty:?} is not a Cell"),
+                }
+            }
+            K::CellSet { .. } | K::Send { .. } | K::Yield { .. } => ValueType::Unit,
+            K::IsInstance { .. } | K::MapContains { .. } => ValueType::Boolean,
+            K::CallValue { callee, .. } => {
+                let cty = self.type_of(callee)?;
+                match cty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::Function { return_type, .. } => *return_type,
+                        _ => bail!("{cty:?} is not a typed function"),
+                    },
+                    _ => bail!("{cty:?} is not a typed function"),
+                }
+            }
+            K::Await { future } => {
+                let fty = self.type_of(future)?;
+                match fty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::Future { output } => *output,
+                        _ => bail!("{fty:?} is not a Future"),
+                    },
+                    _ => bail!("{fty:?} is not a Future"),
+                }
+            }
+            K::Join { handle } => {
+                let hty = self.type_of(handle)?;
+                match hty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::ThreadHandle { result } => *result,
+                        _ => bail!("{hty:?} is not a ThreadHandle"),
+                    },
+                    _ => bail!("{hty:?} is not a ThreadHandle"),
+                }
+            }
             K::Map { .. }
             | K::Tuple { .. }
             | K::Function { .. }
             | K::Invoke { .. }
-            | K::Conditional { .. }
             | K::Slice { .. }
             | K::Import { .. }
             | K::Namespace { .. }
@@ -779,13 +870,216 @@ impl<'a> Lowerer<'a> {
                 bail!("goto has no Rust form in this lowering")
             }
             Statement::ForEach { .. }
-            | Statement::Try { .. }
+            | Statement::Match { .. }
+            | Statement::Defer { .. }
+            | Statement::TypedTry { .. }
+            | Statement::TypedRaise { .. }
+            | Statement::VolatileStore { .. }
+            | Statement::Fence { .. }
+            | Statement::MapInsert { .. }
+            | Statement::SetInsert { .. }
+            | Statement::ContainerRemove { .. }
+            | Statement::Select { .. } => self.extended_statement(s)?,
+            Statement::Try { .. }
             | Statement::Raise { .. }
             | Statement::Remove { .. }
             | Statement::Spread { .. }
             | Statement::Unbind { .. } => {
                 bail!("a dynamic statement has no Rust form in this lowering")
             }
+        })
+    }
+
+    #[inline(never)]
+    fn extended_statement(&mut self, s: &Statement) -> Result<S> {
+        Ok(match s {
+            Statement::ForEach {
+                name,
+                iterable,
+                body,
+                label: loop_label,
+            } => {
+                let iter_ty = self.type_of(iterable)?;
+                let elem_ty = match iter_ty {
+                    ValueType::String => ValueType::Char,
+                    ValueType::Bytes => ValueType::Fixed {
+                        bits: 8,
+                        signedness: Signedness::Unsigned,
+                    },
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.definition(id)? {
+                            TypeDefinition::Array { element, .. }
+                            | TypeDefinition::List { element }
+                            | TypeDefinition::Run { element, .. }
+                            | TypeDefinition::Set { element, .. } => *element,
+                            TypeDefinition::Mapping { key, .. } => *key,
+                            TypeDefinition::Generator { yielded, .. } => *yielded,
+                            _ => bail!("for-each over {iter_ty:?} has no Rust lowering"),
+                        }
+                    }
+                    _ => bail!("for-each over {iter_ty:?} has no Rust lowering"),
+                };
+                let iter_expr = match iter_ty {
+                    ValueType::String => method(self.expression(iterable)?, "chars", vec![]),
+                    ValueType::Aggregate(id) | ValueType::Reference(id)
+                        if matches!(
+                            self.definition(id)?,
+                            TypeDefinition::Mapping { .. }
+                        ) =>
+                    {
+                        method(
+                            method(self.expression(iterable)?, "keys", vec![]),
+                            "cloned",
+                            vec![],
+                        )
+                    }
+                    _ => self.expression(iterable)?,
+                };
+                self.scopes.push(HashMap::new());
+                self.scopes
+                    .last_mut()
+                    .context("scope")?
+                    .insert(name.clone(), elem_ty);
+                let body_stmts = self.statements(body)?;
+                self.scopes.pop();
+                let mut children = vec![];
+                if let Some(l) = loop_label {
+                    children.push(label(l));
+                    children.push(tok(":"));
+                }
+                children.extend([
+                    tok("for"),
+                    self.names.ident(name)?.at("pattern"),
+                    tok("in"),
+                    iter_expr.at("value"),
+                    block(body_stmts).at("body"),
+                ]);
+                statement(S::node("for_expression", children))
+            }
+            Statement::Match { scrutinee, arms } => {
+                let sty = self.type_of(scrutinee)?;
+                let scrutinee_expr = self.expression(scrutinee)?;
+                let mut arm_nodes = vec![tok("{")];
+                for arm in arms {
+                    self.scopes.push(HashMap::new());
+                    let pat = self.render_pattern(&arm.pattern, sty)?;
+                    let mut pat_children = vec![pat];
+                    if let Some(guard) = &arm.guard {
+                        pat_children.push(tok("if"));
+                        pat_children.push(self.expression(guard)?);
+                    }
+                    let arm_body = self.statements(&arm.body)?;
+                    self.scopes.pop();
+                    arm_nodes.push(S::node(
+                        "match_arm",
+                        vec![
+                            S::node("match_pattern", pat_children).at("pattern"),
+                            tok("=>"),
+                            block(arm_body).at("value"),
+                        ],
+                    ));
+                }
+                arm_nodes.push(tok("}"));
+                statement(S::node(
+                    "match_expression",
+                    vec![
+                        tok("match"),
+                        scrutinee_expr.at("value"),
+                        S::node("match_block", arm_nodes).at("body"),
+                    ],
+                ))
+            }
+            Statement::Defer { body } => {
+                statement(block(self.statements(body)?))
+            }
+            Statement::TypedTry {
+                body,
+                handlers,
+                finally_body,
+            } => {
+                let mut stmts = vec![];
+                if handlers.is_empty() {
+                    stmts.extend(self.statements(body)?);
+                } else {
+                    let try_closure = S::node(
+                        "closure_expression",
+                        vec![
+                            S::node("closure_parameters", vec![tok("|"), tok("|")]),
+                            block(self.statements(body)?),
+                        ],
+                    );
+                    let catch_call = call(
+                        scoped(&["std", "panic", "catch_unwind"]),
+                        vec![call(
+                            scoped(&["std", "panic", "AssertUnwindSafe"]),
+                            vec![try_closure],
+                        )],
+                    );
+                    let mut handler_stmts = vec![];
+                    if let Some(h) = handlers.first() {
+                        self.scopes.push(HashMap::new());
+                        if let (Some(name), Some(ty)) = (&h.name, h.exception_type) {
+                            self.scopes
+                                .last_mut()
+                                .context("scope")?
+                                .insert(name.clone(), ty);
+                        }
+                        handler_stmts.extend(self.statements(&h.body)?);
+                        self.scopes.pop();
+                    }
+                    stmts.push(statement(S::node(
+                        "if_expression",
+                        vec![
+                            tok("if"),
+                            method(catch_call, "is_err", vec![]).at("condition"),
+                            block(handler_stmts).at("consequence"),
+                        ],
+                    )));
+                }
+                if !finally_body.is_empty() {
+                    stmts.extend(self.statements(finally_body)?);
+                }
+                statement(block(stmts))
+            }
+            Statement::TypedRaise { value } => {
+                let v = self.expression(value)?;
+                statement(call(scoped(&["std", "panic", "panic_any"]), vec![v]))
+            }
+            Statement::VolatileStore { address, value, .. } => {
+                let ty = self.type_of(value)?;
+                let target =
+                    super::aggregates::cast_pointer(self.expression(address)?, self.ty(ty)?);
+                statement(unsafe_block(call(
+                    scoped(&["std", "ptr", "write_volatile"]),
+                    vec![target, self.expression(value)?],
+                )))
+            }
+            Statement::Fence { ordering } => {
+                let ord = ordering_node(*ordering);
+                statement(call(scoped(&["std", "sync", "atomic", "fence"]), vec![ord]))
+            }
+            Statement::MapInsert { map, key, value } => statement(method(
+                self.expression(map)?,
+                "insert",
+                vec![self.expression(key)?, self.expression(value)?],
+            )),
+            Statement::SetInsert { set, value } => statement(method(
+                self.expression(set)?,
+                "insert",
+                vec![self.expression(value)?],
+            )),
+                Statement::ContainerRemove { container, key } => statement(method(
+                self.expression(container)?,
+                "remove",
+                vec![S::node(
+                    "reference_expression",
+                    vec![tok("&"), self.expression(key)?.at("value")],
+                )],
+            )),
+            Statement::Select { .. } => {
+                bail!("concurrent select requires an async/channel runtime in Rust")
+            }
+            _ => unreachable!("dispatched from statement"),
         })
     }
 
@@ -862,6 +1156,14 @@ impl<'a> Lowerer<'a> {
                         magnitude
                     }
                 }
+                Literal::Char(c) => S::leaf("char_literal", format!("{c:?}")),
+                Literal::String(s) => call(
+                    scoped(&["String", "from"]),
+                    vec![S::node(
+                        "string_literal",
+                        vec![tok("\""), S::leaf("string_content", s.escape_default().to_string()), tok("\"")],
+                    )],
+                ),
                 other => bail!("literal {other:?} has no Rust form in this lowering"),
             },
             // The system's constant, as the type the program reads it as.
@@ -910,7 +1212,6 @@ impl<'a> Lowerer<'a> {
             | K::Tuple { .. }
             | K::Function { .. }
             | K::Invoke { .. }
-            | K::Conditional { .. }
             | K::Slice { .. }
             | K::Import { .. }
             | K::Namespace { .. }
@@ -1216,8 +1517,653 @@ impl<'a> Lowerer<'a> {
                     decoded
                 }
             }
+            K::Conditional { .. }
+            | K::CheckedBinary { .. }
+            | K::CheckedUnary { .. }
+            | K::Variant { .. }
+            | K::Some { .. }
+            | K::None { .. }
+            | K::Closure { .. }
+            | K::CallValue { .. }
+            | K::Share { .. }
+            | K::CloneRef { .. }
+            | K::Downgrade { .. }
+            | K::Upgrade { .. }
+            | K::CellNew { .. }
+            | K::CellGet { .. }
+            | K::CellSet { .. }
+            | K::VolatileLoad { .. }
+            | K::Await { .. }
+            | K::Join { .. }
+            | K::TypedTuple { .. }
+            | K::TypedMap { .. }
+            | K::SetLiteral { .. }
+            | K::MapGet { .. }
+            | K::MapContains { .. }
+            | K::ContainerLen { .. }
+            | K::IsInstance { .. }
+            | K::Downcast { .. }
+            | K::Yield { .. }
+            | K::Atomic { .. }
+            | K::Spawn { .. }
+            | K::ChannelNew { .. }
+            | K::Send { .. }
+            | K::Receive { .. } => self.extended_expression(e)?,
         })
     }
+
+    #[inline(never)]
+    fn extended_expression(&self, e: &Expression) -> Result<S> {
+        Ok(match &e.kind {
+            K::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => S::node(
+                "if_expression",
+                vec![
+                    tok("if"),
+                    self.expression(condition)?.at("condition"),
+                    block(vec![self.expression(then_value)?]).at("consequence"),
+                    S::node(
+                        "else_clause",
+                        vec![tok("else"), block(vec![self.expression(else_value)?])],
+                    )
+                    .at("alternative"),
+                ],
+            ),
+            K::CheckedBinary {
+                op,
+                left,
+                right,
+                mode,
+                ..
+            } => {
+                let l = self.expression(left)?;
+                let r = self.expression(right)?;
+                let op_name = match op {
+                    BinaryOp::Add => "add",
+                    BinaryOp::Subtract => "sub",
+                    BinaryOp::Multiply => "mul",
+                    BinaryOp::Divide => "div",
+                    BinaryOp::Remainder => "rem",
+                    BinaryOp::ShiftLeft => "shl",
+                    BinaryOp::ShiftRight => "shr",
+                    _ => bail!("unsupported checked binary op {op:?}"),
+                };
+                match mode {
+                    uast_semantic::ArithmeticMode::Wrapping
+                    | uast_semantic::ArithmeticMode::UndefinedOnOverflow => {
+                        method(l, &format!("wrapping_{op_name}"), vec![r])
+                    }
+                    uast_semantic::ArithmeticMode::Checked => {
+                        method(l, &format!("checked_{op_name}"), vec![r])
+                    }
+                    uast_semantic::ArithmeticMode::Saturating => {
+                        method(l, &format!("saturating_{op_name}"), vec![r])
+                    }
+                    uast_semantic::ArithmeticMode::Trapping => method(
+                        method(l, &format!("checked_{op_name}"), vec![r]),
+                        "expect",
+                        vec![S::node(
+                            "string_literal",
+                            vec![tok("\""), S::leaf("string_content", "arithmetic overflow"), tok("\"")],
+                        )],
+                    ),
+                }
+            }
+            K::CheckedUnary {
+                op, operand: x, mode, ..
+            } => {
+                let x = self.expression(x)?;
+                if *op != UnaryOp::Negate {
+                    bail!("unsupported checked unary op {op:?}");
+                }
+                match mode {
+                    uast_semantic::ArithmeticMode::Wrapping
+                    | uast_semantic::ArithmeticMode::UndefinedOnOverflow => {
+                        method(x, "wrapping_neg", vec![])
+                    }
+                    uast_semantic::ArithmeticMode::Checked => method(x, "checked_neg", vec![]),
+                    uast_semantic::ArithmeticMode::Saturating => {
+                        method(x, "saturating_neg", vec![])
+                    }
+                    uast_semantic::ArithmeticMode::Trapping => method(
+                        method(x, "checked_neg", vec![]),
+                        "expect",
+                        vec![S::node(
+                            "string_literal",
+                            vec![tok("\""), S::leaf("string_content", "arithmetic overflow"), tok("\"")],
+                        )],
+                    ),
+                }
+            }
+            K::Variant {
+                value_type,
+                variant,
+                fields,
+            } => {
+                let ValueType::Aggregate(id) = *value_type else {
+                    bail!("variant requires an Enum aggregate type");
+                };
+                let enum_name = self.names.types[id.0 as usize]
+                    .clone()
+                    .context("enum name")?;
+                let vname = self.names.identifier(variant)?;
+                if fields.is_empty() {
+                    scoped(&[&enum_name, &vname])
+                } else {
+                    let path = scoped_type(&[&enum_name, &vname]);
+                    let mut body = vec![tok("{")];
+                    for (i, (fname, fexpr)) in fields.iter().enumerate() {
+                        if i > 0 {
+                            body.push(tok(","));
+                        }
+                        body.push(S::node(
+                            "field_initializer",
+                            vec![
+                                S::leaf("field_identifier", self.names.identifier(fname)?)
+                                    .at("field"),
+                                tok(":"),
+                                self.expression(fexpr)?.at("value"),
+                            ],
+                        ));
+                    }
+                    body.push(tok("}"));
+                    S::node(
+                        "struct_expression",
+                        vec![
+                            path.at("name"),
+                            S::node("field_initializer_list", body).at("body"),
+                        ],
+                    )
+                }
+            }
+            K::Some { value, .. } => call(S::leaf("identifier", "Some"), vec![self.expression(value)?]),
+            K::None { .. } => S::leaf("identifier", "None"),
+            K::Closure {
+                function,
+                value_type,
+                captures,
+            } => {
+                let f = self
+                    .signatures
+                    .get(function.as_str())
+                    .with_context(|| format!("unknown closure function `{function}`"))?;
+                let fn_ident = self.names.ident(function)?;
+                let is_plain = matches!(
+                    *value_type,
+                    ValueType::Aggregate(id) | ValueType::Reference(id)
+                        if matches!(
+                            self.definition(id)?,
+                            TypeDefinition::Function { capture: uast_semantic::CaptureKind::None, .. }
+                        )
+                );
+                if captures.is_empty() && is_plain {
+                    fn_ident
+                } else {
+                    let mut params = vec![tok("|")];
+                    let mut args = vec![];
+                    for (i, p) in f.parameters.iter().enumerate() {
+                        if i > 0 {
+                            params.push(tok(","));
+                        }
+                        let pid = self.names.ident(&p.name)?;
+                        params.push(pid.clone());
+                        args.push(pid);
+                    }
+                    params.push(tok("|"));
+                    let closure = S::node(
+                        "closure_expression",
+                        vec![
+                            tok("move"),
+                            S::node("closure_parameters", params),
+                            call(fn_ident, args),
+                        ],
+                    );
+                    call(scoped(&["Box", "new"]), vec![closure])
+                }
+            }
+            K::CallValue { callee, arguments } => {
+                let target = operand(self.expression(callee)?);
+                let args = arguments
+                    .iter()
+                    .map(|a| self.expression(a))
+                    .collect::<Result<Vec<_>>>()?;
+                call(target, args)
+            }
+            K::Share { value, value_type } => {
+                let v = self.expression(value)?;
+                match self.access(*value_type)? {
+                    Some((_, uast_semantic::Hold::Shared { atomic: true }, _)) => {
+                        call(scoped(&["std", "sync", "Arc", "new"]), vec![v])
+                    }
+                    Some((_, uast_semantic::Hold::Shared { atomic: false }, _)) => {
+                        call(scoped(&["std", "rc", "Rc", "new"]), vec![v])
+                    }
+                    Some((_, uast_semantic::Hold::Managed, _)) => call(
+                        scoped(&["std", "rc", "Rc", "new"]),
+                        vec![call(scoped(&["std", "cell", "RefCell", "new"]), vec![v])],
+                    ),
+                    _ => bail!("Share requires a Shared or Managed access type"),
+                }
+            }
+            K::CloneRef { reference } => method(self.expression(reference)?, "clone", vec![]),
+            K::Downgrade {
+                reference,
+                value_type,
+            } => {
+                let r = S::node(
+                    "reference_expression",
+                    vec![tok("&"), self.expression(reference)?.at("value")],
+                );
+                match self.access(*value_type)? {
+                    Some((_, uast_semantic::Hold::Weak { atomic: true }, _)) => {
+                        call(scoped(&["std", "sync", "Arc", "downgrade"]), vec![r])
+                    }
+                    _ => call(scoped(&["std", "rc", "Rc", "downgrade"]), vec![r]),
+                }
+            }
+            K::Upgrade { reference, .. } => method(self.expression(reference)?, "upgrade", vec![]),
+            K::CellNew { value, value_type } => {
+                let v = self.expression(value)?;
+                let kind = match *value_type {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::Cell { kind, .. } => *kind,
+                        _ => bail!("{value_type:?} is not a Cell"),
+                    },
+                    _ => bail!("{value_type:?} is not a Cell"),
+                };
+                let ctor = match kind {
+                    uast_semantic::CellKind::Copy => scoped(&["std", "cell", "Cell", "new"]),
+                    uast_semantic::CellKind::RuntimeChecked => {
+                        scoped(&["std", "cell", "RefCell", "new"])
+                    }
+                    uast_semantic::CellKind::Mutex | uast_semantic::CellKind::Atomic => {
+                        scoped(&["std", "sync", "Mutex", "new"])
+                    }
+                    uast_semantic::CellKind::RwLock => scoped(&["std", "sync", "RwLock", "new"]),
+                };
+                call(ctor, vec![v])
+            }
+            K::CellGet { cell } => {
+                let cty = self.type_of(cell)?;
+                let cell_ty = match cty {
+                    ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::Access { target, .. } => *target,
+                        _ => cty,
+                    },
+                    other => other,
+                };
+                let kind = match cell_ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::Cell { kind, .. } => *kind,
+                        _ => bail!("{cty:?} is not a Cell"),
+                    },
+                    _ => bail!("{cty:?} is not a Cell"),
+                };
+                let c = self.expression(cell)?;
+                match kind {
+                    uast_semantic::CellKind::Copy => method(c, "get", vec![]),
+                    uast_semantic::CellKind::RuntimeChecked => {
+                        method(method(c, "borrow", vec![]), "clone", vec![])
+                    }
+                    uast_semantic::CellKind::Mutex | uast_semantic::CellKind::Atomic => method(
+                        method(method(c, "lock", vec![]), "unwrap", vec![]),
+                        "clone",
+                        vec![],
+                    ),
+                    uast_semantic::CellKind::RwLock => method(
+                        method(method(c, "read", vec![]), "unwrap", vec![]),
+                        "clone",
+                        vec![],
+                    ),
+                }
+            }
+            K::CellSet { cell, value } => {
+                let cty = self.type_of(cell)?;
+                let cell_ty = match cty {
+                    ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::Access { target, .. } => *target,
+                        _ => cty,
+                    },
+                    other => other,
+                };
+                let kind = match cell_ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::Cell { kind, .. } => *kind,
+                        _ => bail!("{cty:?} is not a Cell"),
+                    },
+                    _ => bail!("{cty:?} is not a Cell"),
+                };
+                let c = self.expression(cell)?;
+                let v = self.expression(value)?;
+                match kind {
+                    uast_semantic::CellKind::Copy => method(c, "set", vec![v]),
+                    uast_semantic::CellKind::RuntimeChecked => block(vec![statement(S::node(
+                        "assignment_expression",
+                        vec![
+                            S::node("unary_expression", vec![tok("*"), method(c, "borrow_mut", vec![])])
+                                .at("left"),
+                            tok("="),
+                            v.at("right"),
+                        ],
+                    ))]),
+                    uast_semantic::CellKind::Mutex | uast_semantic::CellKind::Atomic => {
+                        block(vec![statement(S::node(
+                            "assignment_expression",
+                            vec![
+                                S::node(
+                                    "unary_expression",
+                                    vec![tok("*"), method(method(c, "lock", vec![]), "unwrap", vec![])],
+                                )
+                                .at("left"),
+                                tok("="),
+                                v.at("right"),
+                            ],
+                        ))])
+                    }
+                    uast_semantic::CellKind::RwLock => block(vec![statement(S::node(
+                        "assignment_expression",
+                        vec![
+                            S::node(
+                                "unary_expression",
+                                vec![tok("*"), method(method(c, "write", vec![]), "unwrap", vec![])],
+                            )
+                            .at("left"),
+                            tok("="),
+                            v.at("right"),
+                        ],
+                    ))]),
+                }
+            }
+            K::VolatileLoad {
+                value_type,
+                address,
+                ..
+            } => {
+                let target =
+                    super::aggregates::cast_pointer(self.expression(address)?, self.ty(*value_type)?);
+                unsafe_block(call(
+                    scoped(&["std", "ptr", "read_volatile"]),
+                    vec![target],
+                ))
+            }
+            K::Await { future } => S::node(
+                "await_expression",
+                vec![operand(self.expression(future)?), tok("."), tok("await")],
+            ),
+            K::Join { handle } => method(method(self.expression(handle)?, "join", vec![]), "unwrap", vec![]),
+            K::TypedTuple { elements, .. } => {
+                let mut children = vec![tok("(")];
+                for (i, el) in elements.iter().enumerate() {
+                    if i > 0 {
+                        children.push(tok(","));
+                    }
+                    children.push(self.expression(el)?);
+                }
+                if elements.len() == 1 {
+                    children.push(tok(","));
+                }
+                children.push(tok(")"));
+                S::node("tuple_expression", children)
+            }
+            K::TypedMap {
+                value_type,
+                entries,
+            } => {
+                let ordered = matches!(
+                    *value_type,
+                    ValueType::Aggregate(id) | ValueType::Reference(id)
+                        if matches!(self.definition(id)?, TypeDefinition::Mapping { ordered: true, .. })
+                );
+                let path = if ordered {
+                    scoped(&["std", "collections", "BTreeMap", "from"])
+                } else {
+                    scoped(&["std", "collections", "HashMap", "from"])
+                };
+                let mut elems = vec![tok("[")];
+                for (i, (k, v)) in entries.iter().enumerate() {
+                    if i > 0 {
+                        elems.push(tok(","));
+                    }
+                    elems.push(S::node(
+                        "tuple_expression",
+                        vec![
+                            tok("("),
+                            self.expression(k)?,
+                            tok(","),
+                            self.expression(v)?,
+                            tok(")"),
+                        ],
+                    ));
+                }
+                elems.push(tok("]"));
+                call(path, vec![S::node("array_expression", elems)])
+            }
+            K::SetLiteral {
+                value_type,
+                elements,
+            } => {
+                let ordered = matches!(
+                    *value_type,
+                    ValueType::Aggregate(id) | ValueType::Reference(id)
+                        if matches!(self.definition(id)?, TypeDefinition::Set { ordered: true, .. })
+                );
+                let path = if ordered {
+                    scoped(&["std", "collections", "BTreeSet", "from"])
+                } else {
+                    scoped(&["std", "collections", "HashSet", "from"])
+                };
+                let mut elems = vec![tok("[")];
+                for (i, el) in elements.iter().enumerate() {
+                    if i > 0 {
+                        elems.push(tok(","));
+                    }
+                    elems.push(self.expression(el)?);
+                }
+                elems.push(tok("]"));
+                call(path, vec![S::node("array_expression", elems)])
+            }
+            K::MapGet { map, key, .. } => method(
+                method(
+                    self.expression(map)?,
+                    "get",
+                    vec![S::node(
+                        "reference_expression",
+                        vec![tok("&"), self.expression(key)?.at("value")],
+                    )],
+                ),
+                "cloned",
+                vec![],
+            ),
+            K::MapContains { container, key } => {
+                let cty = self.type_of(container)?;
+                let method_name = match cty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id)
+                        if matches!(self.definition(id)?, TypeDefinition::Mapping { .. }) =>
+                    {
+                        "contains_key"
+                    }
+                    _ => "contains",
+                };
+                method(
+                    self.expression(container)?,
+                    method_name,
+                    vec![S::node(
+                        "reference_expression",
+                        vec![tok("&"), self.expression(key)?.at("value")],
+                    )],
+                )
+            }
+            K::ContainerLen {
+                container,
+                value_type,
+            } => cast(
+                method(self.expression(container)?, "len", vec![]),
+                self.ty(*value_type)?,
+            ),
+            K::IsInstance { .. }
+            | K::Downcast { .. }
+            | K::Yield { .. }
+            | K::Atomic { .. }
+            | K::Spawn { .. }
+            | K::ChannelNew { .. }
+            | K::Send { .. }
+            | K::Receive { .. } => {
+                bail!("expression {:?} requires target runtime support in crate lowering", e.kind)
+            }
+            _ => unreachable!("dispatched from expression"),
+        })
+    }
+
+    fn render_pattern(&mut self, pattern: &uast_semantic::Pattern, ty: ValueType) -> Result<S> {
+        use uast_semantic::Pattern as P;
+        Ok(match pattern {
+            P::Wildcard => tok("_"),
+            P::Binding(name) => {
+                self.scopes
+                    .last_mut()
+                    .context("scope")?
+                    .insert(name.clone(), ty);
+                self.names.ident(name)?
+            }
+            P::Literal(lit) => self.expression(&Expression::new(
+                K::Literal(lit.clone()),
+                uast_core::Span::EMPTY,
+            ))?,
+            P::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let s = self.expression(&Expression::new(
+                    K::Literal(start.clone()),
+                    uast_core::Span::EMPTY,
+                ))?;
+                let e = self.expression(&Expression::new(
+                    K::Literal(end.clone()),
+                    uast_core::Span::EMPTY,
+                ))?;
+                let op = if *inclusive { "..=" } else { ".." };
+                S::node("range_pattern", vec![s, tok(op), e])
+            }
+            P::Variant { variant, bindings } => {
+                let ValueType::Aggregate(id) = ty else {
+                    bail!("variant pattern requires an Enum type");
+                };
+                let enum_name = self.names.types[id.0 as usize]
+                    .clone()
+                    .context("enum name")?;
+                let vname = self.names.identifier(variant)?;
+                let path = scoped(&[&enum_name, &vname]);
+                let vfields = match self.definition(id)? {
+                    TypeDefinition::Enum { variants, .. } => variants
+                        .iter()
+                        .find(|v| v.name == *variant)
+                        .map(|v| v.fields.clone())
+                        .unwrap_or_default(),
+                    _ => vec![],
+                };
+                if bindings.is_empty() && vfields.is_empty() {
+                    path
+                } else {
+                    let path = scoped_type(&[&enum_name, &vname]);
+                    let mut parts = vec![path.at("type"), tok("{")];
+                    for (i, (fname, subpat)) in bindings.iter().enumerate() {
+                        if i > 0 {
+                            parts.push(tok(","));
+                        }
+                        let fty = vfields
+                            .iter()
+                            .find(|f| f.name == *fname)
+                            .map(|f| f.value_type)
+                            .unwrap_or(ValueType::Unit);
+                        let sub = self.render_pattern(subpat, fty)?;
+                        parts.push(S::node(
+                            "field_pattern",
+                            vec![
+                                S::leaf("field_identifier", self.names.identifier(fname)?)
+                                    .at("name"),
+                                tok(":"),
+                                sub.at("pattern"),
+                            ],
+                        ));
+                    }
+                    if bindings.len() < vfields.len() {
+                        if !bindings.is_empty() {
+                            parts.push(tok(","));
+                        }
+                        parts.push(S::node("remaining_field_pattern", vec![tok("..")]));
+                    }
+                    parts.push(tok("}"));
+                    S::node("struct_pattern", parts)
+                }
+            }
+            P::Some(inner) => {
+                let inner_ty = match ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::Optional { value } => *value,
+                        _ => ValueType::Unit,
+                    },
+                    _ => ValueType::Unit,
+                };
+                S::node(
+                    "tuple_struct_pattern",
+                    vec![
+                        S::leaf("identifier", "Some").at("type"),
+                        tok("("),
+                        self.render_pattern(inner, inner_ty)?,
+                        tok(")"),
+                    ],
+                )
+            }
+            P::None => S::leaf("identifier", "None"),
+            P::Tuple(pats) => {
+                let elems = match ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                        TypeDefinition::Tuple { elements } => elements.clone(),
+                        _ => vec![],
+                    },
+                    _ => vec![],
+                };
+                let mut children = vec![tok("(")];
+                for (i, p) in pats.iter().enumerate() {
+                    if i > 0 {
+                        children.push(tok(","));
+                    }
+                    let ety = elems.get(i).copied().unwrap_or(ValueType::Unit);
+                    children.push(self.render_pattern(p, ety)?);
+                }
+                if pats.len() == 1 {
+                    children.push(tok(","));
+                }
+                children.push(tok(")"));
+                S::node("tuple_pattern", children)
+            }
+            P::Or(pats) => {
+                let mut children = vec![];
+                for (i, p) in pats.iter().enumerate() {
+                    if i > 0 {
+                        children.push(tok("|"));
+                    }
+                    children.push(self.render_pattern(p, ty)?);
+                }
+                S::node("or_pattern", children)
+            }
+        })
+    }
+}
+
+fn ordering_node(ordering: uast_semantic::MemoryOrdering) -> S {
+    let name = match ordering {
+        uast_semantic::MemoryOrdering::Relaxed => "Relaxed",
+        uast_semantic::MemoryOrdering::Acquire => "Acquire",
+        uast_semantic::MemoryOrdering::Release => "Release",
+        uast_semantic::MemoryOrdering::AcqRel => "AcqRel",
+        uast_semantic::MemoryOrdering::SeqCst => "SeqCst",
+    };
+    scoped(&["std", "sync", "atomic", "Ordering", name])
 }
 
 /// `extern "C"`.

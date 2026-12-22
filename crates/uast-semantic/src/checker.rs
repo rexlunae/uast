@@ -51,6 +51,12 @@ struct Checker<'a> {
     /// The records with a finalizer, and the types that hold an owner,
     /// read once.
     owners: crate::Owners,
+    /// Effects of the function currently being checked.
+    current_effects: FunctionEffects,
+    /// Number of generic type parameters currently in scope.
+    current_type_params: usize,
+    /// Whether currently inside a `Defer` block (which may not `Return`).
+    in_defer: bool,
 }
 pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let c = checked(program);
@@ -90,6 +96,9 @@ fn checked(program: &Program) -> Checker<'_> {
         faulted: BTreeSet::new(),
         defined: HashMap::new(),
         owners: crate::Owners::new(program),
+        current_effects: FunctionEffects::default(),
+        current_type_params: 0,
+        in_defer: false,
     };
     for f in &program.functions {
         c.defined.entry(f.name.as_str()).or_insert(f);
@@ -106,10 +115,15 @@ fn checked(program: &Program) -> Checker<'_> {
     }
     for (index, f) in program.functions.iter().enumerate() {
         c.within = CheckedIn::Function(index);
+        c.current_type_params = program
+            .function_meta
+            .get(&f.name)
+            .map_or(0, |m| m.type_parameters.len());
         for p in &f.parameters {
             c.check_type(p.value_type, p.span);
         }
         c.check_type(f.return_type, f.span);
+        c.current_type_params = 0;
     }
     c.within = CheckedIn::Elsewhere;
     c.members();
@@ -145,6 +159,7 @@ fn checked(program: &Program) -> Checker<'_> {
         }
     }
     c.types();
+    c.check_modules_and_meta();
     c.within = CheckedIn::Elsewhere;
     c.implementations();
     c.within = CheckedIn::Elsewhere;
@@ -172,7 +187,11 @@ fn checked(program: &Program) -> Checker<'_> {
         .collect();
     for g in &program.globals {
         c.expect(&g.value, g.value_type);
-        if !constant(&g.value, true, &named) {
+        let runtime_init = program
+            .global_meta
+            .get(&g.name)
+            .is_some_and(|m| matches!(m.init_order, GlobalInit::Runtime { .. }));
+        if !runtime_init && !constant(&g.value, true, &named) {
             c.error(
                 g.value.span,
                 &format!("the initial value of global {:?} is not a constant", g.name),
@@ -184,6 +203,9 @@ fn checked(program: &Program) -> Checker<'_> {
     }
     for (index, f) in program.functions.iter().enumerate() {
         c.within = CheckedIn::Function(index);
+        let meta = program.function_meta.get(&f.name);
+        c.current_effects = meta.map_or_else(FunctionEffects::default, |m| m.effects);
+        c.current_type_params = meta.map_or(0, |m| m.type_parameters.len());
         c.collect_labels(&f.body, f.span);
         c.scopes.push(HashMap::new());
         for p in &f.parameters {
@@ -193,10 +215,16 @@ fn checked(program: &Program) -> Checker<'_> {
             }
         }
         c.block(&f.body, Some(f.return_type), false);
-        if f.return_type != ValueType::Unit && FallThrough::falls_off(&f.body) {
+        if f.return_type != ValueType::Unit
+            && !c.current_effects.no_return
+            && f.return_type != ValueType::Never
+            && FallThrough::falls_off(&f.body)
+        {
             c.error(f.span, "not all paths return a value");
         }
         c.scopes.pop();
+        c.current_effects = FunctionEffects::default();
+        c.current_type_params = 0;
     }
     c.within = CheckedIn::Body;
     c.collect_labels(&program.body, Span::EMPTY);
@@ -221,15 +249,48 @@ impl<'a> Checker<'a> {
             ValueType::Vector { lanes, bits, .. } if lanes == 0 || bits == 0 => {
                 self.error(span, "a vector has at least one lane of at least one bit");
             }
+            ValueType::FloatVector { lanes, .. } if lanes == 0 || !lanes.is_power_of_two() => {
+                self.error(
+                    span,
+                    "a float vector has a positive power-of-two number of lanes",
+                );
+            }
+            ValueType::Decimal { precision, scale } if precision == 0 || scale > precision => {
+                self.error(
+                    span,
+                    "a decimal requires positive precision and scale <= precision",
+                );
+            }
+            ValueType::TypeParam(idx) if usize::from(idx) >= self.current_type_params => {
+                self.error(
+                    span,
+                    &format!("type parameter T{idx} is not declared in scope"),
+                );
+            }
             ValueType::Aggregate(id)
                 if !matches!(
                     self.program.definition(id),
-                    Some(TypeDefinition::Record { .. } | TypeDefinition::Array { .. })
+                    Some(
+                        TypeDefinition::Record { .. }
+                            | TypeDefinition::Array { .. }
+                            | TypeDefinition::Enum { .. }
+                            | TypeDefinition::Optional { .. }
+                            | TypeDefinition::Tuple { .. }
+                            | TypeDefinition::Mapping { .. }
+                            | TypeDefinition::Set { .. }
+                            | TypeDefinition::Function { .. }
+                            | TypeDefinition::Cell { .. }
+                            | TypeDefinition::Future { .. }
+                            | TypeDefinition::Generator { .. }
+                            | TypeDefinition::Channel { .. }
+                            | TypeDefinition::ThreadHandle { .. }
+                            | TypeDefinition::GenericInstance { .. }
+                    )
                 ) =>
             {
                 self.error(
                     span,
-                    &format!("type {} is not a defined record or array", id.0),
+                    &format!("type {} is not a defined record or array or value aggregate", id.0),
                 );
             }
             ValueType::Reference(id)
@@ -239,15 +300,120 @@ impl<'a> Checker<'a> {
                         TypeDefinition::Object { .. }
                             | TypeDefinition::List { .. }
                             | TypeDefinition::Access { .. }
+                            | TypeDefinition::Mapping { .. }
+                            | TypeDefinition::Set { .. }
+                            | TypeDefinition::Function { .. }
+                            | TypeDefinition::Future { .. }
+                            | TypeDefinition::Generator { .. }
+                            | TypeDefinition::Channel { .. }
+                            | TypeDefinition::ThreadHandle { .. }
+                            | TypeDefinition::GenericInstance { .. }
                     )
                 ) =>
             {
                 self.error(
                     span,
-                    &format!("type {} is not a defined object, list or access", id.0),
+                    &format!("type {} is not a defined referenceable type", id.0),
                 );
             }
             _ => {}
+        }
+    }
+    /// Validates `Program::modules` and per-item metadata tables (`type_meta`,
+    /// `function_meta`, `global_meta`, `declaration_meta`).
+    fn check_modules_and_meta(&mut self) {
+        let mod_count = self.program.modules.len();
+        for (idx, m) in self.program.modules.iter().enumerate() {
+            if m.name.is_empty() {
+                self.error(Span::EMPTY, "module name must not be empty");
+            }
+            if let Some(parent) = m.parent {
+                if parent.0 as usize >= mod_count {
+                    self.error(
+                        Span::EMPTY,
+                        &format!("module {:?} references unknown parent {}", m.name, parent.0),
+                    );
+                } else {
+                    // Check for parent cycles.
+                    let mut cur = Some(parent);
+                    let mut steps = 0;
+                    while let Some(pid) = cur {
+                        if pid.0 as usize == idx || steps > mod_count {
+                            self.error(
+                                Span::EMPTY,
+                                &format!("module {:?} has a cyclic parent chain", m.name),
+                            );
+                            break;
+                        }
+                        steps += 1;
+                        cur = self.program.modules.get(pid.0 as usize).and_then(|pm| pm.parent);
+                    }
+                }
+            }
+            for imp in &m.imports {
+                if let Some(src) = imp.source_module
+                    && src.0 as usize >= mod_count
+                {
+                    self.error(
+                        Span::EMPTY,
+                        &format!("module {:?} imports unknown module {}", m.name, src.0),
+                    );
+                }
+            }
+        }
+        for (&tid, meta) in &self.program.type_meta {
+            if tid.0 as usize >= self.program.types.len() {
+                self.error(Span::EMPTY, &format!("type_meta references unknown type {}", tid.0));
+                continue;
+            }
+            if let Some(mid) = meta.module
+                && mid.0 as usize >= mod_count
+            {
+                self.error(Span::EMPTY, &format!("type {} references unknown module {}", tid.0, mid.0));
+            }
+            for &sup in &meta.super_types {
+                if sup.0 as usize >= self.program.types.len() {
+                    self.error(Span::EMPTY, &format!("type {} has unknown super type {}", tid.0, sup.0));
+                }
+            }
+            for tp in &meta.type_parameters {
+                for &bound in &tp.bounds {
+                    if !matches!(self.program.definition(bound), Some(TypeDefinition::Interface { .. })) {
+                        self.error(Span::EMPTY, &format!("type parameter {:?} bound {} is not an interface", tp.name, bound.0));
+                    }
+                }
+            }
+        }
+        for (name, meta) in &self.program.function_meta {
+            if let Some(mid) = meta.module
+                && mid.0 as usize >= mod_count
+            {
+                self.error(Span::EMPTY, &format!("function {name:?} references unknown module {}", mid.0));
+            }
+            for tp in &meta.type_parameters {
+                for &bound in &tp.bounds {
+                    if !matches!(self.program.definition(bound), Some(TypeDefinition::Interface { .. })) {
+                        self.error(Span::EMPTY, &format!("function {name:?} type parameter {:?} bound {} is not an interface", tp.name, bound.0));
+                    }
+                }
+            }
+            if let Some(yield_ty) = meta.effects.yield_type {
+                self.current_type_params = meta.type_parameters.len();
+                self.check_type(yield_ty, Span::EMPTY);
+                self.current_type_params = 0;
+            }
+            if let Some(throws_ty) = meta.effects.throws {
+                self.current_type_params = meta.type_parameters.len();
+                self.check_type(throws_ty, Span::EMPTY);
+                self.current_type_params = 0;
+            }
+        }
+        for (name, meta) in &self.program.global_meta {
+            if let Some(mid) = meta.module
+                && mid.0 as usize >= mod_count
+            {
+                self.error(Span::EMPTY, &format!("global {name:?} references unknown module {}", mid.0));
+            }
         }
     }
     /// Checks the type definitions: records and objects have distinct names and
@@ -256,7 +422,13 @@ impl<'a> Checker<'a> {
     fn types(&mut self) {
         let mut records = HashSet::new();
         for (index, definition) in self.program.types.iter().enumerate() {
-            self.within = CheckedIn::Type(TypeId(index as u32));
+            let tid = TypeId(index as u32);
+            self.within = CheckedIn::Type(tid);
+            self.current_type_params = self
+                .program
+                .type_meta
+                .get(&tid)
+                .map_or(0, |m| m.type_parameters.len());
             let span = match definition {
                 TypeDefinition::Object { name, fields, span } => {
                     if name.is_empty() || !records.insert(name.as_str()) {
@@ -390,15 +562,11 @@ impl<'a> Checker<'a> {
                     }
                     continue;
                 }
-                TypeDefinition::Access { target, hold, .. }
+                TypeDefinition::Access { target, .. }
                     if self.program.interface(*target).is_some() =>
                 {
-                    if !matches!(hold, Hold::Borrowed { .. }) {
-                        self.error(
-                            Span::EMPTY,
-                            &format!("type {index} owns an interface, which is only borrowed"),
-                        );
-                    }
+                    // Interfaces may be borrowed (&dyn I), owned (Box<dyn I>),
+                    // shared (Rc/Arc<dyn I>), weak, or managed.
                     continue;
                 }
                 TypeDefinition::Access { target, hold, .. } if self.run(*target).is_some() => {
@@ -446,9 +614,125 @@ impl<'a> Checker<'a> {
                     self.check_type(*element, Span::EMPTY);
                     Span::EMPTY
                 }
+                TypeDefinition::Enum {
+                    name,
+                    variants,
+                    discriminant,
+                    span,
+                } => {
+                    if name.is_empty() || !records.insert(name.as_str()) {
+                        self.error(*span, &format!("empty or duplicate enum name {name:?}"));
+                    }
+                    if let Some(disc) = discriminant {
+                        self.check_type(*disc, *span);
+                        if !matches!(disc, ValueType::Fixed { .. } | ValueType::Integer) {
+                            self.error(*span, "an enum discriminant must be an integer type");
+                        }
+                    }
+                    let mut vnames = HashSet::new();
+                    for v in variants {
+                        if v.name.is_empty() || !vnames.insert(v.name.as_str()) {
+                            self.error(
+                                *span,
+                                &format!("empty or duplicate variant {:?} in {name:?}", v.name),
+                            );
+                        }
+                        let mut fnames = HashSet::new();
+                        for f in &v.fields {
+                            self.check_type(f.value_type, *span);
+                            if f.name.is_empty() || !fnames.insert(f.name.as_str()) {
+                                self.error(
+                                    *span,
+                                    &format!(
+                                        "empty or duplicate field {:?} in variant {}::{}",
+                                        f.name, name, v.name
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    continue;
+                }
+                TypeDefinition::Optional { value } => {
+                    self.check_type(*value, Span::EMPTY);
+                    continue;
+                }
+                TypeDefinition::Tuple { elements } => {
+                    for el in elements {
+                        self.check_type(*el, Span::EMPTY);
+                    }
+                    continue;
+                }
+                TypeDefinition::Mapping { key, value, .. } => {
+                    self.check_type(*key, Span::EMPTY);
+                    self.check_type(*value, Span::EMPTY);
+                    continue;
+                }
+                TypeDefinition::Set { element, .. } => {
+                    self.check_type(*element, Span::EMPTY);
+                    continue;
+                }
+                TypeDefinition::Function {
+                    parameters,
+                    return_type,
+                    ..
+                } => {
+                    for p in parameters {
+                        self.check_type(*p, Span::EMPTY);
+                    }
+                    self.check_type(*return_type, Span::EMPTY);
+                    continue;
+                }
+                TypeDefinition::Cell { inner, .. } => {
+                    self.check_type(*inner, Span::EMPTY);
+                    continue;
+                }
+                TypeDefinition::Future { output } => {
+                    self.check_type(*output, Span::EMPTY);
+                    continue;
+                }
+                TypeDefinition::Generator { yielded, returned } => {
+                    self.check_type(*yielded, Span::EMPTY);
+                    self.check_type(*returned, Span::EMPTY);
+                    continue;
+                }
+                TypeDefinition::Channel { element, .. } => {
+                    self.check_type(*element, Span::EMPTY);
+                    continue;
+                }
+                TypeDefinition::ThreadHandle { result } => {
+                    self.check_type(*result, Span::EMPTY);
+                    continue;
+                }
+                TypeDefinition::GenericInstance { base, arguments } => {
+                    if self.program.definition(*base).is_none() {
+                        self.error(
+                            Span::EMPTY,
+                            &format!("generic instance references unknown base type {}", base.0),
+                        );
+                    }
+                    if let Some(meta) = self.program.type_meta.get(base)
+                        && !meta.type_parameters.is_empty()
+                        && meta.type_parameters.len() != arguments.len()
+                    {
+                        self.error(
+                            Span::EMPTY,
+                            &format!(
+                                "generic type {} expects {} arguments, got {}",
+                                base.0,
+                                meta.type_parameters.len(),
+                                arguments.len()
+                            ),
+                        );
+                    }
+                    for arg in arguments {
+                        self.check_type(*arg, Span::EMPTY);
+                    }
+                    continue;
+                }
             };
             let id = TypeId(u32::try_from(index).unwrap_or(u32::MAX));
-            if self.layout(ValueType::Aggregate(id)).is_none() {
+            if self.current_type_params == 0 && self.layout(ValueType::Aggregate(id)).is_none() {
                 self.error(
                     span,
                     &format!(
@@ -458,6 +742,7 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        self.current_type_params = 0;
         // A parameter of a method is named as a parameter of a function
         // is: the method written out passes it on by name to the
         // function that implements it, and a name that something called
@@ -609,6 +894,34 @@ impl<'a> Checker<'a> {
             }
         }
     }
+    /// The element at `index` of a `Tuple`.
+    fn tuple_element(&mut self, ty: ValueType, index: usize, span: Span) -> Option<ValueType> {
+        let elements = match ty {
+            ValueType::Aggregate(id) | ValueType::Reference(id) => match self.program.definition(id)
+            {
+                Some(TypeDefinition::Tuple { elements }) => Some(elements),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(elements) = elements else {
+            self.error(span, &format!("{ty:?} is not a tuple"));
+            return None;
+        };
+        match elements.get(index) {
+            Some(el) => Some(*el),
+            None => {
+                self.error(
+                    span,
+                    &format!(
+                        "tuple index {index} out of bounds for length {}",
+                        elements.len()
+                    ),
+                );
+                None
+            }
+        }
+    }
     /// The type of a place.
     fn place(&mut self, place: &Place, span: Span) -> Option<ValueType> {
         Some(self.place_reached(place, span)?.0)
@@ -625,6 +938,7 @@ impl<'a> Checker<'a> {
                 Projection::Field(name) => self.field(ty, name, span)?,
                 Projection::Index(index) => self.element(ty, index, span)?,
                 Projection::Target => self.access(ty, span)?.0,
+                Projection::TupleIndex(index) => self.tuple_element(ty, *index, span)?,
             };
         }
         if !lent && self.program.interface(ty).is_some() {
@@ -747,6 +1061,13 @@ impl<'a> Checker<'a> {
                     .list(ty)
                     .or_else(|| self.array(ty).map(|(element, _)| element))
                     .or_else(|| self.run(ty)),
+                (
+                    Projection::TupleIndex(idx),
+                    ValueType::Aggregate(id) | ValueType::Reference(id),
+                ) => match self.program.definition(id) {
+                    Some(TypeDefinition::Tuple { elements }) => elements.get(*idx).copied(),
+                    _ => None,
+                },
                 _ => None,
             };
             match next {
@@ -770,7 +1091,33 @@ impl<'a> Checker<'a> {
                         walk(then_body, labels);
                         walk(else_body, labels);
                     }
-                    Statement::While { body, .. } => walk(body, labels),
+                    Statement::While { body, .. }
+                    | Statement::ForEach { body, .. }
+                    | Statement::Defer { body } => walk(body, labels),
+                    Statement::Match { arms, .. } => {
+                        for arm in arms {
+                            walk(&arm.body, labels);
+                        }
+                    }
+                    Statement::TypedTry {
+                        body,
+                        handlers,
+                        finally_body,
+                    } => {
+                        walk(body, labels);
+                        for h in handlers {
+                            walk(&h.body, labels);
+                        }
+                        walk(finally_body, labels);
+                    }
+                    Statement::Select { arms, default_body } => {
+                        for arm in arms {
+                            walk(&arm.body, labels);
+                        }
+                        if let Some(d) = default_body {
+                            walk(d, labels);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -833,11 +1180,154 @@ impl<'a> Checker<'a> {
     fn expect(&mut self, value: &Expression, expected: ValueType) {
         if let Some(actual) = self.expression(value)
             && actual != expected
+            && actual != ValueType::Never
         {
             self.error(
                 value.span,
                 &format!("expected {expected:?}, found {actual:?}"),
             );
+        }
+    }
+    /// Checks a `Pattern` against `scrutinee_ty`, declaring any pattern bindings
+    /// into the current lexical scope.
+    fn check_pattern(&mut self, pattern: &Pattern, scrutinee_ty: ValueType, span: Span) {
+        match pattern {
+            Pattern::Wildcard => {}
+            Pattern::Binding(name) => {
+                self.declare(name, scrutinee_ty, span);
+            }
+            Pattern::Literal(lit) => {
+                let lit_expr = Expression::new(ExpressionKind::Literal(lit.clone()), span);
+                if let Some(lt) = self.expression(&lit_expr)
+                    && lt != scrutinee_ty
+                {
+                    self.error(
+                        span,
+                        &format!("pattern literal {lt:?} does not match scrutinee {scrutinee_ty:?}"),
+                    );
+                }
+            }
+            Pattern::Range { start, end, .. } => {
+                let s_expr = Expression::new(ExpressionKind::Literal(start.clone()), span);
+                let e_expr = Expression::new(ExpressionKind::Literal(end.clone()), span);
+                if let (Some(st), Some(et)) = (self.expression(&s_expr), self.expression(&e_expr))
+                    && (st != scrutinee_ty || et != scrutinee_ty)
+                {
+                    self.error(
+                        span,
+                        &format!(
+                            "range pattern bounds ({st:?}, {et:?}) do not match {scrutinee_ty:?}"
+                        ),
+                    );
+                }
+            }
+            Pattern::Variant { variant, bindings } => {
+                let variants = match scrutinee_ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.program.definition(id) {
+                            Some(TypeDefinition::Enum { variants, .. }) => Some(variants),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let Some(variants) = variants else {
+                    self.error(
+                        span,
+                        &format!(
+                            "variant pattern {variant:?} requires an enum scrutinee, got {scrutinee_ty:?}"
+                        ),
+                    );
+                    return;
+                };
+                let Some(v) = variants.iter().find(|v| v.name == *variant) else {
+                    self.error(span, &format!("unknown variant {variant:?}"));
+                    return;
+                };
+                for (fname, subpat) in bindings {
+                    match v.fields.iter().find(|f| f.name == *fname) {
+                        Some(f) => self.check_pattern(subpat, f.value_type, span),
+                        None => self.error(
+                            span,
+                            &format!("variant {variant:?} has no field {fname:?}"),
+                        ),
+                    }
+                }
+            }
+            Pattern::Some(inner) => {
+                let inner_ty = match scrutinee_ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.program.definition(id) {
+                            Some(TypeDefinition::Optional { value }) => Some(*value),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                match inner_ty {
+                    Some(t) => self.check_pattern(inner, t, span),
+                    None => self.error(
+                        span,
+                        &format!(
+                            "Some pattern requires an Optional scrutinee, got {scrutinee_ty:?}"
+                        ),
+                    ),
+                }
+            }
+            Pattern::None => {
+                let is_opt = matches!(
+                    scrutinee_ty,
+                    ValueType::Aggregate(id) | ValueType::Reference(id)
+                        if matches!(self.program.definition(id), Some(TypeDefinition::Optional { .. }))
+                );
+                if !is_opt {
+                    self.error(
+                        span,
+                        &format!(
+                            "None pattern requires an Optional scrutinee, got {scrutinee_ty:?}"
+                        ),
+                    );
+                }
+            }
+            Pattern::Tuple(pats) => {
+                let elements = match scrutinee_ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.program.definition(id) {
+                            Some(TypeDefinition::Tuple { elements }) => Some(elements),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let Some(elements) = elements else {
+                    self.error(
+                        span,
+                        &format!(
+                            "tuple pattern requires a Tuple scrutinee, got {scrutinee_ty:?}"
+                        ),
+                    );
+                    return;
+                };
+                if elements.len() != pats.len() {
+                    self.error(
+                        span,
+                        &format!(
+                            "tuple pattern arity {} does not match tuple length {}",
+                            pats.len(),
+                            elements.len()
+                        ),
+                    );
+                    return;
+                }
+                for (p, &el_ty) in pats.iter().zip(elements) {
+                    self.check_pattern(p, el_ty, span);
+                }
+            }
+            Pattern::Or(pats) => {
+                for p in pats {
+                    self.check_pattern(p, scrutinee_ty, span);
+                }
+            }
         }
     }
     fn block(&mut self, body: &[Statement], returns: Option<ValueType>, scoped: bool) {
@@ -935,7 +1425,9 @@ impl<'a> Checker<'a> {
                     self.loops.pop();
                 }
                 Statement::Return { value } => {
-                    if let Some(ty) = returns {
+                    if self.in_defer {
+                        self.error(value.span, "return is not allowed inside a defer block");
+                    } else if let Some(ty) = returns {
                         self.placed = Some(value);
                         self.given = Some(value);
                         self.expect(value, ty);
@@ -980,14 +1472,237 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Statement::Label { .. } => {}
-                Statement::ForEach { .. }
-                | Statement::Try { .. }
+                Statement::ForEach {
+                    name,
+                    iterable,
+                    body,
+                    label,
+                } => {
+                    let elem_ty = self.expression(iterable).and_then(|ty| match ty {
+                        ValueType::String => Some(ValueType::Char),
+                        ValueType::Bytes => Some(ValueType::Fixed {
+                            bits: 8,
+                            signedness: Signedness::Unsigned,
+                        }),
+                        ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                            match self.program.definition(id) {
+                                Some(TypeDefinition::Array { element, .. })
+                                | Some(TypeDefinition::List { element })
+                                | Some(TypeDefinition::Run { element, .. })
+                                | Some(TypeDefinition::Set { element, .. }) => Some(*element),
+                                Some(TypeDefinition::Mapping { key, .. }) => Some(*key),
+                                Some(TypeDefinition::Generator { yielded, .. }) => Some(*yielded),
+                                Some(TypeDefinition::Access { target, .. }) => self.run(*target),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    });
+                    if let Some(elem_ty) = elem_ty {
+                        if label
+                            .as_ref()
+                            .is_some_and(|l| l.is_empty() || self.loops.contains(&Some(l.clone())))
+                        {
+                            self.error(iterable.span, "empty or shadowing loop label");
+                        }
+                        self.loops.push(label.clone());
+                        self.scopes.push(HashMap::new());
+                        self.declare(name, elem_ty, iterable.span);
+                        self.block(body, returns, false);
+                        self.scopes.pop();
+                        self.loops.pop();
+                    } else {
+                        self.error(
+                            iterable.span,
+                            "for-each over a dynamic or non-iterable value has no static types; only an evaluator runs it",
+                        );
+                    }
+                }
+                Statement::Match { scrutinee, arms } => {
+                    let sty = self.expression(scrutinee);
+                    for arm in arms {
+                        self.scopes.push(HashMap::new());
+                        if let Some(sty) = sty {
+                            self.check_pattern(&arm.pattern, sty, scrutinee.span);
+                        }
+                        if let Some(guard) = &arm.guard {
+                            self.expect(guard, ValueType::Boolean);
+                        }
+                        self.block(&arm.body, returns, false);
+                        self.scopes.pop();
+                    }
+                }
+                Statement::Defer { body } => {
+                    let prev = self.in_defer;
+                    self.in_defer = true;
+                    self.block(body, returns, true);
+                    self.in_defer = prev;
+                }
+                Statement::TypedTry {
+                    body,
+                    handlers,
+                    finally_body,
+                } => {
+                    self.block(body, returns, true);
+                    for h in handlers {
+                        self.scopes.push(HashMap::new());
+                        if let Some(ex_ty) = h.exception_type {
+                            self.check_type(ex_ty, Span::EMPTY);
+                            if let Some(name) = &h.name {
+                                self.declare(name, ex_ty, Span::EMPTY);
+                            }
+                        } else if let Some(name) = &h.name {
+                            self.declare(name, ValueType::Dynamic, Span::EMPTY);
+                        }
+                        self.block(&h.body, returns, false);
+                        self.scopes.pop();
+                    }
+                    self.block(finally_body, returns, true);
+                }
+                Statement::TypedRaise { value } => {
+                    self.expression(value);
+                }
+                Statement::VolatileStore {
+                    address,
+                    value,
+                    order,
+                } => {
+                    self.expect(address, ValueType::Pointer);
+                    if let Some(ty) = self.expression(value) {
+                        if !self.storable(ty) {
+                            self.error(value.span, &format!("cannot volatile-store a {ty:?}"));
+                        } else if order.is_some() != wider_than_a_byte(ty) {
+                            self.error(value.span, "byte order stated for one byte, or missing");
+                        }
+                    }
+                }
+                Statement::Fence { .. } => {}
+                Statement::MapInsert { map, key, value } => {
+                    if let Some(ty) = self.expression(map) {
+                        match ty {
+                            ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                                if let Some(TypeDefinition::Mapping {
+                                    key: kt,
+                                    value: vt,
+                                    ..
+                                }) = self.program.definition(id)
+                                {
+                                    let (kt, vt) = (*kt, *vt);
+                                    self.expect(key, kt);
+                                    self.expect(value, vt);
+                                } else {
+                                    self.error(map.span, &format!("{ty:?} is not a mapping"));
+                                    self.expression(key);
+                                    self.expression(value);
+                                }
+                            }
+                            _ => {
+                                self.error(map.span, &format!("{ty:?} is not a mapping"));
+                                self.expression(key);
+                                self.expression(value);
+                            }
+                        }
+                    } else {
+                        self.expression(key);
+                        self.expression(value);
+                    }
+                }
+                Statement::SetInsert { set, value } => {
+                    if let Some(ty) = self.expression(set) {
+                        match ty {
+                            ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                                if let Some(TypeDefinition::Set { element, .. }) =
+                                    self.program.definition(id)
+                                {
+                                    let element = *element;
+                                    self.expect(value, element);
+                                } else {
+                                    self.error(set.span, &format!("{ty:?} is not a set"));
+                                    self.expression(value);
+                                }
+                            }
+                            _ => {
+                                self.error(set.span, &format!("{ty:?} is not a set"));
+                                self.expression(value);
+                            }
+                        }
+                    } else {
+                        self.expression(value);
+                    }
+                }
+                Statement::ContainerRemove { container, key } => {
+                    if let Some(ty) = self.expression(container) {
+                        match ty {
+                            ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                                match self.program.definition(id) {
+                                    Some(TypeDefinition::Mapping { key: kt, .. }) => {
+                                        let kt = *kt;
+                                        self.expect(key, kt);
+                                    }
+                                    Some(TypeDefinition::Set { element, .. }) => {
+                                        let element = *element;
+                                        self.expect(key, element);
+                                    }
+                                    _ => {
+                                        self.error(
+                                            container.span,
+                                            &format!("{ty:?} is not a mapping or set"),
+                                        );
+                                        self.expression(key);
+                                    }
+                                }
+                            }
+                            _ => {
+                                self.error(
+                                    container.span,
+                                    &format!("{ty:?} is not a mapping or set"),
+                                );
+                                self.expression(key);
+                            }
+                        }
+                    } else {
+                        self.expression(key);
+                    }
+                }
+                Statement::Select { arms, default_body } => {
+                    for arm in arms {
+                        let elem = self.expression(&arm.channel).and_then(|ty| match ty {
+                            ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                                match self.program.definition(id) {
+                                    Some(TypeDefinition::Channel { element, .. }) => Some(*element),
+                                    _ => None,
+                                }
+                            }
+                            _ => None,
+                        });
+                        if elem.is_none() {
+                            self.error(arm.channel.span, "select arm requires a channel");
+                        }
+                        if let Some(send_val) = &arm.send_value {
+                            if let Some(el) = elem {
+                                self.expect(send_val, el);
+                            } else {
+                                self.expression(send_val);
+                            }
+                        }
+                        self.scopes.push(HashMap::new());
+                        if let (Some(binding), Some(el)) = (&arm.binding, elem) {
+                            self.declare(binding, el, arm.channel.span);
+                        }
+                        self.block(&arm.body, returns, false);
+                        self.scopes.pop();
+                    }
+                    if let Some(default) = default_body {
+                        self.block(default, returns, true);
+                    }
+                }
+                Statement::Try { .. }
                 | Statement::Raise { .. }
                 | Statement::Remove { .. }
                 | Statement::Spread { .. }
-            | Statement::Unbind { .. } => self.error(
+                | Statement::Unbind { .. } => self.error(
                     Span::EMPTY,
-                    "a dynamic statement (for-each, try, raise, remove, spread) has no static types; only an evaluator runs it",
+                    "a dynamic statement (try, raise, remove, spread, unbind) has no static types; only an evaluator runs it",
                 ),
             }
         }
@@ -1202,9 +1917,32 @@ impl<'a> Checker<'a> {
                 TypeDefinition::Record { fields, .. } | TypeDefinition::Object { fields, .. } => {
                     fields.iter().map(|f| f.value_type).collect()
                 }
+                TypeDefinition::Enum { variants, .. } => variants
+                    .iter()
+                    .flat_map(|v| v.fields.iter().map(|f| f.value_type))
+                    .collect(),
+                TypeDefinition::Tuple { elements } => elements.clone(),
+                TypeDefinition::Mapping { key, value, .. } => vec![*key, *value],
+                TypeDefinition::Optional { value } => vec![*value],
+                TypeDefinition::Cell { inner, .. } => vec![*inner],
                 TypeDefinition::Array { element, .. }
                 | TypeDefinition::Run { element, .. }
-                | TypeDefinition::List { element } => vec![*element],
+                | TypeDefinition::List { element }
+                | TypeDefinition::Set { element, .. }
+                | TypeDefinition::Channel { element, .. } => vec![*element],
+                TypeDefinition::Future { output } => vec![*output],
+                TypeDefinition::Generator { yielded, returned } => vec![*yielded, *returned],
+                TypeDefinition::ThreadHandle { result } => vec![*result],
+                TypeDefinition::Function {
+                    parameters,
+                    return_type,
+                    ..
+                } => {
+                    let mut p = parameters.clone();
+                    p.push(*return_type);
+                    p
+                }
+                TypeDefinition::GenericInstance { arguments, .. } => arguments.clone(),
                 TypeDefinition::Access {
                     target,
                     hold: Hold::Owned,
@@ -1348,6 +2086,24 @@ impl<'a> Checker<'a> {
                         self.error(expression.span, &format!("{value:?} does not fit {ty:?}"));
                     }
                     ty
+                }
+                Literal::Char(_) => T::Char,
+                Literal::Decimal {
+                    value,
+                    precision,
+                    scale,
+                } => {
+                    let s = value.strip_prefix('-').unwrap_or(value);
+                    let valid = !s.is_empty()
+                        && s.split('.').count() <= 2
+                        && s.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+                    if !valid || *precision == 0 || *scale > *precision {
+                        self.error(expression.span, "invalid decimal literal");
+                    }
+                    T::Decimal {
+                        precision: *precision,
+                        scale: *scale,
+                    }
                 }
             }),
             ExpressionKind::Name(name) => {
@@ -1885,12 +2641,882 @@ impl<'a> Checker<'a> {
                 }
                 Some(*value_type)
             }
+            ExpressionKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                self.expect(condition, T::Boolean);
+                let a = self.expression(then_value);
+                let b = self.expression(else_value);
+                match (a, b) {
+                    (Some(T::Never), Some(other)) | (Some(other), Some(T::Never)) => Some(other),
+                    (Some(x), Some(y)) if x == y => Some(x),
+                    (Some(x), Some(y)) => {
+                        self.error(
+                            expression.span,
+                            &format!("conditional branches have different types: {x:?} vs {y:?}"),
+                        );
+                        None
+                    }
+                    _ => None,
+                }
+            }
+            ExpressionKind::Slice {
+                value,
+                start,
+                stop,
+                step,
+            } => {
+                let vty = self.expression(value);
+                for bound in [start, stop, step].into_iter().flatten() {
+                    if let Some(bt) = self.expression(bound)
+                        && !matches!(bt, T::Integer | T::Fixed { .. })
+                    {
+                        self.error(bound.span, "a slice bound is an integer");
+                    }
+                }
+                match vty {
+                    Some(ty @ (T::String | T::Bytes)) => Some(ty),
+                    Some(ty @ T::Reference(id))
+                        if matches!(
+                            self.program.definition(id),
+                            Some(TypeDefinition::List { .. })
+                        ) =>
+                    {
+                        Some(ty)
+                    }
+                    Some(ty @ T::Reference(id))
+                        if matches!(
+                            self.program.definition(id),
+                            Some(TypeDefinition::Access { target, .. }) if self.run(*target).is_some()
+                        ) =>
+                    {
+                        Some(ty)
+                    }
+                    Some(other) => {
+                        self.error(
+                            expression.span,
+                            &format!("cannot slice a {other:?}"),
+                        );
+                        None
+                    }
+                    None => None,
+                }
+            }
+            ExpressionKind::CheckedBinary {
+                op,
+                left,
+                right,
+                mode,
+                result_type,
+            } => {
+                let a = self.expression(left);
+                let b = self.expression(right);
+                let (Some(a), Some(b)) = (a, b) else {
+                    return None;
+                };
+                if a != b || !matches!(a, T::Fixed { .. }) {
+                    self.error(
+                        expression.span,
+                        "checked binary arithmetic requires matching fixed-width integer operands",
+                    );
+                    return None;
+                }
+                if !matches!(
+                    op,
+                    BinaryOp::Add
+                        | BinaryOp::Subtract
+                        | BinaryOp::Multiply
+                        | BinaryOp::Divide
+                        | BinaryOp::Remainder
+                        | BinaryOp::ShiftLeft
+                        | BinaryOp::ShiftRight
+                ) {
+                    self.error(
+                        expression.span,
+                        "checked arithmetic only applies to arithmetic or shift operators",
+                    );
+                    return None;
+                }
+                if *mode == ArithmeticMode::Checked {
+                    let Some(rt) = result_type else {
+                        self.error(
+                            expression.span,
+                            "ArithmeticMode::Checked requires result_type to be an Optional",
+                        );
+                        return None;
+                    };
+                    self.check_type(*rt, expression.span);
+                    let ok = matches!(
+                        *rt,
+                        T::Aggregate(id) | T::Reference(id)
+                            if matches!(self.program.definition(id), Some(TypeDefinition::Optional { value }) if *value == a)
+                    );
+                    if !ok {
+                        self.error(
+                            expression.span,
+                            &format!("checked result_type must be Optional<{a:?}>"),
+                        );
+                    }
+                    Some(*rt)
+                } else {
+                    Some(result_type.unwrap_or(a))
+                }
+            }
+            ExpressionKind::CheckedUnary {
+                op,
+                operand,
+                mode,
+                result_type,
+            } => {
+                let ty = self.expression(operand)?;
+                if !matches!(ty, T::Fixed { .. }) || *op != UnaryOp::Negate {
+                    self.error(
+                        expression.span,
+                        "checked unary arithmetic requires negation of a fixed-width integer",
+                    );
+                    return None;
+                }
+                if *mode == ArithmeticMode::Checked {
+                    let Some(rt) = result_type else {
+                        self.error(
+                            expression.span,
+                            "ArithmeticMode::Checked requires result_type to be an Optional",
+                        );
+                        return None;
+                    };
+                    self.check_type(*rt, expression.span);
+                    Some(*rt)
+                } else {
+                    Some(result_type.unwrap_or(ty))
+                }
+            }
+            ExpressionKind::Variant {
+                value_type,
+                variant,
+                fields,
+            } => {
+                self.check_type(*value_type, expression.span);
+                let declared = match *value_type {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Enum { variants, .. }) => {
+                            variants.iter().find(|v| v.name == *variant)
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(v) = declared else {
+                    self.error(
+                        expression.span,
+                        &format!("{value_type:?} has no variant {variant:?}"),
+                    );
+                    for (_, f) in fields {
+                        self.expression(f);
+                    }
+                    return None;
+                };
+                for (fname, fexpr) in fields {
+                    match v.fields.iter().find(|f| f.name == *fname) {
+                        Some(fd) => self.expect(fexpr, fd.value_type),
+                        None => {
+                            self.error(
+                                fexpr.span,
+                                &format!("variant {variant:?} has no field {fname:?}"),
+                            );
+                            self.expression(fexpr);
+                        }
+                    }
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Some { value_type, value } => {
+                self.check_type(*value_type, expression.span);
+                let inner = match *value_type {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Optional { value }) => Some(*value),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                match inner {
+                    Some(t) => self.expect(value, t),
+                    None => {
+                        self.error(
+                            expression.span,
+                            &format!("{value_type:?} is not an Optional"),
+                        );
+                        self.expression(value);
+                    }
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::None { value_type } => {
+                self.check_type(*value_type, expression.span);
+                let is_opt = matches!(
+                    *value_type,
+                    T::Aggregate(id) | T::Reference(id)
+                        if matches!(self.program.definition(id), Some(TypeDefinition::Optional { .. }))
+                );
+                if !is_opt {
+                    self.error(
+                        expression.span,
+                        &format!("{value_type:?} is not an Optional"),
+                    );
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Closure {
+                function,
+                value_type,
+                captures,
+            } => {
+                self.check_type(*value_type, expression.span);
+                if !self.functions.contains_key(function.as_str()) {
+                    self.error(
+                        expression.span,
+                        &format!("closure references unknown function {function:?}"),
+                    );
+                }
+                let is_fn_ty = matches!(
+                    *value_type,
+                    T::Aggregate(id) | T::Reference(id)
+                        if matches!(self.program.definition(id), Some(TypeDefinition::Function { .. }))
+                );
+                if !is_fn_ty {
+                    self.error(
+                        expression.span,
+                        &format!("{value_type:?} is not a function type"),
+                    );
+                }
+                for cap in captures {
+                    self.lookup(&cap.name, expression.span);
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::CallValue { callee, arguments } => {
+                let cty = self.expression(callee);
+                let sig = cty.and_then(|ty| match ty {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Function {
+                            parameters,
+                            return_type,
+                            variadic,
+                            ..
+                        }) => Some((parameters.clone(), *return_type, *variadic)),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                let Some((params, ret, variadic)) = sig else {
+                    if cty.is_some() {
+                        self.error(callee.span, "callee is not a typed function or closure");
+                    }
+                    for arg in arguments {
+                        self.expression(arg);
+                    }
+                    return None;
+                };
+                if (!variadic && arguments.len() != params.len())
+                    || (variadic && arguments.len() < params.len())
+                {
+                    self.error(
+                        expression.span,
+                        &format!(
+                            "expected {} arguments, got {}",
+                            params.len(),
+                            arguments.len()
+                        ),
+                    );
+                }
+                for (arg, &pt) in arguments.iter().zip(&params) {
+                    self.expect(arg, pt);
+                }
+                for arg in arguments.iter().skip(params.len()) {
+                    self.expression(arg);
+                }
+                Some(ret)
+            }
+            ExpressionKind::Share { value, value_type } => {
+                self.check_type(*value_type, expression.span);
+                match self.access(*value_type, expression.span) {
+                    Some((target, Hold::Shared { .. } | Hold::Managed, _)) => {
+                        self.expect(value, target);
+                    }
+                    _ => {
+                        self.error(
+                            expression.span,
+                            "Share requires a Shared or Managed access reference type",
+                        );
+                        self.expression(value);
+                    }
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::CloneRef { reference } => {
+                let rty = self.expression(reference)?;
+                match self.access(rty, expression.span) {
+                    Some((_, Hold::Shared { .. } | Hold::Weak { .. } | Hold::Managed, _)) => {
+                        Some(rty)
+                    }
+                    _ => {
+                        self.error(
+                            expression.span,
+                            "CloneRef requires a Shared, Weak, or Managed reference",
+                        );
+                        None
+                    }
+                }
+            }
+            ExpressionKind::Downgrade {
+                reference,
+                value_type,
+            } => {
+                self.check_type(*value_type, expression.span);
+                let rty = self.expression(reference);
+                let src = rty.and_then(|t| self.access(t, reference.span));
+                let dst = self.access(*value_type, expression.span);
+                match (src, dst) {
+                    (
+                        Some((st, Hold::Shared { atomic: a1 }, _)),
+                        Some((dt, Hold::Weak { atomic: a2 }, _)),
+                    ) if st == dt && a1 == a2 => {}
+                    _ => {
+                        self.error(
+                            expression.span,
+                            "Downgrade converts a Shared reference to a matching Weak reference",
+                        );
+                    }
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Upgrade {
+                reference,
+                value_type,
+            } => {
+                self.check_type(*value_type, expression.span);
+                let rty = self.expression(reference);
+                let src = rty.and_then(|t| self.access(t, reference.span));
+                let ok = match src {
+                    Some((st, Hold::Weak { atomic }, _)) => match *value_type {
+                        T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                            Some(TypeDefinition::Optional { value }) => {
+                                matches!(
+                                    self.access(*value, expression.span),
+                                    Some((dt, Hold::Shared { atomic: a2 }, _)) if dt == st && a2 == atomic
+                                )
+                            }
+                            Some(TypeDefinition::Access {
+                                target,
+                                hold: Hold::Shared { atomic: a2 },
+                                nullable: true,
+                            }) => *target == st && *a2 == atomic,
+                            _ => false,
+                        },
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                if !ok {
+                    self.error(
+                        expression.span,
+                        "Upgrade converts a Weak reference to a nullable or Optional Shared reference",
+                    );
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::CellNew { value, value_type } => {
+                self.check_type(*value_type, expression.span);
+                let inner = match *value_type {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Cell { inner, .. }) => Some(*inner),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                match inner {
+                    Some(t) => self.expect(value, t),
+                    None => {
+                        self.error(expression.span, &format!("{value_type:?} is not a Cell"));
+                        self.expression(value);
+                    }
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::CellGet { cell } => {
+                let cty = self.expression(cell)?;
+                let cell_ty = match cty {
+                    T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Access { target, .. }) => *target,
+                        _ => cty,
+                    },
+                    other => other,
+                };
+                match cell_ty {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Cell { inner, .. }) => Some(*inner),
+                        _ => {
+                            self.error(cell.span, &format!("{cty:?} is not a Cell"));
+                            None
+                        }
+                    },
+                    _ => {
+                        self.error(cell.span, &format!("{cty:?} is not a Cell"));
+                        None
+                    }
+                }
+            }
+            ExpressionKind::CellSet { cell, value } => {
+                let cty = self.expression(cell);
+                let cell_ty = cty.map(|t| match t {
+                    T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Access { target, .. }) => *target,
+                        _ => t,
+                    },
+                    other => other,
+                });
+                let inner = cell_ty.and_then(|t| match t {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Cell { inner, .. }) => Some(*inner),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                match inner {
+                    Some(t) => self.expect(value, t),
+                    None => {
+                        if cty.is_some() {
+                            self.error(cell.span, "CellSet requires a Cell");
+                        }
+                        self.expression(value);
+                    }
+                }
+                Some(T::Unit)
+            }
+            ExpressionKind::IsInstance { value, target } => {
+                self.expression(value);
+                self.check_type(*target, expression.span);
+                Some(T::Boolean)
+            }
+            ExpressionKind::Downcast {
+                value,
+                target,
+                result_type,
+            } => {
+                self.expression(value);
+                self.check_type(*target, expression.span);
+                self.check_type(*result_type, expression.span);
+                Some(*result_type)
+            }
+            ExpressionKind::Await { future } => {
+                if !self.current_effects.is_async {
+                    self.error(expression.span, "await is only allowed inside an async function");
+                }
+                let fty = self.expression(future)?;
+                match fty {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Future { output }) => Some(*output),
+                        _ => {
+                            self.error(future.span, &format!("{fty:?} is not a Future"));
+                            None
+                        }
+                    },
+                    _ => {
+                        self.error(future.span, &format!("{fty:?} is not a Future"));
+                        None
+                    }
+                }
+            }
+            ExpressionKind::Yield { value } => {
+                if !self.current_effects.is_generator {
+                    self.error(
+                        expression.span,
+                        "yield is only allowed inside a generator function",
+                    );
+                }
+                if let Some(yt) = self.current_effects.yield_type {
+                    self.expect(value, yt);
+                } else {
+                    self.expression(value);
+                }
+                Some(T::Unit)
+            }
+            ExpressionKind::Atomic {
+                op,
+                address,
+                value,
+                expected,
+                ordering: _,
+                failure_ordering,
+                value_type,
+            } => {
+                self.check_type(*value_type, expression.span);
+                self.expect(address, T::Pointer);
+                if matches!(
+                    failure_ordering,
+                    Some(MemoryOrdering::Release | MemoryOrdering::AcqRel)
+                ) {
+                    self.error(
+                        expression.span,
+                        "atomic failure ordering cannot be Release or AcqRel",
+                    );
+                }
+                if !matches!(value_type, T::Fixed { .. } | T::Pointer | T::Boolean) {
+                    self.error(
+                        expression.span,
+                        "atomic operations require a Fixed, Pointer, or Boolean value type",
+                    );
+                }
+                match op {
+                    AtomicOp::Load => {
+                        if value.is_some() || expected.is_some() {
+                            self.error(expression.span, "atomic load takes no value or expected");
+                        }
+                        Some(*value_type)
+                    }
+                    AtomicOp::Store => {
+                        match value {
+                            Some(v) => self.expect(v, *value_type),
+                            None => self.error(expression.span, "atomic store requires a value"),
+                        }
+                        Some(T::Unit)
+                    }
+                    AtomicOp::CompareExchange => {
+                        match expected {
+                            Some(e) => self.expect(e, *value_type),
+                            None => self.error(
+                                expression.span,
+                                "atomic compare-exchange requires an expected value",
+                            ),
+                        }
+                        match value {
+                            Some(v) => self.expect(v, *value_type),
+                            None => self.error(
+                                expression.span,
+                                "atomic compare-exchange requires a new value",
+                            ),
+                        }
+                        Some(*value_type)
+                    }
+                    AtomicOp::Exchange
+                    | AtomicOp::FetchAdd
+                    | AtomicOp::FetchSub
+                    | AtomicOp::FetchAnd
+                    | AtomicOp::FetchOr
+                    | AtomicOp::FetchXor => {
+                        match value {
+                            Some(v) => self.expect(v, *value_type),
+                            None => self.error(expression.span, "atomic RMW requires a value"),
+                        }
+                        Some(*value_type)
+                    }
+                }
+            }
+            ExpressionKind::VolatileLoad {
+                value_type,
+                address,
+                order,
+            } => {
+                self.check_type(*value_type, expression.span);
+                self.expect(address, T::Pointer);
+                if !self.storable(*value_type) {
+                    self.error(
+                        expression.span,
+                        &format!("cannot volatile-load a {value_type:?}"),
+                    );
+                } else if order.is_some() != wider_than_a_byte(*value_type) {
+                    self.error(
+                        expression.span,
+                        "byte order stated for one byte, or missing",
+                    );
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Spawn {
+                callee,
+                arguments,
+                result_type,
+            } => {
+                self.check_type(*result_type, expression.span);
+                let cty = self.expression(callee);
+                let sig = cty.and_then(|ty| match ty {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Function {
+                            parameters,
+                            return_type,
+                            ..
+                        }) => Some((parameters.clone(), *return_type)),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                if let Some((params, ret)) = sig {
+                    if arguments.len() != params.len() {
+                        self.error(expression.span, "spawn argument count mismatch");
+                    }
+                    for (arg, &pt) in arguments.iter().zip(&params) {
+                        self.expect(arg, pt);
+                    }
+                    let handle_ok = matches!(
+                        *result_type,
+                        T::Aggregate(id) | T::Reference(id)
+                            if matches!(self.program.definition(id), Some(TypeDefinition::ThreadHandle { result }) if *result == ret)
+                    );
+                    if !handle_ok {
+                        self.error(
+                            expression.span,
+                            &format!("spawn result_type must be ThreadHandle<{ret:?}>"),
+                        );
+                    }
+                } else {
+                    if cty.is_some() {
+                        self.error(callee.span, "spawn callee must be a typed function or closure");
+                    }
+                    for arg in arguments {
+                        self.expression(arg);
+                    }
+                }
+                Some(*result_type)
+            }
+            ExpressionKind::Join { handle } => {
+                let hty = self.expression(handle)?;
+                match hty {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::ThreadHandle { result }) => Some(*result),
+                        _ => {
+                            self.error(handle.span, &format!("{hty:?} is not a ThreadHandle"));
+                            None
+                        }
+                    },
+                    _ => {
+                        self.error(handle.span, &format!("{hty:?} is not a ThreadHandle"));
+                        None
+                    }
+                }
+            }
+            ExpressionKind::ChannelNew { value_type } => {
+                self.check_type(*value_type, expression.span);
+                let is_ch = matches!(
+                    *value_type,
+                    T::Aggregate(id) | T::Reference(id)
+                        if matches!(self.program.definition(id), Some(TypeDefinition::Channel { .. }))
+                );
+                if !is_ch {
+                    self.error(
+                        expression.span,
+                        &format!("{value_type:?} is not a Channel"),
+                    );
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::Send { channel, value } => {
+                let elem = self.expression(channel).and_then(|ty| match ty {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Channel { element, .. }) => Some(*element),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                match elem {
+                    Some(el) => self.expect(value, el),
+                    None => {
+                        self.error(channel.span, "Send requires a Channel");
+                        self.expression(value);
+                    }
+                }
+                Some(T::Unit)
+            }
+            ExpressionKind::Receive {
+                channel,
+                result_type,
+            } => {
+                self.check_type(*result_type, expression.span);
+                let elem = self.expression(channel).and_then(|ty| match ty {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Channel { element, .. }) => Some(*element),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                if let Some(el) = elem {
+                    let ok = *result_type == el
+                        || matches!(
+                            *result_type,
+                            T::Aggregate(id) | T::Reference(id)
+                                if matches!(self.program.definition(id), Some(TypeDefinition::Optional { value }) if *value == el)
+                        );
+                    if !ok {
+                        self.error(
+                            expression.span,
+                            &format!("Receive result_type must be {el:?} or Optional<{el:?}>"),
+                        );
+                    }
+                } else {
+                    self.error(channel.span, "Receive requires a Channel");
+                }
+                Some(*result_type)
+            }
+            ExpressionKind::TypedTuple {
+                value_type,
+                elements,
+            } => {
+                self.check_type(*value_type, expression.span);
+                let declared = match *value_type {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Tuple { elements }) => Some(elements.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(declared) = declared {
+                    if declared.len() != elements.len() {
+                        self.error(expression.span, "tuple literal length mismatch");
+                    }
+                    for (el, &dt) in elements.iter().zip(&declared) {
+                        self.expect(el, dt);
+                    }
+                } else {
+                    self.error(expression.span, &format!("{value_type:?} is not a Tuple"));
+                    for el in elements {
+                        self.expression(el);
+                    }
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::TypedMap {
+                value_type,
+                entries,
+            } => {
+                self.check_type(*value_type, expression.span);
+                let kv = match *value_type {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Mapping { key, value, .. }) => Some((*key, *value)),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some((kt, vt)) = kv {
+                    for (k, v) in entries {
+                        self.expect(k, kt);
+                        self.expect(v, vt);
+                    }
+                } else {
+                    self.error(expression.span, &format!("{value_type:?} is not a Mapping"));
+                    for (k, v) in entries {
+                        self.expression(k);
+                        self.expression(v);
+                    }
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::SetLiteral {
+                value_type,
+                elements,
+            } => {
+                self.check_type(*value_type, expression.span);
+                let el_ty = match *value_type {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Set { element, .. }) => Some(*element),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(et) = el_ty {
+                    for el in elements {
+                        self.expect(el, et);
+                    }
+                } else {
+                    self.error(expression.span, &format!("{value_type:?} is not a Set"));
+                    for el in elements {
+                        self.expression(el);
+                    }
+                }
+                Some(*value_type)
+            }
+            ExpressionKind::MapGet {
+                map,
+                key,
+                result_type,
+            } => {
+                self.check_type(*result_type, expression.span);
+                let kv = self.expression(map).and_then(|ty| match ty {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Mapping { key, value, .. }) => Some((*key, *value)),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                if let Some((kt, vt)) = kv {
+                    self.expect(key, kt);
+                    let ok = matches!(
+                        *result_type,
+                        T::Aggregate(id) | T::Reference(id)
+                            if matches!(self.program.definition(id), Some(TypeDefinition::Optional { value }) if *value == vt)
+                    );
+                    if !ok {
+                        self.error(
+                            expression.span,
+                            &format!("MapGet result_type must be Optional<{vt:?}>"),
+                        );
+                    }
+                } else {
+                    self.error(map.span, "MapGet requires a Mapping");
+                    self.expression(key);
+                }
+                Some(*result_type)
+            }
+            ExpressionKind::MapContains { container, key } => {
+                let kt = self.expression(container).and_then(|ty| match ty {
+                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
+                        Some(TypeDefinition::Mapping { key, .. }) => Some(*key),
+                        Some(TypeDefinition::Set { element, .. }) => Some(*element),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                match kt {
+                    Some(k) => self.expect(key, k),
+                    None => {
+                        self.error(container.span, "MapContains requires a Mapping or Set");
+                        self.expression(key);
+                    }
+                }
+                Some(T::Boolean)
+            }
+            ExpressionKind::ContainerLen {
+                container,
+                value_type,
+            } => {
+                if let Some(ty) = self.expression(container) {
+                    let ok = matches!(ty, T::String | T::Bytes)
+                        || matches!(
+                            ty,
+                            T::Aggregate(id) | T::Reference(id)
+                                if matches!(
+                                    self.program.definition(id),
+                                    Some(
+                                        TypeDefinition::Mapping { .. }
+                                            | TypeDefinition::Set { .. }
+                                            | TypeDefinition::Tuple { .. }
+                                            | TypeDefinition::List { .. }
+                                            | TypeDefinition::Array { .. }
+                                    )
+                                )
+                        );
+                    if !ok {
+                        self.error(container.span, &format!("{ty:?} has no container length"));
+                    }
+                }
+                if !matches!(value_type, T::Integer | T::Fixed { bits: 1.., .. }) {
+                    self.error(expression.span, "a container length is an integer");
+                }
+                Some(*value_type)
+            }
             ExpressionKind::Map { .. }
             | ExpressionKind::Tuple { .. }
             | ExpressionKind::Function { .. }
             | ExpressionKind::Invoke { .. }
-            | ExpressionKind::Conditional { .. }
-            | ExpressionKind::Slice { .. }
             | ExpressionKind::Import { .. }
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
@@ -1908,7 +3534,16 @@ impl<'a> Checker<'a> {
                     (op, ty),
                     (
                         UnaryOp::Negate,
-                        T::Integer | T::Float | T::Float32 | T::Fixed { .. } | T::Vector { .. }
+                        T::Integer
+                            | T::Float
+                            | T::Float32
+                            | T::Float16
+                            | T::Float128
+                            | T::Decimal { .. }
+                            | T::Complex { .. }
+                            | T::Fixed { .. }
+                            | T::Vector { .. }
+                            | T::FloatVector { .. }
                     ) | (UnaryOp::Not, T::Boolean)
                         | (UnaryOp::BitNot, T::Fixed { .. } | T::Vector { .. })
                 ) {
@@ -1994,19 +3629,45 @@ impl<'a> Checker<'a> {
                         }
                     };
                 }
+                if let T::FloatVector { .. } = a {
+                    return match op {
+                        B::Add | B::Subtract | B::Multiply | B::Divide => Some(a),
+                        B::Equal
+                        | B::NotEqual
+                        | B::Less
+                        | B::LessEqual
+                        | B::Greater
+                        | B::GreaterEqual => Some(a),
+                        _ => {
+                            self.error(
+                                expression.span,
+                                "operator is not defined for float vectors",
+                            );
+                            None
+                        }
+                    };
+                }
                 let fixed = matches!(a, T::Fixed { .. });
+                let numeric_ext = matches!(
+                    a,
+                    T::Float16 | T::Float128 | T::Decimal { .. } | T::Complex { .. }
+                );
                 let ty = match op {
                     B::Add
-                        if matches!(a, T::Integer | T::Float | T::Float32 | T::String) || fixed =>
+                        if matches!(a, T::Integer | T::Float | T::Float32 | T::String)
+                            || fixed
+                            || numeric_ext =>
                     {
                         a
                     }
                     B::Subtract | B::Multiply
-                        if matches!(a, T::Integer | T::Float | T::Float32) || fixed =>
+                        if matches!(a, T::Integer | T::Float | T::Float32)
+                            || fixed
+                            || numeric_ext =>
                     {
                         a
                     }
-                    B::Divide if matches!(a, T::Float | T::Float32) || fixed => a,
+                    B::Divide if matches!(a, T::Float | T::Float32) || fixed || numeric_ext => a,
                     B::FloorDivide | B::Modulo if a == T::Integer => a,
                     B::Remainder | B::BitAnd | B::BitOr | B::BitXor if fixed => a,
                     B::Equal | B::NotEqual if !matches!(a, T::Aggregate(_) | T::Reference(_)) => {
@@ -2015,7 +3676,15 @@ impl<'a> Checker<'a> {
                     B::Less | B::LessEqual | B::Greater | B::GreaterEqual
                         if matches!(
                             a,
-                            T::Integer | T::Float | T::Float32 | T::String | T::Pointer
+                            T::Integer
+                                | T::Float
+                                | T::Float32
+                                | T::Float16
+                                | T::Float128
+                                | T::Decimal { .. }
+                                | T::Char
+                                | T::String
+                                | T::Pointer
                         ) || fixed =>
                     {
                         T::Boolean
@@ -2111,7 +3780,7 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
             pointer
                 && place.path.iter().all(|step| match step {
                     Projection::Index(index) => constant(index, false, named),
-                    Projection::Field(_) => true,
+                    Projection::Field(_) | Projection::TupleIndex(_) => true,
                     Projection::Target => false,
                 })
         }
@@ -2134,6 +3803,25 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
             constant(condition, false, named)
                 && constant(then_value, pointer, named)
                 && constant(else_value, pointer, named)
+        }
+        ExpressionKind::Variant { fields, .. } => {
+            fields.iter().all(|(_, f)| constant(f, true, named))
+        }
+        ExpressionKind::Some { value, .. } => constant(value, true, named),
+        ExpressionKind::None { .. } => true,
+        ExpressionKind::TypedTuple { elements, .. } => {
+            elements.iter().all(|e| constant(e, true, named))
+        }
+        ExpressionKind::CheckedBinary {
+            left, right, mode, ..
+        } => {
+            matches!(mode, ArithmeticMode::Wrapping | ArithmeticMode::Saturating)
+                && constant(left, false, named)
+                && constant(right, false, named)
+        }
+        ExpressionKind::CheckedUnary { operand, mode, .. } => {
+            matches!(mode, ArithmeticMode::Wrapping | ArithmeticMode::Saturating)
+                && constant(operand, false, named)
         }
         ExpressionKind::Call { .. }
         | ExpressionKind::CallAddress { .. }
@@ -2162,7 +3850,32 @@ fn constant(e: &Expression, pointer: bool, named: &HashSet<&str>) -> bool {
         | ExpressionKind::Namespace { .. }
         | ExpressionKind::Class { .. }
         | ExpressionKind::Bound { .. }
-        | ExpressionKind::Assign { .. } => false,
+        | ExpressionKind::Assign { .. }
+        | ExpressionKind::Closure { .. }
+        | ExpressionKind::CallValue { .. }
+        | ExpressionKind::Share { .. }
+        | ExpressionKind::CloneRef { .. }
+        | ExpressionKind::Downgrade { .. }
+        | ExpressionKind::Upgrade { .. }
+        | ExpressionKind::CellNew { .. }
+        | ExpressionKind::CellGet { .. }
+        | ExpressionKind::CellSet { .. }
+        | ExpressionKind::IsInstance { .. }
+        | ExpressionKind::Downcast { .. }
+        | ExpressionKind::Await { .. }
+        | ExpressionKind::Yield { .. }
+        | ExpressionKind::Atomic { .. }
+        | ExpressionKind::VolatileLoad { .. }
+        | ExpressionKind::Spawn { .. }
+        | ExpressionKind::Join { .. }
+        | ExpressionKind::ChannelNew { .. }
+        | ExpressionKind::Send { .. }
+        | ExpressionKind::Receive { .. }
+        | ExpressionKind::TypedMap { .. }
+        | ExpressionKind::SetLiteral { .. }
+        | ExpressionKind::MapGet { .. }
+        | ExpressionKind::MapContains { .. }
+        | ExpressionKind::ContainerLen { .. } => false,
     }
 }
 

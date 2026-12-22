@@ -46,7 +46,7 @@ impl Binder<'_> {
         if let K::Address(place) = &e.kind
             && !self.outside.contains(&place.root)
             && place.path.iter().all(|step| match step {
-                Projection::Field(_) => true,
+                Projection::Field(_) | Projection::TupleIndex(_) => true,
                 Projection::Index(index) => {
                     matches!(index.kind, K::Literal(Literal::Fixed { .. }))
                 }

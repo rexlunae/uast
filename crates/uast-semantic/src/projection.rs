@@ -14,4 +14,6 @@ pub enum Projection {
     /// reaches. Reaching through a reference that reaches nothing stops the
     /// program.
     Target,
+    /// The `usize`-th element of a [`Tuple`](crate::TypeDefinition::Tuple).
+    TupleIndex(usize),
 }

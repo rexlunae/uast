@@ -199,7 +199,17 @@ impl Inference {
                 | Statement::Raise { .. }
                 | Statement::Remove { .. }
                 | Statement::Spread { .. }
-                | Statement::Unbind { .. } => {}
+                | Statement::Unbind { .. }
+                | Statement::Match { .. }
+                | Statement::Defer { .. }
+                | Statement::TypedTry { .. }
+                | Statement::TypedRaise { .. }
+                | Statement::VolatileStore { .. }
+                | Statement::Fence { .. }
+                | Statement::MapInsert { .. }
+                | Statement::SetInsert { .. }
+                | Statement::ContainerRemove { .. }
+                | Statement::Select { .. } => {}
             }
         }
         if scoped {
@@ -231,6 +241,13 @@ impl Inference {
                 } => ValueType::Fixed {
                     bits: *bits,
                     signedness: *signedness,
+                },
+                Literal::Char(_) => ValueType::Char,
+                Literal::Decimal {
+                    precision, scale, ..
+                } => ValueType::Decimal {
+                    precision: *precision,
+                    scale: *scale,
                 },
             }))),
             ExpressionKind::Name(name) => self.lookup(name),
@@ -333,7 +350,38 @@ impl Inference {
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
             | ExpressionKind::Bound { .. }
-            | ExpressionKind::Assign { .. } => None,
+            | ExpressionKind::Assign { .. }
+            | ExpressionKind::CheckedBinary { .. }
+            | ExpressionKind::CheckedUnary { .. }
+            | ExpressionKind::Variant { .. }
+            | ExpressionKind::Some { .. }
+            | ExpressionKind::None { .. }
+            | ExpressionKind::Closure { .. }
+            | ExpressionKind::CallValue { .. }
+            | ExpressionKind::Share { .. }
+            | ExpressionKind::CloneRef { .. }
+            | ExpressionKind::Downgrade { .. }
+            | ExpressionKind::Upgrade { .. }
+            | ExpressionKind::CellNew { .. }
+            | ExpressionKind::CellGet { .. }
+            | ExpressionKind::CellSet { .. }
+            | ExpressionKind::IsInstance { .. }
+            | ExpressionKind::Downcast { .. }
+            | ExpressionKind::Await { .. }
+            | ExpressionKind::Yield { .. }
+            | ExpressionKind::Atomic { .. }
+            | ExpressionKind::VolatileLoad { .. }
+            | ExpressionKind::Spawn { .. }
+            | ExpressionKind::Join { .. }
+            | ExpressionKind::ChannelNew { .. }
+            | ExpressionKind::Send { .. }
+            | ExpressionKind::Receive { .. }
+            | ExpressionKind::TypedTuple { .. }
+            | ExpressionKind::TypedMap { .. }
+            | ExpressionKind::SetLiteral { .. }
+            | ExpressionKind::MapGet { .. }
+            | ExpressionKind::MapContains { .. }
+            | ExpressionKind::ContainerLen { .. } => None,
             ExpressionKind::Binary { op, left, right } => {
                 use BinaryOp as B;
                 let l = self.expression(left);

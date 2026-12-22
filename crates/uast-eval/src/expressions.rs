@@ -1,14 +1,23 @@
 //! Evaluating expressions.
 
 use crate::callee::Callee;
+use crate::cell_value::CellValue;
+use crate::channel_value::ChannelValue;
+use crate::handle_value::HandleValue;
+use crate::optional_value::OptionalValue;
+use crate::shared_ref::SharedRef;
+use crate::variant_value::VariantValue;
+use crate::weak_ref::WeakRef;
 use crate::{
     Arguments, Binding, Class, Code, ErrorKind, Exception, Fault, Flow, Interpreter, Map, Protocol,
     Scope, Traced, Value,
 };
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use uast_semantic::{
-    Argument, BinaryOp, Expression, ExpressionKind as K, Literal, UnaryOp, ValueType,
+    Argument, ArithmeticMode, BinaryOp, Expression, ExpressionKind as K, Literal, UnaryOp,
+    ValueType,
 };
 
 impl Interpreter {
@@ -259,6 +268,374 @@ impl Interpreter {
                 value
             }
             K::Bound { name } => Value::Bool(self.bound(name, scope)),
+            K::CheckedBinary {
+                op,
+                left,
+                right,
+                mode,
+                ..
+            } => {
+                let l = self.expression(code, left, scope)?;
+                let r = self.expression(code, right, scope)?;
+                let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        "checked binary arithmetic requires integer operands",
+                    ));
+                };
+                // Evaluate in 64-bit signed space when no explicit width is lowered,
+                // or use exact i64 checked/saturating/wrapping arithmetic.
+                let (ai, bi) = (*a as i64, *b as i64);
+                let checked: Option<i64> = match op {
+                    BinaryOp::Add => ai.checked_add(bi),
+                    BinaryOp::Subtract => ai.checked_sub(bi),
+                    BinaryOp::Multiply => ai.checked_mul(bi),
+                    BinaryOp::Divide => ai.checked_div(bi),
+                    BinaryOp::Remainder => ai.checked_rem(bi),
+                    BinaryOp::ShiftLeft => u32::try_from(bi).ok().and_then(|s| ai.checked_shl(s)),
+                    BinaryOp::ShiftRight => u32::try_from(bi).ok().and_then(|s| ai.checked_shr(s)),
+                    _ => None,
+                };
+                match mode {
+                    ArithmeticMode::Checked => Value::Opaque(Rc::new(OptionalValue(
+                        checked.map(|v| Value::Int(i128::from(v))),
+                    ))),
+                    ArithmeticMode::Wrapping | ArithmeticMode::UndefinedOnOverflow => {
+                        let res = match op {
+                            BinaryOp::Add => ai.wrapping_add(bi),
+                            BinaryOp::Subtract => ai.wrapping_sub(bi),
+                            BinaryOp::Multiply => ai.wrapping_mul(bi),
+                            BinaryOp::Divide => checked.ok_or_else(|| {
+                                self.error(ErrorKind::ZeroDivision, "integer division overflow")
+                            })?,
+                            BinaryOp::Remainder => checked.ok_or_else(|| {
+                                self.error(ErrorKind::ZeroDivision, "integer remainder overflow")
+                            })?,
+                            BinaryOp::ShiftLeft => ai.wrapping_shl(bi as u32),
+                            BinaryOp::ShiftRight => ai.wrapping_shr(bi as u32),
+                            _ => {
+                                return Err(self.error(
+                                    ErrorKind::Unsupported,
+                                    "unsupported checked binary operator",
+                                ));
+                            }
+                        };
+                        Value::Int(i128::from(res))
+                    }
+                    ArithmeticMode::Saturating => {
+                        let res = match op {
+                            BinaryOp::Add => ai.saturating_add(bi),
+                            BinaryOp::Subtract => ai.saturating_sub(bi),
+                            BinaryOp::Multiply => ai.saturating_mul(bi),
+                            BinaryOp::Divide => ai.saturating_div(bi),
+                            _ => checked.unwrap_or(if ai < 0 { i64::MIN } else { i64::MAX }),
+                        };
+                        Value::Int(i128::from(res))
+                    }
+                    ArithmeticMode::Trapping => match checked {
+                        Some(v) => Value::Int(i128::from(v)),
+                        None => {
+                            return Err(self.error(ErrorKind::Overflow, "arithmetic overflow"));
+                        }
+                    },
+                }
+            }
+            K::CheckedUnary {
+                op, operand, mode, ..
+            } => {
+                let v = self.expression(code, operand, scope)?;
+                let Value::Int(a) = v else {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        "checked unary arithmetic requires an integer operand",
+                    ));
+                };
+                let ai = a as i64;
+                let checked = match op {
+                    UnaryOp::Negate => ai.checked_neg(),
+                    _ => None,
+                };
+                match mode {
+                    ArithmeticMode::Checked => Value::Opaque(Rc::new(OptionalValue(
+                        checked.map(|x| Value::Int(i128::from(x))),
+                    ))),
+                    ArithmeticMode::Wrapping | ArithmeticMode::UndefinedOnOverflow => {
+                        Value::Int(i128::from(ai.wrapping_neg()))
+                    }
+                    ArithmeticMode::Saturating => Value::Int(i128::from(ai.saturating_neg())),
+                    ArithmeticMode::Trapping => match checked {
+                        Some(x) => Value::Int(i128::from(x)),
+                        None => {
+                            return Err(self.error(ErrorKind::Overflow, "unary negation overflow"));
+                        }
+                    },
+                }
+            }
+            K::Variant {
+                variant, fields, ..
+            } => {
+                let mut evaluated = Vec::with_capacity(fields.len());
+                for (name, expr) in fields {
+                    evaluated.push((name.clone(), self.expression(code, expr, scope)?));
+                }
+                Value::Opaque(Rc::new(VariantValue {
+                    variant: variant.clone(),
+                    fields: evaluated,
+                }))
+            }
+            K::Some { value, .. } => {
+                let v = self.expression(code, value, scope)?;
+                Value::Opaque(Rc::new(OptionalValue(Some(v))))
+            }
+            K::None { .. } => Value::Opaque(Rc::new(OptionalValue(None))),
+            K::Closure {
+                function, captures, ..
+            } => {
+                let captured_scope = Scope::child(scope);
+                for cap in captures {
+                    let v = self.lookup(&cap.name, scope)?;
+                    captured_scope.define(&cap.name, v);
+                }
+                self.closure(code, function, &captured_scope)?
+            }
+            K::CallValue { callee, arguments } => {
+                let target = self.expression(code, callee, scope)?;
+                let positional = self.expressions(code, arguments, scope)?;
+                self.call(
+                    &target,
+                    Arguments {
+                        positional,
+                        keywords: vec![],
+                    },
+                )?
+            }
+            K::Share { value, .. } => {
+                let v = self.expression(code, value, scope)?;
+                Value::Opaque(Rc::new(SharedRef(Rc::new(RefCell::new(v)))))
+            }
+            K::CloneRef { reference } => {
+                let r = self.expression(code, reference, scope)?;
+                if let Value::Opaque(op) = &r {
+                    if let Some(s) = op.downcast_ref::<SharedRef>() {
+                        Value::Opaque(Rc::new(s.clone()))
+                    } else if let Some(w) = op.downcast_ref::<WeakRef>() {
+                        Value::Opaque(Rc::new(w.clone()))
+                    } else {
+                        r
+                    }
+                } else {
+                    r
+                }
+            }
+            K::Downgrade { reference, .. } => {
+                let r = self.expression(code, reference, scope)?;
+                let Value::Opaque(op) = &r else {
+                    return Err(self.error(ErrorKind::Type, "Downgrade requires a shared reference"));
+                };
+                let Some(shared) = op.downcast_ref::<SharedRef>() else {
+                    return Err(self.error(ErrorKind::Type, "Downgrade requires a shared reference"));
+                };
+                Value::Opaque(Rc::new(WeakRef(Rc::downgrade(&shared.0))))
+            }
+            K::Upgrade { reference, .. } => {
+                let r = self.expression(code, reference, scope)?;
+                let Value::Opaque(op) = &r else {
+                    return Err(self.error(ErrorKind::Type, "Upgrade requires a weak reference"));
+                };
+                let Some(weak) = op.downcast_ref::<WeakRef>() else {
+                    return Err(self.error(ErrorKind::Type, "Upgrade requires a weak reference"));
+                };
+                let upgraded = weak
+                    .0
+                    .upgrade()
+                    .map(|rc| Value::Opaque(Rc::new(SharedRef(rc))));
+                Value::Opaque(Rc::new(OptionalValue(upgraded)))
+            }
+            K::CellNew { value, .. } => {
+                let v = self.expression(code, value, scope)?;
+                Value::Opaque(Rc::new(CellValue(RefCell::new(v))))
+            }
+            K::CellGet { cell } => {
+                let c = self.expression(code, cell, scope)?;
+                let c = match &c {
+                    Value::Opaque(op) => {
+                        if let Some(s) = op.downcast_ref::<SharedRef>() {
+                            s.0.borrow().clone()
+                        } else {
+                            c
+                        }
+                    }
+                    _ => c,
+                };
+                let Value::Opaque(op) = &c else {
+                    return Err(self.error(ErrorKind::Type, "CellGet requires a Cell"));
+                };
+                let Some(cv) = op.downcast_ref::<CellValue>() else {
+                    return Err(self.error(ErrorKind::Type, "CellGet requires a Cell"));
+                };
+                cv.0.borrow().clone()
+            }
+            K::CellSet { cell, value } => {
+                let c = self.expression(code, cell, scope)?;
+                let v = self.expression(code, value, scope)?;
+                let c = match &c {
+                    Value::Opaque(op) => {
+                        if let Some(s) = op.downcast_ref::<SharedRef>() {
+                            s.0.borrow().clone()
+                        } else {
+                            c
+                        }
+                    }
+                    _ => c,
+                };
+                let Value::Opaque(op) = &c else {
+                    return Err(self.error(ErrorKind::Type, "CellSet requires a Cell"));
+                };
+                let Some(cv) = op.downcast_ref::<CellValue>() else {
+                    return Err(self.error(ErrorKind::Type, "CellSet requires a Cell"));
+                };
+                *cv.0.borrow_mut() = v;
+                Value::None
+            }
+            K::IsInstance { value, .. } => {
+                let _ = self.expression(code, value, scope)?;
+                Value::Bool(true)
+            }
+            K::Downcast { value, .. } => {
+                let v = self.expression(code, value, scope)?;
+                Value::Opaque(Rc::new(OptionalValue(Some(v))))
+            }
+            K::Await { future } => {
+                // Eagerly evaluated future value passes directly through.
+                self.expression(code, future, scope)?
+            }
+            K::Yield { value } => {
+                let _ = self.expression(code, value, scope)?;
+                Value::None
+            }
+            K::Atomic { .. } | K::VolatileLoad { .. } => {
+                return Err(self.error(
+                    ErrorKind::Unsupported,
+                    "atomic and volatile memory operations require byte-addressed memory lowering",
+                ));
+            }
+            K::Spawn {
+                callee, arguments, ..
+            } => {
+                let target = self.expression(code, callee, scope)?;
+                let positional = self.expressions(code, arguments, scope)?;
+                let result = self.call(
+                    &target,
+                    Arguments {
+                        positional,
+                        keywords: vec![],
+                    },
+                )?;
+                Value::Opaque(Rc::new(HandleValue(RefCell::new(Some(result)))))
+            }
+            K::Join { handle } => {
+                let h = self.expression(code, handle, scope)?;
+                let Value::Opaque(op) = &h else {
+                    return Err(self.error(ErrorKind::Type, "Join requires a ThreadHandle"));
+                };
+                let Some(hv) = op.downcast_ref::<HandleValue>() else {
+                    return Err(self.error(ErrorKind::Type, "Join requires a ThreadHandle"));
+                };
+                hv.0.borrow_mut()
+                    .take()
+                    .ok_or_else(|| self.error(ErrorKind::Runtime, "thread handle already joined"))?
+            }
+            K::ChannelNew { .. } => Value::Opaque(Rc::new(ChannelValue {
+                queue: RefCell::new(VecDeque::new()),
+                capacity: None,
+            })),
+            K::Send { channel, value } => {
+                let ch = self.expression(code, channel, scope)?;
+                let v = self.expression(code, value, scope)?;
+                let Value::Opaque(op) = &ch else {
+                    return Err(self.error(ErrorKind::Type, "Send requires a Channel"));
+                };
+                let Some(chan) = op.downcast_ref::<ChannelValue>() else {
+                    return Err(self.error(ErrorKind::Type, "Send requires a Channel"));
+                };
+                chan.queue.borrow_mut().push_back(v);
+                Value::None
+            }
+            K::Receive { channel, .. } => {
+                let ch = self.expression(code, channel, scope)?;
+                let Value::Opaque(op) = &ch else {
+                    return Err(self.error(ErrorKind::Type, "Receive requires a Channel"));
+                };
+                let Some(chan) = op.downcast_ref::<ChannelValue>() else {
+                    return Err(self.error(ErrorKind::Type, "Receive requires a Channel"));
+                };
+                let item = chan.queue.borrow_mut().pop_front();
+                Value::Opaque(Rc::new(OptionalValue(item)))
+            }
+            K::TypedTuple { elements, .. } => {
+                Value::tuple(self.expressions(code, elements, scope)?)
+            }
+            K::TypedMap { entries, .. } => {
+                let mut map = Map::new();
+                for (k, v) in entries {
+                    let k = self.expression(code, k, scope)?;
+                    let v = self.expression(code, v, scope)?;
+                    self.map_entry(&mut map, k, v)?;
+                }
+                Value::map(map)
+            }
+            K::SetLiteral { elements, .. } => {
+                let mut map = Map::new();
+                for el in elements {
+                    let k = self.expression(code, el, scope)?;
+                    self.map_entry(&mut map, k, Value::Bool(true))?;
+                }
+                Value::map(map)
+            }
+            K::MapGet { map, key, .. } => {
+                let m = self.expression(code, map, scope)?;
+                let k = self.expression(code, key, scope)?;
+                let Value::Map(m) = m else {
+                    return Err(self.error(ErrorKind::Type, "MapGet requires a Mapping"));
+                };
+                let key = self.key_for(&k, &m.borrow())?;
+                let found = m
+                    .borrow()
+                    .get(&key)
+                    .map_err(|kind| self.error(kind, "invalid map key"))?;
+                Value::Opaque(Rc::new(OptionalValue(found)))
+            }
+            K::MapContains { container, key } => {
+                let c = self.expression(code, container, scope)?;
+                let k = self.expression(code, key, scope)?;
+                let Value::Map(m) = c else {
+                    return Err(self.error(ErrorKind::Type, "MapContains requires a Mapping or Set"));
+                };
+                let key = self.key_for(&k, &m.borrow())?;
+                let present = m
+                    .borrow()
+                    .get(&key)
+                    .map_err(|kind| self.error(kind, "invalid map key"))?
+                    .is_some();
+                Value::Bool(present)
+            }
+            K::ContainerLen { container, .. } => {
+                let c = self.expression(code, container, scope)?;
+                let len = match c {
+                    Value::Map(m) => m.borrow().len(),
+                    Value::List(l) => l.borrow().len(),
+                    Value::Tuple(t) => t.len(),
+                    Value::Str(s) => s.chars().count(),
+                    Value::Bytes(b) => b.len(),
+                    other => {
+                        return Err(self.error(
+                            ErrorKind::Type,
+                            &format!("no container length for {}", other.kind_name()),
+                        ));
+                    }
+                };
+                Value::Int(len as i128)
+            }
         })
     }
 
@@ -554,6 +931,10 @@ impl Interpreter {
         }))
     }
 
+    pub(crate) fn eval_literal(&mut self, literal: &Literal) -> Result<Value, Exception> {
+        self.literal(literal)
+    }
+
     fn literal(&mut self, literal: &Literal) -> Result<Value, Exception> {
         Ok(match literal {
             // An unsigned 128-bit value above the signed range is held as
@@ -583,6 +964,8 @@ impl Interpreter {
             Literal::Boolean(b) => Value::Bool(*b),
             Literal::String(s) => Value::str(s),
             Literal::Bytes(b) => Value::bytes(b),
+            Literal::Char(c) => Value::str(c.to_string()),
+            Literal::Decimal { value, .. } => Value::str(value),
             Literal::Unit => Value::None,
         })
     }

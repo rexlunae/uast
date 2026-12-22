@@ -154,6 +154,13 @@ impl<'a> Simplifier<'a> {
                     bits: *bits,
                     signedness: *signedness,
                 },
+                Literal::Char(_) => ValueType::Char,
+                Literal::Decimal {
+                    precision, scale, ..
+                } => ValueType::Decimal {
+                    precision: *precision,
+                    scale: *scale,
+                },
             }),
             ExpressionKind::Name(name) => self.types.get(name).copied().flatten(),
             ExpressionKind::Binary { op, left, right } => match op {
@@ -221,6 +228,43 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Import { .. }
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. } => Some(ValueType::Dynamic),
+            ExpressionKind::CheckedBinary {
+                result_type, left, ..
+            } => result_type.or_else(|| self.type_of(left)),
+            ExpressionKind::CheckedUnary {
+                result_type,
+                operand,
+                ..
+            } => result_type.or_else(|| self.type_of(operand)),
+            ExpressionKind::Variant { value_type, .. }
+            | ExpressionKind::Some { value_type, .. }
+            | ExpressionKind::None { value_type }
+            | ExpressionKind::Closure { value_type, .. }
+            | ExpressionKind::Share { value_type, .. }
+            | ExpressionKind::Downgrade { value_type, .. }
+            | ExpressionKind::Upgrade { value_type, .. }
+            | ExpressionKind::CellNew { value_type, .. }
+            | ExpressionKind::Atomic { value_type, .. }
+            | ExpressionKind::VolatileLoad { value_type, .. }
+            | ExpressionKind::ChannelNew { value_type }
+            | ExpressionKind::TypedTuple { value_type, .. }
+            | ExpressionKind::TypedMap { value_type, .. }
+            | ExpressionKind::SetLiteral { value_type, .. }
+            | ExpressionKind::ContainerLen { value_type, .. } => Some(*value_type),
+            ExpressionKind::Downcast { result_type, .. }
+            | ExpressionKind::Spawn { result_type, .. }
+            | ExpressionKind::Receive { result_type, .. }
+            | ExpressionKind::MapGet { result_type, .. } => Some(*result_type),
+            ExpressionKind::CloneRef { reference } => self.type_of(reference),
+            ExpressionKind::IsInstance { .. } | ExpressionKind::MapContains { .. } => {
+                Some(ValueType::Boolean)
+            }
+            ExpressionKind::CellSet { .. } | ExpressionKind::Send { .. } => Some(ValueType::Unit),
+            ExpressionKind::CallValue { .. }
+            | ExpressionKind::CellGet { .. }
+            | ExpressionKind::Await { .. }
+            | ExpressionKind::Yield { .. }
+            | ExpressionKind::Join { .. } => None,
         }
     }
 
@@ -369,7 +413,38 @@ impl<'a> Simplifier<'a> {
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
             | ExpressionKind::Bound { .. }
-            | ExpressionKind::Assign { .. } => false,
+            | ExpressionKind::Assign { .. }
+            | ExpressionKind::CheckedBinary { .. }
+            | ExpressionKind::CheckedUnary { .. }
+            | ExpressionKind::Variant { .. }
+            | ExpressionKind::Some { .. }
+            | ExpressionKind::None { .. }
+            | ExpressionKind::Closure { .. }
+            | ExpressionKind::CallValue { .. }
+            | ExpressionKind::Share { .. }
+            | ExpressionKind::CloneRef { .. }
+            | ExpressionKind::Downgrade { .. }
+            | ExpressionKind::Upgrade { .. }
+            | ExpressionKind::CellNew { .. }
+            | ExpressionKind::CellGet { .. }
+            | ExpressionKind::CellSet { .. }
+            | ExpressionKind::IsInstance { .. }
+            | ExpressionKind::Downcast { .. }
+            | ExpressionKind::Await { .. }
+            | ExpressionKind::Yield { .. }
+            | ExpressionKind::Atomic { .. }
+            | ExpressionKind::VolatileLoad { .. }
+            | ExpressionKind::Spawn { .. }
+            | ExpressionKind::Join { .. }
+            | ExpressionKind::ChannelNew { .. }
+            | ExpressionKind::Send { .. }
+            | ExpressionKind::Receive { .. }
+            | ExpressionKind::TypedTuple { .. }
+            | ExpressionKind::TypedMap { .. }
+            | ExpressionKind::SetLiteral { .. }
+            | ExpressionKind::MapGet { .. }
+            | ExpressionKind::MapContains { .. }
+            | ExpressionKind::ContainerLen { .. } => false,
         };
         while let Some(simpler) = self.rewrite(expression) {
             *expression = simpler;

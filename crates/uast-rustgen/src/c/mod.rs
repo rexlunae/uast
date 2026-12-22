@@ -233,6 +233,7 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
             constants.extend(rest);
             constants
         },
+        ..Program::default()
     };
     if let Err(errors) = program.check() {
         let diagnostics = errors

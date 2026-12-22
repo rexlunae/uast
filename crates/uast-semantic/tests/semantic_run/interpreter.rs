@@ -143,8 +143,19 @@ impl<'a> Interpreter<'a> {
                 | Statement::Remove { .. }
                 | Statement::Spread { .. }
                 | Statement::Unbind { .. } => panic!("a dynamic statement in a machine program"),
-                Statement::Set { .. } | Statement::Push { .. } => {
-                    panic!("lifted programs write no records, arrays, objects or lists")
+                Statement::Set { .. }
+                | Statement::Push { .. }
+                | Statement::Match { .. }
+                | Statement::Defer { .. }
+                | Statement::TypedTry { .. }
+                | Statement::TypedRaise { .. }
+                | Statement::VolatileStore { .. }
+                | Statement::Fence { .. }
+                | Statement::MapInsert { .. }
+                | Statement::SetInsert { .. }
+                | Statement::ContainerRemove { .. }
+                | Statement::Select { .. } => {
+                    panic!("lifted programs do not use high-level statements: {statement:?}")
                 }
                 Statement::Let { name, value, .. } | Statement::Assign { name, value, .. } => {
                     let value = self.evaluate(value, frame);
@@ -277,7 +288,38 @@ impl<'a> Interpreter<'a> {
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }
             | ExpressionKind::Sequence { .. }
-            | ExpressionKind::Length { .. } => {
+            | ExpressionKind::Length { .. }
+            | ExpressionKind::CheckedBinary { .. }
+            | ExpressionKind::CheckedUnary { .. }
+            | ExpressionKind::Variant { .. }
+            | ExpressionKind::Some { .. }
+            | ExpressionKind::None { .. }
+            | ExpressionKind::Closure { .. }
+            | ExpressionKind::CallValue { .. }
+            | ExpressionKind::Share { .. }
+            | ExpressionKind::CloneRef { .. }
+            | ExpressionKind::Downgrade { .. }
+            | ExpressionKind::Upgrade { .. }
+            | ExpressionKind::CellNew { .. }
+            | ExpressionKind::CellGet { .. }
+            | ExpressionKind::CellSet { .. }
+            | ExpressionKind::IsInstance { .. }
+            | ExpressionKind::Downcast { .. }
+            | ExpressionKind::Await { .. }
+            | ExpressionKind::Yield { .. }
+            | ExpressionKind::Atomic { .. }
+            | ExpressionKind::VolatileLoad { .. }
+            | ExpressionKind::Spawn { .. }
+            | ExpressionKind::Join { .. }
+            | ExpressionKind::ChannelNew { .. }
+            | ExpressionKind::Send { .. }
+            | ExpressionKind::Receive { .. }
+            | ExpressionKind::TypedTuple { .. }
+            | ExpressionKind::TypedMap { .. }
+            | ExpressionKind::SetLiteral { .. }
+            | ExpressionKind::MapGet { .. }
+            | ExpressionKind::MapContains { .. }
+            | ExpressionKind::ContainerLen { .. } => {
                 panic!(
                     "lifted programs hold no records, arrays, objects, lists, references or addresses of variables"
                 )

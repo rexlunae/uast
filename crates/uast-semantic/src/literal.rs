@@ -18,4 +18,12 @@ pub enum Literal {
         bits: u16,
         signedness: Signedness,
     },
+    /// A single Unicode scalar value (`ValueType::Char`).
+    Char(char),
+    /// An exact base-10 decimal literal (`ValueType::Decimal`).
+    Decimal {
+        value: String,
+        precision: u8,
+        scale: u8,
+    },
 }

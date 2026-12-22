@@ -240,6 +240,7 @@ impl Emitter {
                             }
                             ValueType::Boolean => format!("crate::uast_runtime::show_bool({code})"),
                             ValueType::String => code,
+                            ValueType::Char => format!("{code}.to_string()"),
                             ValueType::Unit => format!("crate::uast_runtime::show_unit({code})"),
                             ValueType::Bytes => self.refuse(v.span, "printing bytes"),
                             ValueType::Fixed { .. }
@@ -247,7 +248,14 @@ impl Emitter {
                             | ValueType::Pointer
                             | ValueType::Aggregate(_)
                             | ValueType::Reference(_)
-                            | ValueType::Dynamic => self
+                            | ValueType::Dynamic
+                            | ValueType::Never
+                            | ValueType::Float16
+                            | ValueType::Float128
+                            | ValueType::Decimal { .. }
+                            | ValueType::Complex { .. }
+                            | ValueType::FloatVector { .. }
+                            | ValueType::TypeParam(_) => self
                                 .refuse(v.span, "printing a machine, dynamic or reference value"),
                         }
                     })
@@ -294,8 +302,18 @@ impl Emitter {
             | Statement::Raise { .. }
             | Statement::Remove { .. }
             | Statement::Spread { .. }
-            | Statement::Unbind { .. } => {
-                self.refuse(Span::EMPTY, "a dynamic statement");
+            | Statement::Unbind { .. }
+            | Statement::Match { .. }
+            | Statement::Defer { .. }
+            | Statement::TypedTry { .. }
+            | Statement::TypedRaise { .. }
+            | Statement::VolatileStore { .. }
+            | Statement::Fence { .. }
+            | Statement::MapInsert { .. }
+            | Statement::SetInsert { .. }
+            | Statement::ContainerRemove { .. }
+            | Statement::Select { .. } => {
+                self.refuse(Span::EMPTY, "this statement");
             }
         }
     }
@@ -401,20 +419,60 @@ impl Emitter {
                 self.refuse(expression.span, "a record, array, object, list or address"),
                 ValueType::Unit,
             ),
+            ExpressionKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let (c, _) = self.expression(condition);
+                let (t, ty) = self.expression(then_value);
+                let (e, _) = self.expression(else_value);
+                (format!("(if {c} {{ {t} }} else {{ {e} }})"), ty)
+            }
             ExpressionKind::Map { .. }
             | ExpressionKind::Tuple { .. }
             | ExpressionKind::Function { .. }
             | ExpressionKind::FunctionAddress { .. }
             | ExpressionKind::Invoke { .. }
             | ExpressionKind::CallAddress { .. }
-            | ExpressionKind::Conditional { .. }
             | ExpressionKind::Slice { .. }
             | ExpressionKind::Import { .. }
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
             | ExpressionKind::Bound { .. }
-            | ExpressionKind::Assign { .. } => (
-                self.refuse(expression.span, "a dynamic expression"),
+            | ExpressionKind::Assign { .. }
+            | ExpressionKind::CheckedBinary { .. }
+            | ExpressionKind::CheckedUnary { .. }
+            | ExpressionKind::Variant { .. }
+            | ExpressionKind::Some { .. }
+            | ExpressionKind::None { .. }
+            | ExpressionKind::Closure { .. }
+            | ExpressionKind::CallValue { .. }
+            | ExpressionKind::Share { .. }
+            | ExpressionKind::CloneRef { .. }
+            | ExpressionKind::Downgrade { .. }
+            | ExpressionKind::Upgrade { .. }
+            | ExpressionKind::CellNew { .. }
+            | ExpressionKind::CellGet { .. }
+            | ExpressionKind::CellSet { .. }
+            | ExpressionKind::IsInstance { .. }
+            | ExpressionKind::Downcast { .. }
+            | ExpressionKind::Await { .. }
+            | ExpressionKind::Yield { .. }
+            | ExpressionKind::Atomic { .. }
+            | ExpressionKind::VolatileLoad { .. }
+            | ExpressionKind::Spawn { .. }
+            | ExpressionKind::Join { .. }
+            | ExpressionKind::ChannelNew { .. }
+            | ExpressionKind::Send { .. }
+            | ExpressionKind::Receive { .. }
+            | ExpressionKind::TypedTuple { .. }
+            | ExpressionKind::TypedMap { .. }
+            | ExpressionKind::SetLiteral { .. }
+            | ExpressionKind::MapGet { .. }
+            | ExpressionKind::MapContains { .. }
+            | ExpressionKind::ContainerLen { .. } => (
+                self.refuse(expression.span, "this expression in scalar emitter"),
                 ValueType::Dynamic,
             ),
         }
@@ -460,6 +518,16 @@ impl Emitter {
                     signedness: *signedness,
                 },
             ),
+            Literal::Char(c) => (format!("{c:?}"), ValueType::Char),
+            Literal::Decimal {
+                precision, scale, ..
+            } => (
+                self.refuse(Span::EMPTY, "a decimal literal"),
+                ValueType::Decimal {
+                    precision: *precision,
+                    scale: *scale,
+                },
+            ),
         }
     }
 
@@ -474,13 +542,21 @@ impl Emitter {
             ValueType::Boolean => "bool",
             ValueType::String => "::std::string::String",
             ValueType::Bytes => "::std::vec::Vec<u8>",
+            ValueType::Char => "char",
+            ValueType::Never => "!",
             ValueType::Unit => "()",
             ValueType::Fixed { .. }
             | ValueType::Vector { .. }
             | ValueType::Pointer
             | ValueType::Aggregate(_)
             | ValueType::Reference(_)
-            | ValueType::Dynamic => {
+            | ValueType::Dynamic
+            | ValueType::Float16
+            | ValueType::Float128
+            | ValueType::Decimal { .. }
+            | ValueType::Complex { .. }
+            | ValueType::FloatVector { .. }
+            | ValueType::TypeParam(_) => {
                 self.refuse(Span::EMPTY, &format!("the type {t:?}"));
                 "()"
             }

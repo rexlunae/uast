@@ -301,6 +301,13 @@ pub(crate) fn read(place: Place, span: Span) -> Expression {
                 value: Box::new(value),
                 index: Box::new(index),
             },
+            Projection::TupleIndex(index) => K::Index {
+                value: Box::new(value),
+                index: Box::new(Expression::new(
+                    K::Literal(Literal::Integer(index.to_string())),
+                    span,
+                )),
+            },
         };
         value = Expression::new(kind, span);
     }

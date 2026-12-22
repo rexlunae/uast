@@ -56,6 +56,16 @@ impl Owners {
                     finalizers.contains_key(&TypeId(at as u32)),
                     fields.iter().map(|field| field.value_type).collect(),
                 ),
+                TypeDefinition::Enum { variants, .. } => (
+                    finalizers.contains_key(&TypeId(at as u32)),
+                    variants
+                        .iter()
+                        .flat_map(|v| v.fields.iter().map(|f| f.value_type))
+                        .collect(),
+                ),
+                TypeDefinition::Optional { value } => (false, vec![*value]),
+                TypeDefinition::Tuple { elements } => (false, elements.clone()),
+                TypeDefinition::Cell { inner, .. } => (false, vec![*inner]),
                 TypeDefinition::Array { element, .. } | TypeDefinition::Run { element, .. } => {
                     (false, vec![*element])
                 }

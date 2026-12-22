@@ -1,4 +1,7 @@
-use crate::{Argument, BinaryOp, Expression, Literal, Place, Statement, UnaryOp, ValueType};
+use crate::{
+    Argument, ArithmeticMode, AtomicOp, BinaryOp, Capture, Expression, Literal, MemoryOrdering,
+    Place, Statement, UnaryOp, ValueType,
+};
 use serde::{Deserialize, Serialize};
 use uast_core::ByteOrder;
 
@@ -268,6 +271,189 @@ pub enum ExpressionKind {
     /// a reference that may be null, is null where that one is.
     Borrow {
         place: Place,
+        value_type: ValueType,
+    },
+    /// Fixed-width binary operation with explicit overflow/failure semantics.
+    CheckedBinary {
+        op: BinaryOp,
+        left: Box<Expression>,
+        right: Box<Expression>,
+        mode: ArithmeticMode,
+        /// Optional result type (required when `mode == ArithmeticMode::Checked`,
+        /// where the result is `Aggregate(Optional)` of the operand type).
+        #[serde(default)]
+        result_type: Option<ValueType>,
+    },
+    /// Fixed-width unary operation with explicit overflow/failure semantics.
+    CheckedUnary {
+        op: UnaryOp,
+        operand: Box<Expression>,
+        mode: ArithmeticMode,
+        #[serde(default)]
+        result_type: Option<ValueType>,
+    },
+    /// Constructs a variant of a [`TypeDefinition::Enum`](crate::TypeDefinition::Enum).
+    Variant {
+        value_type: ValueType,
+        variant: String,
+        #[serde(default)]
+        fields: Vec<(String, Expression)>,
+    },
+    /// Constructs `Some(value)` of a [`TypeDefinition::Optional`](crate::TypeDefinition::Optional).
+    Some {
+        value_type: ValueType,
+        value: Box<Expression>,
+    },
+    /// Constructs `None` of a [`TypeDefinition::Optional`](crate::TypeDefinition::Optional).
+    None {
+        value_type: ValueType,
+    },
+    /// Statically typed closure value referencing `function` with explicit `captures`.
+    Closure {
+        function: String,
+        value_type: ValueType,
+        #[serde(default)]
+        captures: Vec<Capture>,
+    },
+    /// Statically typed call through a value of [`TypeDefinition::Function`](crate::TypeDefinition::Function).
+    CallValue {
+        callee: Box<Expression>,
+        arguments: Vec<Expression>,
+    },
+    /// Allocates a [`Hold::Shared`](crate::Hold::Shared) or [`Hold::Managed`](crate::Hold::Managed)
+    /// reference reaching `value`.
+    Share {
+        value: Box<Expression>,
+        value_type: ValueType,
+    },
+    /// Clones a [`Hold::Shared`](crate::Hold::Shared), [`Hold::Weak`](crate::Hold::Weak),
+    /// or [`Hold::Managed`](crate::Hold::Managed) reference handle (incrementing refcount / aliasing).
+    CloneRef {
+        reference: Box<Expression>,
+    },
+    /// Downgrades a [`Hold::Shared`](crate::Hold::Shared) reference to a
+    /// [`Hold::Weak`](crate::Hold::Weak) reference of `value_type`.
+    Downgrade {
+        reference: Box<Expression>,
+        value_type: ValueType,
+    },
+    /// Upgrades a [`Hold::Weak`](crate::Hold::Weak) reference to a nullable or
+    /// `Optional` [`Hold::Shared`](crate::Hold::Shared) reference of `value_type`.
+    Upgrade {
+        reference: Box<Expression>,
+        value_type: ValueType,
+    },
+    /// Creates a [`TypeDefinition::Cell`](crate::TypeDefinition::Cell) holding `value`.
+    CellNew {
+        value: Box<Expression>,
+        value_type: ValueType,
+    },
+    /// Reads the value inside a [`TypeDefinition::Cell`](crate::TypeDefinition::Cell).
+    CellGet {
+        cell: Box<Expression>,
+    },
+    /// Writes `value` into a [`TypeDefinition::Cell`](crate::TypeDefinition::Cell), returning `Unit`.
+    CellSet {
+        cell: Box<Expression>,
+        value: Box<Expression>,
+    },
+    /// Runtime type check (`instanceof`, `is`) returning `Boolean`.
+    IsInstance {
+        value: Box<Expression>,
+        target: ValueType,
+    },
+    /// Checked runtime downcast (`dynamic_cast`, `as?`, Go type assertion) returning
+    /// an `Optional` or nullable reference of `result_type`.
+    Downcast {
+        value: Box<Expression>,
+        target: ValueType,
+        result_type: ValueType,
+    },
+    /// Suspends an async function until `future` resolves to its output value.
+    Await {
+        future: Box<Expression>,
+    },
+    /// Yields `value` from a generator function.
+    Yield {
+        value: Box<Expression>,
+    },
+    /// Atomic memory operation with explicit [`MemoryOrdering`].
+    Atomic {
+        op: AtomicOp,
+        address: Box<Expression>,
+        #[serde(default)]
+        value: Option<Box<Expression>>,
+        #[serde(default)]
+        expected: Option<Box<Expression>>,
+        ordering: MemoryOrdering,
+        #[serde(default)]
+        failure_ordering: Option<MemoryOrdering>,
+        value_type: ValueType,
+    },
+    /// Side-effecting volatile memory read (never eliminated or reordered).
+    VolatileLoad {
+        value_type: ValueType,
+        address: Box<Expression>,
+        order: Option<ByteOrder>,
+    },
+    /// Spawns a concurrent task/thread running `callee(arguments)`, returning a
+    /// [`TypeDefinition::ThreadHandle`](crate::TypeDefinition::ThreadHandle) of `result_type`.
+    Spawn {
+        callee: Box<Expression>,
+        arguments: Vec<Expression>,
+        result_type: ValueType,
+    },
+    /// Waits for a [`TypeDefinition::ThreadHandle`](crate::TypeDefinition::ThreadHandle)
+    /// to finish and yields its result value.
+    Join {
+        handle: Box<Expression>,
+    },
+    /// Creates a new [`TypeDefinition::Channel`](crate::TypeDefinition::Channel) of `value_type`.
+    ChannelNew {
+        value_type: ValueType,
+    },
+    /// Sends `value` on a [`TypeDefinition::Channel`](crate::TypeDefinition::Channel), returning `Unit`.
+    Send {
+        channel: Box<Expression>,
+        value: Box<Expression>,
+    },
+    /// Receives the next value from a [`TypeDefinition::Channel`](crate::TypeDefinition::Channel)
+    /// as `result_type` (`Optional<T>` or `T`).
+    Receive {
+        channel: Box<Expression>,
+        result_type: ValueType,
+    },
+    /// Statically typed tuple literal of [`TypeDefinition::Tuple`](crate::TypeDefinition::Tuple).
+    TypedTuple {
+        value_type: ValueType,
+        elements: Vec<Expression>,
+    },
+    /// Statically typed map literal of [`TypeDefinition::Mapping`](crate::TypeDefinition::Mapping).
+    TypedMap {
+        value_type: ValueType,
+        entries: Vec<(Expression, Expression)>,
+    },
+    /// Statically typed set literal of [`TypeDefinition::Set`](crate::TypeDefinition::Set).
+    SetLiteral {
+        value_type: ValueType,
+        elements: Vec<Expression>,
+    },
+    /// Looks up `key` in a typed [`TypeDefinition::Mapping`](crate::TypeDefinition::Mapping),
+    /// returning `result_type` (`Optional<V>`).
+    MapGet {
+        map: Box<Expression>,
+        key: Box<Expression>,
+        result_type: ValueType,
+    },
+    /// Tests whether `key` is present in a typed `Mapping` or `Set`, returning `Boolean`.
+    MapContains {
+        container: Box<Expression>,
+        key: Box<Expression>,
+    },
+    /// Number of elements in a typed `Mapping`, `Set`, `Tuple`, `String`, or `Bytes`,
+    /// as `value_type` (`Integer` or `Fixed`).
+    ContainerLen {
+        container: Box<Expression>,
         value_type: ValueType,
     },
 }

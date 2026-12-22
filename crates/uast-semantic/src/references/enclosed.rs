@@ -197,8 +197,35 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                         }
                     }
                     // What else a reference reaches is not read.
-                    TypeDefinition::Object { .. } | TypeDefinition::List { .. } => {
+                    TypeDefinition::Object { .. }
+                    | TypeDefinition::List { .. }
+                    | TypeDefinition::Mapping { .. }
+                    | TypeDefinition::Set { .. }
+                    | TypeDefinition::Function { .. }
+                    | TypeDefinition::Future { .. }
+                    | TypeDefinition::Generator { .. }
+                    | TypeDefinition::Channel { .. }
+                    | TypeDefinition::ThreadHandle { .. }
+                    | TypeDefinition::GenericInstance { .. } => {
                         of.extend(numbered.interfaces.iter().copied());
+                    }
+                    TypeDefinition::Enum { variants, .. } => {
+                        for v in variants {
+                            for field in &v.fields {
+                                of.extend(self.guards(field.value_type).iter().copied());
+                            }
+                        }
+                    }
+                    TypeDefinition::Optional { value } => {
+                        of.extend(self.guards(*value).iter().copied());
+                    }
+                    TypeDefinition::Tuple { elements } => {
+                        for elem in elements {
+                            of.extend(self.guards(*elem).iter().copied());
+                        }
+                    }
+                    TypeDefinition::Cell { inner, .. } => {
+                        of.extend(self.guards(*inner).iter().copied());
                     }
                 }
                 grown |= of.len() != before;
@@ -316,6 +343,13 @@ impl<'a, 'b> Enclosed<'a, 'b> {
                 Literal::String(_) => ValueType::String,
                 Literal::Bytes(_) => ValueType::Bytes,
                 Literal::Unit => ValueType::Unit,
+                Literal::Char(_) => ValueType::Char,
+                Literal::Decimal {
+                    precision, scale, ..
+                } => ValueType::Decimal {
+                    precision: *precision,
+                    scale: *scale,
+                },
             }),
             // A variable, or a constant the program declares.
             K::Name(name) => match types.get(name) {

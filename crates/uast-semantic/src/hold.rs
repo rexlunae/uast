@@ -18,14 +18,25 @@ pub enum Hold {
     /// pointer in C, C++ or Pascal that holds what one allocation returned
     /// until it is released, of C++'s `unique_ptr`, and of Rust's `Box`.
     Owned,
+    /// Reference-counted shared ownership: the value ends when the last
+    /// strong reference drops (`Rc<T>` when `!atomic`, `Arc<T>` when `atomic`,
+    /// C++ `shared_ptr`, Swift/ObjC ARC).
+    Shared { atomic: bool },
+    /// Non-owning weak reference to a [`Shared`](Self::Shared) allocation
+    /// (`std::rc::Weak<T>` / `std::sync::Weak<T>`, C++ `weak_ptr`, Swift `weak`).
+    Weak { atomic: bool },
+    /// Tracing garbage-collected reference (Java, C#, Go, JS, Python, Ruby):
+    /// cycle-capable shared ownership whose lifetime is determined by reachability.
+    Managed,
 }
 
 impl Hold {
-    /// Whether the value may be written through the reference.
+    /// Whether the value may be written directly through the reference.
     pub fn writes(self) -> bool {
         match self {
             Hold::Borrowed { mutable } => mutable,
-            Hold::Owned => true,
+            Hold::Owned | Hold::Managed => true,
+            Hold::Shared { .. } | Hold::Weak { .. } => false,
         }
     }
 }

@@ -11,7 +11,7 @@ fn place_keeps(place: &Place, name: &str) -> bool {
     (place.root != name || matches!(place.path.first(), Some(Projection::Target)))
         && place.path.iter().all(|step| match step {
             Projection::Index(index) => keeps(index, name),
-            Projection::Field(_) | Projection::Target => true,
+            Projection::Field(_) | Projection::Target | Projection::TupleIndex(_) => true,
         })
 }
 
@@ -67,7 +67,38 @@ fn keeps(e: &Expression, name: &str) -> bool {
         | K::Namespace { .. }
         | K::Class { .. }
         | K::Bound { .. }
-        | K::Assign { .. } => false,
+        | K::Assign { .. }
+        | K::CheckedBinary { .. }
+        | K::CheckedUnary { .. }
+        | K::Variant { .. }
+        | K::Some { .. }
+        | K::None { .. }
+        | K::Closure { .. }
+        | K::CallValue { .. }
+        | K::Share { .. }
+        | K::CloneRef { .. }
+        | K::Downgrade { .. }
+        | K::Upgrade { .. }
+        | K::CellNew { .. }
+        | K::CellGet { .. }
+        | K::CellSet { .. }
+        | K::IsInstance { .. }
+        | K::Downcast { .. }
+        | K::Await { .. }
+        | K::Yield { .. }
+        | K::Atomic { .. }
+        | K::VolatileLoad { .. }
+        | K::Spawn { .. }
+        | K::Join { .. }
+        | K::ChannelNew { .. }
+        | K::Send { .. }
+        | K::Receive { .. }
+        | K::TypedTuple { .. }
+        | K::TypedMap { .. }
+        | K::SetLiteral { .. }
+        | K::MapGet { .. }
+        | K::MapContains { .. }
+        | K::ContainerLen { .. } => false,
     }
 }
 
@@ -222,6 +253,7 @@ impl Lowerer<'_> {
                                 Projection::Field(field) => format!(".{field}"),
                                 Projection::Target => ".*".to_string(),
                                 Projection::Index(_) => "[..]".to_string(),
+                                Projection::TupleIndex(idx) => format!(".{idx}"),
                             })
                             .collect();
                         bail!(
@@ -292,7 +324,7 @@ impl Lowerer<'_> {
                 .iter()
                 .filter_map(|step| match step {
                     Projection::Index(index) => Some(index),
-                    Projection::Field(_) | Projection::Target => None,
+                    Projection::Field(_) | Projection::Target | Projection::TupleIndex(_) => None,
                 })
                 .collect();
             any(&of, false)
@@ -354,7 +386,38 @@ impl Lowerer<'_> {
             | K::Namespace { .. }
             | K::Class { .. }
             | K::Bound { .. }
-            | K::Assign { .. } => true,
+            | K::Assign { .. }
+            | K::CheckedBinary { .. }
+            | K::CheckedUnary { .. }
+            | K::Variant { .. }
+            | K::Some { .. }
+            | K::None { .. }
+            | K::Closure { .. }
+            | K::CallValue { .. }
+            | K::Share { .. }
+            | K::CloneRef { .. }
+            | K::Downgrade { .. }
+            | K::Upgrade { .. }
+            | K::CellNew { .. }
+            | K::CellGet { .. }
+            | K::CellSet { .. }
+            | K::IsInstance { .. }
+            | K::Downcast { .. }
+            | K::Await { .. }
+            | K::Yield { .. }
+            | K::Atomic { .. }
+            | K::VolatileLoad { .. }
+            | K::Spawn { .. }
+            | K::Join { .. }
+            | K::ChannelNew { .. }
+            | K::Send { .. }
+            | K::Receive { .. }
+            | K::TypedTuple { .. }
+            | K::TypedMap { .. }
+            | K::SetLiteral { .. }
+            | K::MapGet { .. }
+            | K::MapContains { .. }
+            | K::ContainerLen { .. } => true,
         })
     }
 

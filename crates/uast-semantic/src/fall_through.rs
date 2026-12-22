@@ -105,12 +105,79 @@ impl FallThrough {
                 | Statement::Assert { .. }
                 | Statement::Evaluate { .. }
                 | Statement::Store { .. }
+                | Statement::VolatileStore { .. }
+                | Statement::Fence { .. }
                 | Statement::Set { .. }
                 | Statement::Push { .. }
                 | Statement::Remove { .. }
+                | Statement::MapInsert { .. }
+                | Statement::SetInsert { .. }
+                | Statement::ContainerRemove { .. }
                 | Statement::Spread { .. }
                 | Statement::Unbind { .. } => {}
-                Statement::Raise { .. } => live = false,
+                Statement::Raise { .. } | Statement::TypedRaise { .. } => live = false,
+                Statement::Defer { body } => {
+                    self.statements(body, live);
+                }
+                Statement::Match { arms, .. } => {
+                    if !arms.is_empty() {
+                        let irrefutable = |p: &crate::Pattern| {
+                            matches!(p, crate::Pattern::Wildcard | crate::Pattern::Binding(_))
+                        };
+                        let has_catch_all = arms
+                            .iter()
+                            .any(|arm| arm.guard.is_none() && irrefutable(&arm.pattern));
+                        let has_some_and_none = arms.iter().any(|arm| {
+                            arm.guard.is_none()
+                                && matches!(&arm.pattern, crate::Pattern::Some(inner) if irrefutable(inner))
+                        }) && arms.iter().any(|arm| {
+                            arm.guard.is_none() && matches!(arm.pattern, crate::Pattern::None)
+                        });
+                        let has_bool_both = arms.iter().any(|arm| {
+                            arm.guard.is_none()
+                                && matches!(
+                                    arm.pattern,
+                                    crate::Pattern::Literal(Literal::Boolean(true))
+                                )
+                        }) && arms.iter().any(|arm| {
+                            arm.guard.is_none()
+                                && matches!(
+                                    arm.pattern,
+                                    crate::Pattern::Literal(Literal::Boolean(false))
+                                )
+                        });
+                        let exhaustive = has_catch_all || has_some_and_none || has_bool_both;
+                        let mut any_live = live && !exhaustive;
+                        for arm in arms {
+                            any_live |= self.statements(&arm.body, live);
+                        }
+                        live = any_live;
+                    }
+                }
+                Statement::TypedTry {
+                    body,
+                    handlers,
+                    finally_body,
+                } => {
+                    let mut any = self.statements(body, live);
+                    for h in handlers {
+                        any |= self.statements(&h.body, live);
+                    }
+                    let finally_live = self.statements(finally_body, live);
+                    live = finally_live && any;
+                }
+                Statement::Select { arms, default_body } => {
+                    let mut any = false;
+                    for arm in arms {
+                        any |= self.statements(&arm.body, live);
+                    }
+                    if let Some(default) = default_body {
+                        any |= self.statements(default, live);
+                    } else if arms.is_empty() {
+                        any = live;
+                    }
+                    live = any;
+                }
                 // Dynamic control flow: assume the end may be reached when
                 // the start is.
                 Statement::ForEach { body, label, .. } => {

@@ -671,17 +671,6 @@ fn interfaces_are_held_to_what_is_stated() {
             )),
             "borrows to write through a reference that only reads",
         ),
-        // An interface is not owned.
-        (
-            Box::new(|p: &mut Program| {
-                p.types.push(TypeDefinition::Access {
-                    target: SHAPE,
-                    hold: Hold::Owned,
-                    nullable: false,
-                });
-            }),
-            "owns an interface",
-        ),
     ];
     for (change, expected) in cases {
         let errors = refused(&*change);

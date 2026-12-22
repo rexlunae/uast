@@ -1,4 +1,4 @@
-use crate::{Signedness, TypeId};
+use crate::{FloatFormat, Signedness, TypeId};
 use serde::{Deserialize, Serialize};
 
 /// Scalar semantics, independent of source spellings and target representation.
@@ -58,4 +58,21 @@ pub enum ValueType {
     /// expressions make (maps, tuples, functions, classes and their
     /// objects, modules) or of the scalars and lists above.
     Dynamic,
+    /// A single Unicode scalar value (`char`, Swift `Unicode.Scalar`).
+    Char,
+    /// The uninhabited bottom type (`!`, TypeScript `never`, Kotlin `Nothing`).
+    Never,
+    /// IEEE-754 binary16 float (2 bytes).
+    Float16,
+    /// IEEE-754 binary128 float (16 bytes).
+    Float128,
+    /// Exact base-10 fixed-precision decimal (`decimal`, SQL `NUMERIC(p, s)`).
+    Decimal { precision: u8, scale: u8 },
+    /// Complex number `(real, imag)` of IEEE-754 floats.
+    Complex { format: FloatFormat },
+    /// `lanes` IEEE-754 floats of `format` side by side (SIMD float vector).
+    FloatVector { lanes: u16, format: FloatFormat },
+    /// Reference to the `u16`-th generic [`TypeParameter`](crate::TypeParameter)
+    /// in scope on the enclosing function or type definition.
+    TypeParam(u16),
 }

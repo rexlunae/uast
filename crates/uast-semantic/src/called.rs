@@ -166,9 +166,42 @@ fn refused(program: &Program, returns: &HashMap<String, ValueType>) -> HashSet<T
             TypeDefinition::Record { fields, .. } | TypeDefinition::Object { fields, .. } => {
                 fields.iter().for_each(|f| note(f.value_type));
             }
+            TypeDefinition::Enum { variants, .. } => {
+                for v in variants {
+                    v.fields.iter().for_each(|f| note(f.value_type));
+                }
+            }
+            TypeDefinition::Tuple { elements } => {
+                elements.iter().for_each(|e| note(*e));
+            }
+            TypeDefinition::Mapping { key, value, .. } => {
+                note(*key);
+                note(*value);
+            }
+            TypeDefinition::Optional { value } => note(*value),
+            TypeDefinition::Cell { inner, .. } => note(*inner),
             TypeDefinition::Array { element, .. }
             | TypeDefinition::Run { element, .. }
-            | TypeDefinition::List { element } => note(*element),
+            | TypeDefinition::List { element }
+            | TypeDefinition::Set { element, .. }
+            | TypeDefinition::Channel { element, .. } => note(*element),
+            TypeDefinition::Future { output } => note(*output),
+            TypeDefinition::Generator { yielded, returned } => {
+                note(*yielded);
+                note(*returned);
+            }
+            TypeDefinition::ThreadHandle { result } => note(*result),
+            TypeDefinition::Function {
+                parameters,
+                return_type,
+                ..
+            } => {
+                parameters.iter().for_each(|p| note(*p));
+                note(*return_type);
+            }
+            TypeDefinition::GenericInstance { arguments, .. } => {
+                arguments.iter().for_each(|a| note(*a));
+            }
             TypeDefinition::Access {
                 target,
                 hold: Hold::Owned,

@@ -405,7 +405,7 @@ impl Interpreter {
     /// Whether `left == right`: containers element by element, each
     /// element as `==` takes it (so objects' `__eq__` and host values'
     /// equality count inside them too), host values as the host says.
-    fn equal(&mut self, left: &Value, right: &Value) -> Result<bool, Exception> {
+    pub(crate) fn equal(&mut self, left: &Value, right: &Value) -> Result<bool, Exception> {
         match (left, right) {
             (Value::List(a), Value::List(b)) => {
                 if Rc::ptr_eq(a, b) {

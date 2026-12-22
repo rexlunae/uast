@@ -103,7 +103,8 @@ impl Names {
             types.push(match definition {
                 TypeDefinition::Record { name, .. }
                 | TypeDefinition::Object { name, .. }
-                | TypeDefinition::Interface { name, .. } => {
+                | TypeDefinition::Interface { name, .. }
+                | TypeDefinition::Enum { name, .. } => {
                     let mut rust = identifier(name)?;
                     while PRIMITIVES.contains(&rust.as_str())
                         || PRELUDE.contains(&rust.as_str())
@@ -116,7 +117,18 @@ impl Names {
                 TypeDefinition::Array { .. }
                 | TypeDefinition::List { .. }
                 | TypeDefinition::Access { .. }
-                | TypeDefinition::Run { .. } => None,
+                | TypeDefinition::Run { .. }
+                | TypeDefinition::Optional { .. }
+                | TypeDefinition::Tuple { .. }
+                | TypeDefinition::Mapping { .. }
+                | TypeDefinition::Set { .. }
+                | TypeDefinition::Function { .. }
+                | TypeDefinition::Cell { .. }
+                | TypeDefinition::Future { .. }
+                | TypeDefinition::Generator { .. }
+                | TypeDefinition::Channel { .. }
+                | TypeDefinition::ThreadHandle { .. }
+                | TypeDefinition::GenericInstance { .. } => None,
             });
         }
         let mut used: HashSet<String> = HashSet::new();
@@ -364,6 +376,40 @@ pub(crate) fn attribute_item(name: &str, arguments: &[&str]) -> S {
     )
 }
 
+fn repr_with_arg(kind: &str, value: u64) -> S {
+    let arg_tree = S::node(
+        "token_tree",
+        vec![
+            tok("("),
+            S::leaf("integer_literal", value.to_string()),
+            tok(")"),
+        ],
+    );
+    let tree = vec![
+        tok("("),
+        S::leaf("identifier", "C"),
+        tok(","),
+        S::leaf("identifier", kind),
+        arg_tree,
+        tok(")"),
+    ];
+    S::node(
+        "attribute_item",
+        vec![
+            tok("#"),
+            tok("["),
+            S::node(
+                "attribute",
+                vec![
+                    S::leaf("identifier", "repr"),
+                    S::node("token_tree", tree).at("arguments"),
+                ],
+            ),
+            tok("]"),
+        ],
+    )
+}
+
 impl Lowerer<'_> {
     /// The Rust type of a value type.
     pub(crate) fn ty(&self, t: ValueType) -> Result<S> {
@@ -409,6 +455,245 @@ impl Lowerer<'_> {
                 vec![tok("["), self.ty(*element)?.at("element"), tok("]")],
             ),
             TypeDefinition::Interface { .. } => self.interface_type(id)?,
+            TypeDefinition::Enum { .. } => {
+                let name = self.names.types[id.0 as usize]
+                    .clone()
+                    .context("an enum without a name")?;
+                S::leaf("type_identifier", name)
+            }
+            TypeDefinition::Optional { value } => S::node(
+                "generic_type",
+                vec![
+                    S::leaf("type_identifier", "Option").at("type"),
+                    S::node("type_arguments", vec![tok("<"), self.ty(*value)?, tok(">")])
+                        .at("type_arguments"),
+                ],
+            ),
+            TypeDefinition::Tuple { elements } => {
+                let mut children = vec![tok("(")];
+                for (i, el) in elements.iter().enumerate() {
+                    if i > 0 {
+                        children.push(tok(","));
+                    }
+                    children.push(self.ty(*el)?);
+                }
+                if elements.len() == 1 {
+                    children.push(tok(","));
+                }
+                children.push(tok(")"));
+                S::node("tuple_type", children)
+            }
+            TypeDefinition::Mapping {
+                key,
+                value,
+                ordered,
+            } => {
+                let path = if *ordered {
+                    scoped_type(&["std", "collections", "BTreeMap"])
+                } else {
+                    scoped_type(&["std", "collections", "HashMap"])
+                };
+                S::node(
+                    "generic_type",
+                    vec![
+                        path.at("type"),
+                        S::node(
+                            "type_arguments",
+                            vec![
+                                tok("<"),
+                                self.ty(*key)?,
+                                tok(","),
+                                self.ty(*value)?,
+                                tok(">"),
+                            ],
+                        )
+                        .at("type_arguments"),
+                    ],
+                )
+            }
+            TypeDefinition::Set { element, ordered } => {
+                let path = if *ordered {
+                    scoped_type(&["std", "collections", "BTreeSet"])
+                } else {
+                    scoped_type(&["std", "collections", "HashSet"])
+                };
+                S::node(
+                    "generic_type",
+                    vec![
+                        path.at("type"),
+                        S::node(
+                            "type_arguments",
+                            vec![tok("<"), self.ty(*element)?, tok(">")],
+                        )
+                        .at("type_arguments"),
+                    ],
+                )
+            }
+            TypeDefinition::Function {
+                parameters,
+                return_type,
+                capture,
+                ..
+            } => {
+                let mut params = vec![tok("(")];
+                for (i, p) in parameters.iter().enumerate() {
+                    if i > 0 {
+                        params.push(tok(","));
+                    }
+                    params.push(self.ty(*p)?);
+                }
+                params.push(tok(")"));
+                let param_list = S::node("parameters", params);
+                match capture {
+                    uast_semantic::CaptureKind::None => {
+                        let mut children = vec![tok("fn"), param_list];
+                        if *return_type != ValueType::Unit {
+                            children.push(tok("->"));
+                            children.push(self.ty(*return_type)?);
+                        }
+                        S::node("function_type", children)
+                    }
+                    _ => {
+                        let trait_name = match capture {
+                            uast_semantic::CaptureKind::Mutable => "FnMut",
+                            uast_semantic::CaptureKind::Once => "FnOnce",
+                            _ => "Fn",
+                        };
+                        let mut trait_children = vec![
+                            S::leaf("type_identifier", trait_name),
+                            param_list,
+                        ];
+                        if *return_type != ValueType::Unit {
+                            trait_children.push(tok("->"));
+                            trait_children.push(self.ty(*return_type)?);
+                        }
+                        let dyn_fn = S::node(
+                            "dynamic_type",
+                            vec![tok("dyn"), S::node("function_type", trait_children)],
+                        );
+                        S::node(
+                            "generic_type",
+                            vec![
+                                S::leaf("type_identifier", "Box").at("type"),
+                                S::node("type_arguments", vec![tok("<"), dyn_fn, tok(">")])
+                                    .at("type_arguments"),
+                            ],
+                        )
+                    }
+                }
+            }
+            TypeDefinition::Cell { inner, kind } => {
+                let path = match kind {
+                    uast_semantic::CellKind::Copy => scoped_type(&["std", "cell", "Cell"]),
+                    uast_semantic::CellKind::RuntimeChecked => {
+                        scoped_type(&["std", "cell", "RefCell"])
+                    }
+                    uast_semantic::CellKind::Mutex => scoped_type(&["std", "sync", "Mutex"]),
+                    uast_semantic::CellKind::RwLock => scoped_type(&["std", "sync", "RwLock"]),
+                    uast_semantic::CellKind::Atomic => scoped_type(&["std", "sync", "Mutex"]),
+                };
+                S::node(
+                    "generic_type",
+                    vec![
+                        path.at("type"),
+                        S::node("type_arguments", vec![tok("<"), self.ty(*inner)?, tok(">")])
+                            .at("type_arguments"),
+                    ],
+                )
+            }
+            TypeDefinition::Future { output } => {
+                let fut = S::node(
+                    "generic_type",
+                    vec![
+                        scoped_type(&["std", "future", "Future"]).at("type"),
+                        S::node(
+                            "type_arguments",
+                            vec![
+                                tok("<"),
+                                S::leaf("type_identifier", "Output"),
+                                tok("="),
+                                self.ty(*output)?,
+                                tok(">"),
+                            ],
+                        )
+                        .at("type_arguments"),
+                    ],
+                );
+                let boxed = S::node(
+                    "generic_type",
+                    vec![
+                        S::leaf("type_identifier", "Box").at("type"),
+                        S::node(
+                            "type_arguments",
+                            vec![
+                                tok("<"),
+                                S::node("dynamic_type", vec![tok("dyn"), fut]),
+                                tok(">"),
+                            ],
+                        )
+                        .at("type_arguments"),
+                    ],
+                );
+                S::node(
+                    "generic_type",
+                    vec![
+                        scoped_type(&["std", "pin", "Pin"]).at("type"),
+                        S::node("type_arguments", vec![tok("<"), boxed, tok(">")])
+                            .at("type_arguments"),
+                    ],
+                )
+            }
+            TypeDefinition::Generator { yielded, .. } => S::node(
+                "generic_type",
+                vec![
+                    S::leaf("type_identifier", "Vec").at("type"),
+                    S::node(
+                        "type_arguments",
+                        vec![tok("<"), self.ty(*yielded)?, tok(">")],
+                    )
+                    .at("type_arguments"),
+                ],
+            ),
+            TypeDefinition::Channel { element, .. } => S::node(
+                "generic_type",
+                vec![
+                    scoped_type(&["std", "sync", "mpsc", "Sender"]).at("type"),
+                    S::node(
+                        "type_arguments",
+                        vec![tok("<"), self.ty(*element)?, tok(">")],
+                    )
+                    .at("type_arguments"),
+                ],
+            ),
+            TypeDefinition::ThreadHandle { result } => S::node(
+                "generic_type",
+                vec![
+                    scoped_type(&["std", "thread", "JoinHandle"]).at("type"),
+                    S::node(
+                        "type_arguments",
+                        vec![tok("<"), self.ty(*result)?, tok(">")],
+                    )
+                    .at("type_arguments"),
+                ],
+            ),
+            TypeDefinition::GenericInstance { base, arguments } => {
+                let base_ty = self.ty(ValueType::Aggregate(*base))?;
+                let mut args = vec![tok("<")];
+                for (i, a) in arguments.iter().enumerate() {
+                    if i > 0 {
+                        args.push(tok(","));
+                    }
+                    args.push(self.ty(*a)?);
+                }
+                args.push(tok(">"));
+                S::node(
+                    "generic_type",
+                    vec![
+                        base_ty.at("type"),
+                        S::node("type_arguments", args).at("type_arguments"),
+                    ],
+                )
+            }
             TypeDefinition::Object { .. }
             | TypeDefinition::List { .. }
             | TypeDefinition::Access { .. } => {
@@ -430,6 +715,56 @@ impl Lowerer<'_> {
         for (index, definition) in self.program.types.iter().enumerate() {
             if let Some(item) = self.object_item(index)? {
                 items.push(item);
+                continue;
+            }
+            if let TypeDefinition::Enum { variants, .. } = definition {
+                let name = self.names.types[index].clone().context("enum name")?;
+                let mut body = vec![tok("{")];
+                for (vi, variant) in variants.iter().enumerate() {
+                    if vi > 0 {
+                        body.push(tok(","));
+                    }
+                    let mut vchildren = vec![
+                        S::leaf("identifier", self.names.identifier(&variant.name)?).at("name"),
+                    ];
+                    if !variant.fields.is_empty() {
+                        let mut fbody = vec![tok("{")];
+                        for (fi, field) in variant.fields.iter().enumerate() {
+                            if fi > 0 {
+                                fbody.push(tok(","));
+                            }
+                            fbody.push(S::node(
+                                "field_declaration",
+                                vec![
+                                    S::leaf(
+                                        "field_identifier",
+                                        self.names.identifier(&field.name)?,
+                                    )
+                                    .at("name"),
+                                    tok(":"),
+                                    self.ty(field.value_type)?.at("type"),
+                                ],
+                            ));
+                        }
+                        fbody.push(tok("}"));
+                        vchildren.push(S::node("field_declaration_list", fbody).at("body"));
+                    }
+                    body.push(S::node("enum_variant", vchildren));
+                }
+                body.push(tok("}"));
+                items.push(attribute_item("derive", &["Clone", "Debug", "PartialEq"]));
+                items.push(S::node(
+                    "enum_item",
+                    vec![
+                        S::node("visibility_modifier", vec![tok("pub")]),
+                        tok("enum"),
+                        S::leaf("type_identifier", name).at("name"),
+                        S::node("enum_variant_list", body).at("body"),
+                    ],
+                ));
+                if let Some(members) = members.remove(&index) {
+                    items.push(self.impl_item(index, members)?);
+                }
                 continue;
             }
             let TypeDefinition::Record {
@@ -457,7 +792,25 @@ impl Lowerer<'_> {
                 ));
             }
             body.push(tok("}"));
-            items.push(attribute_item("repr", &["C"]));
+            let tid = TypeId(index as u32);
+            match self
+                .program
+                .type_meta
+                .get(&tid)
+                .map(|m| m.record_layout)
+                .unwrap_or_default()
+            {
+                uast_semantic::RecordLayout::C => items.push(attribute_item("repr", &["C"])),
+                uast_semantic::RecordLayout::Packed(n) => {
+                    items.push(repr_with_arg("packed", n.max(1)));
+                }
+                uast_semantic::RecordLayout::Aligned(n) => {
+                    items.push(repr_with_arg("align", n.max(1)));
+                }
+                uast_semantic::RecordLayout::Transparent => {
+                    items.push(attribute_item("repr", &["transparent"]));
+                }
+            }
             // A record that holds an owner has one holder, as the owner
             // has: it is moved, not copied.
             if !self
@@ -652,6 +1005,23 @@ impl Lowerer<'_> {
                     }
                 }
                 Projection::Target => unreachable!("handled above"),
+                Projection::TupleIndex(idx) => {
+                    let ValueType::Aggregate(tid) = ty else {
+                        bail!("tuple index on non-tuple {ty:?}");
+                    };
+                    let TypeDefinition::Tuple { elements } = self.definition(tid)? else {
+                        bail!("tuple index on non-tuple {ty:?}");
+                    };
+                    ty = *elements.get(*idx).context("tuple index out of range")?;
+                    node = S::node(
+                        "field_expression",
+                        vec![
+                            operand(node).at("value"),
+                            tok("."),
+                            S::leaf("integer_literal", idx.to_string()).at("field"),
+                        ],
+                    );
+                }
             }
         }
         Ok((node, global || union, ty))
@@ -681,6 +1051,15 @@ impl Lowerer<'_> {
                 Projection::Field(field) => self.field_type(ty, field)?.0,
                 Projection::Index(_) => self.element_type(ty)?.0,
                 Projection::Target => unreachable!("handled above"),
+                Projection::TupleIndex(idx) => {
+                    let ValueType::Aggregate(tid) = ty else {
+                        bail!("tuple index on non-tuple {ty:?}");
+                    };
+                    let TypeDefinition::Tuple { elements } = self.definition(tid)? else {
+                        bail!("tuple index on non-tuple {ty:?}");
+                    };
+                    *elements.get(*idx).context("tuple index out of range")?
+                }
             };
         }
         Ok(false)
@@ -1662,7 +2041,7 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
             place.root == name
                 || place.path.iter().any(|step| match step {
                     Projection::Index(index) => mentions(index, name),
-                    Projection::Field(_) | Projection::Target => false,
+                    Projection::Field(_) | Projection::Target | Projection::TupleIndex(_) => false,
                 })
         }
         // `check` rejects dynamic expressions before lowering; assume the worst.
@@ -1676,6 +2055,37 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         | K::Namespace { .. }
         | K::Class { .. }
         | K::Bound { .. }
-        | K::Assign { .. } => true,
+        | K::Assign { .. }
+        | K::CheckedBinary { .. }
+        | K::CheckedUnary { .. }
+        | K::Variant { .. }
+        | K::Some { .. }
+        | K::None { .. }
+        | K::Closure { .. }
+        | K::CallValue { .. }
+        | K::Share { .. }
+        | K::CloneRef { .. }
+        | K::Downgrade { .. }
+        | K::Upgrade { .. }
+        | K::CellNew { .. }
+        | K::CellGet { .. }
+        | K::CellSet { .. }
+        | K::IsInstance { .. }
+        | K::Downcast { .. }
+        | K::Await { .. }
+        | K::Yield { .. }
+        | K::Atomic { .. }
+        | K::VolatileLoad { .. }
+        | K::Spawn { .. }
+        | K::Join { .. }
+        | K::ChannelNew { .. }
+        | K::Send { .. }
+        | K::Receive { .. }
+        | K::TypedTuple { .. }
+        | K::TypedMap { .. }
+        | K::SetLiteral { .. }
+        | K::MapGet { .. }
+        | K::MapContains { .. }
+        | K::ContainerLen { .. } => true,
     }
 }

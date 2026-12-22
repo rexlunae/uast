@@ -34,6 +34,28 @@ pub struct Program {
     /// that is each method for it.
     #[serde(default)]
     pub implementations: Vec<crate::Implementation>,
+    /// Target ABI layout parameters (defaults to LP64 little-endian).
+    #[serde(default)]
+    pub target_layout: crate::TargetLayout,
+    /// Hierarchical module/package/namespace definitions.
+    #[serde(default)]
+    pub modules: Vec<crate::Module>,
+    /// Per-function semantic metadata (visibility, linkage, calling convention,
+    /// effects, generics, lifetimes, variadic, evaluation order), keyed by function name.
+    #[serde(default)]
+    pub function_meta: std::collections::BTreeMap<String, crate::FunctionMeta>,
+    /// Per-type semantic metadata (visibility, generics, record layout, bitfields,
+    /// super-types, object model, text format, thread safety), keyed by `TypeId`.
+    #[serde(default)]
+    pub type_meta: std::collections::BTreeMap<TypeId, crate::TypeMeta>,
+    /// Per-global semantic metadata (visibility, linkage, storage class, init order),
+    /// keyed by global name.
+    #[serde(default)]
+    pub global_meta: std::collections::BTreeMap<String, crate::GlobalMeta>,
+    /// Per-declaration semantic metadata (calling convention, linkage, effects),
+    /// keyed by declaration name.
+    #[serde(default)]
+    pub declaration_meta: std::collections::BTreeMap<String, crate::DeclarationMeta>,
 }
 
 impl Program {
@@ -219,6 +241,12 @@ impl Program {
     /// out from their parts ([`Program::layout`]): none for those.
     pub(crate) fn unit_layout(&self, ty: ValueType) -> Option<Layout> {
         let scalar = |size| Some(Layout { size, align: size });
+        let ptr_size = u64::from(self.target_layout.pointer_bytes);
+        let ptr_align = u64::from(self.target_layout.pointer_align);
+        let ptr_layout = Layout {
+            size: ptr_size,
+            align: ptr_align,
+        };
         match ty {
             ValueType::Fixed { bits, .. } => match bits {
                 8 | 16 | 32 | 64 | 128 => scalar(u64::from(bits) / 8),
@@ -235,23 +263,46 @@ impl Program {
                 }),
                 _ => None,
             },
+            ValueType::FloatVector { lanes, format } if lanes.is_power_of_two() => Some(Layout {
+                size: u64::from(lanes) * format.bytes(),
+                align: format.bytes(),
+            }),
+            ValueType::FloatVector { .. } => None,
             ValueType::Boolean => scalar(1),
+            ValueType::Char => scalar(4),
+            ValueType::Never => Some(Layout { size: 0, align: 1 }),
+            ValueType::Float16 => scalar(2),
             ValueType::Float32 => scalar(4),
-            ValueType::Pointer | ValueType::Float => scalar(8),
+            ValueType::Float => scalar(8),
+            ValueType::Float128 => scalar(16),
+            ValueType::Complex { format } => Some(Layout {
+                size: format.bytes() * 2,
+                align: format.bytes(),
+            }),
+            ValueType::Pointer => Some(ptr_layout),
             // A reference to an access is held as the address of what it
-            // reaches; one to an interface with which implementation the
-            // value was lent as beside it, which no address has room for.
+            // reaches; one to an interface or unsized run carries metadata
+            // (vtable pointer / length) beside it (fat pointer: 2 * ptr_size).
             ValueType::Reference(id) => match self.definition(id)? {
                 TypeDefinition::Access { target, .. } if self.interface(*target).is_some() => {
-                    Some(Layout { size: 16, align: 8 })
+                    Some(Layout {
+                        size: ptr_size * 2,
+                        align: ptr_align,
+                    })
                 }
-                TypeDefinition::Access { .. } => scalar(8),
+                TypeDefinition::Access { .. } => Some(ptr_layout),
+                TypeDefinition::Function {
+                    capture: crate::CaptureKind::None,
+                    ..
+                } => Some(ptr_layout),
                 _ => None,
             },
             ValueType::Unit
             | ValueType::Integer
             | ValueType::String
             | ValueType::Bytes
+            | ValueType::Decimal { .. }
+            | ValueType::TypeParam(_)
             | ValueType::Dynamic
             | ValueType::Aggregate(_) => None,
         }
@@ -475,7 +526,12 @@ impl Program {
             .map(|f| f.name.clone())
             .collect();
         for function in &mut self.functions {
-            if crate::names::plain(&function.body, &globals)
+            let constant_time = self
+                .function_meta
+                .get(&function.name)
+                .is_some_and(|m| m.effects.constant_time);
+            if !constant_time
+                && crate::names::plain(&function.body, &globals)
                 && !kept.contains(&function.name)
                 && !function.parameters.iter().any(|p| {
                     matches!(
