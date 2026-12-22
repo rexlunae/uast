@@ -5027,7 +5027,7 @@ impl<'a> Chunker<'a> {
                 if words[j].upos == UPos::Verb
                     && !words[j].features.iter().any(|f| {
                         f.name == FeatureName::VERB_FORM
-                            && f.values.iter().any(|v| *v == uast_core::FeatureValue::INF)
+                            && f.values.contains(&uast_core::FeatureValue::INF)
                     })
                 {
                     break;
