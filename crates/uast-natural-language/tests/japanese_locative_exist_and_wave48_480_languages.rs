@@ -4,10 +4,11 @@
 //!    / `быть в`, German `sein im/in`, French `être dans`, Spanish `estar en`,
 //!    and Esperanto `esti en` across present, past, and negative clauses, with
 //!    honest refusal when subject animacy cannot be established.
-//! 2. Seven-language society & world core (`uast:mother`, `uast:father`,
-//!    `uast:teacher`, `uast:school`, `uast:village`, `uast:world`, `uast:ship`,
+//! 2. Seven-language society & geography core (`uast:mother`, `uast:father`,
+//!    `uast:teacher`, `uast:school`, `uast:village`, `uast:country`, `uast:ship`,
 //!    `uast:island`), including Russian irregular `мать`/`матери`, fleeting-vowel
-//!    `отец`/`отца`, German `Mütter`/`Väter`/`Dörfer`, French `l'école`/`l'île`.
+//!    `отец`/`отца`, German `Mütter`/`Väter`/`Dörfer`/`Länder`, French
+//!    `l'école`/`l'île`.
 //! 3. Wave 48 (+10 major living world languages -> **480 built-in languages**
 //!    representing 130M+ speakers):
 //!    `shi` (Tachelhit), `rif` (Tarifit), `gan` (Gan Chinese), `cdo` (Min Dong),
@@ -187,8 +188,12 @@ fn society_and_world_core_transfer_across_seven_languages() {
         "Корабль в море."
     );
     assert_eq!(
-        translate_one("en", "es", "The world is big."),
-        "El mundo es grande."
+        translate_one("en", "es", "The country is big."),
+        "El país es grande."
+    );
+    assert_eq!(
+        translate_one("en", "de", "The countries are big."),
+        "Die Länder sind groß."
     );
     assert_eq!(
         translate_one("en", "eo", "The teacher is in the school."),

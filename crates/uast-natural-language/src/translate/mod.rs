@@ -10125,8 +10125,8 @@ fn japanese_loc_exist_animacy(
         | "uast:road" | "uast:name" | "uast:fire" | "uast:snow" | "uast:wind" | "uast:sky"
         | "uast:earth" | "uast:sun" | "uast:moon" | "uast:star" | "uast:hand" | "uast:eye"
         | "uast:heart" | "uast:head" | "uast:face" | "uast:year" | "uast:dream" | "uast:ship"
-        | "uast:island" | "uast:world" | "uast:day" | "uast:night" | "uast:time" | "uast:word"
-        | "uast:voice" | "uast:question" | "uast:line" => Some(false),
+        | "uast:island" | "uast:country" | "uast:day" | "uast:night" | "uast:time"
+        | "uast:word" | "uast:voice" | "uast:question" | "uast:line" => Some(false),
         _ => None,
     }
 }

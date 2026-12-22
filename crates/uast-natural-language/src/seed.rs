@@ -1760,10 +1760,13 @@ impl Catalog {
                 concept(
                     entry(
                         UPos::Noun,
-                        "world",
-                        &[("world", &["Number=Sing"]), ("worlds", &["Number=Plur"])],
+                        "country",
+                        &[
+                            ("country", &["Number=Sing"]),
+                            ("countries", &["Number=Plur"]),
+                        ],
                     ),
-                    seed_concept("world"),
+                    seed_concept("country"),
                 ),
                 concept(
                     entry(
@@ -5506,13 +5509,13 @@ impl Catalog {
                     entry_in(
                         fr,
                         UPos::Noun,
-                        "monde",
+                        "pays",
                         &[
-                            ("monde", &["Gender=Masc", "Number=Sing"]),
-                            ("mondes", &["Gender=Masc", "Number=Plur"]),
+                            ("pays", &["Gender=Masc", "Number=Sing"]),
+                            ("pays", &["Gender=Masc", "Number=Plur"]),
                         ],
                     ),
-                    seed_concept("world"),
+                    seed_concept("country"),
                 ),
                 concept(
                     entry_in(
@@ -6628,8 +6631,8 @@ impl Catalog {
                     seed_concept("village"),
                 ),
                 concept(
-                    entry_in(ja, UPos::Noun, "世界", &[("世界", &[])]),
-                    seed_concept("world"),
+                    entry_in(ja, UPos::Noun, "国", &[("国", &[])]),
+                    seed_concept("country"),
                 ),
                 concept(
                     entry_in(ja, UPos::Noun, "船", &[("船", &[])]),
@@ -9316,13 +9319,13 @@ impl Catalog {
                     entry_in(
                         es,
                         UPos::Noun,
-                        "mundo",
+                        "país",
                         &[
-                            ("mundo", &["Gender=Masc", "Number=Sing"]),
-                            ("mundos", &["Gender=Masc", "Number=Plur"]),
+                            ("país", &["Gender=Masc", "Number=Sing"]),
+                            ("países", &["Gender=Masc", "Number=Plur"]),
                         ],
                     ),
-                    seed_concept("world"),
+                    seed_concept("country"),
                 ),
                 concept(
                     entry_in(
@@ -12650,13 +12653,14 @@ impl Catalog {
                     entry_in(
                         de,
                         UPos::Noun,
-                        "Welt",
+                        "Land",
                         &[
-                            ("Welt", &["Gender=Fem", "Number=Sing", "Case=Acc,Dat,Nom"]),
-                            ("Welten", &["Gender=Fem", "Number=Plur", "Case=Acc,Dat,Nom"]),
+                            ("Land", &["Gender=Neut", "Number=Sing", "Case=Acc,Dat,Nom"]),
+                            ("Länder", &["Gender=Neut", "Number=Plur", "Case=Acc,Nom"]),
+                            ("Ländern", &["Gender=Neut", "Number=Plur", "Case=Dat"]),
                         ],
                     ),
-                    seed_concept("world"),
+                    seed_concept("country"),
                 ),
                 concept(
                     entry_in(
@@ -20169,51 +20173,51 @@ impl Catalog {
                     entry_in(
                         ru,
                         UPos::Noun,
-                        "мир",
+                        "страна",
                         &[
                             (
-                                "мир",
-                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc,Nom"],
+                                "страна",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Nom"],
                             ),
                             (
-                                "мира",
-                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Gen"],
+                                "страны",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Gen"],
                             ),
                             (
-                                "миру",
-                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Dat"],
+                                "стране",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Dat,Loc"],
                             ),
                             (
-                                "миром",
-                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Ins"],
+                                "страну",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Acc"],
                             ),
                             (
-                                "мире",
-                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Loc"],
+                                "страной",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Ins"],
                             ),
                             (
-                                "миры",
-                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Acc,Nom"],
+                                "страны",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Acc,Nom"],
                             ),
                             (
-                                "миров",
-                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Gen"],
+                                "стран",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Gen"],
                             ),
                             (
-                                "мирам",
-                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Dat"],
+                                "странам",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Dat"],
                             ),
                             (
-                                "мирами",
-                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Ins"],
+                                "странами",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Ins"],
                             ),
                             (
-                                "мирах",
-                                &["Animacy=Inan", "Gender=Masc", "Number=Plur", "Case=Loc"],
+                                "странах",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Plur", "Case=Loc"],
                             ),
                         ],
                     ),
-                    seed_concept("world"),
+                    seed_concept("country"),
                 ),
                 concept(
                     entry_in(
@@ -28540,15 +28544,15 @@ impl Catalog {
                     entry_in(
                         eo,
                         UPos::Noun,
-                        "mondo",
+                        "lando",
                         &[
-                            ("mondo", &["Number=Sing", "Case=Nom"]),
-                            ("mondon", &["Number=Sing", "Case=Acc"]),
-                            ("mondoj", &["Number=Plur", "Case=Nom"]),
-                            ("mondojn", &["Number=Plur", "Case=Acc"]),
+                            ("lando", &["Number=Sing", "Case=Nom"]),
+                            ("landon", &["Number=Sing", "Case=Acc"]),
+                            ("landoj", &["Number=Plur", "Case=Nom"]),
+                            ("landojn", &["Number=Plur", "Case=Acc"]),
                         ],
                     ),
-                    seed_concept("world"),
+                    seed_concept("country"),
                 ),
                 concept(
                     entry_in(
