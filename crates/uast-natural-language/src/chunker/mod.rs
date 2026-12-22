@@ -639,11 +639,25 @@ impl<'a> Chunker<'a> {
                 .as_ref()
                 .is_some_and(|c| c.as_str() == "uast:after")
                 || sconj_word.lemma.eq_ignore_ascii_case("after");
+            let is_in_order_to = sconj_word
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:in_order_to");
             let parsed_pair = if is_without {
                 self.analyse_gerund_tokens(sub_tokens, language)
                     .and_then(|sub| {
                         self.analyse_tokens(main_tokens, language)
                             .map(|main| (sub, main))
+                    })
+            } else if is_in_order_to {
+                self.analyse_purpose_inf_tokens(sub_tokens, language)
+                    .and_then(|sub| {
+                        let main = if self.profile.order.verb_second {
+                            self.analyse_v2_after_fronted_clause(main_tokens, language)
+                        } else {
+                            self.analyse_tokens(main_tokens, language)
+                        };
+                        main.map(|main| (sub, main))
                     })
             } else if self.profile.order.verb_second {
                 self.analyse_v2_subordinate_tokens(sub_tokens, language)
@@ -1355,6 +1369,201 @@ impl<'a> Chunker<'a> {
         self.verbal(words, nodes, at, None, language)
     }
 
+    /// Parses a subjectless purpose infinitival VP (e.g. `read the book` after
+    /// `In order to ...`, Russian `читать книгу` after `Чтобы ...`, German
+    /// `das Buch zu lesen` after `Um ...`, French `lire le livre` after
+    /// `Pour ...`, Spanish `leer el libro` after `Para ...`, Esperanto
+    /// `legi la libron` after `Por ...`).
+    fn analyse_purpose_inf_tokens(
+        &self,
+        tokens: Vec<(String, TokenKind, Span)>,
+        language: &LanguageTag,
+    ) -> Result<DependencyAnalysis, LanguageError> {
+        let (word_candidates, multiword_tokens) = self.words_candidates(&tokens, language)?;
+        try_word_readings(&word_candidates, |words| {
+            let forms: Vec<String> = words.iter().map(|word| word.form.clone()).collect();
+            let mut nodes: Vec<SyntacticWord> = words
+                .iter()
+                .map(|word| SyntacticWord {
+                    form: word.form.clone(),
+                    lemma: Some(word.lemma.clone()),
+                    upos: word.upos,
+                    xpos: None,
+                    features: word.features.clone(),
+                    head: None,
+                    relation: "dep".parse().expect("a relation"),
+                    span: word.span,
+                    misc: None,
+                    concept: word.concept.clone(),
+                    morphemes: word.morphemes.clone(),
+                })
+                .collect();
+            let mut at = 0;
+            let root = self.purpose_inf_clause(&words, &mut nodes, &mut at, language)?;
+            self.case_from_relation(&words, &mut nodes, language)?;
+            self.resolve_reflexive_binding(&mut nodes)?;
+            self.normalize_modal_negation_semantics(&mut nodes, language);
+            self.finish(
+                &forms,
+                words.len(),
+                nodes,
+                at,
+                root,
+                Vec::new(),
+                multiword_tokens.clone(),
+            )
+        })
+    }
+
+    fn purpose_inf_clause(
+        &self,
+        words: &[Word],
+        nodes: &mut [SyntacticWord],
+        at: &mut usize,
+        language: &LanguageTag,
+    ) -> Result<usize, LanguageError> {
+        let lang_base = language.as_str().split('-').next().unwrap_or("");
+        if lang_base == "de" {
+            // German purpose infinitive: `um [complements/advs...] zu <InfVerb|sein>`.
+            let mut pre_obls: Vec<usize> = Vec::new();
+            let mut pre_advs: Vec<usize> = Vec::new();
+            let mut pre_nps: Vec<usize> = Vec::new();
+            let mut pre_pred_adj: Option<usize> = None;
+            while *at < words.len() && !is_inf_to_part(&words[*at]) {
+                match words[*at].upos {
+                    UPos::Adp => {
+                        let obl =
+                            self.adpositional_phrase_after_predicate(words, nodes, at, language)?;
+                        pre_obls.push(obl);
+                    }
+                    UPos::Part | UPos::Adv => {
+                        pre_advs.push(*at);
+                        *at += 1;
+                    }
+                    UPos::Adj
+                        if pre_pred_adj.is_none()
+                            && words.get(*at + 1).is_some_and(is_inf_to_part) =>
+                    {
+                        pre_pred_adj = Some(*at);
+                        *at += 1;
+                    }
+                    _ if self.starts_noun_phrase(words, *at) => {
+                        let np = self.noun_phrase_after_predicate(words, nodes, at, language)?;
+                        pre_nps.push(np);
+                    }
+                    _ => break,
+                }
+            }
+            if !words.get(*at).is_some_and(is_inf_to_part) {
+                return Err(LanguageError::new(
+                    "German purpose clause after `um` requires infinitive marker `zu`",
+                ));
+            }
+            let zu_idx = *at;
+            *at += 1;
+            if pre_pred_adj.is_none()
+                && words.get(*at).is_some_and(|w| {
+                    w.upos == UPos::Aux && w.concept.as_ref() == Some(&uast_core::ConceptId::COPULA)
+                })
+            {
+                pre_pred_adj = pre_nps.pop().or_else(|| pre_obls.pop());
+            }
+            if let Some(pred_adj) = pre_pred_adj
+                && words.get(*at).is_some_and(|w| {
+                    w.upos == UPos::Aux && w.concept.as_ref() == Some(&uast_core::ConceptId::COPULA)
+                })
+            {
+                let cop_idx = *at;
+                *at += 1;
+                self.require_infinitive_form(words, nodes, cop_idx)?;
+                self.attach(nodes, cop_idx, pred_adj, UniversalRelation::Cop);
+                self.attach(nodes, zu_idx, pred_adj, UniversalRelation::Mark);
+                for adv in pre_advs {
+                    self.attach(nodes, adv, pred_adj, UniversalRelation::Advmod);
+                }
+                for obl in pre_obls {
+                    self.attach(nodes, obl, pred_adj, UniversalRelation::Obl);
+                }
+                return Ok(pred_adj);
+            }
+            if !words.get(*at).is_some_and(|w| w.upos == UPos::Verb) {
+                return Err(LanguageError::new(
+                    "expected an infinitive verb after German `zu` in purpose clause",
+                ));
+            }
+            let inf_verb = *at;
+            *at += 1;
+            self.require_infinitive_form(words, nodes, inf_verb)?;
+            self.attach(nodes, zu_idx, inf_verb, UniversalRelation::Mark);
+            for adv in pre_advs {
+                self.attach(nodes, adv, inf_verb, UniversalRelation::Advmod);
+            }
+            for obl in pre_obls {
+                self.attach(nodes, obl, inf_verb, UniversalRelation::Obl);
+            }
+            if pre_nps.len() == 2 && is_ditransitive_verb(&words[inf_verb]) {
+                let first_not_dat =
+                    self.nominal_case(words, nodes, pre_nps[0], UniversalRelation::Iobj, language)?
+                        == Some(false);
+                let second_not_dat =
+                    self.nominal_case(words, nodes, pre_nps[1], UniversalRelation::Iobj, language)?
+                        == Some(false);
+                if first_not_dat && !second_not_dat {
+                    self.attach(nodes, pre_nps[1], inf_verb, UniversalRelation::Iobj);
+                    self.attach(nodes, pre_nps[0], inf_verb, UniversalRelation::Obj);
+                } else {
+                    self.attach(nodes, pre_nps[0], inf_verb, UniversalRelation::Iobj);
+                    self.attach(nodes, pre_nps[1], inf_verb, UniversalRelation::Obj);
+                }
+            } else if pre_nps.len() == 1 {
+                self.attach(nodes, pre_nps[0], inf_verb, UniversalRelation::Obj);
+            } else if !pre_nps.is_empty() {
+                return Err(LanguageError::new(
+                    "too many noun phrases before German `um ... zu` infinitive",
+                ));
+            }
+            return Ok(inf_verb);
+        }
+
+        // Non-German purpose infinitive (`in order to`, `чтобы`, `pour`, `para`, `por`):
+        // require an infinitival verb or infinitival copula directly after any
+        // pre-infinitive negation particles (`not`/`не`/`ne pas`/`no`/`ne`).
+        let mut negs = Vec::new();
+        while words.get(*at).is_some_and(|w| {
+            matches!(w.upos, UPos::Part | UPos::Adv)
+                && w.features.iter().any(|f| {
+                    f.name == FeatureName::POLARITY
+                        && f.values.contains(&uast_core::FeatureValue::NEG)
+                })
+        }) {
+            negs.push(*at);
+            *at += 1;
+        }
+        let sub = match words.get(*at).map(|w| w.upos) {
+            Some(UPos::Verb) => {
+                let verb = self.verbal(words, nodes, at, None, language)?;
+                self.require_infinitive_form(words, nodes, verb)?;
+                verb
+            }
+            Some(UPos::Aux)
+                if words[*at].concept.as_ref() == Some(&uast_core::ConceptId::COPULA) =>
+            {
+                let cop_idx = *at;
+                self.require_infinitive_form(words, nodes, cop_idx)?;
+                self.copular(words, nodes, at, None, language)?
+            }
+            _ => {
+                return Err(LanguageError::new(
+                    "purpose clause after subordinator requires an infinitive verb or copula",
+                ));
+            }
+        };
+        for neg in negs {
+            self.attach(nodes, neg, sub, UniversalRelation::Advmod);
+        }
+        Ok(sub)
+    }
+
     /// Parses the body of a fronted verb-final subordinate clause in a V2
     /// language (e.g. German `der Hund den Mann sieht` from `Weil der Hund den
     /// Mann sieht, sieht der Mann den Hund.`).
@@ -1981,6 +2190,7 @@ impl<'a> Chunker<'a> {
                     | "uast:whereas"
                     | "uast:before"
                     | "uast:until"
+                    | "uast:in_order_to"
             )
         };
         word.concept.as_ref().is_some_and(is_adv_concept)
@@ -8447,8 +8657,19 @@ impl<'a> Chunker<'a> {
                                     .any(|v| matches!(v.as_str(), "Part" | "Ger"))
                         })
                 });
+            let is_in_order_to = words[mark]
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:in_order_to");
+            if is_in_order_to && is_xcomp_inf_adj(&words[root]) {
+                return Err(LanguageError::new(
+                    "purpose clause cannot replace an adjective's governed infinitival complement",
+                ));
+            }
             let sub = if is_without || is_after_gerund {
                 self.gerund_clause(&words, &mut nodes, &mut at, language)?
+            } else if is_in_order_to {
+                self.purpose_inf_clause(&words, &mut nodes, &mut at, language)?
             } else if self.profile.order.verb_second {
                 self.v2_subordinate_clause(&words, &mut nodes, &mut at, language)?
             } else {

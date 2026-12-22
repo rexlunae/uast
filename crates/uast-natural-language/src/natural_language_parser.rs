@@ -574,7 +574,20 @@ fn hypothesis_rationale(
             && !matches!(
                 system,
                 WritingSystem::Other(code)
-                    if matches!(code.as_str(), "Avst" | "Armi" | "Adlm" | "Osge" | "Mtei")
+                    if matches!(
+                        code.as_str(),
+                        "Avst"
+                            | "Armi"
+                            | "Adlm"
+                            | "Osge"
+                            | "Mtei"
+                            | "Rohg"
+                            | "Cakm"
+                            | "Mroo"
+                            | "Ugar"
+                            | "Ital"
+                            | "Sarb"
+                    )
             )
     });
     if unique.count() > 0

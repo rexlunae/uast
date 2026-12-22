@@ -243,10 +243,9 @@ fn russian_eat_drink_letter_passives_and_spanish_el_agua_agreement() {
 #[test]
 fn wave34_ten_languages_reach_340_builtins_and_70_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        340,
-        "expected 340 built-in languages after Wave 34, got {}",
+    assert!(
+        languages.len() >= 340,
+        "expected at least 340 built-in languages after Wave 34, got {}",
         languages.len()
     );
 

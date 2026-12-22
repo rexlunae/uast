@@ -7947,16 +7947,38 @@ impl Translator {
                 }
             }
         }
-        // Structural insertion: infinitive markers on `Xcomp` complements:
+        // Structural insertion: infinitive markers on `Xcomp` complements and
+        // German `um ... zu` purpose `Advcl` clauses:
         // - English `to` (`uast:inf_to`) on `want`/`ready`/`happy`
-        // - German `zu` (`uast:inf_to`) on `bereit`/`froh` (`ready`/`happy`)
+        // - German `zu` (`uast:inf_to`) on `bereit`/`froh` (`ready`/`happy`) and
+        //   on `um` (`uast:in_order_to`) purpose infinitival `Advcl` clauses
         // - French `à` (`uast:to`) on `prêt` (`ready`) and `de` (`uast:of`) on `content` (`happy`)
         // - Spanish `para` (`uast:for`) on `listo` (`ready`) and `de` (`uast:of`) on `contento` (`happy`)
         if matches!(to_base, "en" | "de" | "fr" | "es") {
             let of_concept: ConceptId = "uast:of".parse().expect("uast:of");
             let for_concept: ConceptId = "uast:for".parse().expect("uast:for");
+            let in_order_to_concept: ConceptId =
+                "uast:in_order_to".parse().expect("uast:in_order_to");
             let need_inf_marks: Vec<(usize, ConceptId, UPos)> = (0..out.words.len())
                 .filter_map(|idx| {
+                    if to_base == "de"
+                        && out.words[idx].relation.relation == UniversalRelation::Advcl
+                    {
+                        let has_purpose_mark = out.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Mark
+                                && dep.concept.as_ref() == Some(&in_order_to_concept)
+                        });
+                        let has_zu = out.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Mark
+                                && dep.concept.as_ref() == Some(&inf_to_concept)
+                        });
+                        if has_purpose_mark && !has_zu {
+                            return Some((idx, inf_to_concept.clone(), UPos::Part));
+                        }
+                        return None;
+                    }
                     if out.words[idx].relation.relation != UniversalRelation::Xcomp {
                         return None;
                     }
