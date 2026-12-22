@@ -678,6 +678,16 @@ impl LanguageProfile {
             "lgg" => Self::lugbara(),
             "lun" => Self::lunda(),
             "tuv" => Self::turkana(),
+            "adh" => Self::adhola(),
+            "alz" => Self::alur(),
+            "kdi" => Self::kumam(),
+            "lue" => Self::luvale(),
+            "yav" => Self::yangben(),
+            "bss" => Self::akoose(),
+            "bfd" => Self::bafut(),
+            "bkm" => Self::kom_cameroon(),
+            "swb" => Self::maore_comorian(),
+            "wni" => Self::ndzwani_comorian(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -735,7 +745,8 @@ impl LanguageProfile {
             "meu", "mcf", "cub", "wbp", "pjt", "aer", "tiw", "kjs", "enq", "mel", "tue", "sja",
             "des", "kue", "gup", "mwp", "djr", "rop", "gcr", "acf", "ktu", "gvf", "awb", "kpe",
             "tem", "dua", "bas", "bum", "fan", "ebu", "ksb", "seh", "zdj", "mgh", "sbp", "bez",
-            "asa", "rof", "jmc", "lag", "lgg", "lun", "tuv", "ha", "eo",
+            "asa", "rof", "jmc", "lag", "lgg", "lun", "tuv", "adh", "alz", "kdi", "lue", "yav",
+            "bss", "bfd", "bkm", "swb", "wni", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15530,6 +15541,56 @@ impl LanguageProfile {
 
     /// Turkana (`tuv`): Nilotic in Latin script.
     pub fn turkana() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Adhola (`adh`): Nilotic in Latin script.
+    pub fn adhola() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Alur (`alz`): Nilotic in Latin script.
+    pub fn alur() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kumam (`kdi`): Nilotic in Latin script.
+    pub fn kumam() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Luvale (`lue`): Bantu/Niger-Congo in Latin script.
+    pub fn luvale() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Yangben (`yav`): Bantu/Niger-Congo in Latin script.
+    pub fn yangben() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Akoose (`bss`): Bantu/Niger-Congo in Latin script.
+    pub fn akoose() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bafut (`bfd`): Grassfields Bantu/Niger-Congo in Latin script.
+    pub fn bafut() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kom (`bkm`): Grassfields Bantu/Niger-Congo in Latin script.
+    pub fn kom_cameroon() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Maore Comorian (`swb`): Bantu/Niger-Congo in Latin script.
+    pub fn maore_comorian() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ndzwani Comorian (`wni`): Bantu/Niger-Congo in Latin script.
+    pub fn ndzwani_comorian() -> Self {
         Self::medefaidrin()
     }
 }

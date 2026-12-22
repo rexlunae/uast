@@ -1743,6 +1743,23 @@ impl Translator {
         let of_adp_concept: ConceptId = "uast:of".parse().expect("uast:of");
         let mut drop_of_adp = std::collections::HashSet::new();
         let mut ru_gen_nmod_origins = std::collections::HashSet::new();
+        let mut en_saxon_gen_heads = std::collections::HashSet::new();
+        if from_base == "en" && to_base != "en" {
+            for idx in 0..out.words.len() {
+                if out.words[idx].relation.relation == UniversalRelation::Case
+                    && out.words[idx].lemma.as_deref() == Some("'s")
+                    && out.words[idx].concept.as_ref() == Some(&of_adp_concept)
+                {
+                    out.words[idx].upos = UPos::Adp;
+                    if let Some(nmod_idx) = out.words[idx].head
+                        && out.words[nmod_idx].relation.relation == UniversalRelation::Nmod
+                        && let Some(head_np) = out.words[nmod_idx].head
+                    {
+                        en_saxon_gen_heads.insert(head_np);
+                    }
+                }
+            }
+        }
         if to_base == "ru" {
             for (nmod_idx, nmod) in out.words.iter().enumerate() {
                 if nmod.relation.relation == UniversalRelation::Nmod {
@@ -7339,6 +7356,49 @@ impl Translator {
             }
         }
 
+        // Structural insertion 3c-3: English pre-nominal Saxon genitive (`the
+        // child's dog`) occupies the determiner slot of the possessed head noun;
+        // when crossing into article-marking targets (`de`, `fr`, `es`, `eo`),
+        // insert the target definite article on the possessed head if absent.
+        if !en_saxon_gen_heads.is_empty() && target.articles != ArticleSystem::None {
+            let saxon_heads: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    origins[idx].is_some_and(|orig| en_saxon_gen_heads.contains(&orig))
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Det
+                        })
+                })
+                .collect();
+            for head_idx in saxon_heads {
+                if let Some(det_expr) = self.choose_concept(
+                    to,
+                    &ConceptId::DEFINITE_ARTICLE,
+                    UPos::Det,
+                    UniversalRelation::Det,
+                    &[],
+                    lexicon,
+                ) {
+                    out.words.push(SyntacticWord {
+                        form: det_expr.lemma.clone(),
+                        lemma: Some(det_expr.lemma),
+                        upos: det_expr.upos.unwrap_or(UPos::Det),
+                        xpos: None,
+                        features: det_expr.features,
+                        head: Some(head_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Det,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(ConceptId::DEFINITE_ARTICLE),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
+        }
+
         // Structural insertion 3d: analytic comparative (`uast:more`: French
         // `plus`, Spanish `más`, Esperanto `pli`) and comparative standard
         // marker (`uast:than`: `than`/`als`/`que`/`ol` <-> Russian bare
@@ -11113,9 +11173,11 @@ fn japanese_loc_exist_animacy(
         "uast:dog" | "uast:cat" | "uast:child" | "uast:man" | "uast:woman" | "uast:friend"
         | "uast:bird" | "uast:fish" | "uast:mother" | "uast:father" | "uast:teacher"
         | "uast:queen" | "uast:horse" | "uast:wolf" | "uast:fox" | "uast:bear" | "uast:deer"
-        | "uast:duck" | "uast:frog" | "uast:bee" | "uast:ant" | "uast:spider" | "uast:person"
-        | "uast:i" | "uast:you" | "uast:you_formal" | "uast:he" | "uast:she" | "uast:we"
-        | "uast:they" | "uast:who" | "uast:someone" | "uast:everyone" | "uast:nobody" => Some(true),
+        | "uast:duck" | "uast:frog" | "uast:bee" | "uast:ant" | "uast:spider" | "uast:baker"
+        | "uast:farmer" | "uast:painter" | "uast:singer" | "uast:driver" | "uast:guard"
+        | "uast:sailor" | "uast:hunter" | "uast:person" | "uast:i" | "uast:you"
+        | "uast:you_formal" | "uast:he" | "uast:she" | "uast:we" | "uast:they" | "uast:who"
+        | "uast:someone" | "uast:everyone" | "uast:nobody" => Some(true),
         "uast:house" | "uast:book" | "uast:letter" | "uast:table" | "uast:key" | "uast:door"
         | "uast:window" | "uast:room" | "uast:garden" | "uast:bridge" | "uast:city"
         | "uast:village" | "uast:school" | "uast:castle" | "uast:tower" | "uast:tree"

@@ -3061,6 +3061,37 @@ impl<'a> Chunker<'a> {
                     continue;
                 }
             }
+            // English Saxon genitive clitic `'s` (`child's`, `friend's`,
+            // `baker's`): split `<noun>'s` (ASCII or typographic apostrophe)
+            // into `[<noun>, "'s"]` ONLY when `<noun>` exists as a noun or
+            // proper noun in the English catalog (never mis-splitting
+            // pronominal contractions like `he's`, `it's`, `what's`).
+            if language.as_str().split('-').next() == Some("en")
+                && *kind == TokenKind::Word
+                && let Some(stem) = form
+                    .strip_suffix("'s")
+                    .or_else(|| form.strip_suffix("\u{2019}s"))
+                && !stem.is_empty()
+                && self.catalog.lexicon.iter().any(|entry| {
+                    entry.language == *language
+                        && matches!(entry.upos, Some(UPos::Noun | UPos::Propn))
+                        && (entry.headword.eq_ignore_ascii_case(stem)
+                            || entry.matching_inflections(stem).next().is_some())
+                })
+            {
+                let first = words.len();
+                let is_first = words.is_empty();
+                words.push(self.word_candidates_at(stem, language, None, is_first)?);
+                words.push(self.word_candidates("'s", language, None)?);
+                multiword.push(MultiwordToken {
+                    form: form.clone(),
+                    first,
+                    last: words.len() - 1,
+                    span: Some(*span),
+                    misc: None,
+                });
+                continue;
+            }
             let is_first = words.is_empty();
             words.push(self.word_candidates_at(form, language, Some(*span), is_first)?);
         }
@@ -8594,6 +8625,34 @@ impl<'a> Chunker<'a> {
         }
         for (adv, adj) in degree_mods {
             self.attach(nodes, adv, adj, UniversalRelation::Advmod);
+        }
+        // English pre-nominal Saxon genitive (`the child's dog`, `the friend's
+        // big house`, `the child's friend's house`): attach the possessor NP
+        // plus `'s` (`Case` with `uast:of`) as `Nmod` under the possessed head.
+        if language.as_str().split('-').next() == Some("en")
+            && words
+                .get(*at)
+                .is_some_and(|w| w.upos == UPos::Part && w.lemma == "'s")
+        {
+            let gen_idx = *at;
+            let saved_at = *at;
+            let saved_nodes = nodes.to_vec();
+            *at += 1;
+            if let Ok(head_np) = self.noun_phrase_inner(
+                words,
+                nodes,
+                at,
+                language,
+                stop_before_predicative_adj,
+                after_predicate,
+            ) {
+                nodes[gen_idx].concept = Some("uast:of".parse().expect("uast:of"));
+                self.attach(nodes, gen_idx, noun, UniversalRelation::Case);
+                self.attach(nodes, noun, head_np, UniversalRelation::Nmod);
+                return Ok(head_np);
+            }
+            *at = saved_at;
+            nodes.clone_from_slice(&saved_nodes);
         }
         while let Some(word) = words.get(*at) {
             // What may follow a noun is the language's to say: an adjective in
