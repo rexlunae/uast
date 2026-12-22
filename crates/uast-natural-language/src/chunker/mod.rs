@@ -1690,11 +1690,37 @@ impl<'a> Chunker<'a> {
                 .map(|infl| infl.features.clone())
                 .unwrap_or_default(),
             span: Some(span),
-            concept: entry.concepts.first().cloned(),
+            concept: if entry.concepts.len() == 1 {
+                entry.concepts.first().cloned()
+            } else {
+                None
+            },
             morphemes: Vec::new(),
             lexeme_index,
             morphology_features: Vec::new(),
         })
+    }
+
+    fn is_adverbial_sconj(&self, word: &Word) -> bool {
+        let is_adv_concept = |c: &uast_core::ConceptId| {
+            matches!(
+                c.as_str(),
+                "uast:because"
+                    | "uast:when_sconj"
+                    | "uast:if"
+                    | "uast:after"
+                    | "uast:without"
+                    | "uast:although"
+                    | "uast:while"
+                    | "uast:whereas"
+            )
+        };
+        word.concept.as_ref().is_some_and(is_adv_concept)
+            || self
+                .catalog
+                .lexicon
+                .get(word.lexeme_index)
+                .is_some_and(|entry| entry.concepts.iter().any(is_adv_concept))
     }
 
     /// `text` read as `language` with a morphological layer: the pieces are
@@ -3060,19 +3086,7 @@ impl<'a> Chunker<'a> {
                     // the control verb `will`.
                     loop {
                         if words.get(*at).is_some_and(|next| {
-                            next.upos == UPos::Sconj
-                                && !next.concept.as_ref().is_some_and(|c| {
-                                    matches!(
-                                        c.as_str(),
-                                        "uast:because"
-                                            | "uast:when_sconj"
-                                            | "uast:if"
-                                            | "uast:after"
-                                            | "uast:without"
-                                            | "uast:although"
-                                            | "uast:while"
-                                    )
-                                })
+                            next.upos == UPos::Sconj && !self.is_adverbial_sconj(next)
                         }) {
                             let marker = *at;
                             *at += 1;
@@ -5716,23 +5730,11 @@ impl<'a> Chunker<'a> {
                 }
                 Some(UPos::Sconj) => {
                     // Adverbial subordinators (`because`, `when`, `if`, `after`, `without`,
-                    // `although`, `while`) attach as `advcl` at clause level rather than as a
-                    // verb's reported `ccomp` complement (`that`). Polar-question `if`
+                    // `although`, `while`, `whereas`) attach as `advcl` at clause level rather
+                    // than as a verb's reported `ccomp` complement (`that`). Polar-question `if`
                     // ambiguity is checked after quote attachment in
                     // `reject_ambiguous_polar_if`.
-                    let is_adverbial = words[*at].concept.as_ref().is_some_and(|c| {
-                        matches!(
-                            c.as_str(),
-                            "uast:because"
-                                | "uast:when_sconj"
-                                | "uast:if"
-                                | "uast:after"
-                                | "uast:without"
-                                | "uast:although"
-                                | "uast:while"
-                        )
-                    });
-                    if is_adverbial {
+                    if self.is_adverbial_sconj(&words[*at]) {
                         break;
                     }
                     let marker = *at;
@@ -9646,10 +9648,33 @@ impl<'a> Chunker<'a> {
             && words[..tail.saturating_sub(1)]
                 .iter()
                 .any(|w| w.upos == UPos::Aux);
+        let mut predicate_post_amods: Vec<usize> = Vec::new();
         let root = match words[tail - 1].upos {
-            UPos::Verb | UPos::Adj => {
+            UPos::Verb => {
                 tail -= 1;
                 tail
+            }
+            UPos::Adj => {
+                // In post-nominal-adjective SOV copular languages (e.g. Hiri
+                // Motu `Tau be natuna bada.`, Zaza `Camêrd doman pîl o.`), a
+                // clause-final adjective immediately following a predicate noun
+                // modifies that predicate noun when an earlier subject nominal
+                // is present.
+                if self.follows_its_head(UniversalRelation::Amod)
+                    && (trailing_cop.is_some() || has_pre_pred_cop)
+                    && tail >= 2
+                    && matches!(words[tail - 2].upos, UPos::Noun | UPos::Propn)
+                    && words[..tail - 2]
+                        .iter()
+                        .any(|w| matches!(w.upos, UPos::Noun | UPos::Propn | UPos::Pron))
+                {
+                    predicate_post_amods.push(tail - 1);
+                    tail -= 2;
+                    tail
+                } else {
+                    tail -= 1;
+                    tail
+                }
             }
             UPos::Noun | UPos::Propn
                 if trailing_cop.is_some() || has_pre_pred_cop || !post_pred_mods.is_empty() =>
@@ -9803,6 +9828,9 @@ impl<'a> Chunker<'a> {
             }
         }
 
+        for amod in predicate_post_amods {
+            self.attach(&mut nodes, amod, root, UniversalRelation::Amod);
+        }
         for obl in obliques {
             self.attach(&mut nodes, obl, root, UniversalRelation::Obl);
         }
@@ -9811,6 +9839,35 @@ impl<'a> Chunker<'a> {
             .chain(pre_pred_mods.into_iter().rev())
             .chain(post_pred_mods.into_iter().rev())
         {
+            if words[modifier]
+                .features
+                .iter()
+                .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
+            {
+                let neg_rules: Vec<_> = self
+                    .profile
+                    .order
+                    .rules
+                    .iter()
+                    .filter(|rule| {
+                        rule.relation == UniversalRelation::Advmod
+                            && rule
+                                .when
+                                .iter()
+                                .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
+                    })
+                    .collect();
+                if !neg_rules.is_empty()
+                    && !neg_rules.iter().any(|r| {
+                        r.when_head_upos.is_empty() || r.when_head_upos.contains(&words[root].upos)
+                    })
+                {
+                    return Err(LanguageError::new(format!(
+                        "negator {:?} does not license {:?} predicates in {language}",
+                        words[modifier].form, words[root].upos
+                    )));
+                }
+            }
             if words[modifier].features.iter().any(|f| {
                 f.name == FeatureName::PRON_TYPE && f.values.iter().any(|v| v.as_str() == "Int")
             }) {

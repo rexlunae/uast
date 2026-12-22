@@ -783,8 +783,15 @@ impl Catalog {
                     seed_concept("although"),
                 ),
                 concept(
-                    entry(UPos::Sconj, "while", &[("while", &[])]),
-                    seed_concept("while"),
+                    concept(
+                        entry(UPos::Sconj, "while", &[("while", &[])]),
+                        seed_concept("while"),
+                    ),
+                    seed_concept("whereas"),
+                ),
+                concept(
+                    entry(UPos::Sconj, "whereas", &[("whereas", &[])]),
+                    seed_concept("whereas"),
                 ),
                 concept(
                     entry(UPos::Adp, "with", &[("with", &[])]),
@@ -4937,8 +4944,11 @@ impl Catalog {
                     seed_concept("although"),
                 ),
                 concept(
-                    entry_in(de, UPos::Sconj, "während", &[("während", &[])]),
-                    seed_concept("while"),
+                    concept(
+                        entry_in(de, UPos::Sconj, "während", &[("während", &[])]),
+                        seed_concept("while"),
+                    ),
+                    seed_concept("whereas"),
                 ),
                 concept(
                     entry_in(de, UPos::Adp, "mit", &[("mit", &[])]),
@@ -12292,8 +12302,11 @@ impl Catalog {
                     seed_concept("although"),
                 ),
                 concept(
-                    entry_in(eo, UPos::Sconj, "dum", &[("dum", &[])]),
-                    seed_concept("while"),
+                    concept(
+                        entry_in(eo, UPos::Sconj, "dum", &[("dum", &[])]),
+                        seed_concept("while"),
+                    ),
+                    seed_concept("whereas"),
                 ),
                 concept(
                     entry_in(eo, UPos::Adv, "kial", &[("kial", &["PronType=Int"])]),
@@ -27714,7 +27727,10 @@ impl Catalog {
                         kjh,
                         UPos::Verb,
                         "кӧрче",
-                        &[("кӧрче", &["Tense=Pres"])],
+                        &[
+                            ("кӧрче", &["Tense=Pres"]),
+                            ("кӧрбинче", &["Polarity=Neg", "Tense=Pres"]),
+                        ],
                     )),
                     seed_concept("see"),
                 ),
@@ -27723,7 +27739,10 @@ impl Catalog {
                         kjh,
                         UPos::Verb,
                         "хығырча",
-                        &[("хығырча", &["Tense=Pres"])],
+                        &[
+                            ("хығырча", &["Tense=Pres"]),
+                            ("хығырбинча", &["Polarity=Neg", "Tense=Pres"]),
+                        ],
                     )),
                     seed_concept("read"),
                 ),
@@ -27750,6 +27769,7 @@ impl Catalog {
                             ("om", &["Tense=Pres"]),
                             ("ole", &["Polarity=Neg", "Tense=Pres"]),
                             ("oli", &["Tense=Past"]),
+                            ("olend", &["Polarity=Neg", "Tense=Past"]),
                         ],
                     ),
                     ConceptId::COPULA,
@@ -27854,6 +27874,7 @@ impl Catalog {
                             ("lii", &["Tense=Pres"]),
                             ("lah", &["Polarity=Neg", "Tense=Pres"]),
                             ("lâi", &["Tense=Past"]),
+                            ("lam", &["Polarity=Neg", "Tense=Past"]),
                         ],
                     ),
                     ConceptId::COPULA,

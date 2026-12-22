@@ -9853,14 +9853,17 @@ impl LanguageProfile {
 
     /// Khakas (Хакас тілі): Siberian Turkic SOV in Cyrillic script with
     /// pre-nominal adjectives, nominative/accusative case marking, bare
-    /// present predicates, and clause-final `нимес` predicate negation.
+    /// present predicates, clause-final `нимес` nominal/adjectival negation,
+    /// and synthetic `-бин-` verbal negation (`кӧрбинче`, `хығырбинча`).
     pub fn khakas() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Nsubj, 4),
             Rule::before(UniversalRelation::Obj, 5),
             Rule::before(UniversalRelation::Obl, 5),
-            Rule::after(UniversalRelation::Advmod, 8).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Advmod, 8)
+                .only(&["Polarity=Neg"])
+                .when_head_upos(&[UPos::Adj, UPos::Noun]),
         ];
         rules.extend(shared());
         Self {
@@ -9878,7 +9881,7 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::spanish(),
-            inflects: vec![FeatureName::CASE, FeatureName::TENSE],
+            inflects: vec![FeatureName::CASE, FeatureName::TENSE, FeatureName::POLARITY],
             predicate: Predicate::Bare,
             articles: ArticleSystem::None,
         }

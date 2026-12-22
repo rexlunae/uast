@@ -148,84 +148,118 @@ fn concessive_although_clauses_translate_across_five_languages() {
 }
 
 #[test]
-fn temporal_while_clauses_translate_across_five_languages_and_refuse_russian_poka_ne() {
+fn temporal_while_and_contrastive_whereas_preserve_sense_distinction_and_refuse_russian_poka_ne() {
     let en = tag("en");
     let ru = tag("ru");
     let de = tag("de");
     let es = tag("es");
     let eo = tag("eo");
 
-    // 1. One English analysis of a fronted `while`-clause lowers to all 5 targets.
-    let fronted = SentenceAnalysis::read(
-        "While the dog sees the house, the child reads the book.",
-        &en,
-    )
-    .expect("reads fronted English while-clause");
+    // 1. Unambiguous temporal Spanish `mientras` lowers from one analysis to all 5 targets
+    //    (English `while`, Russian `пока`, German `während`, Spanish `mientras`, Esperanto `dum`).
+    let es_fronted =
+        SentenceAnalysis::read("Mientras el perro ve la casa, el niño lee el libro.", &es)
+            .expect("reads fronted Spanish mientras-clause");
     assert_eq!(
-        fronted.realize(&en, &en, &[]).expect("en->en"),
+        es_fronted.realize(&es, &en, &[]).expect("es->en"),
         "The child reads the book while the dog sees the house."
     );
     assert_eq!(
-        fronted.realize(&en, &ru, &[]).expect("en->ru"),
+        es_fronted.realize(&es, &ru, &[]).expect("es->ru"),
         "Ребёнок читает книгу, пока собака видит дом."
     );
     assert_eq!(
-        fronted.realize(&en, &de, &[]).expect("en->de"),
+        es_fronted.realize(&es, &de, &[]).expect("es->de"),
         "Das Kind liest das Buch, während der Hund das Haus sieht."
     );
     assert_eq!(
-        fronted.realize(&en, &es, &[]).expect("en->es"),
+        es_fronted.realize(&es, &es, &[]).expect("es->es"),
         "El niño lee el libro mientras el perro ve la casa."
     );
     assert_eq!(
-        fronted.realize(&en, &eo, &[]).expect("en->eo"),
+        es_fronted.realize(&es, &eo, &[]).expect("es->eo"),
         "La infano legas la libron dum la hundo vidas la domon."
     );
 
-    // 2. German fronted `Während` with V2 main-clause inversion (`liest das Kind das Buch`).
-    let de_while = SentenceAnalysis::read(
-        "Während der Hund das Haus sieht, liest das Kind das Buch.",
-        &de,
-    )
-    .expect("reads German fronted Während with V2 inversion");
+    // 2. Unambiguous temporal Russian `пока` lowers from one analysis to EN, DE, ES, EO.
+    let ru_fronted = SentenceAnalysis::read("Пока собака видит дом, ребёнок читает книгу.", &ru)
+        .expect("reads fronted Russian пока-clause");
     assert_eq!(
-        de_while.realize(&de, &en, &[]).expect("de->en"),
-        "The child reads the book while the dog sees the house."
-    );
-    assert_eq!(
-        de_while.realize(&de, &ru, &[]).expect("de->ru"),
-        "Ребёнок читает книгу, пока собака видит дом."
-    );
-
-    // 3. Russian, Spanish, and Esperanto fronted and trailing `while`-clauses.
-    assert_eq!(
-        translate_one("ru", "en", "Пока собака видит дом, ребёнок читает книгу."),
+        ru_fronted.realize(&ru, &en, &[]).expect("ru->en"),
         "Child reads book while dog sees house."
+    );
+    assert_eq!(
+        ru_fronted.realize(&ru, &de, &[]).expect("ru->de"),
+        "Kind liest Buch, während Hund Haus sieht."
+    );
+    assert_eq!(
+        ru_fronted.realize(&ru, &es, &[]).expect("ru->es"),
+        "Niño lee libro mientras perro ve casa."
+    );
+    assert_eq!(
+        ru_fronted.realize(&ru, &eo, &[]).expect("ru->eo"),
+        "Infano legas libron dum hundo vidas domon."
     );
     assert_eq!(
         translate_one("ru", "de", "Ребёнок читает книгу, пока собака видит дом."),
         "Kind liest Buch, während Hund Haus sieht."
     );
+
+    // 3. Unambiguous contrastive English `whereas` lowers to German `während` and
+    //    Esperanto `dum`, and refuses temporal-only Russian `пока` and Spanish `mientras`.
+    let en_whereas =
+        SentenceAnalysis::read("Whereas the house is big, the child reads the book.", &en)
+            .expect("reads English whereas-clause");
     assert_eq!(
-        translate_one(
-            "es",
-            "en",
-            "Mientras el perro ve la casa, el niño lee el libro."
-        ),
-        "The child reads the book while the dog sees the house."
+        en_whereas.realize(&en, &de, &[]).expect("en whereas->de"),
+        "Das Kind liest das Buch, während das Haus groß ist."
     );
     assert_eq!(
-        translate_one(
-            "eo",
-            "en",
-            "Dum la hundo vidas la domon, la infano legas la libron."
-        ),
-        "The child reads the book while the dog sees the house."
+        en_whereas.realize(&en, &eo, &[]).expect("en whereas->eo"),
+        "La infano legas la libron dum la domo estas granda."
+    );
+    assert!(
+        en_whereas.realize(&en, &ru, &[]).is_err(),
+        "contrastive `whereas` must not be mapped to temporal Russian `пока`"
+    );
+    assert!(
+        en_whereas.realize(&en, &es, &[]).is_err(),
+        "contrastive `whereas` must not be mapped to temporal Spanish `mientras`"
     );
 
-    // 4. Russian `пока не` means "until", NOT negated "while":
-    //    both Russian source analysis and realization into Russian must refuse honestly,
-    //    while German, Spanish, and Esperanto realize negated `while` cleanly.
+    // 4. Polysemous English `while` and German `während` preserve unresolved temporal-vs-contrastive
+    //    ambiguity in analysis (`concept: None`) and refuse realization into temporal-only Russian `пока`.
+    let en_ambig_comma = SentenceAnalysis::read(
+        "The dog sees the house, while the child reads the book.",
+        &en,
+    )
+    .expect("reads English comma while-clause");
+    assert!(
+        en_ambig_comma
+            .analysis
+            .words
+            .iter()
+            .find(|w| w.lemma.as_deref() == Some("while"))
+            .is_some_and(|w| w.concept.is_none()),
+        "English `while` must keep unresolved temporal/contrastive sense in analysis"
+    );
+    assert!(
+        en_ambig_comma.realize(&en, &ru, &[]).is_err(),
+        "ambiguous English `while` must refuse realization into temporal-only Russian `пока`"
+    );
+    let de_ambig = SentenceAnalysis::read(
+        "Während der Hund das Haus sieht, liest das Kind das Buch.",
+        &de,
+    )
+    .expect("reads German fronted Während with V2 inversion");
+    assert!(
+        de_ambig.realize(&de, &ru, &[]).is_err(),
+        "ambiguous German `während` must refuse realization into temporal-only Russian `пока`"
+    );
+
+    // 5. Russian `пока не` means "until", NOT negated "while":
+    //    both Russian source analysis and realization of temporal negated `mientras` into Russian
+    //    must refuse honestly, while EN/DE/EO realize it cleanly.
     assert!(
         SentenceAnalysis::read("Пока собака не видит дом, ребёнок читает книгу.", &ru).is_err(),
         "fronted Russian `пока не` means 'until' and must not be read as negated 'while'"
@@ -234,37 +268,35 @@ fn temporal_while_clauses_translate_across_five_languages_and_refuse_russian_pok
         SentenceAnalysis::read("Ребёнок читает книгу, пока собака не видит дом.", &ru).is_err(),
         "trailing Russian `пока не` means 'until' and must not be read as negated 'while'"
     );
-    let en_neg_while = SentenceAnalysis::read(
-        "The child reads the book while the dog does not see the house.",
-        &en,
-    )
-    .expect("reads negated English while-clause");
+    let es_neg_while =
+        SentenceAnalysis::read("El niño lee el libro mientras el perro no ve la casa.", &es)
+            .expect("reads negated Spanish mientras-clause");
     assert!(
-        en_neg_while.realize(&en, &ru, &[]).is_err(),
-        "realizing negated `while` into Russian must refuse honestly (`пока не` = 'until')"
+        es_neg_while.realize(&es, &ru, &[]).is_err(),
+        "realizing negated temporal `while` into Russian must refuse honestly (`пока не` = 'until')"
     );
     assert_eq!(
-        en_neg_while
-            .realize(&en, &de, &[])
-            .expect("en->de neg while"),
+        es_neg_while
+            .realize(&es, &en, &[])
+            .expect("es->en neg while"),
+        "The child reads the book while the dog does not see the house."
+    );
+    assert_eq!(
+        es_neg_while
+            .realize(&es, &de, &[])
+            .expect("es->de neg while"),
         "Das Kind liest das Buch, während der Hund das Haus nicht sieht."
     );
     assert_eq!(
-        en_neg_while
-            .realize(&en, &es, &[])
-            .expect("en->es neg while"),
-        "El niño lee el libro mientras el perro no ve la casa."
-    );
-    assert_eq!(
-        en_neg_while
-            .realize(&en, &eo, &[])
-            .expect("en->eo neg while"),
+        es_neg_while
+            .realize(&es, &eo, &[])
+            .expect("es->eo neg while"),
         "La infano legas la libron dum la hundo ne vidas la domon."
     );
 }
 
 #[test]
-fn hiri_motu_nominal_copular_clauses_round_trip() {
+fn hiri_motu_and_zaza_nominal_and_modified_predicate_nouns_round_trip() {
     assert_eq!(
         translate_one("en", "ho", "The man is a child."),
         "Tau be natuna."
@@ -273,6 +305,14 @@ fn hiri_motu_nominal_copular_clauses_round_trip() {
         translate_one("en", "ho", "The man is not a child."),
         "Tau be natuna lasi."
     );
+    assert_eq!(
+        translate_one("en", "ho", "The man is a big child."),
+        "Tau be natuna bada."
+    );
+    assert_eq!(
+        translate_one("en", "ho", "The man is not a big child."),
+        "Tau be natuna bada lasi."
+    );
     assert!(matches!(
         translate_one("ho", "en", "Tau be natuna.").as_str(),
         "The man is a child." | "Man is child." | "The man is the child."
@@ -280,6 +320,32 @@ fn hiri_motu_nominal_copular_clauses_round_trip() {
     assert!(matches!(
         translate_one("ho", "en", "Tau be natuna lasi.").as_str(),
         "The man is not a child." | "Man is not child." | "The man is not the child."
+    ));
+    assert!(matches!(
+        translate_one("ho", "en", "Tau be natuna bada.").as_str(),
+        "The man is a big child." | "Man is big child." | "The man is the big child."
+    ));
+    assert!(matches!(
+        translate_one("ho", "en", "Tau be natuna bada lasi.").as_str(),
+        "The man is not a big child." | "Man is not big child." | "The man is not the big child."
+    ));
+
+    // Zaza (post-nominal adjective + final copula) also round-trips modified nominal predicates.
+    assert_eq!(
+        translate_one("en", "zza", "The man is a big child."),
+        "Camêrd doman pîl o."
+    );
+    assert_eq!(
+        translate_one("en", "zza", "The man is not a big child."),
+        "Camêrd doman pîl nîyo."
+    );
+    assert!(matches!(
+        translate_one("zza", "en", "Camêrd doman pîl o.").as_str(),
+        "The man is a big child." | "Man is big child." | "The man is the big child."
+    ));
+    assert!(matches!(
+        translate_one("zza", "en", "Camêrd doman pîl nîyo.").as_str(),
+        "The man is not a big child." | "Man is not big child." | "The man is not the big child."
     ));
 }
 
@@ -369,7 +435,7 @@ fn wave26_ten_languages_reach_260_builtins_and_40_world_scripts() {
             cop_neg: "Иб улуғ нимес.",
             verb_see: "Адай ибні кӧрче.",
             verb_read: "Олған пичікті хығырча.",
-            verb_neg_see: None,
+            verb_neg_see: Some("Адай ибні кӧрбинче."),
             expected_script: WritingSystem::Cyrillic,
         },
         WaveCase {
@@ -516,4 +582,37 @@ fn wave26_ten_languages_reach_260_builtins_and_40_world_scripts() {
             "{code} writing system"
         );
     }
+
+    // Tai Tham is a shared script (Northern Thai, Tai Khün, Tai Lü): unmatched Tai Tham text
+    // must remain undecided rather than defaulting to `nod`.
+    assert_eq!(
+        store.detect_language("ᨣᩤᩴᨡᩨ᩠ᨶ ᨠᩢ᩠ᨷ ᨾᩮᩬᩥᨦ."),
+        None,
+        "unmatched Tai Tham (Khün) text must stay undecided"
+    );
+
+    // Khakas `нимес` only negates nominal/adjectival predicates, never finite verbs.
+    assert!(
+        SentenceAnalysis::read("Адай ибні кӧрче нимес.", &tag("kjh")).is_err(),
+        "Khakas `нимес` must not negate finite verbs"
+    );
+
+    // Inari Sami & Veps use authentic past connegatives (`ij lam`, `ei olend`) rather than pairing
+    // `ij`/`ei` with an affirmative past form; Northern Sami (`se`, whose seed lists affirmative
+    // past `lei` without a past connegative) must refuse rather than emit `*ii lei`.
+    assert_eq!(
+        translate_one("en", "smn", "The house was not big."),
+        "Táálu ij lam styeres."
+    );
+    assert_eq!(
+        translate_one("en", "vep", "The house was not big."),
+        "Pertʼ ei olend surʼ."
+    );
+    let en_past_neg_cop =
+        SentenceAnalysis::read("The house was not big.", &en).expect("reads past negative copular");
+    let se_past_neg = en_past_neg_cop.realize(&en, &tag("se"), &[]);
+    assert!(
+        se_past_neg.is_err(),
+        "Northern Sami must refuse past negative copula when seed lacks past connegative, got {se_past_neg:?}"
+    );
 }

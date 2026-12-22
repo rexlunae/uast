@@ -2638,12 +2638,15 @@ impl<'a> Realizer<'a> {
                                 && f.values.iter().any(|v| v.as_str() == "Neg")
                         })
                 });
-                let neg_feat: uast_core::Feature = "Polarity=Neg".parse().expect("Polarity=Neg");
+                let neg_feat =
+                    uast_core::Feature::new(FeatureName::POLARITY, uast_core::FeatureValue::NEG);
                 let is_finnic = matches!(
                     language.as_str().split('-').next(),
                     Some("fi" | "et" | "krl" | "vep")
                 );
-                let lexeme_has_neg_for_tense = is_finnic
+                let is_uralic_connegative =
+                    is_finnic || matches!(language.as_str().split('-').next(), Some("se" | "smn"));
+                let lexeme_has_neg_for_tense = is_uralic_connegative
                     || lexeme.inflections.iter().any(|inf| {
                         inf.features.contains(&neg_feat)
                             && features
@@ -2652,7 +2655,7 @@ impl<'a> Realizer<'a> {
                                 .is_none_or(|t| inf.features.iter().any(|f| f.covers(t)))
                     });
                 if clause_has_neg && lexeme_has_neg_for_tense {
-                    if is_finnic {
+                    if is_uralic_connegative {
                         let is_finnish_past = language.as_str().split('-').next() == Some("fi")
                             && features.iter().any(|f| {
                                 f.name == FeatureName::TENSE

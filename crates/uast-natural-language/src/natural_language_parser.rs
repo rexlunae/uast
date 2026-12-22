@@ -552,6 +552,7 @@ fn hypothesis_rationale(
                     | WritingSystem::Hebrew
                     | WritingSystem::Greek
                     | WritingSystem::Georgian
+                    | WritingSystem::TaiTham
             )
     });
     if unique.count() > 0

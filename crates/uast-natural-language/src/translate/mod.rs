@@ -2199,25 +2199,55 @@ impl Translator {
                 let target_has_not_particle = lexicon.iter().any(|lex| {
                     lex.language.is_compatible_with(to) && lex.concepts.contains(&not_concept)
                 });
-                if !target_has_not_particle
-                    && target.inflects.contains(&FeatureName::POLARITY)
-                    && let Some(head) = word.head
+                let neg_particle_allows_head = |upos: UPos| {
+                    let neg_rules: Vec<_> = target
+                        .order
+                        .rules
+                        .iter()
+                        .filter(|rule| {
+                            rule.relation == UniversalRelation::Advmod
+                                && rule
+                                    .when
+                                    .iter()
+                                    .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
+                        })
+                        .collect();
+                    neg_rules.is_empty()
+                        || neg_rules.iter().any(|r| {
+                            r.when_head_upos.is_empty() || r.when_head_upos.contains(&upos)
+                        })
+                };
+                if let Some(head) = word.head
                     && let Some(head_word) = out.words.get(head)
                     && matches!(head_word.upos, UPos::Verb | UPos::Adj)
-                    && head_word.concept.as_ref().is_some_and(|c| {
-                        lexicon.iter().any(|lex| {
-                            lex.language.is_compatible_with(to)
-                                && lex.upos == Some(head_word.upos)
-                                && lex.concepts.contains(c)
-                                && lex
-                                    .inflections
-                                    .iter()
-                                    .any(|inf| inf.features.contains(&neg_feature))
-                        })
-                    })
                 {
-                    fold_neg_words.insert(idx);
-                    fold_neg_heads.insert(head);
+                    let particle_disallowed =
+                        target_has_not_particle && !neg_particle_allows_head(head_word.upos);
+                    let target_head_has_neg_inflection =
+                        target.inflects.contains(&FeatureName::POLARITY)
+                            && head_word.concept.as_ref().is_some_and(|c| {
+                                lexicon.iter().any(|lex| {
+                                    lex.language.is_compatible_with(to)
+                                        && lex.upos == Some(head_word.upos)
+                                        && lex.concepts.contains(c)
+                                        && lex.inflections.iter().any(|inf| {
+                                            inf.features.iter().any(|f| {
+                                                f.has(&FeatureName::POLARITY, &FeatureValue::NEG)
+                                            })
+                                        })
+                                })
+                            });
+                    if (!target_has_not_particle || particle_disallowed)
+                        && target_head_has_neg_inflection
+                    {
+                        fold_neg_words.insert(idx);
+                        fold_neg_heads.insert(head);
+                    } else if particle_disallowed {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} cannot negate {:?} predicate {:?} with its nominal/adjectival negator",
+                            head_word.upos, head_word.form
+                        )));
+                    }
                 }
             }
         }
