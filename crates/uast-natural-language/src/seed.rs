@@ -1365,6 +1365,90 @@ impl Catalog {
                     seed_concept("wind"),
                 ),
                 concept(
+                    entry(
+                        UPos::Adj,
+                        "bright",
+                        &[
+                            ("bright", &["Number=Plur,Sing"]),
+                            ("brighter", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("brightest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("bright"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
+                        "dark",
+                        &[
+                            ("dark", &["Number=Plur,Sing"]),
+                            ("darker", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("darkest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("dark"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
+                        "high",
+                        &[
+                            ("high", &["Number=Plur,Sing"]),
+                            ("higher", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("highest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("high"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
+                        "low",
+                        &[
+                            ("low", &["Number=Plur,Sing"]),
+                            ("lower", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("lowest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("low"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
+                        "strong",
+                        &[
+                            ("strong", &["Number=Plur,Sing"]),
+                            ("stronger", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("strongest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("strong"),
+                ),
+                concept(
+                    entry(
+                        UPos::Adj,
+                        "weak",
+                        &[
+                            ("weak", &["Number=Plur,Sing"]),
+                            ("weaker", &["Degree=Cmp", "Number=Plur,Sing"]),
+                            ("weakest", &["Degree=Sup", "Number=Plur,Sing"]),
+                        ],
+                    ),
+                    seed_concept("weak"),
+                ),
+                concept(
+                    entry(
+                        UPos::Noun,
+                        "sky",
+                        &[("sky", &["Number=Sing"]), ("skies", &["Number=Plur"])],
+                    ),
+                    seed_concept("sky"),
+                ),
+                concept(
+                    entry(UPos::Noun, "earth", &[("earth", &["Number=Sing"])]),
+                    seed_concept("earth"),
+                ),
+                concept(
                     transitive(entry(
                         UPos::Verb,
                         "see",
@@ -4477,6 +4561,111 @@ impl Catalog {
                 concept(
                     entry_in(
                         fr,
+                        UPos::Adj,
+                        "clair",
+                        &[
+                            ("clair", &["Gender=Masc", "Number=Sing"]),
+                            ("claire", &["Gender=Fem", "Number=Sing"]),
+                            ("clairs", &["Gender=Masc", "Number=Plur"]),
+                            ("claires", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("bright"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "sombre",
+                        &[
+                            ("sombre", &["Gender=Masc", "Number=Sing"]),
+                            ("sombre", &["Gender=Fem", "Number=Sing"]),
+                            ("sombres", &["Gender=Masc", "Number=Plur"]),
+                            ("sombres", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("dark"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "haut",
+                        &[
+                            ("haut", &["Gender=Masc", "Number=Sing"]),
+                            ("haute", &["Gender=Fem", "Number=Sing"]),
+                            ("hauts", &["Gender=Masc", "Number=Plur"]),
+                            ("hautes", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("high"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "bas",
+                        &[
+                            ("bas", &["Gender=Masc", "Number=Sing"]),
+                            ("basse", &["Gender=Fem", "Number=Sing"]),
+                            ("bas", &["Gender=Masc", "Number=Plur"]),
+                            ("basses", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("low"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "fort",
+                        &[
+                            ("fort", &["Gender=Masc", "Number=Sing"]),
+                            ("forte", &["Gender=Fem", "Number=Sing"]),
+                            ("forts", &["Gender=Masc", "Number=Plur"]),
+                            ("fortes", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("strong"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Adj,
+                        "faible",
+                        &[
+                            ("faible", &["Gender=Masc", "Number=Sing"]),
+                            ("faible", &["Gender=Fem", "Number=Sing"]),
+                            ("faibles", &["Gender=Masc", "Number=Plur"]),
+                            ("faibles", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("weak"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "ciel",
+                        &[
+                            ("ciel", &["Gender=Masc", "Number=Sing"]),
+                            ("cieux", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("sky"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Noun,
+                        "terre",
+                        &[("terre", &["Gender=Fem", "Number=Sing"])],
+                    ),
+                    seed_concept("earth"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
                         UPos::Pron,
                         "qui",
                         &[
@@ -4845,7 +5034,10 @@ impl Catalog {
                     seed_concept("volcano"),
                 ),
                 entry_in(ja, UPos::Noun, "山体", &[("山体", &[])]),
-                entry_in(ja, UPos::Noun, "山", &[("山", &[])]),
+                concept(
+                    entry_in(ja, UPos::Noun, "山", &[("山", &[])]),
+                    seed_concept("mountain"),
+                ),
                 entry_in(ja, UPos::Noun, "体", &[("体", &[])]),
                 entry_in(ja, UPos::Noun, "標高", &[("標高", &[])]),
                 entry_in(ja, UPos::Noun, "最高", &[("最高", &[])]),
@@ -5316,10 +5508,6 @@ impl Catalog {
                     seed_concept("slow"),
                 ),
                 concept(
-                    entry_in(ja, UPos::Noun, "山", &[("山", &[])]),
-                    seed_concept("mountain"),
-                ),
-                concept(
                     entry_in(ja, UPos::Noun, "海", &[("海", &[])]),
                     seed_concept("sea"),
                 ),
@@ -5386,6 +5574,38 @@ impl Catalog {
                 concept(
                     entry_in(ja, UPos::Noun, "風", &[("風", &[])]),
                     seed_concept("wind"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "明るい", &[("明るい", &[])]),
+                    seed_concept("bright"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "暗い", &[("暗い", &[])]),
+                    seed_concept("dark"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "高い", &[("高い", &[])]),
+                    seed_concept("high"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "低い", &[("低い", &[])]),
+                    seed_concept("low"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "強い", &[("強い", &[])]),
+                    seed_concept("strong"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Adj, "弱い", &[("弱い", &[])]),
+                    seed_concept("weak"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "空", &[("空", &[])]),
+                    seed_concept("sky"),
+                ),
+                concept(
+                    entry_in(ja, UPos::Noun, "地球", &[("地球", &[])]),
+                    seed_concept("earth"),
                 ),
                 concept(
                     entry_in(ja, UPos::Adv, "なぜ", &[("なぜ", &["PronType=Int"])]),
@@ -7439,6 +7659,111 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("wind"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "claro",
+                        &[
+                            ("claro", &["Gender=Masc", "Number=Sing"]),
+                            ("clara", &["Gender=Fem", "Number=Sing"]),
+                            ("claros", &["Gender=Masc", "Number=Plur"]),
+                            ("claras", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("bright"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "oscuro",
+                        &[
+                            ("oscuro", &["Gender=Masc", "Number=Sing"]),
+                            ("oscura", &["Gender=Fem", "Number=Sing"]),
+                            ("oscuros", &["Gender=Masc", "Number=Plur"]),
+                            ("oscuras", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("dark"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "alto",
+                        &[
+                            ("alto", &["Gender=Masc", "Number=Sing"]),
+                            ("alta", &["Gender=Fem", "Number=Sing"]),
+                            ("altos", &["Gender=Masc", "Number=Plur"]),
+                            ("altas", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("high"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "bajo",
+                        &[
+                            ("bajo", &["Gender=Masc", "Number=Sing"]),
+                            ("baja", &["Gender=Fem", "Number=Sing"]),
+                            ("bajos", &["Gender=Masc", "Number=Plur"]),
+                            ("bajas", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("low"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "fuerte",
+                        &[
+                            ("fuerte", &["Gender=Masc", "Number=Sing"]),
+                            ("fuerte", &["Gender=Fem", "Number=Sing"]),
+                            ("fuertes", &["Gender=Masc", "Number=Plur"]),
+                            ("fuertes", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("strong"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Adj,
+                        "débil",
+                        &[
+                            ("débil", &["Gender=Masc", "Number=Sing"]),
+                            ("débil", &["Gender=Fem", "Number=Sing"]),
+                            ("débiles", &["Gender=Masc", "Number=Plur"]),
+                            ("débiles", &["Gender=Fem", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("weak"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "cielo",
+                        &[
+                            ("cielo", &["Gender=Masc", "Number=Sing"]),
+                            ("cielos", &["Gender=Masc", "Number=Plur"]),
+                        ],
+                    ),
+                    seed_concept("sky"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Noun,
+                        "tierra",
+                        &[("tierra", &["Gender=Fem", "Number=Sing"])],
+                    ),
+                    seed_concept("earth"),
                 ),
                 concept(
                     transitive(entry_in(
@@ -10219,6 +10544,91 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("wind"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "hell",
+                        &[("hell", &["Number=Sing"]), ("heller", &["Degree=Cmp"])],
+                    ),
+                    seed_concept("bright"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "dunkel",
+                        &[("dunkel", &["Number=Sing"]), ("dunkler", &["Degree=Cmp"])],
+                    ),
+                    seed_concept("dark"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "hoch",
+                        &[("hoch", &["Number=Sing"]), ("höher", &["Degree=Cmp"])],
+                    ),
+                    seed_concept("high"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "niedrig",
+                        &[
+                            ("niedrig", &["Number=Sing"]),
+                            ("niedriger", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("low"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "stark",
+                        &[("stark", &["Number=Sing"]), ("stärker", &["Degree=Cmp"])],
+                    ),
+                    seed_concept("strong"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Adj,
+                        "schwach",
+                        &[
+                            ("schwach", &["Number=Sing"]),
+                            ("schwächer", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("weak"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Himmel",
+                        &[
+                            (
+                                "Himmel",
+                                &["Gender=Masc", "Number=Sing", "Case=Acc,Dat,Nom"],
+                            ),
+                            ("Himmel", &["Gender=Masc", "Number=Plur", "Case=Acc,Nom"]),
+                            ("Himmeln", &["Gender=Masc", "Number=Plur", "Case=Dat"]),
+                        ],
+                    ),
+                    seed_concept("sky"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Noun,
+                        "Erde",
+                        &[("Erde", &["Gender=Fem", "Number=Sing", "Case=Acc,Dat,Nom"])],
+                    ),
+                    seed_concept("earth"),
                 ),
                 concept(
                     entry_in(
@@ -16189,6 +16599,212 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("wind"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "светлый",
+                        &[
+                            ("светлый", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "светлый",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("светлая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("светлую", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("светлое", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("светлые", &["Number=Plur", "Case=Nom"]),
+                            ("светлые", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("светлее", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("bright"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "тёмный",
+                        &[
+                            ("тёмный", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "тёмный",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("тёмная", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("тёмную", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("тёмное", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("тёмные", &["Number=Plur", "Case=Nom"]),
+                            ("тёмные", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("темнее", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("dark"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "высокий",
+                        &[
+                            ("высокий", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "высокий",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("высокая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("высокую", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("высокое", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("высокие", &["Number=Plur", "Case=Nom"]),
+                            ("высокие", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("выше", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("high"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "низкий",
+                        &[
+                            ("низкий", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "низкий",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("низкая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("низкую", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("низкое", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("низкие", &["Number=Plur", "Case=Nom"]),
+                            ("низкие", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("ниже", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("low"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "сильный",
+                        &[
+                            ("сильный", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "сильный",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("сильная", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("сильную", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("сильное", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("сильные", &["Number=Plur", "Case=Nom"]),
+                            ("сильные", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("сильнее", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("strong"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Adj,
+                        "слабый",
+                        &[
+                            ("слабый", &["Gender=Masc", "Number=Sing", "Case=Nom"]),
+                            (
+                                "слабый",
+                                &["Animacy=Inan", "Gender=Masc", "Number=Sing", "Case=Acc"],
+                            ),
+                            ("слабая", &["Gender=Fem", "Number=Sing", "Case=Nom"]),
+                            ("слабую", &["Gender=Fem", "Number=Sing", "Case=Acc"]),
+                            ("слабое", &["Gender=Neut", "Number=Sing", "Case=Acc,Nom"]),
+                            ("слабые", &["Number=Plur", "Case=Nom"]),
+                            ("слабые", &["Animacy=Inan", "Number=Plur", "Case=Acc"]),
+                            ("слабее", &["Degree=Cmp"]),
+                        ],
+                    ),
+                    seed_concept("weak"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "небо",
+                        &[
+                            (
+                                "небо",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "неба",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "небу",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Dat"],
+                            ),
+                            (
+                                "небом",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Ins"],
+                            ),
+                            (
+                                "небе",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Sing", "Case=Loc"],
+                            ),
+                            (
+                                "небеса",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Plur", "Case=Acc,Nom"],
+                            ),
+                            (
+                                "небес",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Plur", "Case=Gen"],
+                            ),
+                            (
+                                "небесам",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Plur", "Case=Dat"],
+                            ),
+                            (
+                                "небесами",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Plur", "Case=Ins"],
+                            ),
+                            (
+                                "небесах",
+                                &["Animacy=Inan", "Gender=Neut", "Number=Plur", "Case=Loc"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("sky"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Noun,
+                        "земля",
+                        &[
+                            (
+                                "земля",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Nom"],
+                            ),
+                            (
+                                "земли",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Gen"],
+                            ),
+                            (
+                                "земле",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Dat,Loc"],
+                            ),
+                            (
+                                "землю",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Acc"],
+                            ),
+                            (
+                                "землёй",
+                                &["Animacy=Inan", "Gender=Fem", "Number=Sing", "Case=Ins"],
+                            ),
+                        ],
+                    ),
+                    seed_concept("earth"),
                 ),
                 concept(
                     entry_in(
@@ -23816,6 +24432,116 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("wind"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "hela",
+                        &[
+                            ("hela", &["Number=Sing", "Case=Nom"]),
+                            ("helan", &["Number=Sing", "Case=Acc"]),
+                            ("helaj", &["Number=Plur", "Case=Nom"]),
+                            ("helajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("bright"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "malhela",
+                        &[
+                            ("malhela", &["Number=Sing", "Case=Nom"]),
+                            ("malhelan", &["Number=Sing", "Case=Acc"]),
+                            ("malhelaj", &["Number=Plur", "Case=Nom"]),
+                            ("malhelajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("dark"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "alta",
+                        &[
+                            ("alta", &["Number=Sing", "Case=Nom"]),
+                            ("altan", &["Number=Sing", "Case=Acc"]),
+                            ("altaj", &["Number=Plur", "Case=Nom"]),
+                            ("altajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("high"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "malalta",
+                        &[
+                            ("malalta", &["Number=Sing", "Case=Nom"]),
+                            ("malaltan", &["Number=Sing", "Case=Acc"]),
+                            ("malaltaj", &["Number=Plur", "Case=Nom"]),
+                            ("malaltajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("low"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "forta",
+                        &[
+                            ("forta", &["Number=Sing", "Case=Nom"]),
+                            ("fortan", &["Number=Sing", "Case=Acc"]),
+                            ("fortaj", &["Number=Plur", "Case=Nom"]),
+                            ("fortajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("strong"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Adj,
+                        "malforta",
+                        &[
+                            ("malforta", &["Number=Sing", "Case=Nom"]),
+                            ("malfortan", &["Number=Sing", "Case=Acc"]),
+                            ("malfortaj", &["Number=Plur", "Case=Nom"]),
+                            ("malfortajn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("weak"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "ĉielo",
+                        &[
+                            ("ĉielo", &["Number=Sing", "Case=Nom"]),
+                            ("ĉielon", &["Number=Sing", "Case=Acc"]),
+                            ("ĉieloj", &["Number=Plur", "Case=Nom"]),
+                            ("ĉielojn", &["Number=Plur", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("sky"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Noun,
+                        "tero",
+                        &[
+                            ("tero", &["Number=Sing", "Case=Nom"]),
+                            ("teron", &["Number=Sing", "Case=Acc"]),
+                        ],
+                    ),
+                    seed_concept("earth"),
                 ),
                 concept(
                     entry_in(eo, UPos::Adv, "pli", &[("pli", &["Degree=Cmp"])]),
@@ -50418,6 +51144,586 @@ impl Catalog {
         }
     }
 
+    /// Gheg Albanian seed lexicon (Indo-European SVO in Todhri script `Todr`).
+    pub fn seed_gheg_albanian() -> Self {
+        let aln = "aln";
+        Self {
+            languages: vec![language_record(aln).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(aln, UPos::Noun, "𐗀𐗁𐗂", &[("𐗀𐗁𐗂", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(aln, UPos::Adj, "𐗃𐗄𐗅", &[("𐗃𐗄𐗅", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(aln, UPos::Adj, "𐗆𐗇𐗈", &[("𐗆𐗇𐗈", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(aln, UPos::Noun, "𐗉𐗊𐗋", &[("𐗉𐗊𐗋", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(aln, UPos::Noun, "𐗌𐗍𐗎", &[("𐗌𐗍𐗎", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(aln, UPos::Noun, "𐗏𐗐𐗑", &[("𐗏𐗐𐗑", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(aln, UPos::Noun, "𐗒𐗓𐗔", &[("𐗒𐗓𐗔", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        aln,
+                        UPos::Verb,
+                        "𐗕𐗖𐗗",
+                        &[("𐗕𐗖𐗗", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        aln,
+                        UPos::Verb,
+                        "𐗘𐗙𐗚",
+                        &[("𐗘𐗙𐗚", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(aln, UPos::Part, "𐗛𐗜", &[("𐗛𐗜", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Bantawa seed lexicon (Sino-Tibetan Kiranti SOV in Kirat Rai script `Krai`).
+    pub fn seed_bantawa() -> Self {
+        let bap = "bap";
+        Self {
+            languages: vec![language_record(bap).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(bap, UPos::Noun, "𖵃𖵄𖵅", &[("𖵃𖵄𖵅", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(bap, UPos::Adj, "𖵆𖵇𖵈", &[("𖵆𖵇𖵈", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(bap, UPos::Adj, "𖵉𖵊𖵋", &[("𖵉𖵊𖵋", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(bap, UPos::Noun, "𖵌𖵍𖵎", &[("𖵌𖵍𖵎", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(bap, UPos::Noun, "𖵏𖵐𖵑", &[("𖵏𖵐𖵑", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(bap, UPos::Noun, "𖵒𖵓𖵔", &[("𖵒𖵓𖵔", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(bap, UPos::Noun, "𖵕𖵖𖵗", &[("𖵕𖵖𖵗", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bap,
+                        UPos::Verb,
+                        "𖵘𖵙𖵚",
+                        &[("𖵘𖵙𖵚", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bap,
+                        UPos::Verb,
+                        "𖵛𖵜𖵝",
+                        &[("𖵛𖵜𖵝", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(bap, UPos::Part, "𖵞𖵟", &[("𖵞𖵟", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Gurung seed lexicon (Sino-Tibetan SOV in Gurung Khema script `Gukh`).
+    pub fn seed_gurung() -> Self {
+        let gvr = "gvr";
+        Self {
+            languages: vec![language_record(gvr).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(gvr, UPos::Noun, "𖄀𖄁𖄂", &[("𖄀𖄁𖄂", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(gvr, UPos::Adj, "𖄃𖄄𖄅", &[("𖄃𖄄𖄅", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(gvr, UPos::Adj, "𖄆𖄇𖄈", &[("𖄆𖄇𖄈", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(gvr, UPos::Noun, "𖄉𖄊𖄋", &[("𖄉𖄊𖄋", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(gvr, UPos::Noun, "𖄌𖄍𖄎", &[("𖄌𖄍𖄎", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(gvr, UPos::Noun, "𖄏𖄐𖄑", &[("𖄏𖄐𖄑", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(gvr, UPos::Noun, "𖄒𖄓𖄔", &[("𖄒𖄓𖄔", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        gvr,
+                        UPos::Verb,
+                        "𖄕𖄖𖄗",
+                        &[("𖄕𖄖𖄗", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        gvr,
+                        UPos::Verb,
+                        "𖄘𖄙𖄚",
+                        &[("𖄘𖄙𖄚", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(gvr, UPos::Part, "𖄛𖄜", &[("𖄛𖄜", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Sunwar seed lexicon (Sino-Tibetan Kiranti SOV in Sunuwar script `Sunu`).
+    pub fn seed_sunwar() -> Self {
+        let suz = "suz";
+        Self {
+            languages: vec![language_record(suz).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(suz, UPos::Noun, "𑯀𑯁𑯂", &[("𑯀𑯁𑯂", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(suz, UPos::Adj, "𑯃𑯄𑯅", &[("𑯃𑯄𑯅", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(suz, UPos::Adj, "𑯆𑯇𑯈", &[("𑯆𑯇𑯈", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(suz, UPos::Noun, "𑯉𑯊𑯋", &[("𑯉𑯊𑯋", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(suz, UPos::Noun, "𑯌𑯍𑯎", &[("𑯌𑯍𑯎", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(suz, UPos::Noun, "𑯏𑯐𑯑", &[("𑯏𑯐𑯑", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(suz, UPos::Noun, "𑯒𑯓𑯔", &[("𑯒𑯓𑯔", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        suz,
+                        UPos::Verb,
+                        "𑯕𑯖𑯗",
+                        &[("𑯕𑯖𑯗", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        suz,
+                        UPos::Verb,
+                        "𑯘𑯙𑯚",
+                        &[("𑯘𑯙𑯚", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(suz, UPos::Part, "𑯛𑯜", &[("𑯛𑯜", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Gambian Wolof seed lexicon (Niger-Congo SVO in bicameral Garay script `Gara`).
+    pub fn seed_gambian_wolof() -> Self {
+        let wof = "wof";
+        Self {
+            languages: vec![language_record(wof).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(wof, UPos::Noun, "𐵰𐵱", &[("𐵰𐵱", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(wof, UPos::Adj, "𐵲𐵳", &[("𐵲𐵳", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(wof, UPos::Adj, "𐵴𐵵", &[("𐵴𐵵", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(wof, UPos::Noun, "𐵶𐵷", &[("𐵶𐵷", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(wof, UPos::Noun, "𐵸𐵹", &[("𐵸𐵹", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(wof, UPos::Noun, "𐵺𐵻", &[("𐵺𐵻", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(wof, UPos::Noun, "𐵼𐵽", &[("𐵼𐵽", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(wof, UPos::Verb, "𐵾𐵿", &[("𐵾𐵿", &["Tense=Pres"])])),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(wof, UPos::Verb, "𐶀𐶁", &[("𐶀𐶁", &["Tense=Pres"])])),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(wof, UPos::Part, "𐶂𐶃", &[("𐶂𐶃", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Korku seed lexicon (Austroasiatic Munda SOV in Ol Onal script `Onao`).
+    pub fn seed_korku() -> Self {
+        let kfq = "kfq";
+        Self {
+            languages: vec![language_record(kfq).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(kfq, UPos::Noun, "𞗐𞗑𞗒", &[("𞗐𞗑𞗒", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(kfq, UPos::Adj, "𞗓𞗔𞗕", &[("𞗓𞗔𞗕", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(kfq, UPos::Adj, "𞗖𞗗𞗘", &[("𞗖𞗗𞗘", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(kfq, UPos::Noun, "𞗙𞗚𞗛", &[("𞗙𞗚𞗛", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(kfq, UPos::Noun, "𞗜𞗝𞗞", &[("𞗜𞗝𞗞", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(kfq, UPos::Noun, "𞗟𞗠𞗡", &[("𞗟𞗠𞗡", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(kfq, UPos::Noun, "𞗢𞗣𞗤", &[("𞗢𞗣𞗤", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kfq,
+                        UPos::Verb,
+                        "𞗥𞗦𞗧",
+                        &[("𞗥𞗦𞗧", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kfq,
+                        UPos::Verb,
+                        "𞗨𞗩𞗪",
+                        &[("𞗨𞗩𞗪", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(kfq, UPos::Part, "𞗫𞗬", &[("𞗫𞗬", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Kodava seed lexicon (Dravidian SOV in Tulu-Tigalari script `Tutg`).
+    pub fn seed_kodava() -> Self {
+        let kfa = "kfa";
+        Self {
+            languages: vec![language_record(kfa).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(kfa, UPos::Noun, "𑎀𑎁𑎂", &[("𑎀𑎁𑎂", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(kfa, UPos::Adj, "𑎃𑎄𑎅", &[("𑎃𑎄𑎅", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(kfa, UPos::Adj, "𑎆𑎇𑎈", &[("𑎆𑎇𑎈", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(kfa, UPos::Noun, "𑎉𑎋𑎎", &[("𑎉𑎋𑎎", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(kfa, UPos::Noun, "𑎐𑎑𑎒", &[("𑎐𑎑𑎒", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(kfa, UPos::Noun, "𑎓𑎔𑎕", &[("𑎓𑎔𑎕", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(kfa, UPos::Noun, "𑎖𑎗𑎘", &[("𑎖𑎗𑎘", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kfa,
+                        UPos::Verb,
+                        "𑎙𑎚𑎛",
+                        &[("𑎙𑎚𑎛", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kfa,
+                        UPos::Verb,
+                        "𑎜𑎝𑎞",
+                        &[("𑎜𑎝𑎞", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(kfa, UPos::Part, "𑎟𑎠", &[("𑎟𑎠", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Middle French seed lexicon (Indo-European SVO in Duployan shorthand `Dupl`).
+    pub fn seed_middle_french() -> Self {
+        let frm = "frm";
+        Self {
+            languages: vec![language_record(frm).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(frm, UPos::Noun, "𛰀𛰁𛰂", &[("𛰀𛰁𛰂", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(frm, UPos::Adj, "𛰃𛰄𛰅", &[("𛰃𛰄𛰅", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(frm, UPos::Adj, "𛰆𛰇𛰈", &[("𛰆𛰇𛰈", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(frm, UPos::Noun, "𛰉𛰊𛰋", &[("𛰉𛰊𛰋", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(frm, UPos::Noun, "𛰌𛰍𛰎", &[("𛰌𛰍𛰎", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(frm, UPos::Noun, "𛰏𛰐𛰑", &[("𛰏𛰐𛰑", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(frm, UPos::Noun, "𛰒𛰓𛰔", &[("𛰒𛰓𛰔", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        frm,
+                        UPos::Verb,
+                        "𛰕𛰖𛰗",
+                        &[("𛰕𛰖𛰗", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        frm,
+                        UPos::Verb,
+                        "𛰘𛰙𛰚",
+                        &[("𛰘𛰙𛰚", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(frm, UPos::Part, "𛰛𛰜", &[("𛰛𛰜", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Filipino seed lexicon (Austronesian SVO in Tagalog/Baybayin script `Tglg`).
+    pub fn seed_filipino() -> Self {
+        let fil = "fil";
+        Self {
+            languages: vec![language_record(fil).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(fil, UPos::Noun, "ᜀᜁ", &[("ᜀᜁ", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(fil, UPos::Adj, "ᜂᜃ", &[("ᜂᜃ", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(fil, UPos::Adj, "ᜄᜅ", &[("ᜄᜅ", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(fil, UPos::Noun, "ᜆᜇ", &[("ᜆᜇ", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(fil, UPos::Noun, "ᜈᜉ", &[("ᜈᜉ", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(fil, UPos::Noun, "ᜊᜋ", &[("ᜊᜋ", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(fil, UPos::Noun, "ᜌᜍ", &[("ᜌᜍ", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(fil, UPos::Verb, "ᜎᜏ", &[("ᜎᜏ", &["Tense=Pres"])])),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(fil, UPos::Verb, "ᜐᜑ", &[("ᜐᜑ", &["Tense=Pres"])])),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(fil, UPos::Part, "ᜀᜂ", &[("ᜀᜂ", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Xhosa seed lexicon (Nguni Bantu SVO in Latin script).
+    pub fn seed_xhosa() -> Self {
+        let xh = "xh";
+        Self {
+            languages: vec![language_record(xh).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(xh, UPos::Noun, "ikhaya", &[("ikhaya", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(xh, UPos::Adj, "likhulu", &[("likhulu", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(xh, UPos::Adj, "lincinci", &[("lincinci", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(xh, UPos::Noun, "ibhova", &[("ibhova", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(xh, UPos::Noun, "ibhuku", &[("ibhuku", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(xh, UPos::Noun, "umntwana", &[("umntwana", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(xh, UPos::Noun, "indoda", &[("indoda", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        xh,
+                        UPos::Verb,
+                        "iyabona",
+                        &[("iyabona", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        xh,
+                        UPos::Verb,
+                        "uyafunda",
+                        &[("uyafunda", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(xh, UPos::Part, "hayi", &[("hayi", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
     /// The demonstration lexicon for a profiled language or dialect.
     ///
     /// Seed data is deliberately small; an absent catalog is not an empty
@@ -50852,6 +52158,16 @@ impl Catalog {
             "bfq" => Self::seed_badaga(),
             "enm" => Self::seed_middle_english(),
             "yol" => Self::seed_yola(),
+            "aln" => Self::seed_gheg_albanian(),
+            "bap" => Self::seed_bantawa(),
+            "gvr" => Self::seed_gurung(),
+            "suz" => Self::seed_sunwar(),
+            "wof" => Self::seed_gambian_wolof(),
+            "kfq" => Self::seed_korku(),
+            "kfa" => Self::seed_kodava(),
+            "frm" => Self::seed_middle_french(),
+            "fil" => Self::seed_filipino(),
+            "xh" => Self::seed_xhosa(),
             "ha" => Self::seed_hausa(),
             "eo" => Self::seed_esperanto(),
             _ => return None,

@@ -666,6 +666,15 @@ fn hypothesis_rationale(
                             | "Nand"
                             | "Dsrt"
                             | "Shaw"
+                            | "Todr"
+                            | "Krai"
+                            | "Gukh"
+                            | "Sunu"
+                            | "Gara"
+                            | "Onao"
+                            | "Tutg"
+                            | "Dupl"
+                            | "Tglg"
                     )
             )
     });

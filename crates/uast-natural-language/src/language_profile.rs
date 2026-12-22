@@ -498,6 +498,16 @@ impl LanguageProfile {
             "bfq" => Self::badaga(),
             "enm" => Self::middle_english(),
             "yol" => Self::yola(),
+            "aln" => Self::gheg_albanian(),
+            "bap" => Self::bantawa(),
+            "gvr" => Self::gurung(),
+            "suz" => Self::sunwar(),
+            "wof" => Self::gambian_wolof(),
+            "kfq" => Self::korku(),
+            "kfa" => Self::kodava(),
+            "frm" => Self::middle_french(),
+            "fil" => Self::filipino(),
+            "xh" => Self::xhosa(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -540,7 +550,8 @@ impl LanguageProfile {
             "hmd", "oui", "txo", "nst", "udi", "grc", "lab", "gmy", "dmf", "cmg", "unr", "skr",
             "mjl", "kfr", "kmr", "nwc", "als", "hsn", "khk", "elx", "mwr", "koi", "ohu", "pmh",
             "psu", "xnr", "anp", "syc", "oar", "tmr", "sbn", "ecy", "aae", "tcy", "mdr", "omy",
-            "xbc", "xme", "onw", "lzh", "ved", "bfq", "enm", "yol", "ha", "eo",
+            "xbc", "xme", "onw", "lzh", "ved", "bfq", "enm", "yol", "aln", "bap", "gvr", "suz",
+            "wof", "kfq", "kfa", "frm", "fil", "xh", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -14390,6 +14401,56 @@ impl LanguageProfile {
     /// Yola (Indo-European SVO in Shavian script `Shaw`).
     pub fn yola() -> Self {
         Self::xiang_chinese()
+    }
+
+    /// Gheg Albanian (Indo-European SVO in Todhri script `Todr`).
+    pub fn gheg_albanian() -> Self {
+        Self::xiang_chinese()
+    }
+
+    /// Bantawa (Sino-Tibetan Kiranti SOV in Kirat Rai script `Krai`).
+    pub fn bantawa() -> Self {
+        Self::udi()
+    }
+
+    /// Gurung (Sino-Tibetan SOV in Gurung Khema script `Gukh`).
+    pub fn gurung() -> Self {
+        Self::udi()
+    }
+
+    /// Sunwar (Sino-Tibetan Kiranti SOV in Sunuwar script `Sunu`).
+    pub fn sunwar() -> Self {
+        Self::udi()
+    }
+
+    /// Gambian Wolof (Niger-Congo SVO in bicameral Garay script `Gara`).
+    pub fn gambian_wolof() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Korku (Austroasiatic Munda SOV in Ol Onal script `Onao`).
+    pub fn korku() -> Self {
+        Self::udi()
+    }
+
+    /// Kodava (Dravidian SOV in Tulu-Tigalari script `Tutg`).
+    pub fn kodava() -> Self {
+        Self::udi()
+    }
+
+    /// Middle French (Indo-European SVO in Duployan shorthand `Dupl`).
+    pub fn middle_french() -> Self {
+        Self::xiang_chinese()
+    }
+
+    /// Filipino (Austronesian SVO in Tagalog/Baybayin script `Tglg`).
+    pub fn filipino() -> Self {
+        Self::xiang_chinese()
+    }
+
+    /// Xhosa (Nguni Bantu SVO in Latin script).
+    pub fn xhosa() -> Self {
+        Self::medefaidrin()
     }
 }
 

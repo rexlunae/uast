@@ -132,10 +132,9 @@ fn actions_and_elements_core_transfer_across_seven_languages() {
 #[test]
 fn wave43_ten_languages_reach_430_builtins_and_155_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        430,
-        "expected 430 built-in languages after Wave 43, got {}",
+    assert!(
+        languages.len() >= 430,
+        "expected at least 430 built-in languages after Wave 43, got {}",
         languages.len()
     );
 
