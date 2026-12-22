@@ -4214,7 +4214,7 @@ pub(crate) fn adposition_governed_case(
         {
             Some("Case=Dat".parse().expect("Case=Dat"))
         }
-        "de" if matches!(adp_lemma, "ohne" | "für" | "durch") => {
+        "de" if matches!(adp_lemma, "ohne" | "für" | "durch" | "gegen") => {
             Some("Case=Acc".parse().expect("Case=Acc"))
         }
         "de" if matches!(adp_lemma, "als" | "wie") => Some(uast_core::Feature::new(
@@ -4224,7 +4224,11 @@ pub(crate) fn adposition_governed_case(
         "ru" if matches!(adp_lemma, "с" | "со" | "под" | "за" | "между") => {
             Some("Case=Ins".parse().expect("Case=Ins"))
         }
-        "ru" if matches!(adp_lemma, "без" | "после" | "из" | "от" | "у" | "до") => {
+        "ru" if matches!(
+            adp_lemma,
+            "без" | "после" | "из" | "от" | "у" | "до" | "для" | "против"
+        ) =>
+        {
             Some("Case=Gen".parse().expect("Case=Gen"))
         }
         "ru" if matches!(adp_lemma, "к" | "ко") => Some("Case=Dat".parse().expect("Case=Dat")),
@@ -4258,6 +4262,9 @@ pub(crate) fn adposition_governed_case(
                 | "inter"
                 | "de"
                 | "sur"
+                | "por"
+                | "sen"
+                | "kontraŭ"
         ) =>
         {
             Some(uast_core::Feature::new(

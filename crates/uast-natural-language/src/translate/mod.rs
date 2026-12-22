@@ -11092,9 +11092,10 @@ fn japanese_loc_exist_animacy(
     match concept {
         "uast:dog" | "uast:cat" | "uast:child" | "uast:man" | "uast:woman" | "uast:friend"
         | "uast:bird" | "uast:fish" | "uast:mother" | "uast:father" | "uast:teacher"
-        | "uast:queen" | "uast:horse" | "uast:wolf" | "uast:person" | "uast:i" | "uast:you"
-        | "uast:you_formal" | "uast:he" | "uast:she" | "uast:we" | "uast:they" | "uast:who"
-        | "uast:someone" | "uast:everyone" | "uast:nobody" => Some(true),
+        | "uast:queen" | "uast:horse" | "uast:wolf" | "uast:fox" | "uast:bear" | "uast:deer"
+        | "uast:duck" | "uast:frog" | "uast:bee" | "uast:ant" | "uast:spider" | "uast:person"
+        | "uast:i" | "uast:you" | "uast:you_formal" | "uast:he" | "uast:she" | "uast:we"
+        | "uast:they" | "uast:who" | "uast:someone" | "uast:everyone" | "uast:nobody" => Some(true),
         "uast:house" | "uast:book" | "uast:letter" | "uast:table" | "uast:key" | "uast:door"
         | "uast:window" | "uast:room" | "uast:garden" | "uast:bridge" | "uast:city"
         | "uast:village" | "uast:school" | "uast:castle" | "uast:tower" | "uast:tree"

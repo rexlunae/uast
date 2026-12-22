@@ -628,6 +628,16 @@ impl LanguageProfile {
             "cof" => Self::tsafiki(),
             "cbi" => Self::chapalaa(),
             "gnw" => Self::western_bolivian_guarani(),
+            "tvl" => Self::tuvaluan(),
+            "niu" => Self::niuean(),
+            "rar" => Self::rarotongan(),
+            "wls" => Self::wallisian(),
+            "fud" => Self::east_futunan(),
+            "hif" => Self::fiji_hindi(),
+            "pis" => Self::pijin(),
+            "meu" => Self::motu(),
+            "mcf" => Self::matses(),
+            "cub" => Self::cubeo(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -681,7 +691,8 @@ impl LanguageProfile {
             "kqn", "mdh", "mrw", "tsg", "gor", "nia", "tzo", "tzh", "mam", "kek", "cak", "lhu",
             "ahk", "miq", "cni", "agr", "gym", "yrl", "quh", "ayr", "gug", "akl", "kjb", "ixl",
             "poh", "jac", "bew", "quy", "qvi", "bzd", "jiv", "zap", "mix", "ote", "maz", "nhe",
-            "nhw", "kwi", "cof", "cbi", "gnw", "ha", "eo",
+            "nhw", "kwi", "cof", "cbi", "gnw", "tvl", "niu", "rar", "wls", "fud", "hif", "pis",
+            "meu", "mcf", "cub", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15226,6 +15237,56 @@ impl LanguageProfile {
 
     /// Western Bolivian Guaraní (`gnw`): Tupian in Latin script.
     pub fn western_bolivian_guarani() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tuvaluan (`tvl`): Polynesian Austronesian in Latin script.
+    pub fn tuvaluan() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Niuean (`niu`): Polynesian Austronesian in Latin script.
+    pub fn niuean() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Rarotongan (`rar`): Polynesian Austronesian in Latin script.
+    pub fn rarotongan() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Wallisian (`wls`): Polynesian Austronesian in Latin script.
+    pub fn wallisian() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// East Futunan (`fud`): Polynesian Austronesian in Latin script.
+    pub fn east_futunan() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Fiji Hindi (`hif`): Indo-Aryan in Latin script.
+    pub fn fiji_hindi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Pijin (`pis`): English-lexifier creole in Latin script.
+    pub fn pijin() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Motu (`meu`): Oceanic Austronesian in Latin script.
+    pub fn motu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Matsés (`mcf`): Panoan in Latin script.
+    pub fn matses() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Cubeo (`cub`): Tucanoan in Latin script.
+    pub fn cubeo() -> Self {
         Self::medefaidrin()
     }
 }
