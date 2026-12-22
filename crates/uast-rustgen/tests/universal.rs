@@ -74,7 +74,9 @@ fn compile_and_run(program: &Program, name: &str) -> (String, i32) {
         main_rs
     );
 
-    let run = Command::new(&bin_path).status().expect("run compiled binary");
+    let run = Command::new(&bin_path)
+        .status()
+        .expect("run compiled binary");
     let _ = std::fs::remove_dir_all(&dir);
     (main_rs, run.code().unwrap_or(-1))
 }
@@ -161,10 +163,7 @@ fn rustgen_enum_match_optional_tuple_and_checked_arithmetic() {
                     e(ExpressionKind::Variant {
                         value_type: shape_ty,
                         variant: "Rect".into(),
-                        fields: vec![
-                            ("w".into(), name("first")),
-                            ("h".into(), name("second")),
-                        ],
+                        fields: vec![("w".into(), name("first")), ("h".into(), name("second"))],
                     }),
                 ),
                 bind("area", I32, i32_lit(0)),
@@ -302,11 +301,7 @@ fn rustgen_shared_cell_typed_map_set_foreach_and_packed_record() {
             parameters: vec![],
             return_type: I32,
             body: vec![
-                bind(
-                    "_hdr",
-                    packed_ty,
-                    e(ExpressionKind::Zero(packed_ty)),
-                ),
+                bind("_hdr", packed_ty, e(ExpressionKind::Zero(packed_ty))),
                 bind(
                     "c1",
                     shared_cell,
@@ -336,7 +331,12 @@ fn rustgen_shared_cell_typed_map_set_foreach_and_packed_record() {
                     map_ty,
                     e(ExpressionKind::TypedMap {
                         value_type: map_ty,
-                        entries: vec![(i32_lit(1), e(ExpressionKind::CellGet { cell: Box::new(name("c1")) }))],
+                        entries: vec![(
+                            i32_lit(1),
+                            e(ExpressionKind::CellGet {
+                                cell: Box::new(name("c1")),
+                            }),
+                        )],
                     }),
                 ),
                 Statement::MapInsert {

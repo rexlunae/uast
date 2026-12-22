@@ -292,7 +292,9 @@ impl Layouts {
                             ValueType::Aggregate(inner) => found.get(&inner).copied().flatten()?,
                             other => program.unit_layout(other)?,
                         };
-                        v_size = v_size.checked_next_multiple_of(fl.align)?.checked_add(fl.size)?;
+                        v_size = v_size
+                            .checked_next_multiple_of(fl.align)?
+                            .checked_add(fl.size)?;
                         v_align = v_align.max(fl.align);
                     }
                     v_size = v_size.checked_next_multiple_of(v_align)?;

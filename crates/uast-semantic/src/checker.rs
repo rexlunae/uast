@@ -290,7 +290,10 @@ impl<'a> Checker<'a> {
             {
                 self.error(
                     span,
-                    &format!("type {} is not a defined record or array or value aggregate", id.0),
+                    &format!(
+                        "type {} is not a defined record or array or value aggregate",
+                        id.0
+                    ),
                 );
             }
             ValueType::Reference(id)
@@ -346,7 +349,11 @@ impl<'a> Checker<'a> {
                             break;
                         }
                         steps += 1;
-                        cur = self.program.modules.get(pid.0 as usize).and_then(|pm| pm.parent);
+                        cur = self
+                            .program
+                            .modules
+                            .get(pid.0 as usize)
+                            .and_then(|pm| pm.parent);
                     }
                 }
             }
@@ -363,23 +370,41 @@ impl<'a> Checker<'a> {
         }
         for (&tid, meta) in &self.program.type_meta {
             if tid.0 as usize >= self.program.types.len() {
-                self.error(Span::EMPTY, &format!("type_meta references unknown type {}", tid.0));
+                self.error(
+                    Span::EMPTY,
+                    &format!("type_meta references unknown type {}", tid.0),
+                );
                 continue;
             }
             if let Some(mid) = meta.module
                 && mid.0 as usize >= mod_count
             {
-                self.error(Span::EMPTY, &format!("type {} references unknown module {}", tid.0, mid.0));
+                self.error(
+                    Span::EMPTY,
+                    &format!("type {} references unknown module {}", tid.0, mid.0),
+                );
             }
             for &sup in &meta.super_types {
                 if sup.0 as usize >= self.program.types.len() {
-                    self.error(Span::EMPTY, &format!("type {} has unknown super type {}", tid.0, sup.0));
+                    self.error(
+                        Span::EMPTY,
+                        &format!("type {} has unknown super type {}", tid.0, sup.0),
+                    );
                 }
             }
             for tp in &meta.type_parameters {
                 for &bound in &tp.bounds {
-                    if !matches!(self.program.definition(bound), Some(TypeDefinition::Interface { .. })) {
-                        self.error(Span::EMPTY, &format!("type parameter {:?} bound {} is not an interface", tp.name, bound.0));
+                    if !matches!(
+                        self.program.definition(bound),
+                        Some(TypeDefinition::Interface { .. })
+                    ) {
+                        self.error(
+                            Span::EMPTY,
+                            &format!(
+                                "type parameter {:?} bound {} is not an interface",
+                                tp.name, bound.0
+                            ),
+                        );
                     }
                 }
             }
@@ -388,11 +413,17 @@ impl<'a> Checker<'a> {
             if let Some(mid) = meta.module
                 && mid.0 as usize >= mod_count
             {
-                self.error(Span::EMPTY, &format!("function {name:?} references unknown module {}", mid.0));
+                self.error(
+                    Span::EMPTY,
+                    &format!("function {name:?} references unknown module {}", mid.0),
+                );
             }
             for tp in &meta.type_parameters {
                 for &bound in &tp.bounds {
-                    if !matches!(self.program.definition(bound), Some(TypeDefinition::Interface { .. })) {
+                    if !matches!(
+                        self.program.definition(bound),
+                        Some(TypeDefinition::Interface { .. })
+                    ) {
                         self.error(Span::EMPTY, &format!("function {name:?} type parameter {:?} bound {} is not an interface", tp.name, bound.0));
                     }
                 }
@@ -412,7 +443,10 @@ impl<'a> Checker<'a> {
             if let Some(mid) = meta.module
                 && mid.0 as usize >= mod_count
             {
-                self.error(Span::EMPTY, &format!("global {name:?} references unknown module {}", mid.0));
+                self.error(
+                    Span::EMPTY,
+                    &format!("global {name:?} references unknown module {}", mid.0),
+                );
             }
         }
     }
@@ -897,11 +931,12 @@ impl<'a> Checker<'a> {
     /// The element at `index` of a `Tuple`.
     fn tuple_element(&mut self, ty: ValueType, index: usize, span: Span) -> Option<ValueType> {
         let elements = match ty {
-            ValueType::Aggregate(id) | ValueType::Reference(id) => match self.program.definition(id)
-            {
-                Some(TypeDefinition::Tuple { elements }) => Some(elements),
-                _ => None,
-            },
+            ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                match self.program.definition(id) {
+                    Some(TypeDefinition::Tuple { elements }) => Some(elements),
+                    _ => None,
+                }
+            }
             _ => None,
         };
         let Some(elements) = elements else {
@@ -1203,7 +1238,9 @@ impl<'a> Checker<'a> {
                 {
                     self.error(
                         span,
-                        &format!("pattern literal {lt:?} does not match scrutinee {scrutinee_ty:?}"),
+                        &format!(
+                            "pattern literal {lt:?} does not match scrutinee {scrutinee_ty:?}"
+                        ),
                     );
                 }
             }
@@ -1247,10 +1284,9 @@ impl<'a> Checker<'a> {
                 for (fname, subpat) in bindings {
                     match v.fields.iter().find(|f| f.name == *fname) {
                         Some(f) => self.check_pattern(subpat, f.value_type, span),
-                        None => self.error(
-                            span,
-                            &format!("variant {variant:?} has no field {fname:?}"),
-                        ),
+                        None => {
+                            self.error(span, &format!("variant {variant:?} has no field {fname:?}"))
+                        }
                     }
                 }
             }
@@ -1302,9 +1338,7 @@ impl<'a> Checker<'a> {
                 let Some(elements) = elements else {
                     self.error(
                         span,
-                        &format!(
-                            "tuple pattern requires a Tuple scrutinee, got {scrutinee_ty:?}"
-                        ),
+                        &format!("tuple pattern requires a Tuple scrutinee, got {scrutinee_ty:?}"),
                     );
                     return;
                 };
@@ -2695,10 +2729,7 @@ impl<'a> Checker<'a> {
                         Some(ty)
                     }
                     Some(other) => {
-                        self.error(
-                            expression.span,
-                            &format!("cannot slice a {other:?}"),
-                        );
+                        self.error(expression.span, &format!("cannot slice a {other:?}"));
                         None
                     }
                     None => None,
@@ -3111,7 +3142,10 @@ impl<'a> Checker<'a> {
             }
             ExpressionKind::Await { future } => {
                 if !self.current_effects.is_async {
-                    self.error(expression.span, "await is only allowed inside an async function");
+                    self.error(
+                        expression.span,
+                        "await is only allowed inside an async function",
+                    );
                 }
                 let fty = self.expression(future)?;
                 match fty {
@@ -3271,7 +3305,10 @@ impl<'a> Checker<'a> {
                     }
                 } else {
                     if cty.is_some() {
-                        self.error(callee.span, "spawn callee must be a typed function or closure");
+                        self.error(
+                            callee.span,
+                            "spawn callee must be a typed function or closure",
+                        );
                     }
                     for arg in arguments {
                         self.expression(arg);
@@ -3303,10 +3340,7 @@ impl<'a> Checker<'a> {
                         if matches!(self.program.definition(id), Some(TypeDefinition::Channel { .. }))
                 );
                 if !is_ch {
-                    self.error(
-                        expression.span,
-                        &format!("{value_type:?} is not a Channel"),
-                    );
+                    self.error(expression.span, &format!("{value_type:?} is not a Channel"));
                 }
                 Some(*value_type)
             }

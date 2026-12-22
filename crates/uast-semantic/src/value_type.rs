@@ -67,11 +67,19 @@ pub enum ValueType {
     /// IEEE-754 binary128 float (16 bytes).
     Float128,
     /// Exact base-10 fixed-precision decimal (`decimal`, SQL `NUMERIC(p, s)`).
-    Decimal { precision: u8, scale: u8 },
+    Decimal {
+        precision: u8,
+        scale: u8,
+    },
     /// Complex number `(real, imag)` of IEEE-754 floats.
-    Complex { format: FloatFormat },
+    Complex {
+        format: FloatFormat,
+    },
     /// `lanes` IEEE-754 floats of `format` side by side (SIMD float vector).
-    FloatVector { lanes: u16, format: FloatFormat },
+    FloatVector {
+        lanes: u16,
+        format: FloatFormat,
+    },
     /// Reference to the `u16`-th generic [`TypeParameter`](crate::TypeParameter)
     /// in scope on the enclosing function or type definition.
     TypeParam(u16),

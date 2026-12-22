@@ -1435,7 +1435,9 @@ impl<'p> Renderer<'p> {
             | K::MapGet { .. }
             | K::MapContains { .. }
             | K::ContainerLen { .. } => {
-                bail!("typed semantic expression is compiled via crate lowering, not dynamic runtime")
+                bail!(
+                    "typed semantic expression is compiled via crate lowering, not dynamic runtime"
+                )
             }
         };
         Ok(if steps.is_empty() {

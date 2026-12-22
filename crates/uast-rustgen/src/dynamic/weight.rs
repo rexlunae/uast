@@ -212,8 +212,12 @@ pub(crate) fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
         | K::Some { value, .. }
         | K::Share { value, .. }
         | K::CloneRef { reference: value }
-        | K::Downgrade { reference: value, .. }
-        | K::Upgrade { reference: value, .. }
+        | K::Downgrade {
+            reference: value, ..
+        }
+        | K::Upgrade {
+            reference: value, ..
+        }
         | K::CellNew { value, .. }
         | K::CellGet { cell: value }
         | K::IsInstance { value, .. }
@@ -223,7 +227,9 @@ pub(crate) fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
         | K::VolatileLoad { address: value, .. }
         | K::Join { handle: value }
         | K::Receive { channel: value, .. }
-        | K::ContainerLen { container: value, .. } => visit(value),
+        | K::ContainerLen {
+            container: value, ..
+        } => visit(value),
         K::Variant { fields, .. } => fields.iter().for_each(|(_, v)| visit(v)),
         K::CallValue { callee, arguments }
         | K::Spawn {

@@ -311,9 +311,8 @@ impl<'p> Lowering<'p> {
         match guarded {
             Some(result) => {
                 // The record or array returned outlives the frame.
-                let kept = (self.is_memory_aggregate(f.return_type)
-                    || self.owns(f.return_type))
-                .then(|| name(&result, f.span));
+                let kept = (self.is_memory_aggregate(f.return_type) || self.owns(f.return_type))
+                    .then(|| name(&result, f.span));
                 opened.push(Statement::Let {
                     name: result.clone(),
                     value_type: None,
@@ -2044,7 +2043,11 @@ impl<'p> Lowering<'p> {
                 order,
             } => {
                 let (address, _, _) = self.expression(address);
-                (self.read(address, *value_type, *order, span), Some(*value_type), true)
+                (
+                    self.read(address, *value_type, *order, span),
+                    Some(*value_type),
+                    true,
+                )
             }
             K::Atomic {
                 op,
@@ -2153,7 +2156,13 @@ impl<'p> Lowering<'p> {
                 Some(*value_type),
                 false,
             ),
-            K::None { value_type } => (rebuilt(K::None { value_type: *value_type }), Some(*value_type), false),
+            K::None { value_type } => (
+                rebuilt(K::None {
+                    value_type: *value_type,
+                }),
+                Some(*value_type),
+                false,
+            ),
             K::Closure {
                 function,
                 value_type,
@@ -2170,7 +2179,10 @@ impl<'p> Lowering<'p> {
             K::CallValue { callee, arguments } => {
                 let (callee, cty, _) = self.expression(callee);
                 let ret = cty.and_then(|ty| match ty {
-                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.shape.definition(id) {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self
+                        .shape
+                        .definition(id)
+                    {
                         Some(TypeDefinition::Function { return_type, .. }) => Some(*return_type),
                         _ => None,
                     },
@@ -2196,7 +2208,13 @@ impl<'p> Lowering<'p> {
             ),
             K::CloneRef { reference } => {
                 let (r, ty, _) = self.expression(reference);
-                (rebuilt(K::CloneRef { reference: Box::new(r) }), ty, false)
+                (
+                    rebuilt(K::CloneRef {
+                        reference: Box::new(r),
+                    }),
+                    ty,
+                    false,
+                )
             }
             K::Downgrade {
                 reference,
@@ -2752,8 +2770,12 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         | K::Some { value, .. }
         | K::Share { value, .. }
         | K::CloneRef { reference: value }
-        | K::Downgrade { reference: value, .. }
-        | K::Upgrade { reference: value, .. }
+        | K::Downgrade {
+            reference: value, ..
+        }
+        | K::Upgrade {
+            reference: value, ..
+        }
         | K::CellNew { value, .. }
         | K::CellGet { cell: value }
         | K::IsInstance { value, .. }
@@ -2763,7 +2785,9 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         | K::VolatileLoad { address: value, .. }
         | K::Join { handle: value }
         | K::Receive { channel: value, .. }
-        | K::ContainerLen { container: value, .. } => each(value),
+        | K::ContainerLen {
+            container: value, ..
+        } => each(value),
         K::Variant { fields, .. } => fields.iter().for_each(|(_, v)| each(v)),
         K::CallValue { callee, arguments }
         | K::Spawn {

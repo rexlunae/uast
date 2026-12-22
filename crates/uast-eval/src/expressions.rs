@@ -430,10 +430,14 @@ impl Interpreter {
             K::Downgrade { reference, .. } => {
                 let r = self.expression(code, reference, scope)?;
                 let Value::Opaque(op) = &r else {
-                    return Err(self.error(ErrorKind::Type, "Downgrade requires a shared reference"));
+                    return Err(
+                        self.error(ErrorKind::Type, "Downgrade requires a shared reference")
+                    );
                 };
                 let Some(shared) = op.downcast_ref::<SharedRef>() else {
-                    return Err(self.error(ErrorKind::Type, "Downgrade requires a shared reference"));
+                    return Err(
+                        self.error(ErrorKind::Type, "Downgrade requires a shared reference")
+                    );
                 };
                 Value::Opaque(Rc::new(WeakRef(Rc::downgrade(&shared.0))))
             }
@@ -609,7 +613,9 @@ impl Interpreter {
                 let c = self.expression(code, container, scope)?;
                 let k = self.expression(code, key, scope)?;
                 let Value::Map(m) = c else {
-                    return Err(self.error(ErrorKind::Type, "MapContains requires a Mapping or Set"));
+                    return Err(
+                        self.error(ErrorKind::Type, "MapContains requires a Mapping or Set")
+                    );
                 };
                 let key = self.key_for(&k, &m.borrow())?;
                 let present = m

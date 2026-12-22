@@ -189,7 +189,10 @@ fn enums_optionals_tuples_and_match_check_and_roundtrip_serde() {
 
     program.check().expect("enum/optional/tuple/match checks");
     // Layout of Enum Shape: u32 disc (4) + max payload (8 for Rect) = 12, align 4
-    assert_eq!(program.layout(shape_ty), Some(Layout { size: 12, align: 4 }));
+    assert_eq!(
+        program.layout(shape_ty),
+        Some(Layout { size: 12, align: 4 })
+    );
     assert_eq!(program.layout(opt_i32), Some(Layout { size: 8, align: 4 }));
     assert_eq!(program.layout(pair_ty), Some(Layout { size: 8, align: 4 }));
 
@@ -490,10 +493,18 @@ fn shared_weak_cell_owned_interface_and_target_layouts_check() {
         ..Program::default()
     };
 
-    program.check().expect("shared/weak/cell/owned-interface/packed checks");
+    program
+        .check()
+        .expect("shared/weak/cell/owned-interface/packed checks");
     // ILP32 pointer layout is 4 bytes, packed(1) struct { u8, i32 } is 5 bytes align 1!
-    assert_eq!(program.layout(ValueType::Pointer), Some(Layout { size: 4, align: 4 }));
-    assert_eq!(program.layout(packed_ty), Some(Layout { size: 5, align: 1 }));
+    assert_eq!(
+        program.layout(ValueType::Pointer),
+        Some(Layout { size: 4, align: 4 })
+    );
+    assert_eq!(
+        program.layout(packed_ty),
+        Some(Layout { size: 5, align: 1 })
+    );
     // Fat pointer to owned interface on ILP32 is 8 bytes (2 * 4), align 4.
     assert_eq!(
         program.layout(ValueType::Reference(TypeId(5))),
@@ -553,63 +564,63 @@ fn async_generators_atomics_channels_defer_typed_try_and_modules_check() {
         name: "concurrent".into(),
         parameters: vec![Parameter::new("p", ValueType::Pointer, Span::EMPTY)],
         return_type: I32,
-        body: vec![
-            Statement::TypedTry {
-                body: vec![
-                    Statement::VolatileStore {
-                        address: name("p"),
-                        value: i32_lit(1),
-                        order: Some(ByteOrder::Little),
-                    },
-                    bind(
-                        "prev",
-                        I32,
-                        e(ExpressionKind::Atomic {
-                            op: AtomicOp::FetchAdd,
-                            address: Box::new(name("p")),
-                            value: Some(Box::new(i32_lit(2))),
-                            expected: None,
-                            ordering: MemoryOrdering::AcqRel,
-                            failure_ordering: None,
-                            value_type: I32,
-                        }),
-                    ),
-                    bind(
-                        "ch",
-                        chan_ty,
-                        e(ExpressionKind::ChannelNew { value_type: chan_ty }),
-                    ),
-                    Statement::Evaluate {
-                        value: e(ExpressionKind::Send {
-                            channel: Box::new(name("ch")),
-                            value: Box::new(name("prev")),
-                        }),
-                    },
-                    bind(
-                        "h",
-                        handle_ty,
-                        e(ExpressionKind::Spawn {
-                            callee: Box::new(e(ExpressionKind::Closure {
-                                function: "worker".into(),
-                                value_type: fn_ty,
-                                captures: vec![],
-                            })),
-                            arguments: vec![],
-                            result_type: handle_ty,
-                        }),
-                    ),
-                    ret(e(ExpressionKind::Join {
-                        handle: Box::new(name("h")),
-                    })),
-                ],
-                handlers: vec![TypedHandler {
-                    exception_type: Some(I32),
-                    name: Some("code".into()),
-                    body: vec![ret(name("code"))],
-                }],
-                finally_body: vec![],
-            },
-        ],
+        body: vec![Statement::TypedTry {
+            body: vec![
+                Statement::VolatileStore {
+                    address: name("p"),
+                    value: i32_lit(1),
+                    order: Some(ByteOrder::Little),
+                },
+                bind(
+                    "prev",
+                    I32,
+                    e(ExpressionKind::Atomic {
+                        op: AtomicOp::FetchAdd,
+                        address: Box::new(name("p")),
+                        value: Some(Box::new(i32_lit(2))),
+                        expected: None,
+                        ordering: MemoryOrdering::AcqRel,
+                        failure_ordering: None,
+                        value_type: I32,
+                    }),
+                ),
+                bind(
+                    "ch",
+                    chan_ty,
+                    e(ExpressionKind::ChannelNew {
+                        value_type: chan_ty,
+                    }),
+                ),
+                Statement::Evaluate {
+                    value: e(ExpressionKind::Send {
+                        channel: Box::new(name("ch")),
+                        value: Box::new(name("prev")),
+                    }),
+                },
+                bind(
+                    "h",
+                    handle_ty,
+                    e(ExpressionKind::Spawn {
+                        callee: Box::new(e(ExpressionKind::Closure {
+                            function: "worker".into(),
+                            value_type: fn_ty,
+                            captures: vec![],
+                        })),
+                        arguments: vec![],
+                        result_type: handle_ty,
+                    }),
+                ),
+                ret(e(ExpressionKind::Join {
+                    handle: Box::new(name("h")),
+                })),
+            ],
+            handlers: vec![TypedHandler {
+                exception_type: Some(I32),
+                name: Some("code".into()),
+                body: vec![ret(name("code"))],
+            }],
+            finally_body: vec![],
+        }],
         span: Span::EMPTY,
     };
 
@@ -775,7 +786,11 @@ fn checker_rejects_invalid_spec_0007_constructs() {
         types: vec![TypeDefinition::Future { output: I32 }],
         functions: vec![Function {
             name: "not_async".into(),
-            parameters: vec![Parameter::new("f", ValueType::Aggregate(TypeId(0)), Span::EMPTY)],
+            parameters: vec![Parameter::new(
+                "f",
+                ValueType::Aggregate(TypeId(0)),
+                Span::EMPTY,
+            )],
             return_type: I32,
             body: vec![ret(e(ExpressionKind::Await {
                 future: Box::new(name("f")),

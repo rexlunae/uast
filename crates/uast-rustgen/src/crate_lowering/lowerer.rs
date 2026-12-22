@@ -490,10 +490,12 @@ impl<'a> Lowerer<'a> {
                     other => other,
                 };
                 match cell_ty {
-                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
-                        TypeDefinition::Cell { inner, .. } => *inner,
-                        _ => bail!("{cty:?} is not a Cell"),
-                    },
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.definition(id)? {
+                            TypeDefinition::Cell { inner, .. } => *inner,
+                            _ => bail!("{cty:?} is not a Cell"),
+                        }
+                    }
                     _ => bail!("{cty:?} is not a Cell"),
                 }
             }
@@ -502,30 +504,36 @@ impl<'a> Lowerer<'a> {
             K::CallValue { callee, .. } => {
                 let cty = self.type_of(callee)?;
                 match cty {
-                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
-                        TypeDefinition::Function { return_type, .. } => *return_type,
-                        _ => bail!("{cty:?} is not a typed function"),
-                    },
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.definition(id)? {
+                            TypeDefinition::Function { return_type, .. } => *return_type,
+                            _ => bail!("{cty:?} is not a typed function"),
+                        }
+                    }
                     _ => bail!("{cty:?} is not a typed function"),
                 }
             }
             K::Await { future } => {
                 let fty = self.type_of(future)?;
                 match fty {
-                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
-                        TypeDefinition::Future { output } => *output,
-                        _ => bail!("{fty:?} is not a Future"),
-                    },
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.definition(id)? {
+                            TypeDefinition::Future { output } => *output,
+                            _ => bail!("{fty:?} is not a Future"),
+                        }
+                    }
                     _ => bail!("{fty:?} is not a Future"),
                 }
             }
             K::Join { handle } => {
                 let hty = self.type_of(handle)?;
                 match hty {
-                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
-                        TypeDefinition::ThreadHandle { result } => *result,
-                        _ => bail!("{hty:?} is not a ThreadHandle"),
-                    },
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.definition(id)? {
+                            TypeDefinition::ThreadHandle { result } => *result,
+                            _ => bail!("{hty:?} is not a ThreadHandle"),
+                        }
+                    }
                     _ => bail!("{hty:?} is not a ThreadHandle"),
                 }
             }
@@ -922,10 +930,7 @@ impl<'a> Lowerer<'a> {
                 let iter_expr = match iter_ty {
                     ValueType::String => method(self.expression(iterable)?, "chars", vec![]),
                     ValueType::Aggregate(id) | ValueType::Reference(id)
-                        if matches!(
-                            self.definition(id)?,
-                            TypeDefinition::Mapping { .. }
-                        ) =>
+                        if matches!(self.definition(id)?, TypeDefinition::Mapping { .. }) =>
                     {
                         method(
                             method(self.expression(iterable)?, "keys", vec![]),
@@ -989,9 +994,7 @@ impl<'a> Lowerer<'a> {
                     ],
                 ))
             }
-            Statement::Defer { body } => {
-                statement(block(self.statements(body)?))
-            }
+            Statement::Defer { body } => statement(block(self.statements(body)?)),
             Statement::TypedTry {
                 body,
                 handlers,
@@ -1068,7 +1071,7 @@ impl<'a> Lowerer<'a> {
                 "insert",
                 vec![self.expression(value)?],
             )),
-                Statement::ContainerRemove { container, key } => statement(method(
+            Statement::ContainerRemove { container, key } => statement(method(
                 self.expression(container)?,
                 "remove",
                 vec![S::node(
@@ -1161,7 +1164,11 @@ impl<'a> Lowerer<'a> {
                     scoped(&["String", "from"]),
                     vec![S::node(
                         "string_literal",
-                        vec![tok("\""), S::leaf("string_content", s.escape_default().to_string()), tok("\"")],
+                        vec![
+                            tok("\""),
+                            S::leaf("string_content", s.escape_default().to_string()),
+                            tok("\""),
+                        ],
                     )],
                 ),
                 other => bail!("literal {other:?} has no Rust form in this lowering"),
@@ -1607,13 +1614,20 @@ impl<'a> Lowerer<'a> {
                         "expect",
                         vec![S::node(
                             "string_literal",
-                            vec![tok("\""), S::leaf("string_content", "arithmetic overflow"), tok("\"")],
+                            vec![
+                                tok("\""),
+                                S::leaf("string_content", "arithmetic overflow"),
+                                tok("\""),
+                            ],
                         )],
                     ),
                 }
             }
             K::CheckedUnary {
-                op, operand: x, mode, ..
+                op,
+                operand: x,
+                mode,
+                ..
             } => {
                 let x = self.expression(x)?;
                 if *op != UnaryOp::Negate {
@@ -1633,7 +1647,11 @@ impl<'a> Lowerer<'a> {
                         "expect",
                         vec![S::node(
                             "string_literal",
-                            vec![tok("\""), S::leaf("string_content", "arithmetic overflow"), tok("\"")],
+                            vec![
+                                tok("\""),
+                                S::leaf("string_content", "arithmetic overflow"),
+                                tok("\""),
+                            ],
                         )],
                     ),
                 }
@@ -1679,7 +1697,9 @@ impl<'a> Lowerer<'a> {
                     )
                 }
             }
-            K::Some { value, .. } => call(S::leaf("identifier", "Some"), vec![self.expression(value)?]),
+            K::Some { value, .. } => {
+                call(S::leaf("identifier", "Some"), vec![self.expression(value)?])
+            }
             K::None { .. } => S::leaf("identifier", "None"),
             K::Closure {
                 function,
@@ -1768,10 +1788,12 @@ impl<'a> Lowerer<'a> {
             K::CellNew { value, value_type } => {
                 let v = self.expression(value)?;
                 let kind = match *value_type {
-                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
-                        TypeDefinition::Cell { kind, .. } => *kind,
-                        _ => bail!("{value_type:?} is not a Cell"),
-                    },
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.definition(id)? {
+                            TypeDefinition::Cell { kind, .. } => *kind,
+                            _ => bail!("{value_type:?} is not a Cell"),
+                        }
+                    }
                     _ => bail!("{value_type:?} is not a Cell"),
                 };
                 let ctor = match kind {
@@ -1796,10 +1818,12 @@ impl<'a> Lowerer<'a> {
                     other => other,
                 };
                 let kind = match cell_ty {
-                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
-                        TypeDefinition::Cell { kind, .. } => *kind,
-                        _ => bail!("{cty:?} is not a Cell"),
-                    },
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.definition(id)? {
+                            TypeDefinition::Cell { kind, .. } => *kind,
+                            _ => bail!("{cty:?} is not a Cell"),
+                        }
+                    }
                     _ => bail!("{cty:?} is not a Cell"),
                 };
                 let c = self.expression(cell)?;
@@ -1830,10 +1854,12 @@ impl<'a> Lowerer<'a> {
                     other => other,
                 };
                 let kind = match cell_ty {
-                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
-                        TypeDefinition::Cell { kind, .. } => *kind,
-                        _ => bail!("{cty:?} is not a Cell"),
-                    },
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.definition(id)? {
+                            TypeDefinition::Cell { kind, .. } => *kind,
+                            _ => bail!("{cty:?} is not a Cell"),
+                        }
+                    }
                     _ => bail!("{cty:?} is not a Cell"),
                 };
                 let c = self.expression(cell)?;
@@ -1843,8 +1869,11 @@ impl<'a> Lowerer<'a> {
                     uast_semantic::CellKind::RuntimeChecked => block(vec![statement(S::node(
                         "assignment_expression",
                         vec![
-                            S::node("unary_expression", vec![tok("*"), method(c, "borrow_mut", vec![])])
-                                .at("left"),
+                            S::node(
+                                "unary_expression",
+                                vec![tok("*"), method(c, "borrow_mut", vec![])],
+                            )
+                            .at("left"),
                             tok("="),
                             v.at("right"),
                         ],
@@ -1855,7 +1884,10 @@ impl<'a> Lowerer<'a> {
                             vec![
                                 S::node(
                                     "unary_expression",
-                                    vec![tok("*"), method(method(c, "lock", vec![]), "unwrap", vec![])],
+                                    vec![
+                                        tok("*"),
+                                        method(method(c, "lock", vec![]), "unwrap", vec![]),
+                                    ],
                                 )
                                 .at("left"),
                                 tok("="),
@@ -1868,7 +1900,10 @@ impl<'a> Lowerer<'a> {
                         vec![
                             S::node(
                                 "unary_expression",
-                                vec![tok("*"), method(method(c, "write", vec![]), "unwrap", vec![])],
+                                vec![
+                                    tok("*"),
+                                    method(method(c, "write", vec![]), "unwrap", vec![]),
+                                ],
                             )
                             .at("left"),
                             tok("="),
@@ -1882,18 +1917,21 @@ impl<'a> Lowerer<'a> {
                 address,
                 ..
             } => {
-                let target =
-                    super::aggregates::cast_pointer(self.expression(address)?, self.ty(*value_type)?);
-                unsafe_block(call(
-                    scoped(&["std", "ptr", "read_volatile"]),
-                    vec![target],
-                ))
+                let target = super::aggregates::cast_pointer(
+                    self.expression(address)?,
+                    self.ty(*value_type)?,
+                );
+                unsafe_block(call(scoped(&["std", "ptr", "read_volatile"]), vec![target]))
             }
             K::Await { future } => S::node(
                 "await_expression",
                 vec![operand(self.expression(future)?), tok("."), tok("await")],
             ),
-            K::Join { handle } => method(method(self.expression(handle)?, "join", vec![]), "unwrap", vec![]),
+            K::Join { handle } => method(
+                method(self.expression(handle)?, "join", vec![]),
+                "unwrap",
+                vec![],
+            ),
             K::TypedTuple { elements, .. } => {
                 let mut children = vec![tok("(")];
                 for (i, el) in elements.iter().enumerate() {
@@ -2011,7 +2049,10 @@ impl<'a> Lowerer<'a> {
             | K::ChannelNew { .. }
             | K::Send { .. }
             | K::Receive { .. } => {
-                bail!("expression {:?} requires target runtime support in crate lowering", e.kind)
+                bail!(
+                    "expression {:?} requires target runtime support in crate lowering",
+                    e.kind
+                )
             }
             _ => unreachable!("dispatched from expression"),
         })
@@ -2102,10 +2143,12 @@ impl<'a> Lowerer<'a> {
             }
             P::Some(inner) => {
                 let inner_ty = match ty {
-                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
-                        TypeDefinition::Optional { value } => *value,
-                        _ => ValueType::Unit,
-                    },
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.definition(id)? {
+                            TypeDefinition::Optional { value } => *value,
+                            _ => ValueType::Unit,
+                        }
+                    }
                     _ => ValueType::Unit,
                 };
                 S::node(
@@ -2121,10 +2164,12 @@ impl<'a> Lowerer<'a> {
             P::None => S::leaf("identifier", "None"),
             P::Tuple(pats) => {
                 let elems = match ty {
-                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
-                        TypeDefinition::Tuple { elements } => elements.clone(),
-                        _ => vec![],
-                    },
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.definition(id)? {
+                            TypeDefinition::Tuple { elements } => elements.clone(),
+                            _ => vec![],
+                        }
+                    }
                     _ => vec![],
                 };
                 let mut children = vec![tok("(")];

@@ -559,10 +559,8 @@ impl Lowerer<'_> {
                             uast_semantic::CaptureKind::Once => "FnOnce",
                             _ => "Fn",
                         };
-                        let mut trait_children = vec![
-                            S::leaf("type_identifier", trait_name),
-                            param_list,
-                        ];
+                        let mut trait_children =
+                            vec![S::leaf("type_identifier", trait_name), param_list];
                         if *return_type != ValueType::Unit {
                             trait_children.push(tok("->"));
                             trait_children.push(self.ty(*return_type)?);

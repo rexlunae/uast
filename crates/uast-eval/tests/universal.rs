@@ -361,7 +361,9 @@ fn eval_shared_cell_map_set_channel_and_spawn_join() {
                     bind(
                         "ch",
                         chan_ty,
-                        e(ExpressionKind::ChannelNew { value_type: chan_ty }),
+                        e(ExpressionKind::ChannelNew {
+                            value_type: chan_ty,
+                        }),
                     ),
                     Statement::Evaluate {
                         value: e(ExpressionKind::Send {
@@ -411,7 +413,13 @@ fn eval_shared_cell_map_set_channel_and_spawn_join() {
                             result_type: handle_ty,
                         }),
                     ),
-                    bind("from_task", I32, e(ExpressionKind::Join { handle: Box::new(name("h")) })),
+                    bind(
+                        "from_task",
+                        I32,
+                        e(ExpressionKind::Join {
+                            handle: Box::new(name("h")),
+                        }),
+                    ),
                     bind(
                         "from_map",
                         opt_i32,

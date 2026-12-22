@@ -285,8 +285,11 @@ impl Lowerer<'_> {
                     "generic_type",
                     vec![
                         ptr.at("type"),
-                        S::node("type_arguments", vec![tok("<"), self.ty(*target)?, tok(">")])
-                            .at("type_arguments"),
+                        S::node(
+                            "type_arguments",
+                            vec![tok("<"), self.ty(*target)?, tok(">")],
+                        )
+                        .at("type_arguments"),
                     ],
                 );
                 if *nullable {
@@ -316,8 +319,11 @@ impl Lowerer<'_> {
                     "generic_type",
                     vec![
                         ptr.at("type"),
-                        S::node("type_arguments", vec![tok("<"), self.ty(*target)?, tok(">")])
-                            .at("type_arguments"),
+                        S::node(
+                            "type_arguments",
+                            vec![tok("<"), self.ty(*target)?, tok(">")],
+                        )
+                        .at("type_arguments"),
                     ],
                 );
                 if *nullable {
@@ -598,7 +604,10 @@ impl Lowerer<'_> {
                     let TypeDefinition::Tuple { elements } = self.definition(tid)? else {
                         bail!("tuple index on non-tuple {ty:?}");
                     };
-                    (*elements.get(*idx).context("tuple index out of range")?, false)
+                    (
+                        *elements.get(*idx).context("tuple index out of range")?,
+                        false,
+                    )
                 }
             };
             steps.push((ty, union));

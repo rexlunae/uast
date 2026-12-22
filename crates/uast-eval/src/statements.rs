@@ -283,9 +283,9 @@ impl Interpreter {
                         && let Some(chan) = op.downcast_ref::<ChannelValue>()
                     {
                         if let Some(send_expr) = &arm.send_value {
-                            let full = chan
-                                .capacity
-                                .is_some_and(|cap| cap > 0 && chan.queue.borrow().len() as u64 >= cap);
+                            let full = chan.capacity.is_some_and(|cap| {
+                                cap > 0 && chan.queue.borrow().len() as u64 >= cap
+                            });
                             if !full {
                                 let v = self.expression(code, send_expr, scope)?;
                                 chan.queue.borrow_mut().push_back(v);
