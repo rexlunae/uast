@@ -1758,10 +1758,11 @@ impl<'a> Realizer<'a> {
                         analysis.words[role_head].head.is_some_and(|v_idx| {
                             let v = &analysis.words[v_idx];
                             v.upos == UPos::Verb
-                                && (v.lemma.as_deref() == Some("помогать")
-                                    || v.concept
-                                        .as_ref()
-                                        .is_some_and(|c| c.as_str() == "uast:help"))
+                                && crate::governs_dative_object(
+                                    "ru",
+                                    v.concept.as_ref(),
+                                    v.lemma.as_deref(),
+                                )
                         });
                     let head_governed_by_ru_ins_verb =
                         analysis.words[role_head].head.is_some_and(|v_idx| {
@@ -4458,11 +4459,11 @@ fn assign_case(
                 }
                 if analysis.words[role_node].relation.relation == UniversalRelation::Obj
                     && analysis.words[role_node].head.is_some_and(|h| {
-                        analysis.words[h].lemma.as_deref() == Some("помогать")
-                            || analysis.words[h]
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:help")
+                        crate::governs_dative_object(
+                            "ru",
+                            analysis.words[h].concept.as_ref(),
+                            analysis.words[h].lemma.as_deref(),
+                        )
                     })
                 {
                     return Some("Case=Dat".parse().expect("Case=Dat"));
@@ -4545,11 +4546,11 @@ fn assign_case(
                 }
                 if analysis.words[role_node].relation.relation == UniversalRelation::Obj
                     && analysis.words[role_node].head.is_some_and(|h| {
-                        analysis.words[h].lemma.as_deref() == Some("helfen")
-                            || analysis.words[h]
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:help")
+                        crate::governs_dative_object(
+                            "de",
+                            analysis.words[h].concept.as_ref(),
+                            analysis.words[h].lemma.as_deref(),
+                        )
                     })
                 {
                     return Some("Case=Dat".parse().expect("Case=Dat"));

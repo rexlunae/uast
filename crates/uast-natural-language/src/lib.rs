@@ -55,6 +55,36 @@ pub use sentence_analysis::SentenceAnalysis;
 pub use text_form::{TextForm, UnknownTextForm};
 pub use translate::Translator;
 
+/// Whether a verb in `lang_base` governs a dative (`Case=Dat`) direct `Obj`
+/// instead of an accusative direct object.
+///
+/// Valency is per-language: Russian and German both govern dative on
+/// `uast:help` (`помогать`/`helfen`) and `uast:believe` (`верить`/`glauben`),
+/// whereas German also governs dative on `uast:thank` (`danken`) and
+/// `uast:forgive` (`verzeihen`) where Russian governs accusative
+/// (`благодарить`, `прощать`).
+pub(crate) fn governs_dative_object(
+    lang_base: &str,
+    concept: Option<&uast_core::ConceptId>,
+    lemma: Option<&str>,
+) -> bool {
+    match lang_base {
+        "ru" => {
+            concept.is_some_and(|c| matches!(c.as_str(), "uast:help" | "uast:believe"))
+                || matches!(lemma, Some("помогать" | "верить"))
+        }
+        "de" => {
+            concept.is_some_and(|c| {
+                matches!(
+                    c.as_str(),
+                    "uast:help" | "uast:believe" | "uast:thank" | "uast:forgive"
+                )
+            }) || matches!(lemma, Some("helfen" | "glauben" | "danken" | "verzeihen"))
+        }
+        _ => false,
+    }
+}
+
 // The README's examples are compiled and run as doctests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

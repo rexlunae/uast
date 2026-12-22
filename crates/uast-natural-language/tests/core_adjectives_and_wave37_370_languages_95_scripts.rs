@@ -86,7 +86,7 @@ fn core_adjectives_irregular_comparatives_and_friend_city_transfer_across_seven_
     );
     assert_eq!(
         sees_friend.realize(&en, &es, &[]).expect("en->es"),
-        "El niño ve el amigo."
+        "El niño ve al amigo."
     );
     assert_eq!(
         sees_friend.realize(&en, &eo, &[]).expect("en->eo"),

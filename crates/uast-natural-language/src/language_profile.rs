@@ -638,6 +638,16 @@ impl LanguageProfile {
             "meu" => Self::motu(),
             "mcf" => Self::matses(),
             "cub" => Self::cubeo(),
+            "wbp" => Self::warlpiri(),
+            "pjt" => Self::pitjantjatjara(),
+            "aer" => Self::eastern_arrernte(),
+            "tiw" => Self::tiwi(),
+            "kjs" => Self::east_kewa(),
+            "enq" => Self::enga(),
+            "mel" => Self::central_melanau(),
+            "tue" => Self::tuyuca(),
+            "sja" => Self::epena(),
+            "des" => Self::desano(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -692,7 +702,8 @@ impl LanguageProfile {
             "ahk", "miq", "cni", "agr", "gym", "yrl", "quh", "ayr", "gug", "akl", "kjb", "ixl",
             "poh", "jac", "bew", "quy", "qvi", "bzd", "jiv", "zap", "mix", "ote", "maz", "nhe",
             "nhw", "kwi", "cof", "cbi", "gnw", "tvl", "niu", "rar", "wls", "fud", "hif", "pis",
-            "meu", "mcf", "cub", "ha", "eo",
+            "meu", "mcf", "cub", "wbp", "pjt", "aer", "tiw", "kjs", "enq", "mel", "tue", "sja",
+            "des", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15287,6 +15298,56 @@ impl LanguageProfile {
 
     /// Cubeo (`cub`): Tucanoan in Latin script.
     pub fn cubeo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Warlpiri (`wbp`): Pama-Nyungan in Latin script.
+    pub fn warlpiri() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Pitjantjatjara (`pjt`): Pama-Nyungan in Latin script.
+    pub fn pitjantjatjara() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Eastern Arrernte (`aer`): Pama-Nyungan in Latin script.
+    pub fn eastern_arrernte() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tiwi (`tiw`): Tiwian isolate in Latin script.
+    pub fn tiwi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// East Kewa (`kjs`): Nuclear Trans New Guinea in Latin script.
+    pub fn east_kewa() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Enga (`enq`): Nuclear Trans New Guinea in Latin script.
+    pub fn enga() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Central Melanau (`mel`): Austronesian in Latin script.
+    pub fn central_melanau() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tuyuca (`tue`): Tucanoan in Latin script.
+    pub fn tuyuca() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Epena (`sja`): Chocoan in Latin script.
+    pub fn epena() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Desano (`des`): Tucanoan in Latin script.
+    pub fn desano() -> Self {
         Self::medefaidrin()
     }
 }

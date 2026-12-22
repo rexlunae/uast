@@ -848,22 +848,22 @@ impl SentenceAnalysis {
                                     .is_some_and(|c| c.as_str() == "uast:like")
                                 || matches!(h.lemma.as_deref(), Some("нравиться" | "gustar"))
                         });
-                let is_dat_help_obj = (matches!(to_base, "ru" | "de")
-                    || matches!(from_base, "ru" | "de"))
-                    && to_base != from_base
+                let is_dat_help_obj = to_base != from_base
                     && translated.analysis.words[role_node].relation.relation
                         == UniversalRelation::Obj
                     && translated.analysis.words[role_node]
                         .head
                         .is_some_and(|clause_head| {
-                            translated.analysis.words[clause_head]
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| c.as_str() == "uast:help")
-                                || matches!(
-                                    translated.analysis.words[clause_head].lemma.as_deref(),
-                                    Some("помогать" | "helfen")
-                                )
+                            let h = &translated.analysis.words[clause_head];
+                            crate::governs_dative_object(
+                                to_base,
+                                h.concept.as_ref(),
+                                h.lemma.as_deref(),
+                            ) || crate::governs_dative_object(
+                                from_base,
+                                h.concept.as_ref(),
+                                h.lemma.as_deref(),
+                            )
                         });
                 let is_ru_ins_obj = (to_base == "ru" || from_base == "ru")
                     && to_base != from_base

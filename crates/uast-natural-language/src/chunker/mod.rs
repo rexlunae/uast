@@ -7794,12 +7794,13 @@ impl<'a> Chunker<'a> {
                         )));
                     } else {
                         let verb_governs_dative_obj =
-                            matches!(language.as_str().split('-').next(), Some("ru" | "de"))
-                                && (words[verb]
-                                    .concept
-                                    .as_ref()
-                                    .is_some_and(|c| c.as_str() == "uast:help")
-                                    || matches!(words[verb].lemma.as_str(), "помогать" | "helfen"));
+                            language.as_str().split('-').next().is_some_and(|base| {
+                                crate::governs_dative_object(
+                                    base,
+                                    words[verb].concept.as_ref(),
+                                    Some(words[verb].lemma.as_str()),
+                                )
+                            });
                         if self.profile.order.verb_second
                             && self.nominal_case(
                                 words,
@@ -7914,18 +7915,17 @@ impl<'a> Chunker<'a> {
                         self.attach(nodes, subj, verb, UniversalRelation::Nsubj);
                     }
                     if let Some(obj) = object {
-                        let obj_rel =
-                            if matches!(language.as_str().split('-').next(), Some("ru" | "de"))
-                                && (words[verb]
-                                    .concept
-                                    .as_ref()
-                                    .is_some_and(|c| c.as_str() == "uast:help")
-                                    || matches!(words[verb].lemma.as_str(), "помогать" | "helfen"))
-                            {
-                                UniversalRelation::Iobj
-                            } else {
-                                UniversalRelation::Obj
-                            };
+                        let obj_rel = if language.as_str().split('-').next().is_some_and(|base| {
+                            crate::governs_dative_object(
+                                base,
+                                words[verb].concept.as_ref(),
+                                Some(words[verb].lemma.as_str()),
+                            )
+                        }) {
+                            UniversalRelation::Iobj
+                        } else {
+                            UniversalRelation::Obj
+                        };
                         if self
                             .nominal_case(words, nodes, obj, obj_rel, language)
                             .ok()
@@ -9945,15 +9945,16 @@ impl<'a> Chunker<'a> {
                                 .is_some_and(|c| c.as_str() == "uast:like")
                                 || h.lemma.as_deref() == Some("gustar")))
                 });
-            let is_dat_obj_verb = matches!(base_lang, Some("ru" | "de"))
-                && nodes[role_node].relation.relation == UniversalRelation::Obj
-                && nodes[role_node].head.is_some_and(|head| {
-                    nodes[head]
-                        .concept
-                        .as_ref()
-                        .is_some_and(|c| c.as_str() == "uast:help")
-                        || matches!(nodes[head].lemma.as_deref(), Some("помогать" | "helfen"))
-                });
+            let is_dat_obj_verb = base_lang.is_some_and(|base| {
+                nodes[role_node].relation.relation == UniversalRelation::Obj
+                    && nodes[role_node].head.is_some_and(|head| {
+                        crate::governs_dative_object(
+                            base,
+                            nodes[head].concept.as_ref(),
+                            nodes[head].lemma.as_deref(),
+                        )
+                    })
+            });
             let is_ru_ins_obj_verb = base_lang == Some("ru")
                 && nodes[role_node].relation.relation == UniversalRelation::Obj
                 && nodes[role_node].head.is_some_and(|head| {

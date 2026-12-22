@@ -4322,18 +4322,18 @@ impl Translator {
                     role_node = h;
                     steps += 1;
                 }
-                (matches!(to_base, "ru" | "de") || matches!(from_base, "ru" | "de"))
-                    && to_base != from_base
+                to_base != from_base
                     && out.words[role_node].relation.relation == UniversalRelation::Obj
                     && out.words[role_node].head.is_some_and(|head| {
-                        out.words[head]
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:help")
-                            || matches!(
-                                out.words[head].lemma.as_deref(),
-                                Some("помогать" | "helfen")
-                            )
+                        crate::governs_dative_object(
+                            to_base,
+                            out.words[head].concept.as_ref(),
+                            out.words[head].lemma.as_deref(),
+                        ) || crate::governs_dative_object(
+                            from_base,
+                            out.words[head].concept.as_ref(),
+                            out.words[head].lemma.as_deref(),
+                        )
                     })
             };
             let crosses_ru_ins_obj = {
@@ -10193,14 +10193,11 @@ impl Translator {
             (0..out.words.len())
                 .filter(|&idx| {
                     out.words[idx].upos == UPos::Verb
-                        && (out.words[idx]
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:help")
-                            || matches!(
-                                out.words[idx].lemma.as_deref(),
-                                Some("помогать" | "helfen")
-                            ))
+                        && crate::governs_dative_object(
+                            to_base,
+                            out.words[idx].concept.as_ref(),
+                            out.words[idx].lemma.as_deref(),
+                        )
                 })
                 .collect()
         } else {
