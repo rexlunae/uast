@@ -758,6 +758,16 @@ impl LanguageProfile {
             "sce" => Self::dongxiang(),
             "mjg" => Self::tu_monguor(),
             "dta" => Self::daur(),
+            "kbd" => Self::kabardian(),
+            "rut" => Self::rutul(),
+            "tkr" => Self::tsakhur(),
+            "vro" => Self::voro(),
+            "sjd" => Self::kildin_sami(),
+            "sje" => Self::pite_sami(),
+            "kpv" => Self::komi_zyrian(),
+            "itl" => Self::itelmen(),
+            "gld" => Self::nanai(),
+            "ulc" => Self::ulch(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -822,7 +832,8 @@ impl LanguageProfile {
             "bjj", "wbr", "lmn", "sjp", "rkt", "ctg", "gju", "hno", "dty", "kxu", "kxv", "mjt",
             "yeu", "khr", "mtq", "kjg", "kdt", "bdq", "pbv", "tts", "sou", "za", "pcc", "kmc",
             "swi", "nut", "tyz", "lic", "twh", "lrc", "bqi", "luz", "tly", "haz", "qxq", "slr",
-            "sce", "mjg", "dta", "ha", "eo",
+            "sce", "mjg", "dta", "kbd", "rut", "tkr", "vro", "sjd", "sje", "kpv", "itl", "gld",
+            "ulc", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -1269,6 +1280,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Advmod, 7).when_head(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Advmod, 7).when_head(&["VerbForm=Part"]),
+            Rule::after(UniversalRelation::Advmod, 2).only(&["AdvType=Loc"]),
             Rule::before(UniversalRelation::Advmod, 1),
             Rule::after(UniversalRelation::Compound, 9),
         ];
@@ -16017,6 +16029,56 @@ impl LanguageProfile {
 
     /// Daur (`dta`): Mongolic SOV in Latin script.
     pub fn daur() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Kabardian (`kbd`): Northwest Caucasian (Abkhaz-Adyge) SOV in Latin script.
+    pub fn kabardian() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Rutul (`rut`): Northeast Caucasian (Nakh-Daghestanian) SOV in Latin script.
+    pub fn rutul() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Tsakhur (`tkr`): Northeast Caucasian (Nakh-Daghestanian) SOV in Latin script.
+    pub fn tsakhur() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Võro (`vro`): Finnic/Uralic SVO in Latin script.
+    pub fn voro() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kildin Sami (`sjd`): Sami/Uralic SVO in Latin script.
+    pub fn kildin_sami() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Pite Sami (`sje`): Sami/Uralic SVO in Latin script.
+    pub fn pite_sami() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Komi-Zyrian (`kpv`): Permic/Uralic SVO in Latin script.
+    pub fn komi_zyrian() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Itelmen (`itl`): Chukotko-Kamchatkan SOV in Latin script.
+    pub fn itelmen() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Nanai (`gld`): Tungusic SOV in Latin script.
+    pub fn nanai() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Ulch (`ulc`): Tungusic SOV in Latin script.
+    pub fn ulch() -> Self {
         Self::old_hungarian()
     }
 }

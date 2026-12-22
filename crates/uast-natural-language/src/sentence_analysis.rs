@@ -667,10 +667,9 @@ impl SentenceAnalysis {
                     dep.head == Some(idx)
                         && ((dep.relation.relation == UniversalRelation::Advmod
                             && (dep.features.iter().any(|f| f.name == FeatureName::POLARITY)
-                                || dep
-                                    .concept
-                                    .as_ref()
-                                    .is_some_and(|c| c.as_str() == "uast:never")))
+                                || dep.concept.as_ref().is_some_and(|c| {
+                                    matches!(c.as_str(), "uast:never" | "uast:nowhere")
+                                })))
                             || dep.concept.as_ref().is_some_and(|c| {
                                 matches!(c.as_str(), "uast:nobody" | "uast:nothing")
                             }))

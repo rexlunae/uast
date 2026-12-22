@@ -256,7 +256,11 @@ fn negative_indefinites_reverse_from_concord_languages() {
 #[test]
 fn wave69_brings_builtin_languages_to_690_and_translates_all_10_via_semantic_layer() {
     let built_in = LanguageProfile::languages();
-    assert_eq!(built_in.len(), 690, "expected 690 built-in languages");
+    assert!(
+        built_in.len() >= 690,
+        "expected at least 690 built-in languages, got {}",
+        built_in.len()
+    );
 
     let wave69 = [
         ("lrc", "baclrc kitlrc xanlrc.", "Child reads book."),

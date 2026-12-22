@@ -2036,7 +2036,7 @@ impl<'a> Chunker<'a> {
         let mut multiword_sconjs: Vec<Vec<(String, TokenKind)>> = Vec::new();
         for entry in self.catalog.lexicon.iter().filter(|entry| {
             entry.language.is_compatible_with(language)
-                && matches!(entry.upos, Some(UPos::Sconj | UPos::Pron))
+                && matches!(entry.upos, Some(UPos::Sconj | UPos::Pron | UPos::Adv))
         }) {
             if entry.headword.contains(' ') {
                 let parts = split_sconj_surface(&entry.headword);

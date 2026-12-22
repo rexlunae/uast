@@ -725,7 +725,6 @@ impl Translator {
         let to_base = to.as_str().split('-').next().unwrap_or("");
         let not_concept: ConceptId = "uast:not".parse().expect("uast:not");
         let not_pre_concept: ConceptId = "uast:not_pre".parse().expect("uast:not_pre");
-        let never_concept: ConceptId = "uast:never".parse().expect("uast:never");
         let personal_a_concept: ConceptId = "uast:personal_a".parse().expect("uast:personal_a");
         let dat_a_concept: ConceptId = "uast:dat_a".parse().expect("uast:dat_a");
         let dat_clitic_concept: ConceptId = "uast:dat_clitic".parse().expect("uast:dat_clitic");
@@ -1615,9 +1614,9 @@ impl Translator {
                             other_idx != idx
                                 && dep.head == Some(head_idx)
                                 && (is_neg_concord_pronoun(dep)
+                                    || is_neg_concord_adv(dep)
                                     || (dep.relation.relation == UniversalRelation::Advmod
                                         && (dep.concept.as_ref() == Some(&not_concept)
-                                            || dep.concept.as_ref() == Some(&never_concept)
                                             || (dep.features.contains(&neg_feature)
                                                 && !dep.features.contains(&clitic_feature)))))
                         })
@@ -1901,9 +1900,7 @@ impl Translator {
                     && let Some(head_idx) = word.head
                     && out.words.iter().any(|sib| {
                         sib.head == Some(head_idx)
-                            && (is_neg_concord_pronoun(sib)
-                                || (sib.relation.relation == UniversalRelation::Advmod
-                                    && sib.concept.as_ref() == Some(&never_concept)))
+                            && (is_neg_concord_pronoun(sib) || is_neg_concord_adv(sib))
                     })
                 {
                     drop_inf_to.insert(idx);
@@ -1954,13 +1951,13 @@ impl Translator {
                     && let Some(head_idx) = word.head
                     && out.words.iter().any(|sib| {
                         sib.head == Some(head_idx)
-                            && matches!(
+                            && ((matches!(
                                 sib.relation.relation,
                                 UniversalRelation::Obj
                                     | UniversalRelation::Iobj
                                     | UniversalRelation::Obl
-                            )
-                            && is_neg_concord_pronoun(sib)
+                            ) && is_neg_concord_pronoun(sib))
+                                || is_nowhere_adv(sib))
                     })
                 {
                     drop_inf_to.insert(idx);
@@ -2701,14 +2698,12 @@ impl Translator {
                     fold_neg_heads.insert(neg_target);
                 }
             }
-            // Japanese negative-polarity adverb `決して` (`uast:never`) and
-            // negative indefinite pronouns (`誰も` `uast:nobody`, `何も`
-            // `uast:nothing`) require concordant synthetic `Polarity=Neg` on
-            // their head verb/adjective (`誰も家を見ない。`, `何も大きくない。`).
+            // Japanese negative-polarity adverbs (`決して` `uast:never`, `どこにも`
+            // `uast:nowhere`) and negative indefinite pronouns (`誰も` `uast:nobody`,
+            // `何も` `uast:nothing`) require concordant synthetic `Polarity=Neg` on
+            // their head verb/adjective (`誰も家を見ない。`, `犬がどこにも寝ない。`).
             for word in &out.words {
-                if ((word.relation.relation == UniversalRelation::Advmod
-                    && word.concept.as_ref() == Some(&never_concept))
-                    || is_neg_concord_pronoun(word))
+                if (is_neg_concord_adv(word) || is_neg_concord_pronoun(word))
                     && let Some(head) = word.head
                     && let Some(head_word) = out.words.get(head)
                     && matches!(head_word.upos, UPos::Verb | UPos::Adj)
@@ -5560,9 +5555,9 @@ impl Translator {
             let already_negated = out.words.iter().any(|dep| {
                 dep.head == Some(target_head)
                     && (is_neg_concord_pronoun(dep)
+                        || is_neg_concord_adv(dep)
                         || (dep.relation.relation == UniversalRelation::Advmod
                             && (dep.concept.as_ref() == Some(&not_concept)
-                                || dep.concept.as_ref() == Some(&never_concept)
                                 || dep.features.contains(&neg_feature))))
             });
             if !already_negated && !neg_targets.contains(&target_head) {
@@ -5675,9 +5670,9 @@ impl Translator {
                     let has_pas = out.words.iter().any(|dep| {
                         dep.head == Some(head_idx)
                             && (is_neg_concord_pronoun(dep)
+                                || is_neg_concord_adv(dep)
                                 || (dep.relation.relation == UniversalRelation::Advmod
                                     && (dep.concept.as_ref() == Some(&not_concept)
-                                        || dep.concept.as_ref() == Some(&never_concept)
                                         || (dep.features.contains(&neg_feature)
                                             && !dep.features.contains(&clitic_feature)))))
                     });
@@ -5744,9 +5739,7 @@ impl Translator {
                 .filter(|&head_idx| {
                     let has_never = out.words.iter().any(|dep| {
                         dep.head == Some(head_idx)
-                            && (is_neg_concord_pronoun(dep)
-                                || (dep.relation.relation == UniversalRelation::Advmod
-                                    && dep.concept.as_ref() == Some(&never_concept)))
+                            && (is_neg_concord_pronoun(dep) || is_neg_concord_adv(dep))
                     });
                     let has_ne = out.words.iter().any(|dep| {
                         dep.head == Some(head_idx)
@@ -5992,13 +5985,13 @@ impl Translator {
                 .filter(|&head_idx| {
                     let has_postverbal_nword = out.words.iter().any(|dep| {
                         dep.head == Some(head_idx)
-                            && matches!(
+                            && ((matches!(
                                 dep.relation.relation,
                                 UniversalRelation::Obj
                                     | UniversalRelation::Iobj
                                     | UniversalRelation::Obl
-                            )
-                            && is_neg_concord_pronoun(dep)
+                            ) && is_neg_concord_pronoun(dep))
+                                || is_nowhere_adv(dep))
                     });
                     let has_preverbal_nword = out.words.iter().any(|dep| {
                         dep.head == Some(head_idx)
@@ -11351,6 +11344,27 @@ fn is_neg_concord_pronoun(word: &SyntacticWord) -> bool {
     word.concept
         .as_ref()
         .is_some_and(|c| matches!(c.as_str(), "uast:nobody" | "uast:nothing"))
+}
+
+/// Whether a word is a negative-concord adverb (`uast:never` or `uast:nowhere`)
+/// requiring concordant negation in Russian (`никогда`/`нигде ... не`), French
+/// (`ne ... jamais`/`nulle part`), and Japanese (`決して`/`どこにも ... ない`).
+fn is_neg_concord_adv(word: &SyntacticWord) -> bool {
+    word.relation.relation == UniversalRelation::Advmod
+        && word
+            .concept
+            .as_ref()
+            .is_some_and(|c| matches!(c.as_str(), "uast:never" | "uast:nowhere"))
+}
+
+/// Whether a word is the post-verbal negative locative adverb `uast:nowhere`
+/// (Spanish `no ... en ninguna parte`).
+fn is_nowhere_adv(word: &SyntacticWord) -> bool {
+    word.relation.relation == UniversalRelation::Advmod
+        && word
+            .concept
+            .as_ref()
+            .is_some_and(|c| c.as_str() == "uast:nowhere")
 }
 
 /// Whether a predicate head in Spanish requires the locative/state copula
