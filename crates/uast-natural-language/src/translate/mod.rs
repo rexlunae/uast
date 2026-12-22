@@ -12,6 +12,16 @@ use phrase::Phrase;
 
 type HopOutcome = (DependencyAnalysis, Vec<Option<usize>>, Vec<uast_core::Loss>);
 
+/// Whether `lang_base`'s `Polarity=Neg` inflections are dependent connegatives
+/// (or bipartite/clitic negative verb forms) that still require an explicit
+/// separate negator word alongside the inflected form.
+fn needs_separate_negator_with_connegative(lang_base: &str) -> bool {
+    matches!(
+        lang_base,
+        "fi" | "et" | "krl" | "vep" | "smn" | "br" | "gd" | "gv" | "se"
+    )
+}
+
 /// Translation as this crate can do it: a tree in one language becomes a tree
 /// in another, and every hop is a tree.
 ///
@@ -263,18 +273,18 @@ impl Translator {
             .map(|(_, entry)| entry)
     }
 
-    /// Lifts a source lemma without an attached concept to its unambiguous
-    /// [`ConceptId`], using source expressions and `source_lexicon`.
+    /// Lifts a source lemma without an attached concept to all compatible
+    /// [`ConceptId`]s in source expressions and `source_lexicon`.
     ///
-    /// Multiple distinct concepts mean polysemy and return `None` rather than
-    /// guessing a sense.
-    fn source_concept(
+    /// Returns an empty list if any matching source entry is unannotated, so
+    /// unknown senses are never falsely equated with an annotated target.
+    fn source_concepts(
         &self,
         from: &LanguageTag,
         lemma: &str,
         upos: UPos,
         relation: UniversalRelation,
-    ) -> Option<ConceptId> {
+    ) -> Vec<ConceptId> {
         let mut exact: Vec<ConceptId> = Vec::new();
         let mut compatible: Vec<ConceptId> = Vec::new();
         let mut exact_unannotated = false;
@@ -313,20 +323,80 @@ impl Translator {
         }
         if !exact.is_empty() {
             if exact_unannotated {
-                return None;
+                return Vec::new();
             }
-            return match exact.as_slice() {
-                [only] => Some(only.clone()),
-                _ => None,
-            };
+            return exact;
         }
         if compatible_unannotated {
-            return None;
+            return Vec::new();
         }
-        match compatible.as_slice() {
+        compatible
+    }
+
+    /// Lifts a source lemma without an attached concept to its unambiguous
+    /// [`ConceptId`], using source expressions and `source_lexicon`.
+    ///
+    /// Multiple distinct concepts mean polysemy and return `None` rather than
+    /// guessing a sense.
+    fn source_concept(
+        &self,
+        from: &LanguageTag,
+        lemma: &str,
+        upos: UPos,
+        relation: UniversalRelation,
+    ) -> Option<ConceptId> {
+        match self.source_concepts(from, lemma, upos, relation).as_slice() {
             [only] => Some(only.clone()),
             _ => None,
         }
+    }
+
+    /// Finds a unique target lexical expression that carries the exact same
+    /// polysemous sense set as an unresolved source word (for example English
+    /// `while`, German `während`, and Esperanto `dum`, which all share
+    /// `{uast:while, uast:whereas}`), so ambiguity is preserved across targets
+    /// that share it while single-sense targets (like temporal-only Russian
+    /// `пока` or Spanish `mientras`) still refuse.
+    fn choose_shared_polysemy(
+        &self,
+        to: &LanguageTag,
+        concepts: &[ConceptId],
+        upos: UPos,
+        target: &LanguageProfile,
+        lexicon: &[uast_core::Lexeme],
+    ) -> Option<Expression> {
+        if concepts.len() < 2 {
+            return None;
+        }
+        // Adpositions in case-marking targets can distinguish senses via object
+        // case (e.g. German `in` + Dat vs Acc for `in`/`into`), so never equate
+        // polysemous adpositions without disambiguating their sense.
+        if upos == UPos::Adp && !matches!(target.case_marking, CaseMarking::None) {
+            return None;
+        }
+        let mut matched: Option<String> = None;
+        for entry in lexicon {
+            if !entry.language.is_compatible_with(to) || entry.upos != Some(upos) {
+                continue;
+            }
+            let same_set = entry.concepts.len() == concepts.len()
+                && concepts.iter().all(|c| entry.concepts.contains(c))
+                && entry.concepts.iter().all(|c| concepts.contains(c));
+            if !same_set {
+                continue;
+            }
+            match &matched {
+                Some(existing) if existing != &entry.headword => return None,
+                None => matched = Some(entry.headword.clone()),
+                _ => {}
+            }
+        }
+        matched.map(|lemma| Expression {
+            concept: concepts[0].clone(),
+            lemma,
+            upos: Some(upos),
+            features: Vec::new(),
+        })
     }
 
     /// Resolves `concept` into the best target lexical expression in `to`,
@@ -1332,45 +1402,6 @@ impl Translator {
                 }
             }
         }
-        // Russian `пока` + negated predicate (`пока не`) means "until", not
-        // negated "while"; refuse honestly rather than emitting a false friend.
-        if to_base == "ru" {
-            let has_neg = |w: &SyntacticWord| {
-                w.features
-                    .iter()
-                    .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
-            };
-            for (idx, word) in out.words.iter().enumerate() {
-                if word.relation.relation != UniversalRelation::Advcl {
-                    continue;
-                }
-                let has_while_mark = out.words.iter().any(|dep| {
-                    dep.head == Some(idx)
-                        && dep.relation.relation == UniversalRelation::Mark
-                        && dep
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:while")
-                });
-                let advcl_is_neg = has_neg(word)
-                    || out.words.iter().enumerate().any(|(dep_idx, dep)| {
-                        dep.head == Some(idx)
-                            && (has_neg(dep)
-                                || (matches!(
-                                    dep.relation.relation,
-                                    UniversalRelation::Cop | UniversalRelation::Aux
-                                ) && out
-                                    .words
-                                    .iter()
-                                    .any(|child| child.head == Some(dep_idx) && has_neg(child))))
-                    });
-                if has_while_mark && advcl_is_neg {
-                    return Err(LanguageError::new(
-                        "cannot realize a negated `while`-clause into Russian (`пока не` means 'until')",
-                    ));
-                }
-            }
-        }
         let mut drop_french_neg_clitics = std::collections::HashSet::new();
         let mut promote_sole_french_ne = std::collections::HashSet::new();
         if from_base == "fr" && to_base != "fr" {
@@ -2144,10 +2175,7 @@ impl Translator {
                     fold_neg_heads.insert(neg_target);
                 }
             }
-        } else if !matches!(
-            to_base,
-            "fi" | "et" | "krl" | "vep" | "smn" | "br" | "gd" | "gv" | "se"
-        ) {
+        } else if !needs_separate_negator_with_connegative(to_base) {
             // Data-driven fused negative copula: whenever the target language's
             // copula paradigm explicitly lists a `Polarity=Neg` form for the
             // clause's tense (e.g. Gujarati `નથી`, Malayalam `അല്ല`, Kannada
@@ -2990,6 +3018,27 @@ impl Translator {
                         }
                         out.words[at].lemma = Some(target_expr.lemma);
                     }
+                } else {
+                    let sense_set = self.source_concepts(
+                        from,
+                        &lemma,
+                        out.words[at].upos,
+                        out.words[at].relation.relation,
+                    );
+                    if let Some(target_expr) = self.choose_shared_polysemy(
+                        to,
+                        &sense_set,
+                        out.words[at].upos,
+                        target,
+                        lexicon,
+                    ) {
+                        resolved_lexically = true;
+                        explicit_origins.insert(at);
+                        if let Some(upos) = target_expr.upos {
+                            out.words[at].upos = upos;
+                        }
+                        out.words[at].lemma = Some(target_expr.lemma);
+                    }
                 }
             }
             // Structural omission for grammatical function words absent from
@@ -3646,7 +3695,16 @@ impl Translator {
             // whose names survived would put back every value sharing a kept
             // name -- the combined `Case=Acc,Nom` beside the `Case=Nom` it was
             // narrowed to.
-            if carried.contains(&neg_feature) && !kept.contains(&neg_feature) {
+            // Targets whose `Polarity=Neg` forms are dependent connegatives
+            // (e.g. Veps `näge`, Inari/Northern Sámi, Finnish/Estonian, Breton,
+            // Scottish Gaelic) still require a separate negator particle when
+            // lowering synthetic negation (e.g. Khakas `кӧрбинче` -> Veps `ei näge`).
+            let target_keeps_dependent_neg = needs_separate_negator_with_connegative(to_base)
+                && kept.contains(&neg_feature)
+                && out.words[at].relation.relation != UniversalRelation::Advmod;
+            if carried.contains(&neg_feature)
+                && (!kept.contains(&neg_feature) || target_keeps_dependent_neg)
+            {
                 source_negated_origins.insert(at);
             }
             let carried_pot = carried.iter().any(|f| {
@@ -4443,6 +4501,49 @@ impl Translator {
                         morphemes: Vec::new(),
                     });
                     origins.push(None);
+                }
+            }
+        }
+
+        // Russian `пока` + negated predicate (`пока не`) means "until", not
+        // negated "while"; check after lexical selection (including explicit
+        // caller lemma overrides) and negation expansion so we refuse honestly
+        // rather than emitting a false friend.
+        if to_base == "ru" {
+            let has_neg = |w: &SyntacticWord| {
+                w.features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
+            };
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation != UniversalRelation::Advcl {
+                    continue;
+                }
+                let has_ru_poka_mark = out.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Mark
+                        && (dep
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:while")
+                            || dep.lemma.as_deref().unwrap_or(&dep.form).to_lowercase() == "пока")
+                });
+                let advcl_is_neg = has_neg(word)
+                    || out.words.iter().enumerate().any(|(dep_idx, dep)| {
+                        dep.head == Some(idx)
+                            && (has_neg(dep)
+                                || (matches!(
+                                    dep.relation.relation,
+                                    UniversalRelation::Cop | UniversalRelation::Aux
+                                ) && out
+                                    .words
+                                    .iter()
+                                    .any(|child| child.head == Some(dep_idx) && has_neg(child))))
+                    });
+                if has_ru_poka_mark && advcl_is_neg {
+                    return Err(LanguageError::new(
+                        "cannot realize a negated `while`-clause into Russian (`пока не` means 'until')",
+                    ));
                 }
             }
         }

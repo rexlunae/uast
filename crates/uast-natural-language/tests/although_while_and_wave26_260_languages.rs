@@ -228,7 +228,9 @@ fn temporal_while_and_contrastive_whereas_preserve_sense_distinction_and_refuse_
     );
 
     // 4. Polysemous English `while` and German `während` preserve unresolved temporal-vs-contrastive
-    //    ambiguity in analysis (`concept: None`) and refuse realization into temporal-only Russian `пока`.
+    //    ambiguity in analysis (`concept: None`), transfer cleanly into targets that carry the exact
+    //    same two-sense conjunction (`de` `während`, `eo` `dum`, `en` `while`), and refuse realization
+    //    into temporal-only targets (`ru` `пока`, `es` `mientras`).
     let en_ambig_comma = SentenceAnalysis::read(
         "The dog sees the house, while the child reads the book.",
         &en,
@@ -243,18 +245,64 @@ fn temporal_while_and_contrastive_whereas_preserve_sense_distinction_and_refuse_
             .is_some_and(|w| w.concept.is_none()),
         "English `while` must keep unresolved temporal/contrastive sense in analysis"
     );
+    assert_eq!(
+        en_ambig_comma
+            .realize(&en, &de, &[])
+            .expect("en while->de preserves shared temporal/contrastive ambiguity"),
+        "Der Hund sieht das Haus, während das Kind das Buch liest."
+    );
+    assert_eq!(
+        en_ambig_comma
+            .realize(&en, &eo, &[])
+            .expect("en while->eo preserves shared temporal/contrastive ambiguity"),
+        "La hundo vidas la domon dum la infano legas la libron."
+    );
     assert!(
         en_ambig_comma.realize(&en, &ru, &[]).is_err(),
         "ambiguous English `while` must refuse realization into temporal-only Russian `пока`"
+    );
+    assert!(
+        en_ambig_comma.realize(&en, &es, &[]).is_err(),
+        "ambiguous English `while` must refuse realization into temporal-only Spanish `mientras`"
     );
     let de_ambig = SentenceAnalysis::read(
         "Während der Hund das Haus sieht, liest das Kind das Buch.",
         &de,
     )
     .expect("reads German fronted Während with V2 inversion");
+    assert_eq!(
+        de_ambig
+            .realize(&de, &en, &[])
+            .expect("de während->en preserves shared ambiguity"),
+        "The child reads the book while the dog sees the house."
+    );
+    assert_eq!(
+        de_ambig
+            .realize(&de, &eo, &[])
+            .expect("de während->eo preserves shared ambiguity"),
+        "La infano legas la libron dum la hundo vidas la domon."
+    );
     assert!(
         de_ambig.realize(&de, &ru, &[]).is_err(),
         "ambiguous German `während` must refuse realization into temporal-only Russian `пока`"
+    );
+    assert!(
+        de_ambig.realize(&de, &es, &[]).is_err(),
+        "ambiguous German `während` must refuse realization into temporal-only Spanish `mientras`"
+    );
+
+    // Explicit caller override `while -> пока` on a negated clause must still be refused
+    // because Russian `пока ... не` means 'until', not negated 'while'.
+    let en_neg_while = SentenceAnalysis::read(
+        "The child reads the book while the dog does not see the house.",
+        &en,
+    )
+    .expect("reads negated English while-clause");
+    assert!(
+        en_neg_while
+            .realize(&en, &ru, &[("while".to_string(), "пока".to_string())])
+            .is_err(),
+        "explicit `while -> пока` override on a negated clause must still refuse Russian `пока не`"
     );
 
     // 5. Russian `пока не` means "until", NOT negated "while":
@@ -595,6 +643,17 @@ fn wave26_ten_languages_reach_260_builtins_and_40_world_scripts() {
     assert!(
         SentenceAnalysis::read("Адай ибні кӧрче нимес.", &tag("kjh")).is_err(),
         "Khakas `нимес` must not negate finite verbs"
+    );
+    // Synthetic Khakas verbal negation (`кӧрбинче`, `Polarity=Neg` without a separate negator)
+    // must expand to include the negative auxiliary in Uralic connegative targets (Veps `ei näge`,
+    // Inari Sámi `ij uáini`), never emitting a bare connegative.
+    assert_eq!(
+        translate_one("kjh", "vep", "Адай ибні кӧрбинче."),
+        "Koir ei näge pertin."
+    );
+    assert_eq!(
+        translate_one("kjh", "smn", "Адай ибні кӧрбинче."),
+        "Penu ij oaini táálu."
     );
 
     // Inari Sami & Veps use authentic past connegatives (`ij lam`, `ei olend`) rather than pairing
