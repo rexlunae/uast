@@ -688,6 +688,16 @@ impl LanguageProfile {
             "bkm" => Self::kom_cameroon(),
             "swb" => Self::maore_comorian(),
             "wni" => Self::ndzwani_comorian(),
+            "wlc" => Self::mwali_comorian(),
+            "saq" => Self::samburu(),
+            "vun" => Self::vunjo(),
+            "rwk" => Self::rwa(),
+            "mgo" => Self::meta_cameroon(),
+            "agq" => Self::aghem(),
+            "nnh" => Self::ngiemboon(),
+            "jgo" => Self::ngomba(),
+            "ybb" => Self::yemba(),
+            "bbj" => Self::ghomala(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -746,7 +756,8 @@ impl LanguageProfile {
             "des", "kue", "gup", "mwp", "djr", "rop", "gcr", "acf", "ktu", "gvf", "awb", "kpe",
             "tem", "dua", "bas", "bum", "fan", "ebu", "ksb", "seh", "zdj", "mgh", "sbp", "bez",
             "asa", "rof", "jmc", "lag", "lgg", "lun", "tuv", "adh", "alz", "kdi", "lue", "yav",
-            "bss", "bfd", "bkm", "swb", "wni", "ha", "eo",
+            "bss", "bfd", "bkm", "swb", "wni", "wlc", "saq", "vun", "rwk", "mgo", "agq", "nnh",
+            "jgo", "ybb", "bbj", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15591,6 +15602,56 @@ impl LanguageProfile {
 
     /// Ndzwani Comorian (`wni`): Bantu/Niger-Congo in Latin script.
     pub fn ndzwani_comorian() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Mwali Comorian (`wlc`): Bantu/Niger-Congo in Latin script.
+    pub fn mwali_comorian() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Samburu (`saq`): Nilotic in Latin script.
+    pub fn samburu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Vunjo (`vun`): Bantu/Niger-Congo in Latin script.
+    pub fn vunjo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Rwa (`rwk`): Bantu/Niger-Congo in Latin script.
+    pub fn rwa() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Meta' (`mgo`): Grassfields Bantu/Niger-Congo in Latin script.
+    pub fn meta_cameroon() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Aghem (`agq`): Grassfields Bantu/Niger-Congo in Latin script.
+    pub fn aghem() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ngiemboon (`nnh`): Grassfields Bantu/Niger-Congo in Latin script.
+    pub fn ngiemboon() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ngomba (`jgo`): Grassfields Bantu/Niger-Congo in Latin script.
+    pub fn ngomba() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Yemba (`ybb`): Grassfields Bantu/Niger-Congo in Latin script.
+    pub fn yemba() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ghomálá' (`bbj`): Grassfields Bantu/Niger-Congo in Latin script.
+    pub fn ghomala() -> Self {
         Self::medefaidrin()
     }
 }

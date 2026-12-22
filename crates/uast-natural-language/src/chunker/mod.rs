@@ -3061,6 +3061,64 @@ impl<'a> Chunker<'a> {
                     continue;
                 }
             }
+            // Unambiguous English auxiliary/copula contractions (`doesn't`,
+            // `don't`, `didn't`, `isn't`, `aren't`, `wasn't`, `weren't`,
+            // `won't`, `can't`, `wouldn't`, `haven't`, `hasn't`, `hadn't`,
+            // `mustn't`, `I'm`, `you're`, `we're`, `they're`, `I'll`..`they'll`,
+            // `I've`..`they've`): split into their exact UD `MultiwordToken`
+            // pair without guessing genuinely ambiguous contractions (`he's`,
+            // `she's`, `I'd`, `he'd`).
+            if language.as_str().split('-').next() == Some("en")
+                && *kind == TokenKind::Word
+                && (form.contains('\'') || form.contains('\u{2019}'))
+            {
+                let normalized = form.replace('\u{2019}', "'").to_lowercase();
+                let split_pair: Option<(&str, &str)> = match normalized.as_str() {
+                    "doesn't" => Some(("does", "not")),
+                    "don't" => Some(("do", "not")),
+                    "didn't" => Some(("did", "not")),
+                    "isn't" => Some(("is", "not")),
+                    "aren't" => Some(("are", "not")),
+                    "wasn't" => Some(("was", "not")),
+                    "weren't" => Some(("were", "not")),
+                    "won't" => Some(("will", "not")),
+                    "can't" => Some(("can", "not")),
+                    "wouldn't" => Some(("would", "not")),
+                    "haven't" => Some(("have", "not")),
+                    "hasn't" => Some(("has", "not")),
+                    "hadn't" => Some(("had", "not")),
+                    "mustn't" => Some(("must", "not")),
+                    "i'm" => Some(("I", "am")),
+                    "you're" => Some(("you", "are")),
+                    "we're" => Some(("we", "are")),
+                    "they're" => Some(("they", "are")),
+                    "i'll" => Some(("I", "will")),
+                    "you'll" => Some(("you", "will")),
+                    "he'll" => Some(("he", "will")),
+                    "she'll" => Some(("she", "will")),
+                    "we'll" => Some(("we", "will")),
+                    "they'll" => Some(("they", "will")),
+                    "i've" => Some(("I", "have")),
+                    "you've" => Some(("you", "have")),
+                    "we've" => Some(("we", "have")),
+                    "they've" => Some(("they", "have")),
+                    _ => None,
+                };
+                if let Some((first_part, second_part)) = split_pair {
+                    let first = words.len();
+                    let is_first = words.is_empty();
+                    words.push(self.word_candidates_at(first_part, language, None, is_first)?);
+                    words.push(self.word_candidates(second_part, language, None)?);
+                    multiword.push(MultiwordToken {
+                        form: form.clone(),
+                        first,
+                        last: words.len() - 1,
+                        span: Some(*span),
+                        misc: None,
+                    });
+                    continue;
+                }
+            }
             // English Saxon genitive clitic `'s` (`child's`, `friend's`,
             // `baker's`): split `<noun>'s` (ASCII or typographic apostrophe)
             // into `[<noun>, "'s"]` ONLY when `<noun>` exists as a noun or
