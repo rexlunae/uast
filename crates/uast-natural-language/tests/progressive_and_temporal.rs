@@ -424,34 +424,41 @@ fn temporal_after_comitative_with_and_negative_converb_without() {
             .expect("en with books -> de dative plural `mit den Büchern`"),
         "Der Mann sieht das Haus mit den Büchern."
     );
-    // A German noun without an explicit dative plural inflection (`Baum` in a
+    // Seeded German `Baum` now lists dative plural `Bäumen`.
+    assert_eq!(
+        store
+            .translate_sentence("The man sees the house with the trees.", &en, &de, &[])
+            .expect("en with trees -> de dative plural `mit den Bäumen`"),
+        "Der Mann sieht das Haus mit den Bäumen."
+    );
+    // A German noun without an explicit dative plural inflection (`Stein` in a
     // pack) must still be refused rather than falling back to the generic
-    // nominative `+e` suffix rule (`*mit den Baume`).
+    // nominative `+e` suffix rule (`*mit den Steine`).
     let mut no_dat_plur_store = milestone8_store();
-    let mut en_tree = LanguagePack::new(PackMetadata {
-        name: "EN Tree".to_string(),
+    let mut en_stone = LanguagePack::new(PackMetadata {
+        name: "EN Stone".to_string(),
         language: en.clone(),
         version: "0.1.0".to_string(),
         license: "MIT".to_string(),
         source: None,
     });
-    en_tree
-        .import_concept_tsv("tree\tuast:tree\tNOUN\n")
-        .expect("en tree");
-    let mut de_tree = LanguagePack::new(PackMetadata {
-        name: "DE Tree No Dat Plur".to_string(),
+    en_stone
+        .import_concept_tsv("stone\tuast:stone\tNOUN\n")
+        .expect("en stone");
+    let mut de_stone = LanguagePack::new(PackMetadata {
+        name: "DE Stone No Dat Plur".to_string(),
         language: de.clone(),
         version: "0.1.0".to_string(),
         license: "MIT".to_string(),
         source: None,
     });
-    de_tree.catalog.lexicon.push(uast_core::Lexeme {
-        headword: "Baum".to_string(),
+    de_stone.catalog.lexicon.push(uast_core::Lexeme {
+        headword: "Stein".to_string(),
         language: de.clone(),
         upos: Some(uast_core::UPos::Noun),
-        concepts: vec!["uast:tree".parse().unwrap()],
+        concepts: vec!["uast:stone".parse().unwrap()],
         inflections: vec![uast_core::Inflection {
-            form: "Baum".to_string(),
+            form: "Stein".to_string(),
             features: vec![
                 "Gender=Masc".parse().unwrap(),
                 "Number=Sing".parse().unwrap(),
@@ -461,13 +468,13 @@ fn temporal_after_comitative_with_and_negative_converb_without() {
         }],
         ..uast_core::Lexeme::default()
     });
-    no_dat_plur_store.add(en_tree);
-    no_dat_plur_store.add(de_tree);
+    no_dat_plur_store.add(en_stone);
+    no_dat_plur_store.add(de_stone);
     assert!(
         no_dat_plur_store
-            .translate_sentence("The man sees the house with the trees.", &en, &de, &[])
+            .translate_sentence("The man sees the house with the stones.", &en, &de, &[])
             .is_err(),
-        "German plural noun without dative plural form must not emit uninflected `*mit den Baume`"
+        "German plural noun without dative plural form must not emit uninflected `*mit den Steine`"
     );
     assert_eq!(
         store

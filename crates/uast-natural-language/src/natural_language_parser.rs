@@ -616,6 +616,16 @@ fn hypothesis_rationale(
                             | "Rjng"
                             | "Talu"
                             | "Ahom"
+                            | "Chrs"
+                            | "Marc"
+                            | "Kits"
+                            | "Hmng"
+                            | "Hmnp"
+                            | "Pauc"
+                            | "Plrd"
+                            | "Ougr"
+                            | "Toto"
+                            | "Tnsa"
                     )
             )
     });

@@ -135,10 +135,9 @@ fn take_make_come_table_key_time_transfer_across_seven_languages() {
 #[test]
 fn wave38_ten_languages_reach_380_builtins_and_105_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        380,
-        "expected 380 built-in languages after Wave 38, got {}",
+    assert!(
+        languages.len() >= 380,
+        "expected at least 380 built-in languages after Wave 38, got {}",
         languages.len()
     );
 
