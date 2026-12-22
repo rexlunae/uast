@@ -1997,22 +1997,26 @@ impl Translator {
                         || (dep.concept.as_ref() == Some(&will_aux_concept)
                             && dep.features.contains(&voice_pass_feature)))
             });
-            let clause_tense = pass_aux_idx
-                .and_then(|a| {
-                    out.words[a]
-                        .features
-                        .iter()
-                        .find(|f| f.name == FeatureName::TENSE)
-                        .cloned()
-                })
-                .or_else(|| {
-                    out.words[verb_idx]
-                        .features
-                        .iter()
-                        .find(|f| f.name == FeatureName::TENSE)
-                        .cloned()
-                })
-                .unwrap_or_else(|| pres_feature.clone());
+            let clause_tense = if let Some(a) = pass_aux_idx {
+                carried_from_future_aux
+                    .get(&a)
+                    .and_then(|feats| feats.iter().find(|f| f.name == FeatureName::TENSE).cloned())
+                    .or_else(|| {
+                        out.words[a]
+                            .features
+                            .iter()
+                            .find(|f| f.name == FeatureName::TENSE)
+                            .cloned()
+                    })
+                    .unwrap_or_else(|| pres_feature.clone())
+            } else {
+                out.words[verb_idx]
+                    .features
+                    .iter()
+                    .find(|f| f.name == FeatureName::TENSE)
+                    .cloned()
+                    .unwrap_or_else(|| pres_feature.clone())
+            };
             let verb_concept = out.words[verb_idx].concept.clone();
             let target_has_synth_pass = verb_concept.as_ref().is_some_and(|c| {
                 lexicon.iter().any(|lex| {
@@ -2029,6 +2033,20 @@ impl Translator {
                         })
                 })
             });
+            let target_has_pass_part = verb_concept.as_ref().is_some_and(|c| {
+                lexicon.iter().any(|lex| {
+                    lex.language.is_compatible_with(to)
+                        && lex.upos == Some(UPos::Verb)
+                        && lex.concepts.contains(c)
+                        && lex.inflections.iter().any(|inf| {
+                            inf.features.contains(&voice_pass_feature)
+                                && inf
+                                    .features
+                                    .iter()
+                                    .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART))
+                        })
+                })
+            });
             if let Some(aux_idx) = pass_aux_idx {
                 if target_has_synth_pass {
                     drop_passive_aux.insert(aux_idx);
@@ -2036,6 +2054,37 @@ impl Translator {
                         verb_idx,
                         vec![clause_tense.clone(), voice_pass_feature.clone()],
                     );
+                    for (obl_idx, obl) in out.words.iter().enumerate() {
+                        if obl.head == Some(verb_idx)
+                            && obl.relation.relation == UniversalRelation::Obl
+                        {
+                            for (case_idx, dep) in out.words.iter().enumerate() {
+                                if dep.head == Some(obl_idx)
+                                    && dep.relation.relation == UniversalRelation::Case
+                                    && dep.concept.as_ref() == Some(&by_agent_concept)
+                                    && !(0..out.words.len())
+                                        .any(|j| out.words[j].head == Some(case_idx))
+                                {
+                                    drop_by_agent.insert(case_idx);
+                                    passive_ins_agent_origins.insert(obl_idx);
+                                }
+                            }
+                        }
+                    }
+                } else if to_base == "ru" && target_has_pass_part {
+                    // Russian short-form past passive participles (`написан/а/о/ы`,
+                    // `построен/а/о/ы`, `найден/а/о/ы`): bare instrumental agent,
+                    // zero present copula (`Книга написана человеком.`), overt
+                    // past/future `быть` (`Книга была/будет написана человеком.`).
+                    if clause_tense == pres_feature {
+                        drop_passive_aux.insert(aux_idx);
+                    } else if from_base == "de"
+                        && (out.words[aux_idx].concept.as_ref() == Some(&pass_aux_concept)
+                            || (out.words[aux_idx].concept.as_ref() == Some(&will_aux_concept)
+                                && out.words[aux_idx].features.contains(&voice_pass_feature)))
+                    {
+                        rewrite_pass_aux_to.push((aux_idx, ConceptId::COPULA));
+                    }
                     for (obl_idx, obl) in out.words.iter().enumerate() {
                         if obl.head == Some(verb_idx)
                             && obl.relation.relation == UniversalRelation::Obl
@@ -5942,135 +5991,168 @@ impl Translator {
 
         // Structural insertion 3c: analytic passive voice (`Voice=Pass`)
         // lowering from synthetic passive (`ru`: `Книга читается ребёнком.`)
-        // into analytic passive targets (`en`: `Book is read by child.`,
-        // `de`: `Buch wird von Kind gelesen.`, `fr`: `Livre est lu par enfant.`,
-        // `es`: `Libro es leído por niño.`, `eo`: `Libro estas legata de infano.`).
+        // or bare Russian short-form past passive participle (`Книга написана
+        // человеком.`) into analytic passive targets (`en`: `Book is written by
+        // man.`, `de`: `Buch wird von Mann geschrieben.`, `fr`: `Livre est écrit
+        // par homme.`, `es`: `Libro es escrito por hombre.`, `eo`: `Libro estas
+        // skribata de homo.`), and agent preposition insertion for Russian
+        // auxiliary passives (`Книга была написана человеком.`).
         if !source_passive_origins.is_empty() {
             let passive_verbs: Vec<usize> = (0..out.words.len())
                 .filter(|&idx| {
                     out.words[idx].upos == UPos::Verb
                         && origins[idx].is_some_and(|orig| source_passive_origins.contains(&orig))
-                        && !out.words.iter().any(|dep| {
-                            dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Aux
-                        })
                 })
                 .collect();
             for verb_idx in passive_verbs {
+                let has_existing_aux = out.words.iter().any(|dep| {
+                    dep.head == Some(verb_idx) && dep.relation.relation == UniversalRelation::Aux
+                });
                 let verb_lemma = out.words[verb_idx]
                     .lemma
                     .clone()
                     .unwrap_or_else(|| out.words[verb_idx].form.clone());
-                let clause_tense = out.words[verb_idx]
-                    .features
-                    .iter()
-                    .find(|f| f.name == FeatureName::TENSE)
-                    .cloned()
-                    .unwrap_or_else(|| pres_feature.clone());
-                let target_has_synth_pass = lexicon_entry_for_word(
-                    lexicon,
-                    to,
-                    &verb_lemma,
-                    Some(UPos::Verb),
-                    out.words[verb_idx].concept.as_ref(),
-                )
-                .is_some_and(|entry| {
-                    entry.inflections.iter().any(|inf| {
-                        inf.features.contains(&voice_pass_feature)
-                            && inf.features.contains(&clause_tense)
-                            && !inf.features.iter().any(|f| {
-                                f.name == FeatureName::VERB_FORM
-                                    && f.values.contains(&FeatureValue::PART)
-                            })
-                    })
-                });
-                if target_has_synth_pass {
-                    continue;
-                }
-                let aux_concept = if to_base == "de" {
-                    will_aux_concept.clone()
+                let is_ru_bare_short_pass_part = from_base == "ru"
+                    && !has_existing_aux
+                    && out.words[verb_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART));
+                let clause_tense = if is_ru_bare_short_pass_part {
+                    pres_feature.clone()
                 } else {
-                    ConceptId::COPULA
+                    out.words[verb_idx]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::TENSE)
+                        .cloned()
+                        .unwrap_or_else(|| pres_feature.clone())
                 };
-                let subject_idx = out.words.iter().position(|dep| {
-                    dep.head == Some(verb_idx)
-                        && matches!(
-                            dep.relation.relation,
-                            UniversalRelation::Nsubj | UniversalRelation::Csubj
-                        )
-                });
-                let (subj_person, subj_number) = subject_idx
-                    .map(|s| subject_agreement(&out.words, s, to, lexicon))
-                    .unwrap_or((None, None));
-                let mut aux_req = vec![clause_tense.clone()];
-                if to_base == "de" {
-                    aux_req.push(voice_pass_feature.clone());
-                }
-                if let Some(p) = subj_person {
-                    aux_req.push(p);
-                }
-                if let Some(n) = subj_number {
-                    aux_req.push(n);
-                }
-                let Some(aux_expr) = self.choose_concept(
-                    to,
-                    &aux_concept,
-                    UPos::Aux,
-                    UniversalRelation::Aux,
-                    &aux_req,
-                    lexicon,
-                ) else {
-                    continue;
-                };
-                let mut aux_features = aux_expr.features;
-                for f in aux_req {
-                    if !aux_features.iter().any(|own| own.name == f.name) {
-                        aux_features.push(f);
-                    }
-                }
-                let aux_says = Says {
-                    lexicon,
-                    profile: target,
-                    language: to,
-                    lemma: &aux_expr.lemma,
-                    upos: Some(aux_expr.upos.unwrap_or(UPos::Aux)),
-                    concept: Some(&aux_concept),
-                    entry: None,
-                };
-                let writeable_aux = aux_says
-                    .best(&aux_features)
-                    .map_or(aux_features, |c| c.features);
-                out.words[verb_idx].features.retain(|f| {
-                    !matches!(
-                        f.name.as_str(),
-                        "Person" | "Number" | "Tense" | "Gender" | "VerbForm" | "Voice"
+                if !has_existing_aux {
+                    let target_has_synth_pass = lexicon_entry_for_word(
+                        lexicon,
+                        to,
+                        &verb_lemma,
+                        Some(UPos::Verb),
+                        out.words[verb_idx].concept.as_ref(),
                     )
-                });
-                out.words[verb_idx].features.push(part_feature.clone());
-                if to_base != "eo" {
-                    out.words[verb_idx].features.push(past_feature.clone());
+                    .is_some_and(|entry| {
+                        entry.inflections.iter().any(|inf| {
+                            inf.features.contains(&voice_pass_feature)
+                                && inf.features.contains(&clause_tense)
+                                && !inf.features.iter().any(|f| {
+                                    f.name == FeatureName::VERB_FORM
+                                        && f.values.contains(&FeatureValue::PART)
+                                })
+                        })
+                    });
+                    let target_has_ru_short_pass = to_base == "ru"
+                        && lexicon_entry_for_word(
+                            lexicon,
+                            to,
+                            &verb_lemma,
+                            Some(UPos::Verb),
+                            out.words[verb_idx].concept.as_ref(),
+                        )
+                        .is_some_and(|entry| {
+                            entry.inflections.iter().any(|inf| {
+                                inf.features.contains(&voice_pass_feature)
+                                    && inf.features.iter().any(|f| {
+                                        f.has(&FeatureName::VERB_FORM, &FeatureValue::PART)
+                                    })
+                            })
+                        });
+                    if target_has_synth_pass || target_has_ru_short_pass {
+                        continue;
+                    }
+                    let aux_concept = if to_base == "de" {
+                        will_aux_concept.clone()
+                    } else {
+                        ConceptId::COPULA
+                    };
+                    let subject_idx = out.words.iter().position(|dep| {
+                        dep.head == Some(verb_idx)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Nsubj | UniversalRelation::Csubj
+                            )
+                    });
+                    let (subj_person, subj_number) = subject_idx
+                        .map(|s| subject_agreement(&out.words, s, to, lexicon))
+                        .unwrap_or((None, None));
+                    let mut aux_req = vec![clause_tense.clone()];
+                    if to_base == "de" {
+                        aux_req.push(voice_pass_feature.clone());
+                    }
+                    if let Some(p) = subj_person {
+                        aux_req.push(p);
+                    }
+                    if let Some(n) = subj_number {
+                        aux_req.push(n);
+                    }
+                    let Some(aux_expr) = self.choose_concept(
+                        to,
+                        &aux_concept,
+                        UPos::Aux,
+                        UniversalRelation::Aux,
+                        &aux_req,
+                        lexicon,
+                    ) else {
+                        continue;
+                    };
+                    let mut aux_features = aux_expr.features;
+                    for f in aux_req {
+                        if !aux_features.iter().any(|own| own.name == f.name) {
+                            aux_features.push(f);
+                        }
+                    }
+                    let aux_says = Says {
+                        lexicon,
+                        profile: target,
+                        language: to,
+                        lemma: &aux_expr.lemma,
+                        upos: Some(aux_expr.upos.unwrap_or(UPos::Aux)),
+                        concept: Some(&aux_concept),
+                        entry: None,
+                    };
+                    let writeable_aux = aux_says
+                        .best(&aux_features)
+                        .map_or(aux_features, |c| c.features);
+                    out.words[verb_idx].features.retain(|f| {
+                        !matches!(
+                            f.name.as_str(),
+                            "Person" | "Number" | "Tense" | "Gender" | "VerbForm" | "Voice"
+                        )
+                    });
+                    out.words[verb_idx].features.push(part_feature.clone());
+                    if to_base != "eo" {
+                        out.words[verb_idx].features.push(past_feature.clone());
+                    }
+                    out.words[verb_idx]
+                        .features
+                        .push(voice_pass_feature.clone());
+                    out.words.push(SyntacticWord {
+                        form: aux_expr.lemma.clone(),
+                        lemma: Some(aux_expr.lemma),
+                        upos: aux_expr.upos.unwrap_or(UPos::Aux),
+                        xpos: None,
+                        features: writeable_aux,
+                        head: Some(verb_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Aux,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(aux_concept),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                } else if from_base != "ru" || to_base == "ru" {
+                    continue;
                 }
-                out.words[verb_idx]
-                    .features
-                    .push(voice_pass_feature.clone());
-                out.words.push(SyntacticWord {
-                    form: aux_expr.lemma.clone(),
-                    lemma: Some(aux_expr.lemma),
-                    upos: aux_expr.upos.unwrap_or(UPos::Aux),
-                    xpos: None,
-                    features: writeable_aux,
-                    head: Some(verb_idx),
-                    relation: DependencyRelation {
-                        relation: UniversalRelation::Aux,
-                        subtype: None,
-                    },
-                    span: None,
-                    misc: None,
-                    concept: Some(aux_concept),
-                    morphemes: Vec::new(),
-                });
-                origins.push(None);
                 // Insert `uast:by_agent` (`by`/`von`/`par`/`por`/`de`) on any
-                // bare agent `Obl` (e.g. Russian instrumental `ребёнком`).
+                // bare agent `Obl` (e.g. Russian instrumental `ребёнком`/`человеком`).
                 let bare_agents: Vec<usize> = (0..out.words.len())
                     .filter(|&obl_idx| {
                         out.words[obl_idx].head == Some(verb_idx)

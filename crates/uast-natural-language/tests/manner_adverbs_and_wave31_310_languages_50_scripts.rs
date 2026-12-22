@@ -231,10 +231,9 @@ fn manner_and_temporal_adverbs_transfer_across_seven_languages() {
 #[test]
 fn wave31_ten_languages_reach_310_builtins_and_50_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        310,
-        "expected 310 built-in languages after Wave 31, got {}",
+    assert!(
+        languages.len() >= 310,
+        "expected at least 310 built-in languages after Wave 31, got {}",
         languages.len()
     );
 

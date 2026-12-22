@@ -561,6 +561,8 @@ fn hypothesis_rationale(
                     | WritingSystem::Ogham
                     | WritingSystem::Cuneiform
                     | WritingSystem::EgyptianHieroglyphs
+                    | WritingSystem::InscriptionalParthian
+                    | WritingSystem::PhagsPa
             )
     });
     if unique.count() > 0

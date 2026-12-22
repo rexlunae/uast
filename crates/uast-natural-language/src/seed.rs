@@ -690,6 +690,75 @@ impl Catalog {
                     )),
                     seed_concept("read"),
                 ),
+                concept(
+                    transitive(entry(
+                        UPos::Verb,
+                        "write",
+                        &[
+                            ("write", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("write", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("write", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("write", &["Number=Plur", "Tense=Pres"]),
+                            ("write", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
+                            ("writes", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("wrote", &["Tense=Past"]),
+                            ("written", &["Tense=Past", "VerbForm=Part", "Voice=Pass"]),
+                            ("written", &["Tense=Past", "VerbForm=Part"]),
+                            ("writing", &["Tense=Pres", "VerbForm=Part"]),
+                            ("write", &["VerbForm=Inf"]),
+                            ("write", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            ("write", &["Mood=Imp", "Number=Plur", "Person=2"]),
+                            ("write", &["Mood=Imp"]),
+                        ],
+                    )),
+                    seed_concept("write"),
+                ),
+                concept(
+                    transitive(entry(
+                        UPos::Verb,
+                        "build",
+                        &[
+                            ("build", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("build", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("build", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("build", &["Number=Plur", "Tense=Pres"]),
+                            ("build", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
+                            ("builds", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("built", &["Tense=Past"]),
+                            ("built", &["Tense=Past", "VerbForm=Part", "Voice=Pass"]),
+                            ("built", &["Tense=Past", "VerbForm=Part"]),
+                            ("building", &["Tense=Pres", "VerbForm=Part"]),
+                            ("build", &["VerbForm=Inf"]),
+                            ("build", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            ("build", &["Mood=Imp", "Number=Plur", "Person=2"]),
+                            ("build", &["Mood=Imp"]),
+                        ],
+                    )),
+                    seed_concept("build"),
+                ),
+                concept(
+                    transitive(entry(
+                        UPos::Verb,
+                        "find",
+                        &[
+                            ("find", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("find", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("find", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("find", &["Number=Plur", "Tense=Pres"]),
+                            ("find", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
+                            ("finds", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("found", &["Tense=Past"]),
+                            ("found", &["Tense=Past", "VerbForm=Part", "Voice=Pass"]),
+                            ("found", &["Tense=Past", "VerbForm=Part"]),
+                            ("finding", &["Tense=Pres", "VerbForm=Part"]),
+                            ("find", &["VerbForm=Inf"]),
+                            ("find", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            ("find", &["Mood=Imp", "Number=Plur", "Person=2"]),
+                            ("find", &["Mood=Imp"]),
+                        ],
+                    )),
+                    seed_concept("find"),
+                ),
                 // Words a hop into English needs for the sentences these tests
                 // translate, so that a translation has somewhere to be written.
                 concept(
@@ -1971,6 +2040,204 @@ impl Catalog {
                         ],
                     )),
                     seed_concept("read"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        fr,
+                        UPos::Verb,
+                        "écrire",
+                        &[
+                            ("écris", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("écris", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("écrit", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("écrivons", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("écrivez", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("écrivent", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("écrivais", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("écrivais", &["Number=Sing", "Person=2", "Tense=Past"]),
+                            ("écrivait", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("écrivions", &["Number=Plur", "Person=1", "Tense=Past"]),
+                            ("écriviez", &["Number=Plur", "Person=2", "Tense=Past"]),
+                            ("écrivaient", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("écris", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            ("écrivez", &["Mood=Imp", "Number=Plur", "Person=2"]),
+                            (
+                                "écrit",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "écrite",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "écrits",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "écrites",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            ("écrit", &["Tense=Past", "VerbForm=Part"]),
+                            ("écrire", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("write"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        fr,
+                        UPos::Verb,
+                        "construire",
+                        &[
+                            ("construis", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("construis", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("construit", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("construisons", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("construisez", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("construisent", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("construisais", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("construisais", &["Number=Sing", "Person=2", "Tense=Past"]),
+                            ("construisait", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("construisions", &["Number=Plur", "Person=1", "Tense=Past"]),
+                            ("construisiez", &["Number=Plur", "Person=2", "Tense=Past"]),
+                            ("construisaient", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("construis", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            ("construisez", &["Mood=Imp", "Number=Plur", "Person=2"]),
+                            (
+                                "construit",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "construite",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "construits",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "construites",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            ("construit", &["Tense=Past", "VerbForm=Part"]),
+                            ("construire", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("build"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        fr,
+                        UPos::Verb,
+                        "trouver",
+                        &[
+                            ("trouve", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("trouves", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("trouve", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("trouvons", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("trouvez", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("trouvent", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("trouvais", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("trouvais", &["Number=Sing", "Person=2", "Tense=Past"]),
+                            ("trouvait", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("trouvions", &["Number=Plur", "Person=1", "Tense=Past"]),
+                            ("trouviez", &["Number=Plur", "Person=2", "Tense=Past"]),
+                            ("trouvaient", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("trouve", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            ("trouvez", &["Mood=Imp", "Number=Plur", "Person=2"]),
+                            (
+                                "trouvé",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "trouvée",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "trouvés",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "trouvées",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            ("trouvé", &["Tense=Past", "VerbForm=Part"]),
+                            ("trouver", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("find"),
                 ),
                 concept(
                     entry_in(
@@ -3286,6 +3553,240 @@ impl Catalog {
                     transitive(entry_in(
                         es,
                         UPos::Verb,
+                        "escribir",
+                        &[
+                            ("escribo", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("escribes", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("escribe", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("escribimos", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("escriben", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("escribí", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("escribiste", &["Number=Sing", "Person=2", "Tense=Past"]),
+                            ("escribió", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("escribieron", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("escribe", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            (
+                                "escriba",
+                                &["Mood=Sub", "Number=Sing", "Person=1", "Tense=Pres"],
+                            ),
+                            (
+                                "escribas",
+                                &["Mood=Sub", "Number=Sing", "Person=2", "Tense=Pres"],
+                            ),
+                            (
+                                "escriba",
+                                &["Mood=Sub", "Number=Sing", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "escriban",
+                                &["Mood=Sub", "Number=Plur", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "escrito",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "escrita",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "escritos",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "escritas",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            ("escrito", &["Tense=Past", "VerbForm=Part"]),
+                            ("escribir", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("write"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        es,
+                        UPos::Verb,
+                        "construir",
+                        &[
+                            ("construyo", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("construyes", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("construye", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("construimos", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("construyen", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("construí", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("construiste", &["Number=Sing", "Person=2", "Tense=Past"]),
+                            ("construyó", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("construyeron", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("construye", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            (
+                                "construya",
+                                &["Mood=Sub", "Number=Sing", "Person=1", "Tense=Pres"],
+                            ),
+                            (
+                                "construyas",
+                                &["Mood=Sub", "Number=Sing", "Person=2", "Tense=Pres"],
+                            ),
+                            (
+                                "construya",
+                                &["Mood=Sub", "Number=Sing", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "construyan",
+                                &["Mood=Sub", "Number=Plur", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "construido",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "construida",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "construidos",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "construidas",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            ("construido", &["Tense=Past", "VerbForm=Part"]),
+                            ("construir", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("build"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        es,
+                        UPos::Verb,
+                        "encontrar",
+                        &[
+                            ("encuentro", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("encuentras", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("encuentra", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("encontramos", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("encuentran", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("encontré", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("encontraste", &["Number=Sing", "Person=2", "Tense=Past"]),
+                            ("encontró", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("encontraron", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("encuentra", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            (
+                                "encuentre",
+                                &["Mood=Sub", "Number=Sing", "Person=1", "Tense=Pres"],
+                            ),
+                            (
+                                "encuentres",
+                                &["Mood=Sub", "Number=Sing", "Person=2", "Tense=Pres"],
+                            ),
+                            (
+                                "encuentre",
+                                &["Mood=Sub", "Number=Sing", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "encuentren",
+                                &["Mood=Sub", "Number=Plur", "Person=3", "Tense=Pres"],
+                            ),
+                            (
+                                "encontrado",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "encontrada",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "encontrados",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "encontradas",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Plur",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            ("encontrado", &["Tense=Past", "VerbForm=Part"]),
+                            ("encontrar", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("find"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        es,
+                        UPos::Verb,
                         "querer",
                         &[
                             ("querer", &["VerbForm=Inf"]),
@@ -4499,6 +5000,75 @@ impl Catalog {
                         ],
                     )),
                     seed_concept("read"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        de,
+                        UPos::Verb,
+                        "schreiben",
+                        &[
+                            ("schreibe", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("schreibst", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("schreibt", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("schreiben", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("schreiben", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("schrieb", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("schrieb", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("schrieben", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("schreib", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            (
+                                "geschrieben",
+                                &["Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                            ),
+                            ("geschrieben", &["Tense=Past", "VerbForm=Part"]),
+                            ("schreiben", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("write"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        de,
+                        UPos::Verb,
+                        "bauen",
+                        &[
+                            ("baue", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("baust", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("baut", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("bauen", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("bauen", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("baute", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("baute", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("bauten", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("bau", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            ("gebaut", &["Tense=Past", "VerbForm=Part", "Voice=Pass"]),
+                            ("gebaut", &["Tense=Past", "VerbForm=Part"]),
+                            ("bauen", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("build"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        de,
+                        UPos::Verb,
+                        "finden",
+                        &[
+                            ("finde", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("findest", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("findet", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("finden", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("finden", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("fand", &["Number=Sing", "Person=1", "Tense=Past"]),
+                            ("fand", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("fanden", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("find", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            ("gefunden", &["Tense=Past", "VerbForm=Part", "Voice=Pass"]),
+                            ("gefunden", &["Tense=Past", "VerbForm=Part"]),
+                            ("finden", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("find"),
                 ),
                 concept(
                     entry_in(
@@ -6877,6 +7447,177 @@ impl Catalog {
                         ],
                     )),
                     seed_concept("read"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ru,
+                        UPos::Verb,
+                        "писать",
+                        &[
+                            ("пишу", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("пишешь", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("пишет", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("пишем", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("пишете", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("пишут", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("писал", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
+                            ("писала", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("писало", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
+                            ("писали", &["Number=Plur", "Tense=Past"]),
+                            ("пиши", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            ("пишите", &["Mood=Imp", "Number=Plur", "Person=2"]),
+                            (
+                                "написан",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "написана",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "написано",
+                                &[
+                                    "Gender=Neut",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "написаны",
+                                &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                            ),
+                            ("писать", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("write"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ru,
+                        UPos::Verb,
+                        "строить",
+                        &[
+                            ("строю", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("строишь", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("строит", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("строим", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("строите", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("строят", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("строил", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
+                            ("строила", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("строило", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
+                            ("строили", &["Number=Plur", "Tense=Past"]),
+                            ("строй", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            ("стройте", &["Mood=Imp", "Number=Plur", "Person=2"]),
+                            (
+                                "построен",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "построена",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "построено",
+                                &[
+                                    "Gender=Neut",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "построены",
+                                &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                            ),
+                            ("строить", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("build"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ru,
+                        UPos::Verb,
+                        "находить",
+                        &[
+                            ("нахожу", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("находишь", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("находит", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("находим", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("находите", &["Number=Plur", "Person=2", "Tense=Pres"]),
+                            ("находят", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("находил", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
+                            ("находила", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("находило", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
+                            ("находили", &["Number=Plur", "Tense=Past"]),
+                            ("находи", &["Mood=Imp", "Number=Sing", "Person=2"]),
+                            ("находите", &["Mood=Imp", "Number=Plur", "Person=2"]),
+                            (
+                                "найден",
+                                &[
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "найдена",
+                                &[
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "найдено",
+                                &[
+                                    "Gender=Neut",
+                                    "Number=Sing",
+                                    "Tense=Past",
+                                    "VerbForm=Part",
+                                    "Voice=Pass",
+                                ],
+                            ),
+                            (
+                                "найдены",
+                                &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                            ),
+                            ("находить", &["VerbForm=Inf"]),
+                        ],
+                    )),
+                    seed_concept("find"),
                 ),
                 concept(
                     entry_in(
@@ -13082,6 +13823,78 @@ impl Catalog {
                         ],
                     )),
                     seed_concept("read"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        eo,
+                        UPos::Verb,
+                        "skribi",
+                        &[
+                            ("skribas", &["Tense=Pres"]),
+                            ("skribis", &["Tense=Past"]),
+                            ("skribos", &["Tense=Fut"]),
+                            ("skribus", &["Mood=Cnd"]),
+                            ("skribu", &["Mood=Imp", "Number=Plur,Sing"]),
+                            ("skribi", &["VerbForm=Inf"]),
+                            (
+                                "skribata",
+                                &["Number=Sing", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                            ),
+                            (
+                                "skribataj",
+                                &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                            ),
+                        ],
+                    )),
+                    seed_concept("write"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        eo,
+                        UPos::Verb,
+                        "konstrui",
+                        &[
+                            ("konstruas", &["Tense=Pres"]),
+                            ("konstruis", &["Tense=Past"]),
+                            ("konstruos", &["Tense=Fut"]),
+                            ("konstruus", &["Mood=Cnd"]),
+                            ("konstruu", &["Mood=Imp", "Number=Plur,Sing"]),
+                            ("konstrui", &["VerbForm=Inf"]),
+                            (
+                                "konstruata",
+                                &["Number=Sing", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                            ),
+                            (
+                                "konstruataj",
+                                &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                            ),
+                        ],
+                    )),
+                    seed_concept("build"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        eo,
+                        UPos::Verb,
+                        "trovi",
+                        &[
+                            ("trovas", &["Tense=Pres"]),
+                            ("trovis", &["Tense=Past"]),
+                            ("trovos", &["Tense=Fut"]),
+                            ("trovus", &["Mood=Cnd"]),
+                            ("trovu", &["Mood=Imp", "Number=Plur,Sing"]),
+                            ("trovi", &["VerbForm=Inf"]),
+                            (
+                                "trovata",
+                                &["Number=Sing", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                            ),
+                            (
+                                "trovataj",
+                                &["Number=Plur", "Tense=Past", "VerbForm=Part", "Voice=Pass"],
+                            ),
+                        ],
+                    )),
+                    seed_concept("find"),
                 ),
                 concept(
                     entry_in(eo, UPos::Adv, "pli", &[("pli", &["Degree=Cmp"])]),
@@ -32605,6 +33418,645 @@ impl Catalog {
         }
     }
 
+    /// Parthian seed lexicon (Western Iranian SOV in Inscriptional Parthian script).
+    pub fn seed_parthian() -> Self {
+        let xpr = "xpr";
+        Self {
+            languages: vec![language_record(xpr).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(xpr, UPos::Noun, "𐭁𐭉𐭕", &[("𐭁𐭉𐭕", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(xpr, UPos::Adj, "𐭓𐭁", &[("𐭓𐭁", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(xpr, UPos::Adj, "𐭊𐭎", &[("𐭊𐭎", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(xpr, UPos::Noun, "𐭊𐭋𐭁", &[("𐭊𐭋𐭁", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(xpr, UPos::Noun, "𐭍𐭐𐭔𐭕", &[("𐭍𐭐𐭔𐭕", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(xpr, UPos::Noun, "𐭐𐭅𐭇𐭓", &[("𐭐𐭅𐭇𐭓", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(xpr, UPos::Noun, "𐭌𐭓𐭕", &[("𐭌𐭓𐭕", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    entry_in(xpr, UPos::Aux, "𐭀𐭎𐭕", &[("𐭀𐭎𐭕", &["Tense=Pres"])]),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    transitive(entry_in(
+                        xpr,
+                        UPos::Verb,
+                        "𐭅𐭉𐭍𐭉𐭕",
+                        &[("𐭅𐭉𐭍𐭉𐭕", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        xpr,
+                        UPos::Verb,
+                        "𐭐𐭕𐭅𐭀𐭍𐭕",
+                        &[("𐭐𐭕𐭅𐭀𐭍𐭕", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(xpr, UPos::Part, "𐭍𐭉", &[("𐭍𐭉", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Middle Mongolian seed lexicon (Mongolic SOV in ʼPhags-pa script).
+    pub fn seed_middle_mongolian() -> Self {
+        let xng = "xng";
+        Self {
+            languages: vec![language_record(xng).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(xng, UPos::Noun, "ꡂꡦꡘ", &[("ꡂꡦꡘ", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(xng, UPos::Adj, "ꡗꡦꡁꡦ", &[("ꡗꡦꡁꡦ", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(xng, UPos::Adj, "ꡟꡆꡟꡂꡦꡋ", &[("ꡟꡆꡟꡂꡦꡋ", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(xng, UPos::Noun, "ꡋꡡꡢꡡꡗ", &[("ꡋꡡꡢꡡꡗ", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(xng, UPos::Noun, "ꡎꡞꡆꡞꡂ", &[("ꡎꡞꡆꡞꡂ", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(xng, UPos::Noun, "ꡁꡦꡟꡁꡦꡊ", &[("ꡁꡦꡟꡁꡦꡊ", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(xng, UPos::Noun, "ꡁꡟꡟꡋ", &[("ꡁꡟꡟꡋ", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    entry_in(xng, UPos::Aux, "ꡎꡟꡗꡟ", &[("ꡎꡟꡗꡟ", &["Tense=Pres"])]),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    transitive(entry_in(
+                        xng,
+                        UPos::Verb,
+                        "ꡟꡛꡦꡗꡟ",
+                        &[("ꡟꡛꡦꡗꡟ", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        xng,
+                        UPos::Verb,
+                        "ꡟꡢꡛꡞꡗꡟ",
+                        &[("ꡟꡢꡛꡞꡗꡟ", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(xng, UPos::Part, "ꡟꡙꡟ", &[("ꡟꡙꡟ", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Sumerian seed lexicon (Mesopotamian isolate SOV in Cuneiform script,
+    /// sharing Cuneiform with Akkadian).
+    pub fn seed_sumerian() -> Self {
+        let sux = "sux";
+        Self {
+            languages: vec![language_record(sux).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(sux, UPos::Noun, "𒂍", &[("𒂍", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(sux, UPos::Adj, "𒃲𒆷", &[("𒃲𒆷", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(sux, UPos::Adj, "𒌉𒊏", &[("𒌉𒊏", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(sux, UPos::Noun, "𒌨𒂠", &[("𒌨𒂠", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(sux, UPos::Noun, "𒁾𒁀", &[("𒁾𒁀", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(sux, UPos::Noun, "𒌉𒈬", &[("𒌉𒈬", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(sux, UPos::Noun, "𒈬𒇻", &[("𒈬𒇻", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    entry_in(sux, UPos::Aux, "𒀀𒄠", &[("𒀀𒄠", &["Tense=Pres"])]),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    transitive(entry_in(
+                        sux,
+                        UPos::Verb,
+                        "𒈬𒌦𒁀𒅈",
+                        &[("𒈬𒌦𒁀𒅈", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        sux,
+                        UPos::Verb,
+                        "𒈬𒌦𒅆𒋾",
+                        &[("𒈬𒌦𒅆𒋾", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(sux, UPos::Part, "𒉡", &[("𒉡", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Old French seed lexicon (medieval Gallo-Romance SVO in Latin script).
+    pub fn seed_old_french() -> Self {
+        let fro = "fro";
+        Self {
+            languages: vec![language_record(fro).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(fro, UPos::Noun, "maisun", &[("maisun", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(fro, UPos::Adj, "grant", &[("grant", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(fro, UPos::Adj, "petiz", &[("petiz", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(fro, UPos::Noun, "chen", &[("chen", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(fro, UPos::Noun, "escript", &[("escript", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(fro, UPos::Noun, "enfes", &[("enfes", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(fro, UPos::Noun, "huem", &[("huem", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    entry_in(fro, UPos::Aux, "est", &[("est", &["Tense=Pres"])]),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    transitive(entry_in(
+                        fro,
+                        UPos::Verb,
+                        "veit",
+                        &[("veit", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        fro,
+                        UPos::Verb,
+                        "list",
+                        &[("list", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(fro, UPos::Part, "nen", &[("nen", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Old High German seed lexicon (West Germanic SVO in Latin script).
+    pub fn seed_old_high_german() -> Self {
+        let goh = "goh";
+        Self {
+            languages: vec![language_record(goh).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(goh, UPos::Noun, "hûs", &[("hûs", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(goh, UPos::Adj, "mihhil", &[("mihhil", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(goh, UPos::Adj, "luzzil", &[("luzzil", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(goh, UPos::Noun, "hunt", &[("hunt", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(goh, UPos::Noun, "buoh", &[("buoh", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(goh, UPos::Noun, "chind", &[("chind", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(goh, UPos::Noun, "gomo", &[("gomo", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    entry_in(goh, UPos::Aux, "ist", &[("ist", &["Tense=Pres"])]),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    transitive(entry_in(
+                        goh,
+                        UPos::Verb,
+                        "gisihit",
+                        &[("gisihit", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        goh,
+                        UPos::Verb,
+                        "lisit",
+                        &[("lisit", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(goh, UPos::Part, "ni", &[("ni", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// K'iche' seed lexicon (Mayan SVO in Latin script).
+    pub fn seed_kiche() -> Self {
+        let quc = "quc";
+        Self {
+            languages: vec![language_record(quc).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(quc, UPos::Noun, "ja", &[("ja", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(quc, UPos::Adj, "nim", &[("nim", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(quc, UPos::Adj, "chʼutin", &[("chʼutin", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(quc, UPos::Noun, "tzʼiʼ", &[("tzʼiʼ", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(quc, UPos::Noun, "wuj", &[("wuj", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(quc, UPos::Noun, "akʼal", &[("akʼal", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(quc, UPos::Noun, "achi", &[("achi", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        quc,
+                        UPos::Verb,
+                        "krilo",
+                        &[("krilo", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        quc,
+                        UPos::Verb,
+                        "kusikʼij",
+                        &[("kusikʼij", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(quc, UPos::Part, "man", &[("man", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Choctaw seed lexicon (Muskogean SOV with post-predicate negator `kiyo`).
+    pub fn seed_choctaw() -> Self {
+        let cho = "cho";
+        Self {
+            languages: vec![language_record(cho).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(cho, UPos::Noun, "chokka", &[("chokka", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(cho, UPos::Adj, "chito", &[("chito", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(cho, UPos::Adj, "iskitini", &[("iskitini", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(cho, UPos::Noun, "ofi", &[("ofi", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(cho, UPos::Noun, "holisso", &[("holisso", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(cho, UPos::Noun, "alla", &[("alla", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(cho, UPos::Noun, "hattak", &[("hattak", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        cho,
+                        UPos::Verb,
+                        "pisa",
+                        &[("pisa", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        cho,
+                        UPos::Verb,
+                        "holissopisa",
+                        &[("holissopisa", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(cho, UPos::Part, "kiyo", &[("kiyo", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Mi'kmaq seed lexicon (Eastern Algonquian SVO in Latin script).
+    pub fn seed_mikmaq() -> Self {
+        let mic = "mic";
+        Self {
+            languages: vec![language_record(mic).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(mic, UPos::Noun, "wenji'kuom", &[("wenji'kuom", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(mic, UPos::Adj, "meskilk", &[("meskilk", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(mic, UPos::Adj, "apsi'k", &[("apsi'k", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(mic, UPos::Noun, "lmu'j", &[("lmu'j", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(mic, UPos::Noun, "wi'katikn", &[("wi'katikn", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(mic, UPos::Noun, "mijua'ji'j", &[("mijua'ji'j", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(mic, UPos::Noun, "ji'nm", &[("ji'nm", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mic,
+                        UPos::Verb,
+                        "nemi'k",
+                        &[("nemi'k", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mic,
+                        UPos::Verb,
+                        "ekitm",
+                        &[("ekitm", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(mic, UPos::Part, "mu", &[("mu", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// Lak seed lexicon (Northeast Caucasian SOV in Cyrillic script).
+    pub fn seed_lak() -> Self {
+        let lbe = "lbe";
+        Self {
+            languages: vec![language_record(lbe).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(lbe, UPos::Noun, "къатта", &[("къатта", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(lbe, UPos::Adj, "хъунмасса", &[("хъунмасса", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(lbe, UPos::Adj, "чӏивисса", &[("чӏивисса", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(lbe, UPos::Noun, "ккаччи", &[("ккаччи", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(lbe, UPos::Noun, "лу", &[("лу", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(lbe, UPos::Noun, "оьрчӏ", &[("оьрчӏ", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(lbe, UPos::Noun, "адамина", &[("адамина", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    entry_in(
+                        lbe,
+                        UPos::Aux,
+                        "бур",
+                        &[
+                            ("бур", &["Tense=Pres"]),
+                            ("бакъар", &["Polarity=Neg", "Tense=Pres"]),
+                        ],
+                    ),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    transitive(entry_in(
+                        lbe,
+                        UPos::Verb,
+                        "ххалбай",
+                        &[
+                            ("ххалбай", &["Tense=Pres"]),
+                            ("къаххалбай", &["Polarity=Neg", "Tense=Pres"]),
+                        ],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        lbe,
+                        UPos::Verb,
+                        "ккалай",
+                        &[
+                            ("ккалай", &["Tense=Pres"]),
+                            ("къаккалай", &["Polarity=Neg", "Tense=Pres"]),
+                        ],
+                    )),
+                    seed_concept("read"),
+                ),
+            ],
+        }
+    }
+
+    /// Aromanian seed lexicon (Eastern Romance SVO in Latin script).
+    pub fn seed_aromanian() -> Self {
+        let rup = "rup";
+        Self {
+            languages: vec![language_record(rup).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(rup, UPos::Noun, "casã", &[("casã", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(rup, UPos::Adj, "mari", &[("mari", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(rup, UPos::Adj, "njic", &[("njic", &[])]),
+                    seed_concept("small"),
+                ),
+                concept(
+                    entry_in(rup, UPos::Noun, "cãni", &[("cãni", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    entry_in(rup, UPos::Noun, "carti", &[("carti", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    entry_in(rup, UPos::Noun, "ficior", &[("ficior", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(rup, UPos::Noun, "bãrbat", &[("bãrbat", &[])]),
+                    seed_concept("man"),
+                ),
+                concept(
+                    entry_in(rup, UPos::Aux, "easti", &[("easti", &["Tense=Pres"])]),
+                    ConceptId::COPULA,
+                ),
+                concept(
+                    transitive(entry_in(
+                        rup,
+                        UPos::Verb,
+                        "veadi",
+                        &[("veadi", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        rup,
+                        UPos::Verb,
+                        "ghivãseashti",
+                        &[("ghivãseashti", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(rup, UPos::Part, "nu", &[("nu", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
     /// The demonstration lexicon for a profiled language or dialect.
     ///
     /// Seed data is deliberately small; an absent catalog is not an empty
@@ -32919,6 +34371,16 @@ impl Catalog {
             "iba" => Self::seed_iban(),
             "sco" => Self::seed_scots(),
             "dar" => Self::seed_dargwa(),
+            "xpr" => Self::seed_parthian(),
+            "xng" => Self::seed_middle_mongolian(),
+            "sux" => Self::seed_sumerian(),
+            "fro" => Self::seed_old_french(),
+            "goh" => Self::seed_old_high_german(),
+            "quc" => Self::seed_kiche(),
+            "cho" => Self::seed_choctaw(),
+            "mic" => Self::seed_mikmaq(),
+            "lbe" => Self::seed_lak(),
+            "rup" => Self::seed_aromanian(),
             "ha" => Self::seed_hausa(),
             "eo" => Self::seed_esperanto(),
             _ => return None,

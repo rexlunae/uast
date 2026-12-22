@@ -4880,14 +4880,26 @@ impl<'a> Chunker<'a> {
                 Some(UPos::Verb) => {
                     // A bare participle or gerund (`The child running.`) cannot
                     // head an independent finite clause without a licensing
-                    // auxiliary.
+                    // auxiliary — except in Russian (`Predicate::Bare`), where
+                    // short-form past passive participles (`Книга написана
+                    // человеком.`) form the present passive with zero copula.
                     let is_bare_nonfinite = words[*at].features.iter().any(|f| {
                         f.name == FeatureName::VERB_FORM
                             && f.values
                                 .iter()
                                 .any(|v| matches!(v.as_str(), "Part" | "Ger"))
                     });
-                    if is_bare_nonfinite {
+                    let is_ru_bare_short_pass_part = language.as_str().split('-').next()
+                        == Some("ru")
+                        && words[*at]
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART))
+                        && words[*at]
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::VOICE, &FeatureValue::PASS));
+                    if is_bare_nonfinite && !is_ru_bare_short_pass_part {
                         return Err(LanguageError::new(format!(
                             "non-finite verb form {:?} cannot head a finite clause without an auxiliary",
                             words[*at].form
@@ -9507,6 +9519,68 @@ impl<'a> Chunker<'a> {
                     .any(|f| f.name == FeatureName::DEFINITE)
             {
                 nodes[noun].features.push(ind_def.clone());
+            }
+        }
+        // Validate Russian short-form passive participle gender/number agreement
+        // with its subject (`*Книга написан человеком.`, `*Книга была написан человеком.`).
+        if base_lang == Some("ru") {
+            for (verb_idx, verb) in nodes.iter().enumerate() {
+                let is_pass_part = verb.upos == UPos::Verb
+                    && verb
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::VERB_FORM, &FeatureValue::PART))
+                    && verb
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::VOICE, &FeatureValue::PASS));
+                if !is_pass_part {
+                    continue;
+                }
+                let Some(subj_idx) = nodes.iter().position(|dep| {
+                    dep.head == Some(verb_idx) && dep.relation.relation == UniversalRelation::Nsubj
+                }) else {
+                    continue;
+                };
+                let subj_coordinated = nodes.iter().any(|dep| {
+                    dep.head == Some(subj_idx) && dep.relation.relation == UniversalRelation::Conj
+                });
+                let subj_num = if subj_coordinated {
+                    Some(Feature::new(FeatureName::NUMBER, FeatureValue::PLUR))
+                } else {
+                    nodes[subj_idx]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::NUMBER)
+                        .cloned()
+                };
+                let subj_gender = if subj_coordinated {
+                    None
+                } else {
+                    nodes[subj_idx]
+                        .features
+                        .iter()
+                        .find(|f| f.name == FeatureName::GENDER)
+                        .cloned()
+                };
+                let verb_num = verb.features.iter().find(|f| f.name == FeatureName::NUMBER);
+                let verb_gender = verb.features.iter().find(|f| f.name == FeatureName::GENDER);
+                if let (Some(sn), Some(vn)) = (&subj_num, verb_num)
+                    && sn.intersection(vn).is_none()
+                {
+                    return Err(LanguageError::new(format!(
+                        "Russian passive participle {:?} disagrees in Number with subject {:?}",
+                        verb.form, nodes[subj_idx].form
+                    )));
+                }
+                if let (Some(sg), Some(vg)) = (&subj_gender, verb_gender)
+                    && sg.intersection(vg).is_none()
+                {
+                    return Err(LanguageError::new(format!(
+                        "Russian passive participle {:?} disagrees in Gender with subject {:?}",
+                        verb.form, nodes[subj_idx].form
+                    )));
+                }
             }
         }
         Ok(())
