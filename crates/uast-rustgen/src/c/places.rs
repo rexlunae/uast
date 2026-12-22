@@ -317,6 +317,13 @@ impl Lowering<'_, '_> {
                             Projection::Target => K::Target {
                                 reference: Box::new(value),
                             },
+                            Projection::TupleIndex(idx) => K::Index {
+                                value: Box::new(value),
+                                index: Box::new(Expression::new(
+                                    K::Literal(Literal::Integer(idx.to_string())),
+                                    span,
+                                )),
+                            },
                         },
                         span,
                     );
@@ -416,6 +423,7 @@ impl Lowering<'_, '_> {
                     ty = *element;
                 }
                 Projection::Target => bail!("the address of what a reference reaches"),
+                Projection::TupleIndex(_) => bail!("tuple index in C lvalue"),
             }
         }
         Ok(address)

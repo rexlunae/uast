@@ -20,11 +20,14 @@ pub enum DeclarationKind {
     /// value is the system's, read as the declaration's `return_type`. It
     /// has no parameters.
     Constant,
+    /// An external mutable global variable defined outside the program
+    /// (`extern int errno;` / `extern "C" { static mut ... }`).
+    MutableGlobal,
 }
 
 impl DeclarationKind {
     /// Whether it is called rather than read.
     pub fn is_function(self) -> bool {
-        !matches!(self, Self::Constant)
+        !matches!(self, Self::Constant | Self::MutableGlobal)
     }
 }

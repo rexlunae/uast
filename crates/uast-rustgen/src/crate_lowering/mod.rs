@@ -114,9 +114,43 @@ fn rust_type(t: ValueType) -> Result<S> {
         ValueType::Unit => S::node("unit_type", vec![tok("("), tok(")")]),
         ValueType::Float => S::leaf("primitive_type", "f64"),
         ValueType::Float32 => S::leaf("primitive_type", "f32"),
+        ValueType::Char => S::leaf("primitive_type", "char"),
+        ValueType::Never => S::leaf("never_type", "!"),
+        ValueType::String => S::leaf("type_identifier", "String"),
+        ValueType::Bytes => S::node(
+            "generic_type",
+            vec![
+                S::leaf("type_identifier", "Vec").at("type"),
+                S::node(
+                    "type_arguments",
+                    vec![tok("<"), S::leaf("primitive_type", "u8"), tok(">")],
+                )
+                .at("type_arguments"),
+            ],
+        ),
+        ValueType::Complex { format } => {
+            let f = match format {
+                uast_semantic::FloatFormat::F32 => "f32",
+                uast_semantic::FloatFormat::F64 => "f64",
+                other => bail!("{other:?} complex numbers have no stable Rust primitive"),
+            };
+            S::node(
+                "tuple_type",
+                vec![
+                    tok("("),
+                    S::leaf("primitive_type", f),
+                    tok(","),
+                    S::leaf("primitive_type", f),
+                    tok(")"),
+                ],
+            )
+        }
+        ValueType::TypeParam(idx) => S::leaf("type_identifier", format!("T{idx}")),
         ValueType::Integer
-        | ValueType::String
-        | ValueType::Bytes
+        | ValueType::Float16
+        | ValueType::Float128
+        | ValueType::Decimal { .. }
+        | ValueType::FloatVector { .. }
         | ValueType::Aggregate(_)
         | ValueType::Reference(_)
         | ValueType::Dynamic => {
@@ -288,7 +322,13 @@ pub(crate) fn string_literal(text: &str) -> S {
 pub(crate) fn statement(e: S) -> S {
     let block_like = matches!(
         e.kind.as_str(),
-        "if_expression" | "while_expression" | "unsafe_block" | "block" | "loop_expression"
+        "if_expression"
+            | "while_expression"
+            | "for_expression"
+            | "match_expression"
+            | "unsafe_block"
+            | "block"
+            | "loop_expression"
     );
     if block_like {
         S::node("expression_statement", vec![e])
@@ -312,8 +352,11 @@ pub(crate) fn label(name: &str) -> S {
 fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> bool {
     fn expression(e: &Expression, u: &HashSet<String>) -> bool {
         match &e.kind {
-            // A call through an address may reach any function.
-            K::Load { .. } | K::CallAddress { .. } => true,
+            // A call through an address, volatile load, or atomic op touches memory.
+            K::Load { .. }
+            | K::VolatileLoad { .. }
+            | K::Atomic { .. }
+            | K::CallAddress { .. } => true,
             K::FunctionAddress { .. } => false,
             K::Call {
                 function,
@@ -340,18 +383,60 @@ fn touches_memory(body: &[Statement], unsafe_functions: &HashSet<String>) -> boo
         | K::Move { place } | K::Borrow { place, .. } => place.path.iter().any(|step| {
                 matches!(step, uast_semantic::Projection::Index(index) if expression(index, u))
             }),
+            K::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => expression(condition, u) || expression(then_value, u) || expression(else_value, u),
+            K::CheckedBinary { left, right, .. } => expression(left, u) || expression(right, u),
+            K::CheckedUnary { operand, .. } => expression(operand, u),
+            K::Variant { fields, .. } => fields.iter().any(|(_, v)| expression(v, u)),
+            K::Some { value, .. }
+            | K::Share { value, .. }
+            | K::CloneRef { reference: value }
+            | K::Downgrade { reference: value, .. }
+            | K::Upgrade { reference: value, .. }
+            | K::CellNew { value, .. }
+            | K::CellGet { cell: value }
+            | K::IsInstance { value, .. }
+            | K::Downcast { value, .. }
+            | K::Await { future: value }
+            | K::Yield { value }
+            | K::Join { handle: value }
+            | K::Receive { channel: value, .. }
+            | K::ContainerLen { container: value, .. } => expression(value, u),
+            K::None { .. } | K::Closure { .. } | K::ChannelNew { .. } => false,
+            K::CallValue { callee, arguments }
+            | K::Spawn {
+                callee, arguments, ..
+            } => expression(callee, u) || arguments.iter().any(|a| expression(a, u)),
+            K::CellSet { cell: a, value: b }
+            | K::Send {
+                channel: a,
+                value: b,
+            }
+            | K::MapGet { map: a, key: b, .. }
+            | K::MapContains {
+                container: a,
+                key: b,
+            } => expression(a, u) || expression(b, u),
+            K::TypedTuple { elements, .. } | K::SetLiteral { elements, .. } => {
+                elements.iter().any(|v| expression(v, u))
+            }
+            K::TypedMap { entries, .. } => entries
+                .iter()
+                .any(|(k, v)| expression(k, u) || expression(v, u)),
             // `check` rejects dynamic expressions before lowering; assume the worst.
             K::Map { .. }
             | K::Tuple { .. }
             | K::Function { .. }
             | K::Invoke { .. }
-            | K::Conditional { .. }
             | K::Slice { .. }
             | K::Import { .. }
             | K::Namespace { .. }
             | K::Class { .. }
             | K::Bound { .. }
-        | K::Assign { .. } => true,
+            | K::Assign { .. } => true,
         }
     }
     body.iter().any(|s| match s {
@@ -519,6 +604,11 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         uses_simd: std::cell::Cell::new(false),
         needs_simd_level: std::cell::Cell::new(false),
         uses_text_element: std::cell::Cell::new(false),
+        uses_defer: std::cell::Cell::new(false),
+        defer_counter: std::cell::Cell::new(0),
+        try_counter: std::cell::Cell::new(0),
+        current_return_type: ValueType::Unit,
+        in_try_closure: false,
         addressed: addressed::addressed(program),
         positions: shape.positions,
         members: program
@@ -592,6 +682,9 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
     items.extend(functions);
     if lowerer.uses_text_element.get() {
         items.push(lowerer.text_element_item());
+    }
+    if lowerer.uses_defer.get() {
+        items.extend(lowerer.defer_items());
     }
     if let Some(entry) = shape.entry {
         let entry_function = lowerer

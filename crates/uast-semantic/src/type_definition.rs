@@ -1,4 +1,4 @@
-use crate::{Field, Hold, ValueType};
+use crate::{CallingConvention, CaptureKind, CellKind, Field, Hold, TypeId, ValueType, Variant};
 use serde::{Deserialize, Serialize};
 use uast_core::Span;
 
@@ -102,5 +102,72 @@ pub enum TypeDefinition {
         name: String,
         methods: Vec<crate::InterfaceMethod>,
         span: Span,
+    },
+    /// Algebraic sum type / tagged union (Rust/Swift `enum`, Kotlin `sealed class`,
+    /// TypeScript discriminated union, C++ `std::variant`, OCaml/Haskell ADT).
+    Enum {
+        name: String,
+        variants: Vec<Variant>,
+        /// Optional explicit integer discriminant type (e.g. `Fixed { bits: 8, .. }`).
+        #[serde(default)]
+        discriminant: Option<ValueType>,
+        span: Span,
+    },
+    /// Value-level optional (`Option<T>`, C++ `std::optional<T>`, Swift `T?`).
+    Optional { value: ValueType },
+    /// Statically typed fixed-arity heterogeneous product (`(T0, T1, ...)`).
+    Tuple { elements: Vec<ValueType> },
+    /// Statically typed associative map (`BTreeMap<K, V>` when `ordered`,
+    /// `HashMap<K, V>` when unordered).
+    Mapping {
+        key: ValueType,
+        value: ValueType,
+        #[serde(default)]
+        ordered: bool,
+    },
+    /// Statically typed set (`BTreeSet<T>` when `ordered`, `HashSet<T>` when unordered).
+    Set {
+        element: ValueType,
+        #[serde(default)]
+        ordered: bool,
+    },
+    /// Statically typed callable (function pointer or closure type).
+    Function {
+        parameters: Vec<ValueType>,
+        return_type: ValueType,
+        #[serde(default)]
+        capture: CaptureKind,
+        #[serde(default)]
+        calling_convention: CallingConvention,
+        #[serde(default)]
+        variadic: bool,
+    },
+    /// Interior-mutability or synchronized wrapper around `inner`
+    /// (`Cell<T>`, `RefCell<T>`, `Mutex<T>`, `RwLock<T>`, `Atomic*`).
+    Cell {
+        inner: ValueType,
+        #[serde(default)]
+        kind: CellKind,
+    },
+    /// Asynchronous computation resolving to `output` (`Future`, `Promise`, `Task`).
+    Future { output: ValueType },
+    /// Resumable generator/coroutine yielding `yielded` and returning `returned`.
+    Generator {
+        yielded: ValueType,
+        returned: ValueType,
+    },
+    /// Typed concurrent message-passing channel (`capacity: None` = unbounded,
+    /// `Some(0)` = synchronous/unbuffered, `Some(n)` = bounded).
+    Channel {
+        element: ValueType,
+        #[serde(default)]
+        capacity: Option<u64>,
+    },
+    /// Handle to a spawned concurrent task or thread returning `result`.
+    ThreadHandle { result: ValueType },
+    /// Instantiation of a generic [`TypeDefinition`] with concrete type arguments.
+    GenericInstance {
+        base: TypeId,
+        arguments: Vec<ValueType>,
     },
 }

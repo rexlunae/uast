@@ -1,11 +1,15 @@
 //! Running statements.
 
+use crate::channel_value::ChannelValue;
+use crate::optional_value::OptionalValue;
+use crate::variant_value::VariantValue;
 use crate::{Code, ErrorKind, Exception, Fault, Flow, Interpreter, Scope, Value};
 use std::rc::Rc;
-use uast_semantic::{Handler, Statement};
+use uast_semantic::{Handler, Pattern, Statement, TypedHandler};
 
 impl Interpreter {
-    /// Runs `body` in `scope` itself.
+    /// Runs `body` in `scope` itself, running any [`Statement::Defer`] blocks
+    /// in LIFO order on every exit (normal, return/break/continue, or exception).
     pub(crate) fn block(
         &mut self,
         code: &Rc<Code>,
@@ -15,13 +19,31 @@ impl Interpreter {
         // Statements nest as deeply as the program does: each branch of a
         // long chain of conditions is in the one before it.
         crate::stack::guarded(|| {
+            let mut deferred: Vec<&[Statement]> = Vec::new();
+            let mut outcome: Result<Flow, Exception> = Ok(Flow::Normal);
             for statement in body {
-                match self.statement(code, statement, scope)? {
-                    Flow::Normal => {}
-                    other => return Ok(other),
+                if let Statement::Defer { body: defer_body } = statement {
+                    deferred.push(defer_body.as_slice());
+                    continue;
+                }
+                match self.statement(code, statement, scope) {
+                    Ok(Flow::Normal) => {}
+                    other => {
+                        outcome = other;
+                        break;
+                    }
                 }
             }
-            Ok(Flow::Normal)
+            if !deferred.is_empty() && !outcome.as_ref().is_err_and(Exception::ends) {
+                for defer_body in deferred.into_iter().rev() {
+                    match self.nested(code, defer_body, scope) {
+                        Ok(Flow::Normal) => {}
+                        Err(e) if e.ends() => return Err(e),
+                        other => outcome = other,
+                    }
+                }
+            }
+            outcome
         })
     }
 
@@ -183,8 +205,250 @@ impl Interpreter {
                 let exclude: Vec<&str> = exclude.iter().map(String::as_str).collect();
                 self.spread(&from, &exclude, scope)?;
             }
+            Statement::Defer { body } => {
+                // Handled by `block()` when directly inside a block; if invoked
+                // standalone, run immediately.
+                return self.nested(code, body, scope);
+            }
+            Statement::Match { scrutinee, arms } => {
+                let value = self.expression(code, scrutinee, scope)?;
+                for arm in arms {
+                    let inner = Scope::child(scope);
+                    if self.match_pattern(&arm.pattern, &value, &inner)? {
+                        if let Some(guard) = &arm.guard {
+                            let cond = self.expression(code, guard, &inner)?;
+                            if !self.truth(&cond)? {
+                                continue;
+                            }
+                        }
+                        return self.block(code, &arm.body, &inner);
+                    }
+                }
+            }
+            Statement::TypedTry {
+                body,
+                handlers,
+                finally_body,
+            } => {
+                return self.typed_try_statement(code, body, handlers, finally_body, scope);
+            }
+            Statement::TypedRaise { value } => {
+                let raised = self.expression(code, value, scope)?;
+                return Err(self.raise(raised, value.span.start, scope));
+            }
+            Statement::VolatileStore { .. } => {
+                return Err(self.error(
+                    ErrorKind::Unsupported,
+                    "volatile store requires byte-addressed memory lowering",
+                ));
+            }
+            Statement::Fence { .. } => {}
+            Statement::MapInsert { map, key, value } => {
+                let map_val = self.expression(code, map, scope)?;
+                let key_val = self.expression(code, key, scope)?;
+                let val = self.expression(code, value, scope)?;
+                let Value::Map(m) = map_val else {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        &format!("cannot map-insert into a {}", map_val.kind_name()),
+                    ));
+                };
+                let mut map_ref = m.borrow_mut();
+                self.map_entry(&mut map_ref, key_val, val)?;
+            }
+            Statement::SetInsert { set, value } => {
+                let set_val = self.expression(code, set, scope)?;
+                let val = self.expression(code, value, scope)?;
+                let Value::Map(m) = set_val else {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        &format!("cannot set-insert into a {}", set_val.kind_name()),
+                    ));
+                };
+                let mut map_ref = m.borrow_mut();
+                self.map_entry(&mut map_ref, val, Value::Bool(true))?;
+            }
+            Statement::ContainerRemove { container, key } => {
+                let container = self.expression(code, container, scope)?;
+                let key = self.expression(code, key, scope)?;
+                if let Value::Map(m) = &container {
+                    let k = self.key_for(&key, &m.borrow())?;
+                    m.borrow_mut()
+                        .remove(&k)
+                        .map_err(|kind| self.error(kind, "invalid container key"))?;
+                } else {
+                    self.remove(&container, &key)?;
+                }
+            }
+            Statement::Select { arms, default_body } => {
+                for arm in arms {
+                    let ch = self.expression(code, &arm.channel, scope)?;
+                    if let Value::Opaque(op) = &ch
+                        && let Some(chan) = op.downcast_ref::<ChannelValue>()
+                    {
+                        if let Some(send_expr) = &arm.send_value {
+                            let full = chan.capacity.is_some_and(|cap| {
+                                cap > 0 && chan.queue.borrow().len() as u64 >= cap
+                            });
+                            if !full {
+                                let v = self.expression(code, send_expr, scope)?;
+                                chan.queue.borrow_mut().push_back(v);
+                                return self.nested(code, &arm.body, scope);
+                            }
+                        } else {
+                            let msg = chan.queue.borrow_mut().pop_front();
+                            if let Some(msg) = msg {
+                                let inner = Scope::child(scope);
+                                if let Some(binding) = &arm.binding {
+                                    inner.define(binding, msg);
+                                }
+                                return self.block(code, &arm.body, &inner);
+                            }
+                        }
+                    }
+                }
+                if let Some(default) = default_body {
+                    return self.nested(code, default, scope);
+                }
+            }
         }
         Ok(Flow::Normal)
+    }
+
+    fn match_pattern(
+        &mut self,
+        pattern: &Pattern,
+        value: &Value,
+        scope: &Rc<Scope>,
+    ) -> Result<bool, Exception> {
+        Ok(match pattern {
+            Pattern::Wildcard => true,
+            Pattern::Binding(name) => {
+                scope.define(name, value.clone());
+                true
+            }
+            Pattern::Literal(lit) => {
+                let expected = self.eval_literal(lit)?;
+                self.equal(value, &expected)?
+            }
+            Pattern::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let s = self.eval_literal(start)?;
+                let e = self.eval_literal(end)?;
+                match (value, &s, &e) {
+                    (Value::Int(v), Value::Int(lo), Value::Int(hi)) => {
+                        if *inclusive {
+                            v >= lo && v <= hi
+                        } else {
+                            v >= lo && v < hi
+                        }
+                    }
+                    (Value::Str(v), Value::Str(lo), Value::Str(hi)) => {
+                        if *inclusive {
+                            v >= lo && v <= hi
+                        } else {
+                            v >= lo && v < hi
+                        }
+                    }
+                    _ => false,
+                }
+            }
+            Pattern::Variant { variant, bindings } => {
+                let Value::Opaque(op) = value else {
+                    return Ok(false);
+                };
+                let Some(vv) = op.downcast_ref::<VariantValue>() else {
+                    return Ok(false);
+                };
+                if vv.variant != *variant {
+                    return Ok(false);
+                }
+                for (fname, subpat) in bindings {
+                    let Some((_, fval)) = vv.fields.iter().find(|(n, _)| n == fname) else {
+                        return Ok(false);
+                    };
+                    if !self.match_pattern(subpat, fval, scope)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Pattern::Some(inner) => {
+                let Value::Opaque(op) = value else {
+                    return Ok(false);
+                };
+                let Some(OptionalValue(Some(v))) = op.downcast_ref::<OptionalValue>() else {
+                    return Ok(false);
+                };
+                self.match_pattern(inner, v, scope)?
+            }
+            Pattern::None => matches!(
+                value,
+                Value::Opaque(op) if matches!(op.downcast_ref::<OptionalValue>(), Some(OptionalValue(None)))
+            ),
+            Pattern::Tuple(pats) => {
+                let Value::Tuple(els) = value else {
+                    return Ok(false);
+                };
+                if els.len() != pats.len() {
+                    return Ok(false);
+                }
+                for (p, el) in pats.iter().zip(els.iter()) {
+                    if !self.match_pattern(p, el, scope)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Pattern::Or(pats) => {
+                for p in pats {
+                    if self.match_pattern(p, value, scope)? {
+                        return Ok(true);
+                    }
+                }
+                false
+            }
+        })
+    }
+
+    fn typed_try_statement(
+        &mut self,
+        code: &Rc<Code>,
+        body: &[Statement],
+        handlers: &[TypedHandler],
+        finally_body: &[Statement],
+        scope: &Rc<Scope>,
+    ) -> Result<Flow, Exception> {
+        let outcome = match crate::stack::guarded(|| self.nested(code, body, scope)) {
+            Ok(flow) => Ok(flow),
+            Err(exception) if exception.ends() => Err(exception),
+            Err(exception) => {
+                if let Some(h) = handlers
+                    .iter()
+                    .find(|h| typed_handler_matches(h, &exception))
+                {
+                    let inner = Scope::child(scope);
+                    if let Some(name) = &h.name {
+                        inner.define(name, exception.value.clone());
+                    }
+                    self.run_handler(&exception, code, &inner, |this, code, inner| {
+                        this.block(code, &h.body, inner)
+                    })
+                } else {
+                    Err(exception)
+                }
+            }
+        };
+        if finally_body.is_empty() || outcome.as_ref().is_err_and(Exception::ends) {
+            return outcome;
+        }
+        match self.nested(code, finally_body, scope)? {
+            Flow::Normal => outcome,
+            other => Ok(other),
+        }
     }
 
     fn try_statement(
@@ -411,4 +675,41 @@ impl Interpreter {
             other => self.host().matches(value, other),
         }
     }
+}
+
+/// Whether a [`TypedHandler`] catches `exception`.
+fn typed_handler_matches(handler: &TypedHandler, exception: &Exception) -> bool {
+    let Some(expected) = handler.exception_type else {
+        // Catch-all handler (`exception_type: None`).
+        return true;
+    };
+    if let Some(actual) = exception.value_type {
+        return actual == expected;
+    }
+    // Fallback when an unlowered or runtime exception carries no semantic tag:
+    // match conservatively by the runtime value's kind.
+    matches!(
+        (&exception.value, expected),
+        (Value::Bool(_), uast_semantic::ValueType::Boolean)
+            | (
+                Value::Int(_),
+                uast_semantic::ValueType::Integer
+                    | uast_semantic::ValueType::Fixed { .. }
+                    | uast_semantic::ValueType::Pointer,
+            )
+            | (
+                Value::Float(_),
+                uast_semantic::ValueType::Float
+                    | uast_semantic::ValueType::Float32
+                    | uast_semantic::ValueType::Float16
+                    | uast_semantic::ValueType::Float128,
+            )
+            | (
+                Value::Str(_),
+                uast_semantic::ValueType::String | uast_semantic::ValueType::Char
+            )
+            | (Value::Bytes(_), uast_semantic::ValueType::Bytes)
+            | (Value::None, uast_semantic::ValueType::Unit)
+            | (_, uast_semantic::ValueType::Dynamic)
+    )
 }

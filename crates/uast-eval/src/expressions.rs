@@ -1,11 +1,20 @@
 //! Evaluating expressions.
 
 use crate::callee::Callee;
+use crate::cell_value::CellValue;
+use crate::channel_value::ChannelValue;
+use crate::decimal_value::DecimalValue;
+use crate::handle_value::HandleValue;
+use crate::optional_value::OptionalValue;
+use crate::shared_ref::SharedRef;
+use crate::variant_value::VariantValue;
+use crate::weak_ref::WeakRef;
 use crate::{
     Arguments, Binding, Class, Code, ErrorKind, Exception, Fault, Flow, Interpreter, Map, Protocol,
     Scope, Traced, Value,
 };
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use uast_semantic::{
     Argument, BinaryOp, Expression, ExpressionKind as K, Literal, UnaryOp, ValueType,
@@ -259,6 +268,330 @@ impl Interpreter {
                 value
             }
             K::Bound { name } => Value::Bool(self.bound(name, scope)),
+            K::CheckedBinary {
+                op,
+                left,
+                right,
+                mode,
+                ..
+            } => {
+                let l = self.expression(code, left, scope)?;
+                let r = self.expression(code, right, scope)?;
+                let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        "checked binary arithmetic requires integer operands",
+                    ));
+                };
+                self.eval_fixed_checked_binary(*op, *mode, *a, *b, 128, true)?
+            }
+            K::CheckedUnary {
+                op, operand, mode, ..
+            } => {
+                let v = self.expression(code, operand, scope)?;
+                let Value::Int(a) = v else {
+                    return Err(self.error(
+                        ErrorKind::Type,
+                        "checked unary arithmetic requires an integer operand",
+                    ));
+                };
+                self.eval_fixed_checked_unary(*op, *mode, a, 128, true)?
+            }
+            K::Variant {
+                value_type,
+                variant,
+                fields,
+            } => {
+                let mut evaluated = Vec::with_capacity(fields.len());
+                for (name, expr) in fields {
+                    evaluated.push((name.clone(), self.expression(code, expr, scope)?));
+                }
+                Value::Opaque(Rc::new(VariantValue {
+                    value_type: *value_type,
+                    variant: variant.clone(),
+                    fields: evaluated,
+                }))
+            }
+            K::Some { value, .. } => {
+                let v = self.expression(code, value, scope)?;
+                Value::Opaque(Rc::new(OptionalValue(Some(v))))
+            }
+            K::None { .. } => Value::Opaque(Rc::new(OptionalValue(None))),
+            K::Closure {
+                function, captures, ..
+            } => {
+                let captured_scope = Scope::child(scope);
+                for cap in captures {
+                    let v = self.lookup(&cap.name, scope)?;
+                    captured_scope.define(&cap.name, v);
+                }
+                self.closure(code, function, &captured_scope)?
+            }
+            K::CallValue { callee, arguments } => {
+                let target = self.expression(code, callee, scope)?;
+                let positional = self.expressions(code, arguments, scope)?;
+                self.call(
+                    &target,
+                    Arguments {
+                        positional,
+                        keywords: vec![],
+                    },
+                )?
+            }
+            K::Share { value, .. } => {
+                let v = self.expression(code, value, scope)?;
+                Value::Opaque(Rc::new(SharedRef(Rc::new(RefCell::new(v)))))
+            }
+            K::CloneRef { reference } => {
+                let r = self.expression(code, reference, scope)?;
+                if let Value::Opaque(op) = &r {
+                    if let Some(s) = op.downcast_ref::<SharedRef>() {
+                        Value::Opaque(Rc::new(s.clone()))
+                    } else if let Some(w) = op.downcast_ref::<WeakRef>() {
+                        Value::Opaque(Rc::new(w.clone()))
+                    } else {
+                        r
+                    }
+                } else {
+                    r
+                }
+            }
+            K::Downgrade { reference, .. } => {
+                let r = self.expression(code, reference, scope)?;
+                let Value::Opaque(op) = &r else {
+                    return Err(
+                        self.error(ErrorKind::Type, "Downgrade requires a shared reference")
+                    );
+                };
+                let Some(shared) = op.downcast_ref::<SharedRef>() else {
+                    return Err(
+                        self.error(ErrorKind::Type, "Downgrade requires a shared reference")
+                    );
+                };
+                Value::Opaque(Rc::new(WeakRef(Rc::downgrade(&shared.0))))
+            }
+            K::Upgrade { reference, .. } => {
+                let r = self.expression(code, reference, scope)?;
+                let Value::Opaque(op) = &r else {
+                    return Err(self.error(ErrorKind::Type, "Upgrade requires a weak reference"));
+                };
+                let Some(weak) = op.downcast_ref::<WeakRef>() else {
+                    return Err(self.error(ErrorKind::Type, "Upgrade requires a weak reference"));
+                };
+                let upgraded = weak
+                    .0
+                    .upgrade()
+                    .map(|rc| Value::Opaque(Rc::new(SharedRef(rc))));
+                Value::Opaque(Rc::new(OptionalValue(upgraded)))
+            }
+            K::CellNew { value, .. } => {
+                let v = self.expression(code, value, scope)?;
+                Value::Opaque(Rc::new(CellValue(RefCell::new(v))))
+            }
+            K::CellGet { cell } => {
+                let c = self.expression(code, cell, scope)?;
+                let c = match &c {
+                    Value::Opaque(op) => {
+                        if let Some(s) = op.downcast_ref::<SharedRef>() {
+                            s.0.borrow().clone()
+                        } else {
+                            c
+                        }
+                    }
+                    _ => c,
+                };
+                let Value::Opaque(op) = &c else {
+                    return Err(self.error(ErrorKind::Type, "CellGet requires a Cell"));
+                };
+                let Some(cv) = op.downcast_ref::<CellValue>() else {
+                    return Err(self.error(ErrorKind::Type, "CellGet requires a Cell"));
+                };
+                cv.0.borrow().clone()
+            }
+            K::CellSet { cell, value } => {
+                let c = self.expression(code, cell, scope)?;
+                let v = self.expression(code, value, scope)?;
+                let c = match &c {
+                    Value::Opaque(op) => {
+                        if let Some(s) = op.downcast_ref::<SharedRef>() {
+                            s.0.borrow().clone()
+                        } else {
+                            c
+                        }
+                    }
+                    _ => c,
+                };
+                let Value::Opaque(op) = &c else {
+                    return Err(self.error(ErrorKind::Type, "CellSet requires a Cell"));
+                };
+                let Some(cv) = op.downcast_ref::<CellValue>() else {
+                    return Err(self.error(ErrorKind::Type, "CellSet requires a Cell"));
+                };
+                *cv.0.borrow_mut() = v;
+                Value::None
+            }
+            K::IsInstance { value, target } => {
+                let v = self.expression(code, value, scope)?;
+                Value::Bool(value_matches_semantic_type(code, &v, *target))
+            }
+            K::Downcast { value, target, .. } => {
+                let v = self.expression(code, value, scope)?;
+                let matched = value_matches_semantic_type(code, &v, *target).then_some(v);
+                Value::Opaque(Rc::new(OptionalValue(matched)))
+            }
+            K::Await { future } => {
+                // Eagerly evaluated future value passes directly through.
+                self.expression(code, future, scope)?
+            }
+            K::Yield { value } => {
+                let v = self.expression(code, value, scope)?;
+                self.suspend(v)?;
+                Value::None
+            }
+            K::Atomic { .. } | K::VolatileLoad { .. } => {
+                return Err(self.error(
+                    ErrorKind::Unsupported,
+                    "atomic and volatile memory operations require byte-addressed memory lowering",
+                ));
+            }
+            K::Spawn {
+                callee, arguments, ..
+            } => {
+                let target = self.expression(code, callee, scope)?;
+                let positional = self.expressions(code, arguments, scope)?;
+                let result = self.call(
+                    &target,
+                    Arguments {
+                        positional,
+                        keywords: vec![],
+                    },
+                )?;
+                Value::Opaque(Rc::new(HandleValue(RefCell::new(Some(result)))))
+            }
+            K::Join { handle } => {
+                let h = self.expression(code, handle, scope)?;
+                let Value::Opaque(op) = &h else {
+                    return Err(self.error(ErrorKind::Type, "Join requires a ThreadHandle"));
+                };
+                let Some(hv) = op.downcast_ref::<HandleValue>() else {
+                    return Err(self.error(ErrorKind::Type, "Join requires a ThreadHandle"));
+                };
+                hv.0.borrow_mut()
+                    .take()
+                    .ok_or_else(|| self.error(ErrorKind::Runtime, "thread handle already joined"))?
+            }
+            K::ChannelNew { value_type } => {
+                let capacity = match value_type {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match code.program().definition(*id) {
+                            Some(uast_semantic::TypeDefinition::Channel { capacity, .. }) => {
+                                *capacity
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                Value::Opaque(Rc::new(ChannelValue {
+                    queue: RefCell::new(VecDeque::new()),
+                    capacity,
+                }))
+            }
+            K::Send { channel, value } => {
+                let ch = self.expression(code, channel, scope)?;
+                let v = self.expression(code, value, scope)?;
+                let Value::Opaque(op) = &ch else {
+                    return Err(self.error(ErrorKind::Type, "Send requires a Channel"));
+                };
+                let Some(chan) = op.downcast_ref::<ChannelValue>() else {
+                    return Err(self.error(ErrorKind::Type, "Send requires a Channel"));
+                };
+                let full = chan
+                    .capacity
+                    .is_some_and(|cap| cap > 0 && chan.queue.borrow().len() as u64 >= cap);
+                if full {
+                    return Err(self.error(ErrorKind::Runtime, "channel is at capacity"));
+                }
+                chan.queue.borrow_mut().push_back(v);
+                Value::None
+            }
+            K::Receive { channel, .. } => {
+                let ch = self.expression(code, channel, scope)?;
+                let Value::Opaque(op) = &ch else {
+                    return Err(self.error(ErrorKind::Type, "Receive requires a Channel"));
+                };
+                let Some(chan) = op.downcast_ref::<ChannelValue>() else {
+                    return Err(self.error(ErrorKind::Type, "Receive requires a Channel"));
+                };
+                let item = chan.queue.borrow_mut().pop_front();
+                Value::Opaque(Rc::new(OptionalValue(item)))
+            }
+            K::TypedTuple { elements, .. } => {
+                Value::tuple(self.expressions(code, elements, scope)?)
+            }
+            K::TypedMap { entries, .. } => {
+                let mut map = Map::new();
+                for (k, v) in entries {
+                    let k = self.expression(code, k, scope)?;
+                    let v = self.expression(code, v, scope)?;
+                    self.map_entry(&mut map, k, v)?;
+                }
+                Value::map(map)
+            }
+            K::SetLiteral { elements, .. } => {
+                let mut map = Map::new();
+                for el in elements {
+                    let k = self.expression(code, el, scope)?;
+                    self.map_entry(&mut map, k, Value::Bool(true))?;
+                }
+                Value::map(map)
+            }
+            K::MapGet { map, key, .. } => {
+                let m = self.expression(code, map, scope)?;
+                let k = self.expression(code, key, scope)?;
+                let Value::Map(m) = m else {
+                    return Err(self.error(ErrorKind::Type, "MapGet requires a Mapping"));
+                };
+                let key = self.key_for(&k, &m.borrow())?;
+                let found = m
+                    .borrow()
+                    .get(&key)
+                    .map_err(|kind| self.error(kind, "invalid map key"))?;
+                Value::Opaque(Rc::new(OptionalValue(found)))
+            }
+            K::MapContains { container, key } => {
+                let c = self.expression(code, container, scope)?;
+                let k = self.expression(code, key, scope)?;
+                let Value::Map(m) = c else {
+                    return Err(
+                        self.error(ErrorKind::Type, "MapContains requires a Mapping or Set")
+                    );
+                };
+                let key = self.key_for(&k, &m.borrow())?;
+                let present = m
+                    .borrow()
+                    .get(&key)
+                    .map_err(|kind| self.error(kind, "invalid map key"))?
+                    .is_some();
+                Value::Bool(present)
+            }
+            K::ContainerLen { container, .. } => {
+                let c = self.expression(code, container, scope)?;
+                let len = match c {
+                    Value::Map(m) => m.borrow().len(),
+                    Value::List(l) => l.borrow().len(),
+                    Value::Tuple(t) => t.len(),
+                    Value::Str(s) => s.chars().count(),
+                    Value::Bytes(b) => b.len(),
+                    other => {
+                        return Err(self.error(
+                            ErrorKind::Type,
+                            &format!("no container length for {}", other.kind_name()),
+                        ));
+                    }
+                };
+                Value::Int(len as i128)
+            }
         })
     }
 
@@ -554,6 +887,10 @@ impl Interpreter {
         }))
     }
 
+    pub(crate) fn eval_literal(&mut self, literal: &Literal) -> Result<Value, Exception> {
+        self.literal(literal)
+    }
+
     fn literal(&mut self, literal: &Literal) -> Result<Value, Exception> {
         Ok(match literal {
             // An unsigned 128-bit value above the signed range is held as
@@ -583,6 +920,11 @@ impl Interpreter {
             Literal::Boolean(b) => Value::Bool(*b),
             Literal::String(s) => Value::str(s),
             Literal::Bytes(b) => Value::bytes(b),
+            Literal::Char(c) => Value::str(c.to_string()),
+            Literal::Decimal { value, scale, .. } => match DecimalValue::parse(value, *scale) {
+                Some(d) => Value::Opaque(Rc::new(d)),
+                None => return Err(self.error(ErrorKind::Value, &format!("the decimal {value}"))),
+            },
             Literal::Unit => Value::None,
         })
     }
@@ -614,6 +956,13 @@ impl Interpreter {
                 Some(i) => Value::Int(i),
                 None => return Err(self.error(ErrorKind::Overflow, "negation")),
             },
+            (UnaryOp::Negate, Value::Opaque(op)) if op.downcast_ref::<DecimalValue>().is_some() => {
+                let d = op.downcast_ref::<DecimalValue>().expect("checked");
+                match d.neg() {
+                    Some(neg) => Value::Opaque(Rc::new(neg)),
+                    None => return Err(self.error(ErrorKind::Overflow, "decimal negation")),
+                }
+            }
             (UnaryOp::Negate, Value::Bool(b)) => Value::Int(-i128::from(*b)),
             (UnaryOp::Negate, Value::Float(f)) => Value::Float(-f),
             (UnaryOp::BitNot, Value::Int(i)) => Value::Int(!i),
@@ -674,4 +1023,114 @@ pub fn parse_integer(text: &str) -> Option<i128> {
     }
     // Parsed with its sign, so the most negative value fits.
     i128::from_str_radix(&format!("{sign}{digits}"), radix).ok()
+}
+
+/// Runtime check for `IsInstance` and `Downcast` against a semantic [`ValueType`].
+fn value_matches_semantic_type(code: &Code, value: &Value, target: ValueType) -> bool {
+    match target {
+        ValueType::Dynamic => true,
+        ValueType::Never => false,
+        ValueType::Unit => matches!(value, Value::None),
+        ValueType::Boolean => matches!(value, Value::Bool(_)),
+        ValueType::Integer | ValueType::Pointer => matches!(value, Value::Int(_)),
+        ValueType::Fixed { bits, signedness } => match value {
+            Value::Int(n) => {
+                if signedness == uast_semantic::Signedness::Signed {
+                    if bits >= 128 {
+                        true
+                    } else {
+                        let min = -(1i128 << (bits - 1));
+                        let max = (1i128 << (bits - 1)) - 1;
+                        *n >= min && *n <= max
+                    }
+                } else if bits >= 128 {
+                    true
+                } else {
+                    let max = (1i128 << bits) - 1;
+                    *n >= 0 && *n <= max
+                }
+            }
+            _ => false,
+        },
+        ValueType::Float | ValueType::Float32 | ValueType::Float16 | ValueType::Float128 => {
+            matches!(value, Value::Float(_))
+        }
+        ValueType::String => matches!(value, Value::Str(_)),
+        ValueType::Char => matches!(value, Value::Str(s) if s.chars().count() == 1),
+        ValueType::Bytes => matches!(value, Value::Bytes(_)),
+        ValueType::Decimal { .. } => {
+            matches!(value, Value::Opaque(op) if op.downcast_ref::<DecimalValue>().is_some())
+        }
+        ValueType::Aggregate(id) | ValueType::Reference(id) => {
+            let Some(def) = code.program().definition(id) else {
+                return false;
+            };
+            match def {
+                uast_semantic::TypeDefinition::Enum { .. } => matches!(
+                    value,
+                    Value::Opaque(op)
+                        if op
+                            .downcast_ref::<VariantValue>()
+                            .is_some_and(|vv| vv.value_type == target)
+                ),
+                uast_semantic::TypeDefinition::Optional { .. } => matches!(
+                    value,
+                    Value::Opaque(op) if op.downcast_ref::<OptionalValue>().is_some()
+                ),
+                uast_semantic::TypeDefinition::Tuple { elements } => match value {
+                    Value::Tuple(els) => {
+                        els.len() == elements.len()
+                            && els
+                                .iter()
+                                .zip(elements.iter())
+                                .all(|(v, ty)| value_matches_semantic_type(code, v, *ty))
+                    }
+                    _ => false,
+                },
+                uast_semantic::TypeDefinition::Mapping { .. }
+                | uast_semantic::TypeDefinition::Set { .. } => matches!(value, Value::Map(_)),
+                uast_semantic::TypeDefinition::List { .. } => matches!(value, Value::List(_)),
+                uast_semantic::TypeDefinition::Cell { .. } => matches!(
+                    value,
+                    Value::Opaque(op) if op.downcast_ref::<CellValue>().is_some()
+                ),
+                uast_semantic::TypeDefinition::Channel { .. } => matches!(
+                    value,
+                    Value::Opaque(op) if op.downcast_ref::<ChannelValue>().is_some()
+                ),
+                uast_semantic::TypeDefinition::ThreadHandle { .. } => matches!(
+                    value,
+                    Value::Opaque(op) if op.downcast_ref::<HandleValue>().is_some()
+                ),
+                uast_semantic::TypeDefinition::Access { hold, .. } => match hold {
+                    uast_semantic::Hold::Shared { .. } => matches!(
+                        value,
+                        Value::Opaque(op) if op.downcast_ref::<SharedRef>().is_some()
+                    ),
+                    uast_semantic::Hold::Weak { .. } => matches!(
+                        value,
+                        Value::Opaque(op) if op.downcast_ref::<WeakRef>().is_some()
+                    ),
+                    _ => matches!(value, Value::Int(_) | Value::Object(_)),
+                },
+                uast_semantic::TypeDefinition::Function { .. } => {
+                    matches!(value, Value::Function(_) | Value::Native(_))
+                }
+                uast_semantic::TypeDefinition::Generator { .. } => matches!(
+                    value,
+                    Value::Opaque(op) if op.downcast_ref::<crate::Generator>().is_some()
+                ),
+                uast_semantic::TypeDefinition::Record { .. }
+                | uast_semantic::TypeDefinition::Array { .. }
+                | uast_semantic::TypeDefinition::Interface { .. } => {
+                    matches!(value, Value::Int(_) | Value::Object(_))
+                }
+                _ => false,
+            }
+        }
+        ValueType::Vector { .. }
+        | ValueType::FloatVector { .. }
+        | ValueType::Complex { .. }
+        | ValueType::TypeParam(_) => false,
+    }
 }

@@ -1,12 +1,16 @@
 use crate::{ErrorKind, Scope, Value};
 use std::fmt;
 use std::rc::Rc;
+use uast_semantic::ValueType;
 
 /// A raised exception, unwinding until a handler takes it.
 #[derive(Clone)]
 pub struct Exception {
     /// What the program raised, or what the host made of an evaluator error.
     pub value: Value,
+    /// The semantic type of a typed exception ([`uast_semantic::Statement::TypedRaise`]),
+    /// when known.
+    pub value_type: Option<ValueType>,
     /// The kind, when the evaluator or a host function raised it.
     pub kind: Option<ErrorKind>,
     /// A description for whoever runs the program.
@@ -26,6 +30,20 @@ impl Exception {
         let message = format!("{value:?}");
         Self {
             value,
+            value_type: None,
+            kind: None,
+            message,
+            trace: vec![],
+            open: true,
+        }
+    }
+
+    /// A typed exception the program raised with a known semantic type.
+    pub fn raised_typed(value: Value, value_type: ValueType) -> Self {
+        let message = format!("{value:?}");
+        Self {
+            value,
+            value_type: Some(value_type),
             kind: None,
             message,
             trace: vec![],
@@ -39,6 +57,7 @@ impl Exception {
     pub fn ended(status: i128) -> Self {
         Self {
             value: Value::Int(status),
+            value_type: None,
             kind: Some(ErrorKind::Ended),
             message: format!("ended with status {status}"),
             trace: vec![],

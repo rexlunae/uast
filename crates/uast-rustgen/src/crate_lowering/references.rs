@@ -85,7 +85,38 @@ fn calls(e: &Expression) -> bool {
         | K::Namespace { .. }
         | K::Class { .. }
         | K::Bound { .. }
-        | K::Assign { .. } => true,
+        | K::Assign { .. }
+        | K::CheckedBinary { .. }
+        | K::CheckedUnary { .. }
+        | K::Variant { .. }
+        | K::Some { .. }
+        | K::None { .. }
+        | K::Closure { .. }
+        | K::CallValue { .. }
+        | K::Share { .. }
+        | K::CloneRef { .. }
+        | K::Downgrade { .. }
+        | K::Upgrade { .. }
+        | K::CellNew { .. }
+        | K::CellGet { .. }
+        | K::CellSet { .. }
+        | K::IsInstance { .. }
+        | K::Downcast { .. }
+        | K::Await { .. }
+        | K::Yield { .. }
+        | K::Atomic { .. }
+        | K::VolatileLoad { .. }
+        | K::Spawn { .. }
+        | K::Join { .. }
+        | K::ChannelNew { .. }
+        | K::Send { .. }
+        | K::Receive { .. }
+        | K::TypedTuple { .. }
+        | K::TypedMap { .. }
+        | K::SetLiteral { .. }
+        | K::MapGet { .. }
+        | K::MapContains { .. }
+        | K::ContainerLen { .. } => true,
         K::Address(place)
         | K::Measure { place, .. }
         | K::Count { place, .. }
@@ -93,7 +124,7 @@ fn calls(e: &Expression) -> bool {
         | K::Move { place }
         | K::Borrow { place, .. } => place.path.iter().any(|step| match step {
             Projection::Index(index) => calls(index),
-            Projection::Field(_) | Projection::Target => false,
+            Projection::Field(_) | Projection::Target | Projection::TupleIndex(_) => false,
         }),
     }
 }
@@ -240,6 +271,101 @@ impl Lowerer<'_> {
                     owner
                 }
             }
+            TypeDefinition::Access {
+                target,
+                hold: uast_semantic::Hold::Shared { atomic },
+                nullable,
+            } => {
+                let ptr = if *atomic {
+                    scoped_type(&["std", "sync", "Arc"])
+                } else {
+                    scoped_type(&["std", "rc", "Rc"])
+                };
+                let wrapped = S::node(
+                    "generic_type",
+                    vec![
+                        ptr.at("type"),
+                        S::node(
+                            "type_arguments",
+                            vec![tok("<"), self.ty(*target)?, tok(">")],
+                        )
+                        .at("type_arguments"),
+                    ],
+                );
+                if *nullable {
+                    S::node(
+                        "generic_type",
+                        vec![
+                            S::leaf("type_identifier", "Option").at("type"),
+                            S::node("type_arguments", vec![tok("<"), wrapped, tok(">")])
+                                .at("type_arguments"),
+                        ],
+                    )
+                } else {
+                    wrapped
+                }
+            }
+            TypeDefinition::Access {
+                target,
+                hold: uast_semantic::Hold::Weak { atomic },
+                nullable,
+            } => {
+                let ptr = if *atomic {
+                    scoped_type(&["std", "sync", "Weak"])
+                } else {
+                    scoped_type(&["std", "rc", "Weak"])
+                };
+                let wrapped = S::node(
+                    "generic_type",
+                    vec![
+                        ptr.at("type"),
+                        S::node(
+                            "type_arguments",
+                            vec![tok("<"), self.ty(*target)?, tok(">")],
+                        )
+                        .at("type_arguments"),
+                    ],
+                );
+                if *nullable {
+                    S::node(
+                        "generic_type",
+                        vec![
+                            S::leaf("type_identifier", "Option").at("type"),
+                            S::node("type_arguments", vec![tok("<"), wrapped, tok(">")])
+                                .at("type_arguments"),
+                        ],
+                    )
+                } else {
+                    wrapped
+                }
+            }
+            TypeDefinition::Access {
+                target,
+                hold: uast_semantic::Hold::Managed,
+                nullable,
+            } => {
+                let wrapped = shared(self.ty(*target)?);
+                if *nullable {
+                    S::node(
+                        "generic_type",
+                        vec![
+                            S::leaf("type_identifier", "Option").at("type"),
+                            S::node("type_arguments", vec![tok("<"), wrapped, tok(">")])
+                                .at("type_arguments"),
+                        ],
+                    )
+                } else {
+                    wrapped
+                }
+            }
+            TypeDefinition::Mapping { .. }
+            | TypeDefinition::Set { .. }
+            | TypeDefinition::Function { .. }
+            | TypeDefinition::Future { .. }
+            | TypeDefinition::Generator { .. }
+            | TypeDefinition::Channel { .. }
+            | TypeDefinition::ThreadHandle { .. }
+            | TypeDefinition::GenericInstance { .. } => self.ty(ValueType::Aggregate(id))?,
             _ => bail!("type {} is not an object or a list", id.0),
         })
     }
@@ -471,6 +597,18 @@ impl Lowerer<'_> {
                     Some(element) => (element, false),
                     None => (self.element_type(ty)?.0, false),
                 },
+                Projection::TupleIndex(idx) => {
+                    let ValueType::Aggregate(tid) = ty else {
+                        bail!("tuple index on non-tuple {ty:?}");
+                    };
+                    let TypeDefinition::Tuple { elements } = self.definition(tid)? else {
+                        bail!("tuple index on non-tuple {ty:?}");
+                    };
+                    (
+                        *elements.get(*idx).context("tuple index out of range")?,
+                        false,
+                    )
+                }
             };
             steps.push((ty, union));
             ty = next;
@@ -518,6 +656,13 @@ impl Lowerer<'_> {
                         Projection::Target => K::Target {
                             reference: Box::new(reach),
                         },
+                        Projection::TupleIndex(idx) => K::Index {
+                            value: Box::new(reach),
+                            index: Box::new(Expression::new(
+                                K::Literal(Literal::Integer(idx.to_string())),
+                                uast_core::Span::EMPTY,
+                            )),
+                        },
                     },
                     uast_core::Span::EMPTY,
                 );
@@ -533,6 +678,7 @@ impl Lowerer<'_> {
             target = match step {
                 Projection::Target => bail!("a shared object is not reached through a borrow"),
                 Projection::Field(field) => field_access(target, self.names.identifier(field)?),
+                Projection::TupleIndex(idx) => field_access(target, idx.to_string()),
                 Projection::Index(index) => {
                     // The object is borrowed mutably before the index is
                     // computed, so an index that reads anything is computed first.

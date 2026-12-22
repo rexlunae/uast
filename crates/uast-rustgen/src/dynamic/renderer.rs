@@ -482,6 +482,16 @@ impl<'p> Renderer<'p> {
                                         None,
                                     ),
                                 ),
+                                Projection::TupleIndex(idx) => fallible(
+                                    i(
+                                        "index",
+                                        vec![
+                                            reference(id("target")),
+                                            reference(made("Int", int(*idx as i128))),
+                                        ],
+                                    ),
+                                    None,
+                                ),
                             };
                             steps.push(let_("target", part));
                         }
@@ -512,6 +522,11 @@ impl<'p> Renderer<'p> {
                                     None,
                                 )));
                             }
+                            Projection::TupleIndex(_) => steps.push(statement(failure(
+                                "Type",
+                                "tuples are immutable in dynamic runtime rendering",
+                                None,
+                            ))),
                         }
                     }
                 }
@@ -743,6 +758,20 @@ impl<'p> Renderer<'p> {
                         None,
                     )),
                 ])));
+            }
+            Statement::Match { .. }
+            | Statement::Defer { .. }
+            | Statement::TypedTry { .. }
+            | Statement::TypedRaise { .. }
+            | Statement::VolatileStore { .. }
+            | Statement::Fence { .. }
+            | Statement::MapInsert { .. }
+            | Statement::SetInsert { .. }
+            | Statement::ContainerRemove { .. }
+            | Statement::Select { .. } => {
+                out.push(unsupported(
+                    "typed semantic statement is compiled via crate lowering, not dynamic runtime",
+                ));
             }
         }
         Ok(())
@@ -1127,7 +1156,15 @@ impl<'p> Renderer<'p> {
                     ValueType::Fixed { .. }
                     | ValueType::Vector { .. }
                     | ValueType::Aggregate(_)
-                    | ValueType::Reference(_) => {
+                    | ValueType::Reference(_)
+                    | ValueType::Char
+                    | ValueType::Never
+                    | ValueType::Float16
+                    | ValueType::Float128
+                    | ValueType::Decimal { .. }
+                    | ValueType::Complex { .. }
+                    | ValueType::FloatVector { .. }
+                    | ValueType::TypeParam(_) => {
                         bail!("a conversion to {to:?} has no rendering over the runtime")
                     }
                 };
@@ -1367,6 +1404,41 @@ impl<'p> Renderer<'p> {
                 id("value")
             }
             K::Bound { name } => made("Bool", i("bound", vec![string(name), scope()])),
+            K::CheckedBinary { .. }
+            | K::CheckedUnary { .. }
+            | K::Variant { .. }
+            | K::Some { .. }
+            | K::None { .. }
+            | K::Closure { .. }
+            | K::CallValue { .. }
+            | K::Share { .. }
+            | K::CloneRef { .. }
+            | K::Downgrade { .. }
+            | K::Upgrade { .. }
+            | K::CellNew { .. }
+            | K::CellGet { .. }
+            | K::CellSet { .. }
+            | K::IsInstance { .. }
+            | K::Downcast { .. }
+            | K::Await { .. }
+            | K::Yield { .. }
+            | K::Atomic { .. }
+            | K::VolatileLoad { .. }
+            | K::Spawn { .. }
+            | K::Join { .. }
+            | K::ChannelNew { .. }
+            | K::Send { .. }
+            | K::Receive { .. }
+            | K::TypedTuple { .. }
+            | K::TypedMap { .. }
+            | K::SetLiteral { .. }
+            | K::MapGet { .. }
+            | K::MapContains { .. }
+            | K::ContainerLen { .. } => {
+                bail!(
+                    "typed semantic expression is compiled via crate lowering, not dynamic runtime"
+                )
+            }
         };
         Ok(if steps.is_empty() {
             gives

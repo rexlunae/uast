@@ -12,6 +12,7 @@ and frozen deliberately (see [0001 §13](0001-universal-ast-specification.md)).
 | [0004](0004-stream-node-protocol.md) | Stream node protocol | Draft — under review | uast |
 | [0005](0005-references-text-and-types-with-methods.md) | References, text and types with methods in the semantic layer | Draft — tranche 1 implemented | uast |
 | [0006](0006-cxx-standard-library-as-rust-std.md) | The C++ standard library as Rust's | Draft — tranche 1 implemented | uast |
+| [0007](0007-universal-programming-semantics.md) | Universal programming semantics in `uast-semantic` | Draft — implemented | uast |
 | [Dialect registry](dialect-registry.md) | Assigned dialect ids | live | uast |
 
 0001 and 0002 are uast-owned and freeze the uast ABI. 0003 is developed with

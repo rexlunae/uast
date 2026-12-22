@@ -1,4 +1,6 @@
-use crate::{Expression, Handler, Place, ValueType};
+use crate::{
+    Expression, Handler, MatchArm, MemoryOrdering, Place, SelectArm, TypedHandler, ValueType,
+};
 use serde::{Deserialize, Serialize};
 use uast_core::{ByteOrder, Span};
 
@@ -119,5 +121,61 @@ pub enum Statement {
     /// stays where it was, so assigning it binds it there again.
     Unbind {
         name: String,
+    },
+    /// Structured pattern matching / `switch` over `scrutinee`.
+    Match {
+        scrutinee: Expression,
+        arms: Vec<MatchArm>,
+    },
+    /// Runs `body` in LIFO order on every exit from the enclosing lexical block
+    /// (normal completion, `Return`, `Break`, `Continue`, or unwind).
+    Defer {
+        body: Vec<Statement>,
+    },
+    /// Statically typed exception handling with typed `handlers` and optional
+    /// `finally_body`.
+    TypedTry {
+        body: Vec<Statement>,
+        handlers: Vec<TypedHandler>,
+        #[serde(default)]
+        finally_body: Vec<Statement>,
+    },
+    /// Raises a statically typed exception `value`, unwinding enclosing scopes
+    /// (running `Defer` blocks and `Finalizer`s).
+    TypedRaise {
+        value: Expression,
+    },
+    /// Side-effecting volatile memory write (never eliminated or reordered).
+    VolatileStore {
+        address: Expression,
+        value: Expression,
+        order: Option<ByteOrder>,
+    },
+    /// Hardware/compiler atomic memory fence (`atomic_thread_fence`).
+    Fence {
+        ordering: MemoryOrdering,
+    },
+    /// Inserts or updates `(key, value)` in a typed [`Mapping`](crate::TypeDefinition::Mapping).
+    MapInsert {
+        map: Expression,
+        key: Expression,
+        value: Expression,
+    },
+    /// Inserts `value` into a typed [`Set`](crate::TypeDefinition::Set).
+    SetInsert {
+        set: Expression,
+        value: Expression,
+    },
+    /// Removes `key` from a typed [`Mapping`](crate::TypeDefinition::Mapping) or
+    /// [`Set`](crate::TypeDefinition::Set).
+    ContainerRemove {
+        container: Expression,
+        key: Expression,
+    },
+    /// Concurrent multi-channel select (Go `select`, `tokio::select!`).
+    Select {
+        arms: Vec<SelectArm>,
+        #[serde(default)]
+        default_body: Option<Vec<Statement>>,
     },
 }

@@ -109,7 +109,38 @@ fn collect(expression: &Expression, address: bool, out: &mut HashMap<String, Vec
         | ExpressionKind::Namespace { .. }
         | ExpressionKind::Class { .. }
         | ExpressionKind::Bound { .. }
-        | ExpressionKind::Assign { .. } => {
+        | ExpressionKind::Assign { .. }
+        | ExpressionKind::CheckedBinary { .. }
+        | ExpressionKind::CheckedUnary { .. }
+        | ExpressionKind::Variant { .. }
+        | ExpressionKind::Some { .. }
+        | ExpressionKind::None { .. }
+        | ExpressionKind::Closure { .. }
+        | ExpressionKind::CallValue { .. }
+        | ExpressionKind::Share { .. }
+        | ExpressionKind::CloneRef { .. }
+        | ExpressionKind::Downgrade { .. }
+        | ExpressionKind::Upgrade { .. }
+        | ExpressionKind::CellNew { .. }
+        | ExpressionKind::CellGet { .. }
+        | ExpressionKind::CellSet { .. }
+        | ExpressionKind::IsInstance { .. }
+        | ExpressionKind::Downcast { .. }
+        | ExpressionKind::Await { .. }
+        | ExpressionKind::Yield { .. }
+        | ExpressionKind::Atomic { .. }
+        | ExpressionKind::VolatileLoad { .. }
+        | ExpressionKind::Spawn { .. }
+        | ExpressionKind::Join { .. }
+        | ExpressionKind::ChannelNew { .. }
+        | ExpressionKind::Send { .. }
+        | ExpressionKind::Receive { .. }
+        | ExpressionKind::TypedTuple { .. }
+        | ExpressionKind::TypedMap { .. }
+        | ExpressionKind::SetLiteral { .. }
+        | ExpressionKind::MapGet { .. }
+        | ExpressionKind::MapContains { .. }
+        | ExpressionKind::ContainerLen { .. } => {
             // Bodies with these are not retyped; what they read is read whole.
             let mut names = std::collections::BTreeSet::new();
             crate::names::reads(expression, &mut names);
@@ -507,7 +538,38 @@ impl Retyper {
             | ExpressionKind::Namespace { .. }
             | ExpressionKind::Class { .. }
             | ExpressionKind::Bound { .. }
-            | ExpressionKind::Assign { .. } => {}
+            | ExpressionKind::Assign { .. }
+            | ExpressionKind::CheckedBinary { .. }
+            | ExpressionKind::CheckedUnary { .. }
+            | ExpressionKind::Variant { .. }
+            | ExpressionKind::Some { .. }
+            | ExpressionKind::None { .. }
+            | ExpressionKind::Closure { .. }
+            | ExpressionKind::CallValue { .. }
+            | ExpressionKind::Share { .. }
+            | ExpressionKind::CloneRef { .. }
+            | ExpressionKind::Downgrade { .. }
+            | ExpressionKind::Upgrade { .. }
+            | ExpressionKind::CellNew { .. }
+            | ExpressionKind::CellGet { .. }
+            | ExpressionKind::CellSet { .. }
+            | ExpressionKind::IsInstance { .. }
+            | ExpressionKind::Downcast { .. }
+            | ExpressionKind::Await { .. }
+            | ExpressionKind::Yield { .. }
+            | ExpressionKind::Atomic { .. }
+            | ExpressionKind::VolatileLoad { .. }
+            | ExpressionKind::Spawn { .. }
+            | ExpressionKind::Join { .. }
+            | ExpressionKind::ChannelNew { .. }
+            | ExpressionKind::Send { .. }
+            | ExpressionKind::Receive { .. }
+            | ExpressionKind::TypedTuple { .. }
+            | ExpressionKind::TypedMap { .. }
+            | ExpressionKind::SetLiteral { .. }
+            | ExpressionKind::MapGet { .. }
+            | ExpressionKind::MapContains { .. }
+            | ExpressionKind::ContainerLen { .. } => {}
         }
     }
 }

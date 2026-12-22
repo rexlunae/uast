@@ -104,7 +104,38 @@ impl Printer {
             | ExpressionKind::Borrow { .. }
             | ExpressionKind::New { .. }
             | ExpressionKind::Sequence { .. }
-            | ExpressionKind::Length { .. } => format!("{:?}", expression.kind),
+            | ExpressionKind::Length { .. }
+            | ExpressionKind::CheckedBinary { .. }
+            | ExpressionKind::CheckedUnary { .. }
+            | ExpressionKind::Variant { .. }
+            | ExpressionKind::Some { .. }
+            | ExpressionKind::None { .. }
+            | ExpressionKind::Closure { .. }
+            | ExpressionKind::CallValue { .. }
+            | ExpressionKind::Share { .. }
+            | ExpressionKind::CloneRef { .. }
+            | ExpressionKind::Downgrade { .. }
+            | ExpressionKind::Upgrade { .. }
+            | ExpressionKind::CellNew { .. }
+            | ExpressionKind::CellGet { .. }
+            | ExpressionKind::CellSet { .. }
+            | ExpressionKind::IsInstance { .. }
+            | ExpressionKind::Downcast { .. }
+            | ExpressionKind::Await { .. }
+            | ExpressionKind::Yield { .. }
+            | ExpressionKind::Atomic { .. }
+            | ExpressionKind::VolatileLoad { .. }
+            | ExpressionKind::Spawn { .. }
+            | ExpressionKind::Join { .. }
+            | ExpressionKind::ChannelNew { .. }
+            | ExpressionKind::Send { .. }
+            | ExpressionKind::Receive { .. }
+            | ExpressionKind::TypedTuple { .. }
+            | ExpressionKind::TypedMap { .. }
+            | ExpressionKind::SetLiteral { .. }
+            | ExpressionKind::MapGet { .. }
+            | ExpressionKind::MapContains { .. }
+            | ExpressionKind::ContainerLen { .. } => format!("{:?}", expression.kind),
             ExpressionKind::Literal(literal) => match literal {
                 Literal::Fixed { value, .. } | Literal::Integer(value) => value.clone(),
                 Literal::Boolean(value) => value.to_string(),
@@ -242,6 +273,7 @@ impl Printer {
                 Statement::Label { name } => {
                     self.line(depth.saturating_sub(1), &format!("{name}:"))
                 }
+                other => self.line(depth, &format!("{other:?}")),
             }
         }
     }

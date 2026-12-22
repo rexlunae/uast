@@ -51,7 +51,7 @@ pub(super) fn alone(s: &Statement) -> usize {
         } => of_expression(value),
         Statement::Set { place, value, .. } => {
             let path = place.path.iter().map(|step| match step {
-                Projection::Field(_) | Projection::Target => 1,
+                Projection::Field(_) | Projection::Target | Projection::TupleIndex(_) => 1,
                 Projection::Index(index) => of_expression(index),
             });
             of_expression(value) + path.sum::<usize>()
@@ -67,12 +67,30 @@ pub(super) fn alone(s: &Statement) -> usize {
         Statement::Print { values } => values.iter().map(of_expression).sum(),
         Statement::Raise { value } => value.iter().map(of_expression).sum(),
         Statement::Store { .. }
+        | Statement::VolatileStore { .. }
+        | Statement::Fence { .. }
         | Statement::Break { .. }
         | Statement::Continue { .. }
         | Statement::Goto { .. }
         | Statement::Label { .. }
         | Statement::Try { .. }
+        | Statement::TypedTry { .. }
+        | Statement::Defer { .. }
         | Statement::Unbind { .. } => 0,
+        Statement::Match { scrutinee, .. } => of_expression(scrutinee),
+        Statement::TypedRaise { value } => of_expression(value),
+        Statement::MapInsert { map, key, value } => {
+            of_expression(map) + of_expression(key) + of_expression(value)
+        }
+        Statement::SetInsert { set: a, value: b }
+        | Statement::ContainerRemove {
+            container: a,
+            key: b,
+        } => of_expression(a) + of_expression(b),
+        Statement::Select { arms, .. } => arms
+            .iter()
+            .map(|a| of_expression(&a.channel) + a.send_value.as_ref().map_or(0, of_expression))
+            .sum(),
     }
 }
 
@@ -184,6 +202,77 @@ pub(crate) fn each_part(e: &Expression, visit: &mut dyn FnMut(&Expression)) {
         K::Class { bases, members, .. } => {
             bases.iter().for_each(&mut *visit);
             visit(members);
+        }
+        K::None { .. } | K::Closure { .. } | K::ChannelNew { .. } => {}
+        K::CheckedBinary { left, right, .. } => {
+            visit(left);
+            visit(right);
+        }
+        K::CheckedUnary { operand: value, .. }
+        | K::Some { value, .. }
+        | K::Share { value, .. }
+        | K::CloneRef { reference: value }
+        | K::Downgrade {
+            reference: value, ..
+        }
+        | K::Upgrade {
+            reference: value, ..
+        }
+        | K::CellNew { value, .. }
+        | K::CellGet { cell: value }
+        | K::IsInstance { value, .. }
+        | K::Downcast { value, .. }
+        | K::Await { future: value }
+        | K::Yield { value }
+        | K::VolatileLoad { address: value, .. }
+        | K::Join { handle: value }
+        | K::Receive { channel: value, .. }
+        | K::ContainerLen {
+            container: value, ..
+        } => visit(value),
+        K::Variant { fields, .. } => fields.iter().for_each(|(_, v)| visit(v)),
+        K::CallValue { callee, arguments }
+        | K::Spawn {
+            callee, arguments, ..
+        } => {
+            visit(callee);
+            arguments.iter().for_each(visit);
+        }
+        K::CellSet { cell: a, value: b }
+        | K::Send {
+            channel: a,
+            value: b,
+        }
+        | K::MapGet { map: a, key: b, .. }
+        | K::MapContains {
+            container: a,
+            key: b,
+        } => {
+            visit(a);
+            visit(b);
+        }
+        K::Atomic {
+            address,
+            value,
+            expected,
+            ..
+        } => {
+            visit(address);
+            if let Some(v) = value {
+                visit(v);
+            }
+            if let Some(exp) = expected {
+                visit(exp);
+            }
+        }
+        K::TypedTuple { elements, .. } | K::SetLiteral { elements, .. } => {
+            elements.iter().for_each(visit)
+        }
+        K::TypedMap { entries, .. } => {
+            for (k, v) in entries {
+                visit(k);
+                visit(v);
+            }
         }
     }
 }

@@ -121,7 +121,59 @@ pub(crate) fn each_expression(body: &[Statement], visit: &mut dyn FnMut(&Express
                 each_expression(else_body, visit);
                 each_expression(finally_body, visit);
             }
-            Statement::Break { .. }
+            Statement::Match { scrutinee, arms } => {
+                each_inside(scrutinee, visit);
+                for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        each_inside(g, visit);
+                    }
+                    each_expression(&arm.body, visit);
+                }
+            }
+            Statement::Defer { body } => each_expression(body, visit),
+            Statement::TypedTry {
+                body,
+                handlers,
+                finally_body,
+            } => {
+                each_expression(body, visit);
+                for h in handlers {
+                    each_expression(&h.body, visit);
+                }
+                each_expression(finally_body, visit);
+            }
+            Statement::TypedRaise { value } => each_inside(value, visit),
+            Statement::VolatileStore { address, value, .. }
+            | Statement::SetInsert {
+                set: address,
+                value,
+            }
+            | Statement::ContainerRemove {
+                container: address,
+                key: value,
+            } => {
+                each_inside(address, visit);
+                each_inside(value, visit);
+            }
+            Statement::MapInsert { map, key, value } => {
+                each_inside(map, visit);
+                each_inside(key, visit);
+                each_inside(value, visit);
+            }
+            Statement::Select { arms, default_body } => {
+                for arm in arms {
+                    each_inside(&arm.channel, visit);
+                    if let Some(v) = &arm.send_value {
+                        each_inside(v, visit);
+                    }
+                    each_expression(&arm.body, visit);
+                }
+                if let Some(d) = default_body {
+                    each_expression(d, visit);
+                }
+            }
+            Statement::Fence { .. }
+            | Statement::Break { .. }
             | Statement::Continue { .. }
             | Statement::Goto { .. }
             | Statement::Label { .. }

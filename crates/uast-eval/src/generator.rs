@@ -266,6 +266,50 @@ impl Interpreter {
         })))
     }
 
+    /// A generator running an already-bound closure body when first resumed.
+    pub(crate) fn generator_closure(
+        &mut self,
+        closure: Rc<crate::Closure>,
+        scope: Rc<crate::Scope>,
+        name: &str,
+    ) -> Result<Value, Exception> {
+        let stack = take_stack().map_err(|e| {
+            self.error(
+                ErrorKind::Runtime,
+                &format!("cannot make a generator's stack: {e}"),
+            )
+        })?;
+        let limit = stack.limit().get();
+        let body = Coroutine::with_stack(stack, move |yielder, (interpreter, first): Input| {
+            // SAFETY: the interpreter resuming the body is borrowed for as
+            // long as the body runs, and the body runs only inside resume.
+            let interpreter = unsafe { &mut *interpreter };
+            let Some(generator) = interpreter.running.last() else {
+                return Err(interpreter.error(
+                    ErrorKind::Runtime,
+                    "a generator's body was run by nothing resuming it",
+                ));
+            };
+            generator.yielder.set(yielder);
+            match first {
+                Resume::Throw(e) => Err(e),
+                Resume::Send(_) => interpreter.run_bound_closure(&closure, &scope),
+            }
+        });
+        Ok(Value::Opaque(Rc::new(Generator {
+            body: RefCell::new(Some(body)),
+            yielder: Cell::new(std::ptr::null()),
+            started: Cell::new(false),
+            handling: RefCell::new(vec![]),
+            calls: RefCell::new(vec![]),
+            limit: Cell::new(Some(limit)),
+            aside: RefCell::new(vec![]),
+            function: RefCell::new(None),
+            loops: RefCell::new(vec![]),
+            name: name.to_string(),
+        })))
+    }
+
     /// Runs `generator` until it gives its next value or finishes. One that
     /// has finished returns `None` again, or raises what is thrown in.
     pub fn resume(

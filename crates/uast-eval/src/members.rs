@@ -1016,6 +1016,18 @@ impl Interpreter {
                     self.index(&target, &index)?
                 }
                 Projection::Target => return Err(self.no_memory()),
+                Projection::TupleIndex(idx) => match &target {
+                    Value::Tuple(els) => els
+                        .get(*idx)
+                        .cloned()
+                        .ok_or_else(|| self.error(ErrorKind::Index, "tuple index out of range"))?,
+                    other => {
+                        return Err(self.error(
+                            ErrorKind::Type,
+                            &format!("cannot tuple-index a {}", other.kind_name()),
+                        ));
+                    }
+                },
             };
         }
         match last {
@@ -1025,6 +1037,26 @@ impl Interpreter {
                 self.set_index(&target, &index, value)
             }
             Projection::Target => Err(self.no_memory()),
+            Projection::TupleIndex(idx) => match &target {
+                Value::Tuple(els) if *idx < els.len() => {
+                    let mut updated = els.to_vec();
+                    updated[*idx] = value;
+                    if path.is_empty() {
+                        scope.bind(&place.root, Value::tuple(updated));
+                        Ok(())
+                    } else {
+                        Err(self.error(
+                            ErrorKind::Type,
+                            "nested tuple element mutation requires mutable storage",
+                        ))
+                    }
+                }
+                Value::Tuple(_) => Err(self.error(ErrorKind::Index, "tuple index out of range")),
+                other => Err(self.error(
+                    ErrorKind::Type,
+                    &format!("cannot tuple-index a {}", other.kind_name()),
+                )),
+            },
         }
     }
 
@@ -1302,6 +1334,13 @@ impl Interpreter {
                     format!("{f:.1}")
                 } else {
                     format!("{f}")
+                }
+            }
+            Value::Opaque(op) => {
+                if let Some(d) = op.downcast_ref::<crate::decimal_value::DecimalValue>() {
+                    d.to_string()
+                } else {
+                    format!("{value:?}")
                 }
             }
             other => format!("{other:?}"),

@@ -335,7 +335,7 @@ impl Scanner<'_> {
                 return false;
             }
             let literal = place.path.iter().all(|step| match step {
-                Projection::Field(_) => true,
+                Projection::Field(_) | Projection::TupleIndex(_) => true,
                 Projection::Index(index) => {
                     matches!(index.kind, K::Literal(Literal::Fixed { .. }))
                 }

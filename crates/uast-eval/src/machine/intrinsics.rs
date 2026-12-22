@@ -3,8 +3,14 @@
 //! which the evaluator's own values do not.
 use super::operation::Operation;
 use super::piece::Piece;
-use super::scalar::{Scalar, wrap};
+use super::scalar::{
+    Scalar, arithmetic_mode_from_name, checked_binary_op_from_name, checked_unary_op_from_name,
+    decode_value_type, wrap,
+};
+use crate::optional_value::OptionalValue;
 use crate::{ErrorKind, Exception, Interpreter, Value};
+use std::rc::Rc;
+use uast_semantic::{ArithmeticMode, BinaryOp, UnaryOp};
 
 impl Interpreter {
     /// Runs the machine operation `operation` on `values`.
@@ -378,6 +384,67 @@ impl Interpreter {
                     }
                 };
                 Value::Int(wrap(result, bits, signed))
+            }
+            O::CheckedBinary => {
+                let op = match values.first() {
+                    Some(Value::Str(s)) => checked_binary_op_from_name(s).ok_or_else(|| {
+                        self.error(ErrorKind::Unsupported, &format!("checked op {s}"))
+                    })?,
+                    _ => {
+                        return Err(
+                            self.error(ErrorKind::Type, "checked_binary expects an op name")
+                        );
+                    }
+                };
+                let mode = match values.get(1) {
+                    Some(Value::Str(s)) => arithmetic_mode_from_name(s).ok_or_else(|| {
+                        self.error(ErrorKind::Unsupported, &format!("arithmetic mode {s}"))
+                    })?,
+                    _ => {
+                        return Err(
+                            self.error(ErrorKind::Type, "checked_binary expects a mode name")
+                        );
+                    }
+                };
+                let a = int(self, 2)?;
+                let b = int(self, 3)?;
+                let (bits, signed) = width(self, 4)?;
+                self.eval_fixed_checked_binary(op, mode, a, b, bits, signed)?
+            }
+            O::CheckedUnary => {
+                let op = match values.first() {
+                    Some(Value::Str(s)) => checked_unary_op_from_name(s).ok_or_else(|| {
+                        self.error(ErrorKind::Unsupported, &format!("checked unary op {s}"))
+                    })?,
+                    _ => {
+                        return Err(self.error(ErrorKind::Type, "checked_unary expects an op name"));
+                    }
+                };
+                let mode = match values.get(1) {
+                    Some(Value::Str(s)) => arithmetic_mode_from_name(s).ok_or_else(|| {
+                        self.error(ErrorKind::Unsupported, &format!("arithmetic mode {s}"))
+                    })?,
+                    _ => {
+                        return Err(
+                            self.error(ErrorKind::Type, "checked_unary expects a mode name")
+                        );
+                    }
+                };
+                let a = int(self, 2)?;
+                let (bits, signed) = width(self, 3)?;
+                self.eval_fixed_checked_unary(op, mode, a, bits, signed)?
+            }
+            O::TypedRaise => {
+                let val = values.first().cloned().unwrap_or(Value::None);
+                let ty = match values.get(1) {
+                    Some(Value::Str(s)) => decode_value_type(s).ok_or_else(|| {
+                        self.error(ErrorKind::Type, &format!("invalid typed_raise type {s}"))
+                    })?,
+                    _ => {
+                        return Err(self.error(ErrorKind::Type, "typed_raise expects a type tag"));
+                    }
+                };
+                return Err(Exception::raised_typed(val, ty));
             }
             O::Enter => Value::Int(self.memory.enter() as i128),
             O::Depth => Value::Int(self.memory.depth() as i128),
@@ -977,6 +1044,342 @@ impl Interpreter {
                 ));
             }
         })
+    }
+
+    /// Evaluates fixed-width checked/wrapping/saturating/trapping binary arithmetic
+    /// at the exact `bits` width (`1..=128`) and signedness.
+    pub(crate) fn eval_fixed_checked_binary(
+        &mut self,
+        op: BinaryOp,
+        mode: ArithmeticMode,
+        raw_a: i128,
+        raw_b: i128,
+        bits: u16,
+        signed: bool,
+    ) -> Result<Value, Exception> {
+        if signed {
+            let (min_s, max_s) = if bits >= 128 {
+                (i128::MIN, i128::MAX)
+            } else {
+                (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+            };
+            let a = wrap(raw_a, bits, true);
+            let b = wrap(raw_b, bits, true);
+            if matches!(op, BinaryOp::Divide | BinaryOp::Remainder) && b == 0 {
+                return match mode {
+                    ArithmeticMode::Checked => Ok(Value::Opaque(Rc::new(OptionalValue(None)))),
+                    _ => Err(self.error(ErrorKind::ZeroDivision, "integer division by zero")),
+                };
+            }
+            let checked = match op {
+                BinaryOp::Add => a.checked_add(b).filter(|&v| v >= min_s && v <= max_s),
+                BinaryOp::Subtract => a.checked_sub(b).filter(|&v| v >= min_s && v <= max_s),
+                BinaryOp::Multiply => a.checked_mul(b).filter(|&v| v >= min_s && v <= max_s),
+                BinaryOp::Divide => {
+                    if a == min_s && b == -1 {
+                        None
+                    } else {
+                        Some(a / b)
+                    }
+                }
+                BinaryOp::Remainder => {
+                    if a == min_s && b == -1 {
+                        None
+                    } else {
+                        Some(a % b)
+                    }
+                }
+                BinaryOp::ShiftLeft => u32::try_from(b)
+                    .ok()
+                    .filter(|&s| s < u32::from(bits))
+                    .map(|s| wrap((a as u128).wrapping_shl(s) as i128, bits, true)),
+                BinaryOp::ShiftRight => u32::try_from(b)
+                    .ok()
+                    .filter(|&s| s < u32::from(bits))
+                    .map(|s| a >> s),
+                _ => {
+                    return Err(self.error(
+                        ErrorKind::Unsupported,
+                        "unsupported checked binary operator",
+                    ));
+                }
+            };
+            match mode {
+                ArithmeticMode::Checked => Ok(Value::Opaque(Rc::new(OptionalValue(
+                    checked.map(Value::Int),
+                )))),
+                ArithmeticMode::Wrapping | ArithmeticMode::UndefinedOnOverflow => {
+                    let res = match op {
+                        BinaryOp::Add => wrap(a.wrapping_add(b), bits, true),
+                        BinaryOp::Subtract => wrap(a.wrapping_sub(b), bits, true),
+                        BinaryOp::Multiply => wrap(a.wrapping_mul(b), bits, true),
+                        BinaryOp::Divide => {
+                            if a == min_s && b == -1 {
+                                min_s
+                            } else {
+                                a / b
+                            }
+                        }
+                        BinaryOp::Remainder => {
+                            if a == min_s && b == -1 {
+                                0
+                            } else {
+                                a % b
+                            }
+                        }
+                        BinaryOp::ShiftLeft => {
+                            let s = (b as u32) % u32::from(bits);
+                            wrap((a as u128).wrapping_shl(s) as i128, bits, true)
+                        }
+                        BinaryOp::ShiftRight => {
+                            let s = (b as u32) % u32::from(bits);
+                            a >> s
+                        }
+                        _ => unreachable!("checked above"),
+                    };
+                    Ok(Value::Int(res))
+                }
+                ArithmeticMode::Saturating => {
+                    let res = match op {
+                        BinaryOp::Add => match a.checked_add(b) {
+                            Some(v) => v.clamp(min_s, max_s),
+                            None => {
+                                if b >= 0 {
+                                    max_s
+                                } else {
+                                    min_s
+                                }
+                            }
+                        },
+                        BinaryOp::Subtract => match a.checked_sub(b) {
+                            Some(v) => v.clamp(min_s, max_s),
+                            None => {
+                                if b < 0 {
+                                    max_s
+                                } else {
+                                    min_s
+                                }
+                            }
+                        },
+                        BinaryOp::Multiply => match a.checked_mul(b) {
+                            Some(v) => v.clamp(min_s, max_s),
+                            None => {
+                                if (a < 0) == (b < 0) {
+                                    max_s
+                                } else {
+                                    min_s
+                                }
+                            }
+                        },
+                        BinaryOp::Divide => {
+                            if a == min_s && b == -1 {
+                                max_s
+                            } else {
+                                a / b
+                            }
+                        }
+                        BinaryOp::Remainder => {
+                            if a == min_s && b == -1 {
+                                0
+                            } else {
+                                a % b
+                            }
+                        }
+                        BinaryOp::ShiftLeft => {
+                            if a == 0 {
+                                0
+                            } else if b < 0 {
+                                return Err(self.error(
+                                    ErrorKind::Overflow,
+                                    "negative shift count in saturating shift",
+                                ));
+                            } else if b >= i128::from(bits) {
+                                if a < 0 { min_s } else { max_s }
+                            } else {
+                                let s = b as u32;
+                                let shifted = a.wrapping_shl(s);
+                                if shifted >= min_s && shifted <= max_s && (shifted >> s) == a {
+                                    shifted
+                                } else if a < 0 {
+                                    min_s
+                                } else {
+                                    max_s
+                                }
+                            }
+                        }
+                        BinaryOp::ShiftRight => {
+                            if b < 0 {
+                                return Err(self.error(
+                                    ErrorKind::Overflow,
+                                    "negative shift count in saturating shift",
+                                ));
+                            } else if b >= i128::from(bits) {
+                                if a < 0 { -1 } else { 0 }
+                            } else {
+                                a >> (b as u32)
+                            }
+                        }
+                        _ => unreachable!("checked above"),
+                    };
+                    Ok(Value::Int(res))
+                }
+                ArithmeticMode::Trapping => match checked {
+                    Some(v) => Ok(Value::Int(v)),
+                    None => Err(self.error(ErrorKind::Overflow, "arithmetic overflow")),
+                },
+            }
+        } else {
+            let mask = if bits >= 128 {
+                u128::MAX
+            } else {
+                (1u128 << bits) - 1
+            };
+            let ua = (raw_a as u128) & mask;
+            let ub = (raw_b as u128) & mask;
+            if matches!(op, BinaryOp::Divide | BinaryOp::Remainder) && ub == 0 {
+                return match mode {
+                    ArithmeticMode::Checked => Ok(Value::Opaque(Rc::new(OptionalValue(None)))),
+                    _ => Err(self.error(ErrorKind::ZeroDivision, "integer division by zero")),
+                };
+            }
+            let checked: Option<u128> = match op {
+                BinaryOp::Add => ua.checked_add(ub).filter(|&v| v <= mask),
+                BinaryOp::Subtract => ua.checked_sub(ub),
+                BinaryOp::Multiply => ua.checked_mul(ub).filter(|&v| v <= mask),
+                BinaryOp::Divide => Some(ua / ub),
+                BinaryOp::Remainder => Some(ua % ub),
+                BinaryOp::ShiftLeft => u32::try_from(ub)
+                    .ok()
+                    .filter(|&s| s < u32::from(bits))
+                    .map(|s| (ua << s) & mask),
+                BinaryOp::ShiftRight => u32::try_from(ub)
+                    .ok()
+                    .filter(|&s| s < u32::from(bits))
+                    .map(|s| ua >> s),
+                _ => {
+                    return Err(self.error(
+                        ErrorKind::Unsupported,
+                        "unsupported checked binary operator",
+                    ));
+                }
+            };
+            match mode {
+                ArithmeticMode::Checked => Ok(Value::Opaque(Rc::new(OptionalValue(
+                    checked.map(|v| Value::Int(wrap(v as i128, bits, false))),
+                )))),
+                ArithmeticMode::Wrapping | ArithmeticMode::UndefinedOnOverflow => {
+                    let res = match op {
+                        BinaryOp::Add => ua.wrapping_add(ub) & mask,
+                        BinaryOp::Subtract => ua.wrapping_sub(ub) & mask,
+                        BinaryOp::Multiply => ua.wrapping_mul(ub) & mask,
+                        BinaryOp::Divide => ua / ub,
+                        BinaryOp::Remainder => ua % ub,
+                        BinaryOp::ShiftLeft => {
+                            let s = (ub as u32) % u32::from(bits);
+                            ua.wrapping_shl(s) & mask
+                        }
+                        BinaryOp::ShiftRight => {
+                            let s = (ub as u32) % u32::from(bits);
+                            ua.wrapping_shr(s)
+                        }
+                        _ => unreachable!("checked above"),
+                    };
+                    Ok(Value::Int(wrap(res as i128, bits, false)))
+                }
+                ArithmeticMode::Saturating => {
+                    let res = match op {
+                        BinaryOp::Add => ua.saturating_add(ub).min(mask),
+                        BinaryOp::Subtract => ua.saturating_sub(ub),
+                        BinaryOp::Multiply => ua.saturating_mul(ub).min(mask),
+                        BinaryOp::Divide => ua / ub,
+                        BinaryOp::Remainder => ua % ub,
+                        BinaryOp::ShiftLeft => {
+                            if ua == 0 {
+                                0
+                            } else if ub >= u128::from(bits) {
+                                mask
+                            } else {
+                                let s = ub as u32;
+                                ua.checked_shl(s)
+                                    .filter(|&v| v <= mask && (v >> s) == ua)
+                                    .unwrap_or(mask)
+                            }
+                        }
+                        BinaryOp::ShiftRight => {
+                            if ub >= u128::from(bits) {
+                                0
+                            } else {
+                                ua >> (ub as u32)
+                            }
+                        }
+                        _ => unreachable!("checked above"),
+                    };
+                    Ok(Value::Int(wrap(res as i128, bits, false)))
+                }
+                ArithmeticMode::Trapping => match checked {
+                    Some(v) => Ok(Value::Int(wrap(v as i128, bits, false))),
+                    None => Err(self.error(ErrorKind::Overflow, "arithmetic overflow")),
+                },
+            }
+        }
+    }
+
+    /// Evaluates fixed-width checked/wrapping/saturating/trapping unary arithmetic
+    /// at the exact `bits` width (`1..=128`) and signedness.
+    pub(crate) fn eval_fixed_checked_unary(
+        &mut self,
+        op: UnaryOp,
+        mode: ArithmeticMode,
+        raw_a: i128,
+        bits: u16,
+        signed: bool,
+    ) -> Result<Value, Exception> {
+        if op != UnaryOp::Negate {
+            return Err(self.error(ErrorKind::Unsupported, "unsupported checked unary operator"));
+        }
+        if signed {
+            let (min_s, max_s) = if bits >= 128 {
+                (i128::MIN, i128::MAX)
+            } else {
+                (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+            };
+            let a = wrap(raw_a, bits, true);
+            let checked = if a == min_s { None } else { Some(-a) };
+            match mode {
+                ArithmeticMode::Checked => Ok(Value::Opaque(Rc::new(OptionalValue(
+                    checked.map(Value::Int),
+                )))),
+                ArithmeticMode::Wrapping | ArithmeticMode::UndefinedOnOverflow => {
+                    Ok(Value::Int(wrap(a.wrapping_neg(), bits, true)))
+                }
+                ArithmeticMode::Saturating => Ok(Value::Int(checked.unwrap_or(max_s))),
+                ArithmeticMode::Trapping => match checked {
+                    Some(v) => Ok(Value::Int(v)),
+                    None => Err(self.error(ErrorKind::Overflow, "unary negation overflow")),
+                },
+            }
+        } else {
+            let mask = if bits >= 128 {
+                u128::MAX
+            } else {
+                (1u128 << bits) - 1
+            };
+            let ua = (raw_a as u128) & mask;
+            let checked = if ua == 0 { Some(0u128) } else { None };
+            match mode {
+                ArithmeticMode::Checked => Ok(Value::Opaque(Rc::new(OptionalValue(
+                    checked.map(|_| Value::Int(0)),
+                )))),
+                ArithmeticMode::Wrapping | ArithmeticMode::UndefinedOnOverflow => Ok(Value::Int(
+                    wrap((ua.wrapping_neg() & mask) as i128, bits, false),
+                )),
+                ArithmeticMode::Saturating => Ok(Value::Int(0)),
+                ArithmeticMode::Trapping => match checked {
+                    Some(_) => Ok(Value::Int(0)),
+                    None => Err(self.error(ErrorKind::Overflow, "unary negation overflow")),
+                },
+            }
+        }
     }
 }
 

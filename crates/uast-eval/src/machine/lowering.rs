@@ -2,7 +2,9 @@ use super::operation::Operation as O;
 use super::owner_parts::OwnerParts;
 use super::owner_walk::Walk;
 use super::piece::Piece;
-use super::scalar::Scalar;
+use super::scalar::{
+    Scalar, arithmetic_mode_name, checked_binary_op_name, checked_unary_op_name, encode_value_type,
+};
 use super::variable::Variable;
 use std::collections::{HashMap, HashSet};
 use uast_core::{ByteOrder, Span};
@@ -52,6 +54,10 @@ pub(crate) struct Lowering<'p> {
     /// through: its frame ends in a `finally` around the whole body, after
     /// every `finally` of its own has run.
     guarded: Option<String>,
+    /// Whether any function or top-level body in the program uses exceptions
+    /// (`Try`, `TypedTry`, `Raise`, `TypedRaise`), so every lowered function
+    /// must guard its frame in a `finally` to avoid leaking frames on unwind.
+    has_exceptions: bool,
     /// How many bindings the lowering has made up, for their names.
     made: usize,
     /// The functions the program defines, by name, with each one's place
@@ -130,6 +136,8 @@ impl<'p> Lowering<'p> {
                 libc.insert(d.name.clone(), operation);
             }
         }
+        let has_exceptions =
+            has_try(&program.body) || program.functions.iter().any(|f| has_try(&f.body));
         Self {
             owning: uast_semantic::Owners::new(shape),
             owners_of: std::cell::RefCell::new(HashMap::new()),
@@ -147,6 +155,7 @@ impl<'p> Lowering<'p> {
             returning: None,
             frame: None,
             guarded: None,
+            has_exceptions,
             made: 0,
             addresses: program
                 .functions
@@ -264,7 +273,7 @@ impl<'p> Lowering<'p> {
         }
         let frame = self.made("frame");
         let outer_frame = self.frame.replace(frame.clone());
-        let guarded = has_try(&f.body).then(|| self.made("result"));
+        let guarded = (self.has_exceptions || has_try(&f.body)).then(|| self.made("result"));
         let outer_guarded = std::mem::replace(&mut self.guarded, guarded.clone());
         let mut body = vec![];
         for p in &f.parameters {
@@ -279,7 +288,7 @@ impl<'p> Lowering<'p> {
                     span: p.span,
                 });
                 self.bind(&p.name, Variable::Cell(ty));
-            } else if let ValueType::Aggregate(_) = ty {
+            } else if self.is_memory_aggregate(ty) {
                 // A record or array passed is the caller's copy.
                 body.push(Statement::Assign {
                     name: p.name.clone(),
@@ -311,9 +320,8 @@ impl<'p> Lowering<'p> {
         match guarded {
             Some(result) => {
                 // The record or array returned outlives the frame.
-                let kept = (matches!(f.return_type, ValueType::Aggregate(_))
-                    || self.owns(f.return_type))
-                .then(|| name(&result, f.span));
+                let kept = (self.is_memory_aggregate(f.return_type) || self.owns(f.return_type))
+                    .then(|| name(&result, f.span));
                 opened.push(Statement::Let {
                     name: result.clone(),
                     value_type: None,
@@ -441,7 +449,7 @@ impl<'p> Lowering<'p> {
                             span,
                         }
                     }
-                    Some(ty @ ValueType::Aggregate(_)) => {
+                    Some(ty) if self.is_memory_aggregate(ty) => {
                         self.bind(&n, Variable::Value(ty));
                         S::Let {
                             name: n,
@@ -484,7 +492,7 @@ impl<'p> Lowering<'p> {
                     Some(Variable::Cell(ty)) => {
                         self.write(name(&self.runtime(&n), span), ty, value, None, span)
                     }
-                    Some(Variable::Value(ty @ ValueType::Aggregate(_))) => {
+                    Some(Variable::Value(ty)) if self.is_memory_aggregate(ty) => {
                         self.write(name(&self.runtime(&n), span), ty, value, None, span)
                     }
                     Some(Variable::Value(ty)) if self.owns(ty) => S::Assign {
@@ -533,7 +541,7 @@ impl<'p> Lowering<'p> {
                 let span = value.span;
                 let (value, ty, fresh) = self.expression(&value);
                 let (value, kept) = match self.returning.or(ty) {
-                    Some(ty @ ValueType::Aggregate(_)) => {
+                    Some(ty) if self.is_memory_aggregate(ty) => {
                         (self.owned(value, ty, fresh, span), true)
                     }
                     // The owner returned holds its block on, in the
@@ -765,6 +773,129 @@ impl<'p> Lowering<'p> {
                 from: self.expression(&from).0,
                 exclude,
             },
+            S::Match { scrutinee, arms } => S::Match {
+                scrutinee: self.expression(&scrutinee).0,
+                arms: arms
+                    .into_iter()
+                    .map(|arm| uast_semantic::MatchArm {
+                        pattern: arm.pattern,
+                        guard: arm.guard.map(|g| self.expression(&g).0),
+                        body: self.nested(arm.body),
+                    })
+                    .collect(),
+            },
+            S::Defer { body } => S::Defer {
+                body: self.nested(body),
+            },
+            S::TypedTry {
+                body,
+                handlers,
+                finally_body,
+            } => S::TypedTry {
+                body: self.nested(body),
+                handlers: handlers
+                    .into_iter()
+                    .map(|h| {
+                        self.scopes.push(HashMap::new());
+                        if let (Some(name), Some(ty)) = (&h.name, h.exception_type)
+                            && let Some(scope) = self.scopes.last_mut()
+                        {
+                            scope.insert(name.clone(), Variable::Value(ty));
+                        }
+                        let body = h.body.into_iter().flat_map(|s| self.statement(s)).collect();
+                        self.scopes.pop();
+                        uast_semantic::TypedHandler {
+                            exception_type: h.exception_type,
+                            name: h.name,
+                            body,
+                        }
+                    })
+                    .collect(),
+                finally_body: self.nested(finally_body),
+            },
+            S::TypedRaise { value } => {
+                let span = value.span;
+                let (mut v, ty, _) = self.expression(&value);
+                if let Some(ty) = ty {
+                    if self.is_memory_aggregate(ty) || self.owns(ty) {
+                        v = call(O::Persist, vec![v], span);
+                    }
+                    S::Evaluate {
+                        value: call(O::TypedRaise, vec![v, string(&encode_value_type(ty))], span),
+                    }
+                } else {
+                    S::TypedRaise { value: v }
+                }
+            }
+            S::VolatileStore {
+                address,
+                value,
+                order,
+            } => {
+                // Lower volatile store to byte-addressed memory store.
+                let span = value.span;
+                let (address, _, _) = self.expression(&address);
+                let (value, ty, _) = self.expression(&value);
+                let Some(ty) = ty else {
+                    return vec![S::Evaluate {
+                        value: unsupported("volatile store of unknown type", span),
+                    }];
+                };
+                return vec![self.write(address, ty, value, order, span)];
+            }
+            S::Fence { .. } => S::Fence {
+                ordering: uast_semantic::MemoryOrdering::SeqCst,
+            },
+            S::MapInsert { map, key, value } => S::MapInsert {
+                map: self.expression(&map).0,
+                key: self.escaping(&key),
+                value: self.escaping(&value),
+            },
+            S::SetInsert { set, value } => S::SetInsert {
+                set: self.expression(&set).0,
+                value: self.escaping(&value),
+            },
+            S::ContainerRemove { container, key } => S::ContainerRemove {
+                container: self.expression(&container).0,
+                key: self.expression(&key).0,
+            },
+            S::Select { arms, default_body } => S::Select {
+                arms: arms
+                    .into_iter()
+                    .map(|arm| {
+                        let (channel, ch_ty, _) = self.expression(&arm.channel);
+                        let send_value = arm.send_value.map(|v| self.escaping(&v));
+                        let elem_ty = match ch_ty {
+                            Some(ValueType::Aggregate(id) | ValueType::Reference(id)) => {
+                                match self.shape.definition(id) {
+                                    Some(TypeDefinition::Channel { element, .. }) => Some(*element),
+                                    _ => None,
+                                }
+                            }
+                            _ => None,
+                        };
+                        self.scopes.push(HashMap::new());
+                        if let (Some(binding), Some(ty)) = (&arm.binding, elem_ty)
+                            && let Some(scope) = self.scopes.last_mut()
+                        {
+                            scope.insert(binding.clone(), Variable::Value(ty));
+                        }
+                        let body = arm
+                            .body
+                            .into_iter()
+                            .flat_map(|s| self.statement(s))
+                            .collect();
+                        self.scopes.pop();
+                        uast_semantic::SelectArm {
+                            channel,
+                            binding: arm.binding,
+                            send_value,
+                            body,
+                        }
+                    })
+                    .collect(),
+                default_body: default_body.map(|b| self.nested(b)),
+            },
             other @ (S::Break { .. }
             | S::Continue { .. }
             | S::Goto { .. }
@@ -798,13 +929,26 @@ impl<'p> Lowering<'p> {
         (depth, set, lowered)
     }
 
+    /// Whether `ty` is a byte-addressed C record or fixed array (held in
+    /// the machine memory heap rather than directly as a `Value`).
+    fn is_memory_aggregate(&self, ty: ValueType) -> bool {
+        matches!(
+            ty,
+            ValueType::Aggregate(id)
+                if matches!(
+                    self.shape.definition(id),
+                    Some(TypeDefinition::Record { .. } | TypeDefinition::Array { .. })
+                )
+        )
+    }
+
     /// A value stored where the frames do not reach, as a list's element
     /// is: a record or array is a copy no frame ends.
     fn escaping(&mut self, e: &Expression) -> Expression {
         let span = e.span;
         let (value, ty, fresh) = self.expression(e);
         match ty {
-            Some(ty @ ValueType::Aggregate(_)) => {
+            Some(ty) if self.is_memory_aggregate(ty) => {
                 call(O::Persist, vec![self.owned(value, ty, fresh, span)], span)
             }
             _ => value,
@@ -1190,6 +1334,15 @@ impl<'p> Lowering<'p> {
                         _ => return None,
                     }
                 }
+                Projection::TupleIndex(idx) => {
+                    let ValueType::Aggregate(id) = ty else {
+                        return None;
+                    };
+                    match self.shape.definition(id)? {
+                        TypeDefinition::Tuple { elements } => *elements.get(*idx)?,
+                        _ => return None,
+                    }
+                }
             };
         }
         Some(ty)
@@ -1202,6 +1355,16 @@ impl<'p> Lowering<'p> {
         };
         match self.shape.definition(id)? {
             TypeDefinition::Access { target, .. } => Some(*target),
+            _ => None,
+        }
+    }
+
+    fn optional_inner(&self, ty: ValueType) -> Option<ValueType> {
+        let (ValueType::Aggregate(id) | ValueType::Reference(id)) = ty else {
+            return None;
+        };
+        match self.shape.definition(id)? {
+            TypeDefinition::Optional { value } => Some(*value),
             _ => None,
         }
     }
@@ -1939,6 +2102,475 @@ impl<'p> Lowering<'p> {
                 None,
                 false,
             ),
+            K::VolatileLoad {
+                value_type,
+                address,
+                order,
+            } => {
+                let (address, _, _) = self.expression(address);
+                (
+                    self.read(address, *value_type, *order, span),
+                    Some(*value_type),
+                    true,
+                )
+            }
+            K::Atomic {
+                op,
+                address,
+                value,
+                expected,
+                value_type,
+                ..
+            } => {
+                let (address, _, _) = self.expression(address);
+                let order = Some(self.shape.target_layout.endianness);
+                match op {
+                    uast_semantic::AtomicOp::Load => (
+                        self.read(address, *value_type, order, span),
+                        Some(*value_type),
+                        true,
+                    ),
+                    uast_semantic::AtomicOp::Store => {
+                        let v = value
+                            .as_ref()
+                            .map(|v| self.expression(v).0)
+                            .unwrap_or_else(|| rebuilt(K::Zero(*value_type)));
+                        let expr = match self.scalar(*value_type) {
+                            Some(kind) => {
+                                let op = if order == Some(ByteOrder::Big) {
+                                    O::StoreBig
+                                } else {
+                                    O::Store
+                                };
+                                call(op, vec![scalar(kind), address, v], span)
+                            }
+                            None => unsupported("atomic store of non-scalar type", span),
+                        };
+                        (expr, Some(ValueType::Unit), false)
+                    }
+                    _ => {
+                        let _ = expected;
+                        (
+                            unsupported("atomic RMW lowering in machine evaluator", span),
+                            Some(*value_type),
+                            false,
+                        )
+                    }
+                }
+            }
+            K::CheckedBinary {
+                op,
+                left,
+                right,
+                mode,
+                result_type,
+            } => {
+                let (l, a, _) = self.expression(left);
+                let (r, b, _) = self.expression(right);
+                let operand_ty = a.or(b).or_else(|| match (mode, result_type) {
+                    (uast_semantic::ArithmeticMode::Checked, Some(rt)) => self.optional_inner(*rt),
+                    (_, Some(rt)) => Some(*rt),
+                    _ => None,
+                });
+                let fixed_width = match operand_ty {
+                    Some(ValueType::Fixed { bits, signedness }) => {
+                        Some((bits, signedness == Signedness::Signed))
+                    }
+                    Some(ValueType::Pointer) => Some((64, false)),
+                    _ => None,
+                };
+                if let (Some((bits, signed)), Some(op_name)) =
+                    (fixed_width, checked_binary_op_name(*op))
+                {
+                    return (
+                        call(
+                            O::CheckedBinary,
+                            vec![
+                                string(op_name),
+                                string(arithmetic_mode_name(*mode)),
+                                l,
+                                r,
+                                int(u64::from(bits)),
+                                boolean(signed),
+                            ],
+                            span,
+                        ),
+                        result_type.or(operand_ty),
+                        false,
+                    );
+                }
+                (
+                    rebuilt(K::CheckedBinary {
+                        op: *op,
+                        left: Box::new(l),
+                        right: Box::new(r),
+                        mode: *mode,
+                        result_type: *result_type,
+                    }),
+                    result_type.or(a),
+                    false,
+                )
+            }
+            K::CheckedUnary {
+                op,
+                operand,
+                mode,
+                result_type,
+            } => {
+                let (v, a, _) = self.expression(operand);
+                let operand_ty = a.or_else(|| match (mode, result_type) {
+                    (uast_semantic::ArithmeticMode::Checked, Some(rt)) => self.optional_inner(*rt),
+                    (_, Some(rt)) => Some(*rt),
+                    _ => None,
+                });
+                let fixed_width = match operand_ty {
+                    Some(ValueType::Fixed { bits, signedness }) => {
+                        Some((bits, signedness == Signedness::Signed))
+                    }
+                    Some(ValueType::Pointer) => Some((64, false)),
+                    _ => None,
+                };
+                if let (Some((bits, signed)), Some(op_name)) =
+                    (fixed_width, checked_unary_op_name(*op))
+                {
+                    return (
+                        call(
+                            O::CheckedUnary,
+                            vec![
+                                string(op_name),
+                                string(arithmetic_mode_name(*mode)),
+                                v,
+                                int(u64::from(bits)),
+                                boolean(signed),
+                            ],
+                            span,
+                        ),
+                        result_type.or(operand_ty),
+                        false,
+                    );
+                }
+                (
+                    rebuilt(K::CheckedUnary {
+                        op: *op,
+                        operand: Box::new(v),
+                        mode: *mode,
+                        result_type: *result_type,
+                    }),
+                    result_type.or(a),
+                    false,
+                )
+            }
+            K::Variant {
+                value_type,
+                variant,
+                fields,
+            } => (
+                rebuilt(K::Variant {
+                    value_type: *value_type,
+                    variant: variant.clone(),
+                    fields: fields
+                        .iter()
+                        .map(|(n, v)| (n.clone(), self.escaping(v)))
+                        .collect(),
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::Some { value_type, value } => (
+                rebuilt(K::Some {
+                    value_type: *value_type,
+                    value: Box::new(self.escaping(value)),
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::None { value_type } => (
+                rebuilt(K::None {
+                    value_type: *value_type,
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::Closure {
+                function,
+                value_type,
+                captures,
+            } => (
+                rebuilt(K::Closure {
+                    function: function.clone(),
+                    value_type: *value_type,
+                    captures: captures.clone(),
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::CallValue { callee, arguments } => {
+                let (callee, cty, _) = self.expression(callee);
+                let ret = cty.and_then(|ty| match ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => match self
+                        .shape
+                        .definition(id)
+                    {
+                        Some(TypeDefinition::Function { return_type, .. }) => Some(*return_type),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                let arguments = arguments.iter().map(|a| self.expression(a).0).collect();
+                (
+                    rebuilt(K::CallValue {
+                        callee: Box::new(callee),
+                        arguments,
+                    }),
+                    ret,
+                    false,
+                )
+            }
+            K::Share { value, value_type } => (
+                rebuilt(K::Share {
+                    value: Box::new(self.escaping(value)),
+                    value_type: *value_type,
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::CloneRef { reference } => {
+                let (r, ty, _) = self.expression(reference);
+                (
+                    rebuilt(K::CloneRef {
+                        reference: Box::new(r),
+                    }),
+                    ty,
+                    false,
+                )
+            }
+            K::Downgrade {
+                reference,
+                value_type,
+            } => (
+                rebuilt(K::Downgrade {
+                    reference: Box::new(self.expression(reference).0),
+                    value_type: *value_type,
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::Upgrade {
+                reference,
+                value_type,
+            } => (
+                rebuilt(K::Upgrade {
+                    reference: Box::new(self.expression(reference).0),
+                    value_type: *value_type,
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::CellNew { value, value_type } => (
+                rebuilt(K::CellNew {
+                    value: Box::new(self.escaping(value)),
+                    value_type: *value_type,
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::CellGet { cell } => {
+                let (c, cty, _) = self.expression(cell);
+                let inner_ty = cty.and_then(|ty| {
+                    let target = self.access_target(ty).unwrap_or(ty);
+                    match target {
+                        ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                            match self.shape.definition(id) {
+                                Some(TypeDefinition::Cell { inner, .. }) => Some(*inner),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                });
+                (rebuilt(K::CellGet { cell: Box::new(c) }), inner_ty, false)
+            }
+            K::CellSet { cell, value } => (
+                rebuilt(K::CellSet {
+                    cell: Box::new(self.expression(cell).0),
+                    value: Box::new(self.escaping(value)),
+                }),
+                Some(ValueType::Unit),
+                false,
+            ),
+            K::IsInstance { value, target } => (
+                rebuilt(K::IsInstance {
+                    value: Box::new(self.expression(value).0),
+                    target: *target,
+                }),
+                Some(ValueType::Boolean),
+                false,
+            ),
+            K::Downcast {
+                value,
+                target,
+                result_type,
+            } => (
+                rebuilt(K::Downcast {
+                    value: Box::new(self.expression(value).0),
+                    target: *target,
+                    result_type: *result_type,
+                }),
+                Some(*result_type),
+                false,
+            ),
+            K::Await { future } => {
+                let (f, fty, _) = self.expression(future);
+                let out_ty = fty.and_then(|ty| match ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.shape.definition(id) {
+                            Some(TypeDefinition::Future { output }) => Some(*output),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                });
+                (
+                    rebuilt(K::Await {
+                        future: Box::new(f),
+                    }),
+                    out_ty,
+                    false,
+                )
+            }
+            K::Yield { value } => (
+                rebuilt(K::Yield {
+                    value: Box::new(self.expression(value).0),
+                }),
+                Some(ValueType::Unit),
+                false,
+            ),
+            K::Spawn {
+                callee,
+                arguments,
+                result_type,
+            } => (
+                rebuilt(K::Spawn {
+                    callee: Box::new(self.expression(callee).0),
+                    arguments: arguments.iter().map(|a| self.escaping(a)).collect(),
+                    result_type: *result_type,
+                }),
+                Some(*result_type),
+                false,
+            ),
+            K::Join { handle } => {
+                let (h, hty, _) = self.expression(handle);
+                let out_ty = hty.and_then(|ty| match ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.shape.definition(id) {
+                            Some(TypeDefinition::ThreadHandle { result }) => Some(*result),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                });
+                (
+                    rebuilt(K::Join {
+                        handle: Box::new(h),
+                    }),
+                    out_ty,
+                    false,
+                )
+            }
+            K::ChannelNew { value_type } => (
+                rebuilt(K::ChannelNew {
+                    value_type: *value_type,
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::Send { channel, value } => (
+                rebuilt(K::Send {
+                    channel: Box::new(self.expression(channel).0),
+                    value: Box::new(self.escaping(value)),
+                }),
+                Some(ValueType::Unit),
+                false,
+            ),
+            K::Receive {
+                channel,
+                result_type,
+            } => (
+                rebuilt(K::Receive {
+                    channel: Box::new(self.expression(channel).0),
+                    result_type: *result_type,
+                }),
+                Some(*result_type),
+                false,
+            ),
+            K::TypedTuple {
+                value_type,
+                elements,
+            } => (
+                rebuilt(K::TypedTuple {
+                    value_type: *value_type,
+                    elements: elements.iter().map(|v| self.escaping(v)).collect(),
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::TypedMap {
+                value_type,
+                entries,
+            } => (
+                rebuilt(K::TypedMap {
+                    value_type: *value_type,
+                    entries: entries
+                        .iter()
+                        .map(|(k, v)| (self.escaping(k), self.escaping(v)))
+                        .collect(),
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::SetLiteral {
+                value_type,
+                elements,
+            } => (
+                rebuilt(K::SetLiteral {
+                    value_type: *value_type,
+                    elements: elements.iter().map(|v| self.escaping(v)).collect(),
+                }),
+                Some(*value_type),
+                false,
+            ),
+            K::MapGet {
+                map,
+                key,
+                result_type,
+            } => (
+                rebuilt(K::MapGet {
+                    map: Box::new(self.expression(map).0),
+                    key: Box::new(self.expression(key).0),
+                    result_type: *result_type,
+                }),
+                Some(*result_type),
+                false,
+            ),
+            K::MapContains { container, key } => (
+                rebuilt(K::MapContains {
+                    container: Box::new(self.expression(container).0),
+                    key: Box::new(self.expression(key).0),
+                }),
+                Some(ValueType::Boolean),
+                false,
+            ),
+            K::ContainerLen {
+                container,
+                value_type,
+            } => (
+                rebuilt(K::ContainerLen {
+                    container: Box::new(self.expression(container).0),
+                    value_type: *value_type,
+                }),
+                Some(*value_type),
+                false,
+            ),
             // A function's address: its place in the table, past where
             // the functions start.
             K::FunctionAddress { name: f } => match self.addresses.get(f) {
@@ -2094,16 +2726,42 @@ impl<'p> Lowering<'p> {
 /// Whether `body` has a `try` anywhere in it.
 fn has_try(body: &[Statement]) -> bool {
     use Statement as S;
-    body.iter().any(|s| match s {
-        S::Try { .. } => true,
-        S::If {
-            then_body,
-            else_body,
-            ..
-        } => has_try(then_body) || has_try(else_body),
-        S::While { body, .. } | S::ForEach { body, .. } => has_try(body),
-        _ => false,
-    })
+    let mut stack: Vec<&[Statement]> = vec![body];
+    while let Some(stmts) = stack.pop() {
+        for s in stmts {
+            match s {
+                S::Try { .. } | S::TypedTry { .. } | S::Raise { .. } | S::TypedRaise { .. } => {
+                    return true;
+                }
+                S::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    stack.push(then_body);
+                    stack.push(else_body);
+                }
+                S::While { body, .. } | S::ForEach { body, .. } | S::Defer { body } => {
+                    stack.push(body);
+                }
+                S::Match { arms, .. } => {
+                    for a in arms {
+                        stack.push(&a.body);
+                    }
+                }
+                S::Select { arms, default_body } => {
+                    for a in arms {
+                        stack.push(&a.body);
+                    }
+                    if let Some(d) = default_body {
+                        stack.push(d);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// The scalar variables whose address `body` takes (a place's root).
@@ -2123,69 +2781,111 @@ fn cells_of(body: &[Statement]) -> HashSet<String> {
 
 pub(crate) fn visit_statements(body: &[Statement], f: &mut dyn FnMut(&Expression)) {
     use Statement as S;
-    for s in body {
-        match s {
-            S::Let { value, .. }
-            | S::Assign { value, .. }
-            | S::Return { value }
-            | S::Evaluate { value } => f(value),
-            S::Set { place, value, .. } => {
-                for step in &place.path {
-                    if let Projection::Index(i) = step {
-                        f(i);
+    let mut stack: Vec<&[Statement]> = vec![body];
+    while let Some(stmts) = stack.pop() {
+        for s in stmts {
+            match s {
+                S::Let { value, .. }
+                | S::Assign { value, .. }
+                | S::Return { value }
+                | S::Evaluate { value } => f(value),
+                S::Set { place, value, .. } => {
+                    for step in &place.path {
+                        if let Projection::Index(i) = step {
+                            f(i);
+                        }
+                    }
+                    f(value);
+                }
+                S::Store { address, value, .. } | S::VolatileStore { address, value, .. } => {
+                    f(address);
+                    f(value);
+                }
+                S::Push { list, value } | S::SetInsert { set: list, value } => {
+                    f(list);
+                    f(value);
+                }
+                S::MapInsert { map, key, value } => {
+                    f(map);
+                    f(key);
+                    f(value);
+                }
+                S::If {
+                    condition,
+                    then_body,
+                    else_body,
+                } => {
+                    f(condition);
+                    stack.push(else_body);
+                    stack.push(then_body);
+                }
+                S::While {
+                    condition, body, ..
+                } => {
+                    f(condition);
+                    stack.push(body);
+                }
+                S::ForEach { iterable, body, .. } => {
+                    f(iterable);
+                    stack.push(body);
+                }
+                S::Match { scrutinee, arms } => {
+                    f(scrutinee);
+                    for arm in arms {
+                        if let Some(g) = &arm.guard {
+                            f(g);
+                        }
+                        stack.push(&arm.body);
                     }
                 }
-                f(value);
-            }
-            S::Store { address, value, .. } => {
-                f(address);
-                f(value);
-            }
-            S::Push { list, value } => {
-                f(list);
-                f(value);
-            }
-            S::If {
-                condition,
-                then_body,
-                else_body,
-            } => {
-                f(condition);
-                visit_statements(then_body, f);
-                visit_statements(else_body, f);
-            }
-            S::While {
-                condition, body, ..
-            } => {
-                f(condition);
-                visit_statements(body, f);
-            }
-            S::ForEach { iterable, body, .. } => {
-                f(iterable);
-                visit_statements(body, f);
-            }
-            S::Try {
-                body,
-                handlers,
-                else_body,
-                finally_body,
-            } => {
-                visit_statements(body, f);
-                for h in handlers {
-                    visit_statements(&h.body, f);
+                S::Defer { body } => stack.push(body),
+                S::TypedTry {
+                    body,
+                    handlers,
+                    finally_body,
+                } => {
+                    stack.push(finally_body);
+                    for h in handlers {
+                        stack.push(&h.body);
+                    }
+                    stack.push(body);
                 }
-                visit_statements(else_body, f);
-                visit_statements(finally_body, f);
+                S::TypedRaise { value } => f(value),
+                S::Select { arms, default_body } => {
+                    if let Some(d) = default_body {
+                        stack.push(d);
+                    }
+                    for arm in arms {
+                        f(&arm.channel);
+                        if let Some(v) = &arm.send_value {
+                            f(v);
+                        }
+                        stack.push(&arm.body);
+                    }
+                }
+                S::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    stack.push(finally_body);
+                    stack.push(else_body);
+                    for h in handlers {
+                        stack.push(&h.body);
+                    }
+                    stack.push(body);
+                }
+                S::Print { values } => values.iter().for_each(&mut *f),
+                S::Assert { condition } => f(condition),
+                S::Raise { value: Some(v) } => f(v),
+                S::Remove { container, key } | S::ContainerRemove { container, key } => {
+                    f(container);
+                    f(key);
+                }
+                S::Spread { from, .. } => f(from),
+                _ => {}
             }
-            S::Print { values } => values.iter().for_each(&mut *f),
-            S::Assert { condition } => f(condition),
-            S::Raise { value: Some(v) } => f(v),
-            S::Remove { container, key } => {
-                f(container);
-                f(key);
-            }
-            S::Spread { from, .. } => f(from),
-            _ => {}
         }
     }
 }
@@ -2195,18 +2895,67 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
     f(e);
     let mut each = |e: &Expression| visit_expression(e, f);
     match &e.kind {
-        K::Binary { left, right, .. } => {
+        K::Binary { left, right, .. } | K::CheckedBinary { left, right, .. } => {
             each(left);
             each(right);
         }
         K::Unary { operand: value, .. }
+        | K::CheckedUnary { operand: value, .. }
         | K::Convert { value, .. }
         | K::Field { value, .. }
         | K::Length { value, .. }
         | K::Load { address: value, .. }
+        | K::VolatileLoad { address: value, .. }
         | K::Target { reference: value }
         | K::Own { value, .. }
+        | K::Some { value, .. }
+        | K::Share { value, .. }
+        | K::CloneRef { reference: value }
+        | K::Downgrade {
+            reference: value, ..
+        }
+        | K::Upgrade {
+            reference: value, ..
+        }
+        | K::CellNew { value, .. }
+        | K::CellGet { cell: value }
+        | K::IsInstance { value, .. }
+        | K::Downcast { value, .. }
+        | K::Await { future: value }
+        | K::Yield { value }
+        | K::Join { handle: value }
+        | K::Receive { channel: value, .. }
+        | K::ContainerLen {
+            container: value, ..
+        }
         | K::Assign { value, .. } => each(value),
+        K::CellSet { cell: a, value: b }
+        | K::Send {
+            channel: a,
+            value: b,
+        }
+        | K::MapGet { map: a, key: b, .. }
+        | K::MapContains {
+            container: a,
+            key: b,
+        } => {
+            each(a);
+            each(b);
+        }
+        K::Atomic {
+            address,
+            value,
+            expected,
+            ..
+        } => {
+            each(address);
+            if let Some(v) = value {
+                each(v);
+            }
+            if let Some(e) = expected {
+                each(e);
+            }
+        }
         K::Repeat { value, count, .. } | K::Resize { value, count, .. } => {
             each(value);
             each(count);
@@ -2216,11 +2965,25 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
             each(index);
         }
         K::Call { arguments, .. } => arguments.iter().for_each(each),
-        K::Record { fields, .. } | K::New { fields, .. } => {
+        K::CallValue { callee, arguments }
+        | K::Spawn {
+            callee, arguments, ..
+        } => {
+            each(callee);
+            arguments.iter().for_each(each);
+        }
+        K::Record { fields, .. } | K::New { fields, .. } | K::Variant { fields, .. } => {
             fields.iter().for_each(|(_, v)| each(v))
         }
         K::Array { elements, .. } => elements.iter().for_each(|(_, v)| each(v)),
-        K::Sequence { elements, .. } | K::Tuple { elements } => elements.iter().for_each(each),
+        K::Sequence { elements, .. }
+        | K::Tuple { elements }
+        | K::TypedTuple { elements, .. }
+        | K::SetLiteral { elements, .. } => elements.iter().for_each(each),
+        K::TypedMap { entries, .. } => entries.iter().for_each(|(k, v)| {
+            each(k);
+            each(v);
+        }),
         K::Address(place)
         | K::Measure { place, .. }
         | K::Count { place, .. }
@@ -2287,7 +3050,10 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         | K::Function { .. }
         | K::FunctionAddress { .. }
         | K::Import { .. }
-        | K::Bound { .. } => {}
+        | K::Bound { .. }
+        | K::None { .. }
+        | K::Closure { .. }
+        | K::ChannelNew { .. } => {}
     }
 }
 
@@ -2304,6 +3070,13 @@ fn literal_type(literal: &Literal) -> Option<ValueType> {
         } => ValueType::Fixed {
             bits: *bits,
             signedness: *signedness,
+        },
+        Literal::Char(_) => ValueType::Char,
+        Literal::Decimal {
+            precision, scale, ..
+        } => ValueType::Decimal {
+            precision: *precision,
+            scale: *scale,
         },
     })
 }

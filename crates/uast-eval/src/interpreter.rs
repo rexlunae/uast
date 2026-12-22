@@ -341,6 +341,7 @@ impl Interpreter {
     pub fn error(&mut self, kind: ErrorKind, message: &str) -> Exception {
         Exception {
             value: self.host.exception(kind, message),
+            value_type: None,
             kind: Some(kind),
             message: message.to_string(),
             trace: vec![],
@@ -358,6 +359,7 @@ impl Interpreter {
         {
             return Exception {
                 value,
+                value_type: None,
                 kind: Some(kind),
                 message,
                 trace: vec![],
@@ -412,6 +414,7 @@ impl Interpreter {
     pub fn missing_key(&mut self, key: &Value) -> Exception {
         Exception {
             value: self.host.missing_key(key),
+            value_type: None,
             kind: Some(ErrorKind::Key),
             message: format!("{key:?}"),
             trace: vec![],
@@ -557,11 +560,29 @@ impl Interpreter {
         self.bind(closure, arguments, &scope)?;
         let code = closure.code.clone();
         let function = &code.program().functions[closure.index];
+        let is_gen = code
+            .program()
+            .function_meta
+            .get(&function.name)
+            .is_some_and(|m| m.effects.is_generator);
+        if is_gen {
+            return self.generator_closure(closure.clone(), scope, &function.name);
+        }
+        self.run_bound_closure(closure, &scope)
+    }
+
+    pub(crate) fn run_bound_closure(
+        &mut self,
+        closure: &Rc<Closure>,
+        scope: &Rc<Scope>,
+    ) -> Result<Value, Exception> {
+        let code = closure.code.clone();
+        let function = &code.program().functions[closure.index];
         let depth = self.calls.len();
         self.calls.push(scope.clone());
         let mut flow = match code.compiled_function(closure.index) {
-            Some(compiled) => (compiled.body)(self, &code, &scope),
-            None => self.block(&code, &function.body, &scope),
+            Some(compiled) => (compiled.body)(self, &code, scope),
+            None => self.block(&code, &function.body, scope),
         };
         self.calls.truncate(depth);
         if let Err(e) = &mut flow {
