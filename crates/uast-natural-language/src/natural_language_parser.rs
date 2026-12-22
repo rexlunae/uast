@@ -587,6 +587,15 @@ fn hypothesis_rationale(
                             | "Ugar"
                             | "Ital"
                             | "Sarb"
+                            | "Sora"
+                            | "Bass"
+                            | "Sylo"
+                            | "Kali"
+                            | "Phli"
+                            | "Sogd"
+                            | "Wara"
+                            | "Mend"
+                            | "Lyci"
                     )
             )
     });

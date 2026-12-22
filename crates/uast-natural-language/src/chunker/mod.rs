@@ -11358,8 +11358,40 @@ impl<'a> Chunker<'a> {
                 let sub_words = words[..split_idx].to_vec();
                 let main_words = words[split_idx + 1..].to_vec();
                 let allow_bare_na = is_ja && mark_word.lemma == "なら";
-                let sub_analysis =
+                let mut sub_analysis =
                     self.particle_clause_inner(sub_words, Vec::new(), language, allow_bare_na)?;
+                // Japanese subjectless purpose clause (`本を読むために、子供は戸を開ける。`):
+                // normalize non-past `Tense=Pres` to `VerbForm=Inf` so Japanese
+                // shares the exact same `Advcl(VerbForm=Inf)` + `Mark(uast:in_order_to)`
+                // semantic representation as EN/RU/DE/FR/ES/EO.
+                if is_ja
+                    && mark_word
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:in_order_to")
+                    && let Some(sub_root) = sub_analysis.root()
+                {
+                    let has_subj = sub_analysis.words.iter().any(|w| {
+                        w.head == Some(sub_root)
+                            && matches!(
+                                w.relation.relation,
+                                UniversalRelation::Nsubj | UniversalRelation::Csubj
+                            )
+                    });
+                    if !has_subj && sub_analysis.words[sub_root].upos == UPos::Verb {
+                        let root_word = &mut sub_analysis.words[sub_root];
+                        if root_word.features.iter().any(|f| {
+                            f.name == FeatureName::TENSE
+                                && f.values.contains(&uast_core::FeatureValue::PRES)
+                        }) {
+                            root_word.features.retain(|f| f.name != FeatureName::TENSE);
+                            root_word.features.push(uast_core::Feature::new(
+                                FeatureName::VERB_FORM,
+                                uast_core::FeatureValue::INF,
+                            ));
+                        }
+                    }
+                }
                 let mut main_analysis =
                     self.particle_clause_inner(main_words, punctuation, language, false)?;
                 attach_advcl(&mut main_analysis, sub_analysis, Some(&mark_word))?;

@@ -445,6 +445,28 @@ impl Translator {
         features: &[Feature],
         lexicon: &[uast_core::Lexeme],
     ) -> Option<Expression> {
+        self.choose_concept_with_valency(
+            to,
+            concept,
+            source_upos,
+            relation,
+            features,
+            lexicon,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn choose_concept_with_valency(
+        &self,
+        to: &LanguageTag,
+        concept: &ConceptId,
+        source_upos: UPos,
+        relation: UniversalRelation,
+        features: &[Feature],
+        lexicon: &[uast_core::Lexeme],
+        preferred_valency: Option<uast_core::Valency>,
+    ) -> Option<Expression> {
         let mut candidates: Vec<(bool, usize, Option<&uast_core::Lexeme>, Expression)> = Vec::new();
         for (index, (language, expression)) in self.expressions.iter().enumerate() {
             if language.is_compatible_with(to)
@@ -557,8 +579,13 @@ impl Translator {
                     || frequent(lexicon, to, &expression.lemma),
                     |entry| entry.frequency,
                 );
+                let valency_match = match preferred_valency {
+                    Some(req) => candidate_entry.is_some_and(|entry| entry.valency == req),
+                    None => true,
+                };
                 let rank = (
                     satisfies_required,
+                    valency_match,
                     matched_required,
                     is_explicit,
                     exact_upos,
@@ -2590,6 +2617,27 @@ impl Translator {
                         .as_ref()
                         == Some(&without_concept)
             });
+            let mark_is_in_order_to = out.words.iter().any(|dep| {
+                dep.head == Some(idx)
+                    && dep.relation.relation == UniversalRelation::Mark
+                    && dep
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:in_order_to")
+            });
+            if to_base == "ja" && mark_is_in_order_to {
+                out.words[idx]
+                    .features
+                    .retain(|f| f.name != FeatureName::VERB_FORM);
+                if !out.words[idx]
+                    .features
+                    .iter()
+                    .any(|f| f.name == FeatureName::TENSE)
+                {
+                    out.words[idx].features.push(pres_feature.clone());
+                }
+                continue;
+            }
             let has_sub_subject = out.words.iter().any(|dep| {
                 dep.head == Some(idx)
                     && matches!(
@@ -3233,19 +3281,35 @@ impl Translator {
                         drop_nara_copula = true;
                     }
                     let lookup_concept = modal_lookup_concept(Some(to_base), &concept);
+                    let preferred_valency = if out.words[at].upos == UPos::Verb {
+                        let has_obj_or_pass = out.words.iter().any(|dep| {
+                            dep.head == Some(at) && dep.relation.relation == UniversalRelation::Obj
+                        }) || out.words[at].features.iter().any(|f| {
+                            f.name == FeatureName::VOICE
+                                && f.values.contains(&uast_core::FeatureValue::PASS)
+                        });
+                        Some(if has_obj_or_pass {
+                            uast_core::Valency::Transitive
+                        } else {
+                            uast_core::Valency::Intransitive
+                        })
+                    } else {
+                        None
+                    };
                     if !head_is_japanese_i_adj
                         && !head_is_korean_adj
                         && !head_is_japanese_nara_na_adj
                         && !is_bare_present_copula
                         && !drop_malay_aux_copula
                         && !drop_chinese_wh_q_particle
-                        && let Some(target_expr) = self.choose_concept(
+                        && let Some(target_expr) = self.choose_concept_with_valency(
                             to,
                             &lookup_concept,
                             out.words[at].upos,
                             out.words[at].relation.relation,
                             &word_features,
                             lexicon,
+                            preferred_valency,
                         )
                     {
                         resolved_lexically = true;
