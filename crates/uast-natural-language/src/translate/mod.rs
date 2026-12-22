@@ -753,6 +753,9 @@ impl Translator {
         let clitic_feature: Feature = "Clitic=Yes".parse().expect("Clitic=Yes");
         let int_feature: Feature = "Mood=Int".parse().expect("Mood=Int");
         let pot_feature: Feature = "Mood=Pot".parse().expect("Mood=Pot");
+        let des_feature: Feature = "Mood=Des".parse().expect("Mood=Des");
+        let want_concept: ConceptId = "uast:want".parse().expect("uast:want");
+        let mut drop_want_verb = std::collections::HashSet::new();
         let past_feature: Feature = "Tense=Past".parse().expect("Tense=Past");
         let fut_feature: Feature = "Tense=Fut".parse().expect("Tense=Fut");
         let pres_feature: Feature = "Tense=Pres".parse().expect("Tense=Pres");
@@ -2460,6 +2463,61 @@ impl Translator {
             }
         }
         if to_base == "ja" {
+            // Fold analytic `want` + infinitive `Xcomp` (`I want to read the
+            // book.`, `Я хочу читать книгу.`, `Ich will das Buch lesen.`,
+            // `Je veux lire le livre.`, `Quiero leer el libro.`, `Mi volas legi
+            // la libron.`) into Japanese synthetic desiderative (`Mood=Des`:
+            // `読みたい`/`読みたかった`/`読みたくない`/`読みたくなかった`).
+            let want_xcomps: Vec<(usize, usize)> = (0..out.words.len())
+                .filter_map(|want_idx| {
+                    if out.words[want_idx].concept.as_ref() != Some(&want_concept)
+                        || out.words[want_idx].upos != UPos::Verb
+                    {
+                        return None;
+                    }
+                    let xcomp_idx = (0..out.words.len()).find(|&x| {
+                        out.words[x].head == Some(want_idx)
+                            && out.words[x].relation.relation == UniversalRelation::Xcomp
+                            && out.words[x].upos == UPos::Verb
+                    })?;
+                    Some((want_idx, xcomp_idx))
+                })
+                .collect();
+            for (want_idx, xcomp_idx) in want_xcomps {
+                let want_head = out.words[want_idx].head;
+                let want_rel = out.words[want_idx].relation.clone();
+                let want_tense = carried_from_do
+                    .get(&want_idx)
+                    .and_then(|fs| fs.iter().find(|f| f.name == FeatureName::TENSE).cloned())
+                    .or_else(|| {
+                        out.words[want_idx]
+                            .features
+                            .iter()
+                            .find(|f| f.name == FeatureName::TENSE)
+                            .cloned()
+                    })
+                    .unwrap_or_else(|| pres_feature.clone());
+                let want_is_neg = out.words[want_idx].features.contains(&neg_feature);
+                for dep_idx in 0..out.words.len() {
+                    if dep_idx != xcomp_idx && out.words[dep_idx].head == Some(want_idx) {
+                        out.words[dep_idx].head = Some(xcomp_idx);
+                    }
+                }
+                out.words[xcomp_idx].head = want_head;
+                out.words[xcomp_idx].relation = want_rel;
+                out.words[xcomp_idx].features.retain(|f| {
+                    !matches!(
+                        f.name.as_str(),
+                        "VerbForm" | "Tense" | "Person" | "Number" | "Gender" | "Mood"
+                    )
+                });
+                out.words[xcomp_idx].features.push(des_feature.clone());
+                out.words[xcomp_idx].features.push(want_tense);
+                if want_is_neg && !out.words[xcomp_idx].features.contains(&neg_feature) {
+                    out.words[xcomp_idx].features.push(neg_feature.clone());
+                }
+                drop_want_verb.insert(want_idx);
+            }
             for (idx, word) in out.words.iter().enumerate() {
                 if word.relation.relation == UniversalRelation::Aux
                     && word.concept.as_ref() == Some(&can_modal_concept)
@@ -2948,6 +3006,7 @@ impl Translator {
         let mut explicit_origins = std::collections::HashSet::new();
         let mut source_negated_origins = std::collections::HashSet::new();
         let mut source_potential_origins = std::collections::HashSet::new();
+        let mut source_desiderative_origins = std::collections::HashSet::new();
         let mut source_progressive_origins = std::collections::HashSet::new();
         let mut source_interrogative_origins = std::collections::HashSet::new();
         let mut source_past_origins = std::collections::HashSet::new();
@@ -2989,6 +3048,7 @@ impl Translator {
                 || drop_by_agent.contains(&at)
                 || drop_of_adp.contains(&at)
                 || drop_exist_expl.contains(&at)
+                || drop_want_verb.contains(&at)
                 || drop_cmp_more.contains(&at)
                 || drop_than_adp.contains(&at)
                 || drop_inf_to.contains(&at)
@@ -4412,6 +4472,15 @@ impl Translator {
             if carried_pot && !kept_pot {
                 source_potential_origins.insert(at);
             }
+            let carried_des = carried.iter().any(|f| {
+                f.name == FeatureName::MOOD && f.values.iter().any(|v| v.as_str() == "Des")
+            });
+            let kept_des = kept.iter().any(|f| {
+                f.name == FeatureName::MOOD && f.values.iter().any(|v| v.as_str() == "Des")
+            });
+            if carried_des && !kept_des {
+                source_desiderative_origins.insert(at);
+            }
             let carried_prog = carried.iter().any(|f| {
                 f.name == FeatureName::ASPECT && f.values.iter().any(|v| v.as_str() == "Prog")
             });
@@ -5110,6 +5179,160 @@ impl Translator {
                 if !writeable.is_empty() && kept_tense {
                     out.words[idx].features = writeable;
                 }
+            }
+        }
+
+        // Structural insertion 2a: cross-lingual desiderative (`Mood=Des`, e.g.
+        // Japanese `読みたい`/`読みたかった`/`読みたくない`) into targets that
+        // express desire analytically via `uast:want` (`want`/`хотеть`/`wollen`/
+        // `vouloir`/`querer`/`voli`) + infinitive `Xcomp`.
+        if !source_desiderative_origins.is_empty() {
+            let inf_feature: Feature = "VerbForm=Inf".parse().expect("VerbForm=Inf");
+            let des_verbs: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Verb
+                        && origins[idx]
+                            .is_some_and(|orig| source_desiderative_origins.contains(&orig))
+                })
+                .collect();
+            for verb_idx in des_verbs {
+                let subject_idx = out.words.iter().position(|dep| {
+                    dep.head == Some(verb_idx)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Nsubj | UniversalRelation::Csubj
+                        )
+                });
+                let verb_is_past = origins[verb_idx]
+                    .is_some_and(|orig| source_past_origins.contains(&orig))
+                    || out.words[verb_idx].features.contains(&past_feature);
+                let tense = if verb_is_past {
+                    past_feature.clone()
+                } else {
+                    pres_feature.clone()
+                };
+                let verb_is_neg =
+                    origins[verb_idx].is_some_and(|orig| source_negated_origins.contains(&orig));
+                let mut req_features = vec![tense.clone()];
+                if let Some(subj_idx) = subject_idx {
+                    let (subj_person, subj_number) =
+                        subject_agreement(&out.words, subj_idx, to, lexicon);
+                    if let Some(p) = subj_person {
+                        req_features.push(p);
+                    }
+                    if let Some(n) = subj_number {
+                        req_features.push(n);
+                    }
+                }
+                let Some(want_expr) = self.choose_concept(
+                    to,
+                    &want_concept,
+                    UPos::Verb,
+                    UniversalRelation::Root,
+                    &req_features,
+                    lexicon,
+                ) else {
+                    continue;
+                };
+                let mut want_features = want_expr.features;
+                for f in req_features {
+                    if !want_features.iter().any(|own| own.name == f.name) {
+                        want_features.push(f);
+                    }
+                }
+                let want_says = Says {
+                    lexicon,
+                    profile: target,
+                    language: to,
+                    lemma: &want_expr.lemma,
+                    upos: want_expr.upos.or(Some(UPos::Verb)),
+                    concept: Some(&want_concept),
+                    entry: None,
+                };
+                let writeable_want = want_says.writeable(&want_features);
+                let kept_want_features = if writeable_want.is_empty() {
+                    vec![tense]
+                } else {
+                    writeable_want
+                };
+                let orig_head = out.words[verb_idx].head;
+                let orig_rel = out.words[verb_idx].relation.clone();
+                let want_idx = out.words.len();
+                out.words.push(SyntacticWord {
+                    form: want_expr.lemma.clone(),
+                    lemma: Some(want_expr.lemma),
+                    upos: want_expr.upos.unwrap_or(UPos::Verb),
+                    xpos: None,
+                    features: kept_want_features,
+                    head: orig_head,
+                    relation: orig_rel,
+                    span: None,
+                    misc: None,
+                    concept: Some(want_concept.clone()),
+                    morphemes: Vec::new(),
+                });
+                origins.push(None);
+                for dep_idx in 0..want_idx {
+                    if dep_idx != verb_idx
+                        && out.words[dep_idx].head == Some(verb_idx)
+                        && matches!(
+                            out.words[dep_idx].relation.relation,
+                            UniversalRelation::Nsubj
+                                | UniversalRelation::Csubj
+                                | UniversalRelation::Punct
+                                | UniversalRelation::Advcl
+                        )
+                    {
+                        out.words[dep_idx].head = Some(want_idx);
+                    }
+                }
+                out.words[verb_idx].head = Some(want_idx);
+                out.words[verb_idx].relation = DependencyRelation {
+                    relation: UniversalRelation::Xcomp,
+                    subtype: None,
+                };
+                out.words[verb_idx].features = if target.inflects.contains(&FeatureName::VERB_FORM)
+                {
+                    vec![inf_feature.clone()]
+                } else {
+                    Vec::new()
+                };
+                if verb_is_neg {
+                    if let Some(orig) = origins[verb_idx] {
+                        source_negated_origins.remove(&orig);
+                    }
+                    if let Some(not_expr) = self.choose_concept(
+                        to,
+                        &not_concept,
+                        UPos::Part,
+                        UniversalRelation::Advmod,
+                        std::slice::from_ref(&neg_feature),
+                        lexicon,
+                    ) {
+                        let mut not_features = not_expr.features;
+                        if !not_features.contains(&neg_feature) {
+                            not_features.push(neg_feature.clone());
+                        }
+                        out.words.push(SyntacticWord {
+                            form: not_expr.lemma.clone(),
+                            lemma: Some(not_expr.lemma),
+                            upos: not_expr.upos.unwrap_or(UPos::Part),
+                            xpos: None,
+                            features: not_features,
+                            head: Some(want_idx),
+                            relation: DependencyRelation {
+                                relation: UniversalRelation::Advmod,
+                                subtype: None,
+                            },
+                            span: None,
+                            misc: None,
+                            concept: Some(not_concept.clone()),
+                            morphemes: Vec::new(),
+                        });
+                        origins.push(None);
+                    }
+                }
+                decrement_loss(&mut losses, &FeatureName::MOOD);
             }
         }
 
@@ -10543,14 +10766,16 @@ fn japanese_loc_exist_animacy(
         | "uast:village" | "uast:school" | "uast:castle" | "uast:tower" | "uast:tree"
         | "uast:river" | "uast:mountain" | "uast:sea" | "uast:forest" | "uast:water"
         | "uast:bread" | "uast:apple" | "uast:milk" | "uast:meat" | "uast:egg" | "uast:cheese"
-        | "uast:butter" | "uast:market" | "uast:shop" | "uast:boat" | "uast:cup" | "uast:chair"
-        | "uast:wall" | "uast:grass" | "uast:leaf" | "uast:cloud" | "uast:song" | "uast:story"
-        | "uast:road" | "uast:name" | "uast:fire" | "uast:snow" | "uast:wind" | "uast:sky"
-        | "uast:earth" | "uast:sun" | "uast:moon" | "uast:star" | "uast:hand" | "uast:eye"
-        | "uast:heart" | "uast:head" | "uast:face" | "uast:year" | "uast:week" | "uast:evening"
-        | "uast:dream" | "uast:ship" | "uast:island" | "uast:country" | "uast:gold"
-        | "uast:silver" | "uast:iron" | "uast:paper" | "uast:day" | "uast:night" | "uast:time"
-        | "uast:word" | "uast:voice" | "uast:question" | "uast:line" => Some(false),
+        | "uast:butter" | "uast:market" | "uast:shop" | "uast:boat" | "uast:rain" | "uast:ice"
+        | "uast:glass" | "uast:knife" | "uast:plate" | "uast:ring" | "uast:coat" | "uast:shoe"
+        | "uast:cup" | "uast:chair" | "uast:wall" | "uast:grass" | "uast:leaf" | "uast:cloud"
+        | "uast:song" | "uast:story" | "uast:road" | "uast:name" | "uast:fire" | "uast:snow"
+        | "uast:wind" | "uast:sky" | "uast:earth" | "uast:sun" | "uast:moon" | "uast:star"
+        | "uast:hand" | "uast:eye" | "uast:heart" | "uast:head" | "uast:face" | "uast:year"
+        | "uast:week" | "uast:evening" | "uast:dream" | "uast:ship" | "uast:island"
+        | "uast:country" | "uast:gold" | "uast:silver" | "uast:iron" | "uast:paper"
+        | "uast:day" | "uast:night" | "uast:time" | "uast:word" | "uast:voice"
+        | "uast:question" | "uast:line" => Some(false),
         _ => None,
     }
 }

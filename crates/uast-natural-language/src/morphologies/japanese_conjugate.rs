@@ -295,7 +295,7 @@ fn validate_japanese_features(features: &[Feature], allow_verb_only: bool) -> bo
                 .all(|v| matches!(v.as_str(), "Infm" | "Form")),
             "Mood" => f.values.iter().all(|v| {
                 if allow_verb_only {
-                    matches!(v.as_str(), "Ind" | "Int" | "Pot" | "Cnd")
+                    matches!(v.as_str(), "Ind" | "Int" | "Pot" | "Cnd" | "Des")
                 } else {
                     matches!(v.as_str(), "Ind" | "Int" | "Cnd")
                 }
@@ -407,6 +407,7 @@ fn inflect_verb(lemma: &str, features: &[Feature]) -> Option<String> {
     let polite = feature_has(features, "Polite", "Form");
     let pot = feature_has(features, "Mood", "Pot");
     let cnd = feature_has(features, "Mood", "Cnd");
+    let des = feature_has(features, "Mood", "Des");
     let conv = feature_has(features, "VerbForm", "Conv");
     let perf = feature_has(features, "Aspect", "Perf");
     let prog = feature_has(features, "Aspect", "Prog");
@@ -414,17 +415,59 @@ fn inflect_verb(lemma: &str, features: &[Feature]) -> Option<String> {
     let cau = feature_has(features, "Voice", "Cau");
 
     // Plain non-past citation form.
-    if !neg && !past && !polite && !pot && !cnd && !conv && !perf && !prog && !pass && !cau {
+    if !neg && !past && !polite && !pot && !cnd && !des && !conv && !perf && !prog && !pass && !cau
+    {
         return Some(lemma.to_string());
     }
 
     // Special case: `ある` plain negative (`ない`/`なかった`/`なくて`/`なければ`).
-    if lemma == "ある" && neg && !polite && !pot && !perf && !prog && !pass && !cau {
+    if lemma == "ある" && neg && !polite && !pot && !des && !perf && !prog && !pass && !cau {
         return match (cnd, conv, past) {
             (true, false, false) => Some("なければ".to_string()),
             (false, true, false) => Some("なくて".to_string()),
             (false, false, false) => Some("ない".to_string()),
             (false, false, true) => Some("なかった".to_string()),
+            _ => None,
+        };
+    }
+
+    // Desiderative mood (`〜たい`) attaches to the continuative (masu) stem and
+    // conjugates as an i-adjective (`読みたい`/`読みたかった`/`読みたくない`/`読みたくなかった`).
+    if des {
+        if pot || perf || prog || pass || cau {
+            return None;
+        }
+        let i_stem = match class {
+            VerbClass::Suru => format!("{stem}し"),
+            VerbClass::Kuru => {
+                if lemma.starts_with('来') {
+                    "来".to_string()
+                } else {
+                    "き".to_string()
+                }
+            }
+            VerbClass::Iku => format!("{stem}き"),
+            VerbClass::Ichidan => stem.to_string(),
+            VerbClass::Godan(row) => format!("{stem}{}", row.i()),
+        };
+        if cnd {
+            return match (neg, past, conv, polite) {
+                (false, false, false, false) => Some(format!("{i_stem}たければ")),
+                (true, false, false, false) => Some(format!("{i_stem}たくなければ")),
+                _ => None,
+            };
+        }
+        return match (neg, past, conv, polite) {
+            (false, false, false, false) => Some(format!("{i_stem}たい")),
+            (false, false, false, true) => Some(format!("{i_stem}たいです")),
+            (false, false, true, false) => Some(format!("{i_stem}たくて")),
+            (false, true, false, false) => Some(format!("{i_stem}たかった")),
+            (false, true, false, true) => Some(format!("{i_stem}たかったです")),
+            (true, false, false, false) => Some(format!("{i_stem}たくない")),
+            (true, false, false, true) => Some(format!("{i_stem}たくないです")),
+            (true, false, true, false) => Some(format!("{i_stem}たくなくて")),
+            (true, true, false, false) => Some(format!("{i_stem}たくなかった")),
+            (true, true, false, true) => Some(format!("{i_stem}たくなかったです")),
             _ => None,
         };
     }
@@ -1083,6 +1126,88 @@ fn deinflect_verb(surface: &str, out: &mut Vec<Deinflected>) {
             // Potential and passive/causative polite (`読めます`/`読まれます`/`読ませます`/`されません`)
             deinflect_potential_stem(surface, stem, &features, out);
             deinflect_voice_stem(surface, stem, &features, out);
+        }
+    }
+
+    // 1b. Desiderative mood (`〜たい`/`〜たかった`/`〜たくない`/`〜たくなかった` + polite `〜です`).
+    const DESID_ENDINGS: &[(&str, &[&str])] = &[
+        (
+            "たくなかったです",
+            &["Mood=Des", "Polite=Form", "Polarity=Neg", "Tense=Past"],
+        ),
+        ("たくなかった", &["Mood=Des", "Polarity=Neg", "Tense=Past"]),
+        (
+            "たくないです",
+            &["Mood=Des", "Polite=Form", "Polarity=Neg", "Tense=Pres"],
+        ),
+        ("たくない", &["Mood=Des", "Polarity=Neg", "Tense=Pres"]),
+        ("たかったです", &["Mood=Des", "Polite=Form", "Tense=Past"]),
+        ("たかった", &["Mood=Des", "Tense=Past"]),
+        ("たいです", &["Mood=Des", "Polite=Form", "Tense=Pres"]),
+        ("たい", &["Mood=Des", "Tense=Pres"]),
+        ("たくなくて", &["Mood=Des", "Polarity=Neg", "VerbForm=Conv"]),
+        ("たくて", &["Mood=Des", "VerbForm=Conv"]),
+    ];
+    for &(ending, specs) in DESID_ENDINGS {
+        if let Some(stem) = surface.strip_suffix(ending)
+            && !stem.is_empty()
+        {
+            let features: Vec<Feature> = specs.iter().map(|s| feat(s)).collect();
+            if stem == "来" {
+                push_verified(
+                    out,
+                    surface,
+                    "来る".to_string(),
+                    UPos::Verb,
+                    features.clone(),
+                    stem.len(),
+                );
+            } else if stem == "き" {
+                push_verified(
+                    out,
+                    surface,
+                    "くる".to_string(),
+                    UPos::Verb,
+                    features.clone(),
+                    stem.len(),
+                );
+            } else if let Some(base) = stem.strip_suffix('し') {
+                push_verified(
+                    out,
+                    surface,
+                    format!("{base}する"),
+                    UPos::Verb,
+                    features.clone(),
+                    base.len(),
+                );
+            }
+            // Ichidan: stem + る
+            push_verified(
+                out,
+                surface,
+                format!("{stem}る"),
+                UPos::Verb,
+                features.clone(),
+                stem.len(),
+            );
+            // Godan (including `行く` -> `行き`): replace trailing i-row kana with u-row kana
+            if let Some(last) = stem.chars().last() {
+                let base = &stem[..stem.len() - last.len_utf8()];
+                if !base.is_empty() {
+                    for row in GodanRow::ALL {
+                        if row.i() == last {
+                            push_verified(
+                                out,
+                                surface,
+                                format!("{base}{}", row.u()),
+                                UPos::Verb,
+                                features.clone(),
+                                base.len(),
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 

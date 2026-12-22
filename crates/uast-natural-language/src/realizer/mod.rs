@@ -4257,6 +4257,7 @@ pub(crate) fn adposition_governed_case(
                 | "malantaŭ"
                 | "inter"
                 | "de"
+                | "sur"
         ) =>
         {
             Some(uast_core::Feature::new(

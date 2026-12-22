@@ -578,6 +578,16 @@ impl LanguageProfile {
             "trp" => Self::kok_borok(),
             "cnh" => Self::hakha_chin(),
             "ndc" => Self::ndau(),
+            "nzi" => Self::nzima(),
+            "ttj" => Self::tooro(),
+            "guz" => Self::gusii(),
+            "dav" => Self::taita(),
+            "gur" => Self::farefare(),
+            "kcg" => Self::tyap(),
+            "ann" => Self::obolo(),
+            "pwo" => Self::pwo_western_karen(),
+            "ibb" => Self::ibibio(),
+            "kqn" => Self::kaonde(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -627,7 +637,8 @@ impl LanguageProfile {
             "rif", "gan", "cdo", "cjy", "mnp", "dhd", "mtr", "bfy", "bns", "tw", "fuv", "bci",
             "lua", "vmw", "yao", "kln", "bgq", "mup", "bhb", "bs", "pnb", "rwr", "kru", "gon",
             "dag", "bin", "xog", "loz", "ksw", "toi", "nyo", "mas", "gaa", "kac", "brx", "grt",
-            "trp", "cnh", "ndc", "ha", "eo",
+            "trp", "cnh", "ndc", "nzi", "ttj", "guz", "dav", "gur", "kcg", "ann", "pwo", "ibb",
+            "kqn", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -14883,6 +14894,56 @@ impl LanguageProfile {
 
     /// Ndau (`ndc`): Bantu SVO in Latin script.
     pub fn ndau() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nzima (`nzi`): Kwa (Niger-Congo) SVO in Latin script.
+    pub fn nzima() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tooro (`ttj`): Bantu SVO in Latin script.
+    pub fn tooro() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Gusii (`guz`): Bantu SVO in Latin script.
+    pub fn gusii() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Taita (`dav`): Bantu SVO in Latin script.
+    pub fn taita() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Farefare (`gur`): Gur (Niger-Congo) SVO in Latin script.
+    pub fn farefare() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tyap (`kcg`): Plateau (Niger-Congo) SVO in Latin script.
+    pub fn tyap() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Obolo (`ann`): Cross River (Niger-Congo) SVO in Latin script.
+    pub fn obolo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Pwo Western Karen (`pwo`): Karenic (Sino-Tibetan) SVO in unspaced Myanmar script.
+    pub fn pwo_western_karen() -> Self {
+        Self::lao()
+    }
+
+    /// Ibibio (`ibb`): Cross River (Niger-Congo) SVO in Latin script.
+    pub fn ibibio() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kaonde (`kqn`): Bantu SVO in Latin script.
+    pub fn kaonde() -> Self {
         Self::medefaidrin()
     }
 }

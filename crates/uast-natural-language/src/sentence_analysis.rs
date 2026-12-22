@@ -907,6 +907,20 @@ impl SentenceAnalysis {
                             }))
             })
             .collect();
+        let is_want_xcomp: Vec<bool> = translated
+            .analysis
+            .words
+            .iter()
+            .map(|word| {
+                word.relation.relation == UniversalRelation::Xcomp
+                    && word.head.is_some_and(|h| {
+                        translated.analysis.words[h]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:want")
+                    })
+            })
+            .collect();
         for (word_idx, (word, origin)) in translated
             .analysis
             .words
@@ -1059,6 +1073,11 @@ impl SentenceAnalysis {
                         feature.name.as_str(),
                         "Tense" | "Person" | "Number" | "Mood" | "Polarity" | "VerbForm"
                     ))
+                    || (is_want_xcomp[word_idx]
+                        && matches!(
+                            feature.name.as_str(),
+                            "Tense" | "Person" | "Number" | "Mood" | "Polarity"
+                        ))
                     || (feature.name == FeatureName::POLARITY
                         && (has_neg_advmod[word_idx] || has_without_mark[word_idx]))
                     || (feature.name == FeatureName::TENSE
