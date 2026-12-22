@@ -3843,6 +3843,46 @@ impl Translator {
             if carried_prog && !kept_prog {
                 source_progressive_origins.insert(at);
             }
+            // Refuse to silently drop an explicit requested `Number` when the
+            // target profile inflects for `Number`, no suffix rule writes that
+            // number, and every compatible inflection on the target lexeme
+            // explicitly marks a conflicting number (e.g. plural -> singular).
+            if target.inflects.contains(&FeatureName::NUMBER)
+                && matches!(
+                    out.words[at].upos,
+                    UPos::Noun | UPos::Adj | UPos::Verb | UPos::Aux
+                )
+                && let Some(req_num) = carried
+                    .iter()
+                    .find(|f| f.name == FeatureName::NUMBER && f.values.len() == 1)
+                && !kept.iter().any(|f| f.name == FeatureName::NUMBER)
+                && !says.written_by_a_rule(req_num)
+                && let Some(entry) = says.entry()
+                && !entry.inflections.is_empty()
+            {
+                let compatible_inflections: Vec<_> = entry
+                    .inflections
+                    .iter()
+                    .filter(|inf| {
+                        kept.iter()
+                            .all(|k| inf.features.iter().any(|own| own.covers(k)))
+                    })
+                    .collect();
+                let has_number_neutral = compatible_inflections
+                    .iter()
+                    .any(|inf| !inf.features.iter().any(|f| f.name == FeatureName::NUMBER));
+                let has_matching_num = compatible_inflections.iter().any(|inf| {
+                    inf.features
+                        .iter()
+                        .any(|f| f.name == FeatureName::NUMBER && f.covers(req_num))
+                });
+                if !compatible_inflections.is_empty() && !has_number_neutral && !has_matching_num {
+                    return Err(LanguageError::new(format!(
+                        "cannot realize requested {req_num} for {:?} in {to}",
+                        entry.headword
+                    )));
+                }
+            }
             out.words[at].features = kept.clone();
             // One loss per feature per hop, counting the words that carried it.
             lost.sort();

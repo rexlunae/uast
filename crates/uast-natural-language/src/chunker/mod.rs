@@ -10728,6 +10728,40 @@ impl<'a> Chunker<'a> {
                 {
                     self.attach(&mut nodes, *only, root, UniversalRelation::Obj);
                 } else {
+                    // In pro-drop SOV languages with Nom/Acc case syncretism (e.g.
+                    // Sanskrit neuter `पुस्तकम्` or Latin plural `canēs`), a single
+                    // noun before a transitive verb is genuinely ambiguous between
+                    // subject and direct object (`पुस्तकम् पठति`). Refuse rather
+                    // than silently committing to `nsubj`.
+                    if words[root].upos == UPos::Verb
+                        && self.profile.null_subject.allows(&nodes[root].features)
+                        && self.valency_of(&words[root], language) == Some(true)
+                        && !matches!(base_lang, Some("eu" | "kl" | "bo" | "ka" | "ne"))
+                        && let Some(only_lex) = self.catalog.lexicon.get(words[*only].lexeme_index)
+                    {
+                        let matches_nom =
+                            only_lex
+                                .matching_inflections(&words[*only].form)
+                                .any(|inf| {
+                                    inf.features
+                                        .iter()
+                                        .any(|f| f.has(&FeatureName::CASE, &FeatureValue::NOM))
+                                });
+                        let matches_acc =
+                            only_lex
+                                .matching_inflections(&words[*only].form)
+                                .any(|inf| {
+                                    inf.features
+                                        .iter()
+                                        .any(|f| f.has(&FeatureName::CASE, &FeatureValue::ACC))
+                                });
+                        if matches_nom && matches_acc {
+                            return Err(LanguageError::new(format!(
+                                "ambiguous subject/object case on {:?} before transitive verb {:?}",
+                                words[*only].form, words[root].form
+                            )));
+                        }
+                    }
                     self.attach(&mut nodes, *only, root, UniversalRelation::Nsubj);
                 }
             }
@@ -10738,6 +10772,25 @@ impl<'a> Chunker<'a> {
                         words[root].form
                     )));
                 }
+                // Disambiguate a Nom/Acc-syncretic direct object (`पुस्तकम्`, `canēs`)
+                // to `Case=Acc` once an overt subject occupies the subject slot.
+                if let Some(obj_lex) = self.catalog.lexicon.get(words[*obj].lexeme_index)
+                    && obj_lex.matching_inflections(&words[*obj].form).any(|inf| {
+                        inf.features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::CASE, &FeatureValue::ACC))
+                    })
+                    && nodes[*obj]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::CASE, &FeatureValue::NOM))
+                {
+                    nodes[*obj].features.retain(|f| f.name != FeatureName::CASE);
+                    nodes[*obj].features.push(uast_core::Feature::new(
+                        FeatureName::CASE,
+                        FeatureValue::ACC,
+                    ));
+                }
                 self.attach(&mut nodes, *subj, root, UniversalRelation::Nsubj);
                 self.attach(&mut nodes, *obj, root, UniversalRelation::Obj);
             }
@@ -10745,6 +10798,31 @@ impl<'a> Chunker<'a> {
                 return Err(LanguageError::new(
                     "SOV clause has more core noun phrases than subject and object",
                 ));
+            }
+        }
+
+        // Reject finite SOV verbs whose unmarked surface spelling matches both
+        // present and past tense in the lexicon (e.g. unmarked Latin `legit`,
+        // where `lĕgit` is present and `lēgit` is perfect) unless another cue
+        // disambiguates the tense.
+        if words[root].upos == UPos::Verb
+            && let Some(root_lex) = self.catalog.lexicon.get(words[root].lexeme_index)
+        {
+            let has_pres = root_lex.matching_inflections(&words[root].form).any(|inf| {
+                inf.features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::TENSE, &FeatureValue::PRES))
+            });
+            let has_past = root_lex.matching_inflections(&words[root].form).any(|inf| {
+                inf.features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::TENSE, &FeatureValue::PAST))
+            });
+            if has_pres && has_past {
+                return Err(LanguageError::new(format!(
+                    "ambiguous tense on {:?}: surface form matches both present and past",
+                    words[root].form
+                )));
             }
         }
 

@@ -11373,10 +11373,14 @@ impl LanguageProfile {
         Self {
             order: Linearization::new(rules, Side::Before),
             agreement: Agreement::new(
-                &[FeatureName::GENDER, FeatureName::CASE],
+                &[FeatureName::GENDER, FeatureName::CASE, FeatureName::NUMBER],
                 &[UniversalRelation::Amod],
             )
-            .taking_from(&[(UniversalRelation::Nsubj, UPos::Adj)]),
+            .taking_from(&[
+                (UniversalRelation::Nsubj, UPos::Adj),
+                (UniversalRelation::Nsubj, UPos::Verb),
+                (UniversalRelation::Nsubj, UPos::Aux),
+            ]),
             suffixes: Vec::new(),
             fusions: Vec::new(),
             relatives: Vec::new(),
@@ -11389,7 +11393,12 @@ impl LanguageProfile {
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),
-            inflects: vec![FeatureName::GENDER, FeatureName::CASE, FeatureName::TENSE],
+            inflects: vec![
+                FeatureName::GENDER,
+                FeatureName::CASE,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+            ],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::None,
         }
@@ -11410,10 +11419,14 @@ impl LanguageProfile {
         Self {
             order: Linearization::new(rules, Side::Before),
             agreement: Agreement::new(
-                &[FeatureName::GENDER, FeatureName::CASE],
+                &[FeatureName::GENDER, FeatureName::CASE, FeatureName::NUMBER],
                 &[UniversalRelation::Amod],
             )
-            .taking_from(&[(UniversalRelation::Nsubj, UPos::Adj)]),
+            .taking_from(&[
+                (UniversalRelation::Nsubj, UPos::Adj),
+                (UniversalRelation::Nsubj, UPos::Verb),
+                (UniversalRelation::Nsubj, UPos::Aux),
+            ]),
             suffixes: Vec::new(),
             fusions: Vec::new(),
             relatives: Vec::new(),
@@ -11429,7 +11442,12 @@ impl LanguageProfile {
                 ..Orthography::spaced()
             },
             numbers: NumberFormat::english(),
-            inflects: vec![FeatureName::GENDER, FeatureName::CASE, FeatureName::TENSE],
+            inflects: vec![
+                FeatureName::GENDER,
+                FeatureName::CASE,
+                FeatureName::NUMBER,
+                FeatureName::TENSE,
+            ],
             predicate: Predicate::Verbal,
             articles: ArticleSystem::None,
         }

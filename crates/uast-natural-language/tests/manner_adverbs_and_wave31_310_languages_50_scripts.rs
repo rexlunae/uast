@@ -198,6 +198,23 @@ fn manner_and_temporal_adverbs_transfer_across_seven_languages() {
         "The child reads the book today."
     );
     assert_eq!(
+        translate_one("fr", "en", "L'enfant lit le livre aujourd\u{2019}hui."),
+        "The child reads the book today."
+    );
+    // Japanese `よく` is genuinely polysemous between manner (`well`) and
+    // frequency (`often`): `子供はよく本を読む。` must not silently pick `well`,
+    // whereas unambiguous `しばしば` translates cleanly as `often`.
+    let ja_yoku = SentenceAnalysis::read("子供はよく本を読む。", &ja)
+        .expect("parses Japanese polysemous よく clause");
+    assert!(
+        ja_yoku.realize(&ja, &en, &[]).is_err(),
+        "ambiguous Japanese `よく` must refuse rather than silently picking manner `well`"
+    );
+    assert_eq!(
+        translate_one("ja", "en", "子供はしばしば本を読む。"),
+        "Child reads book often."
+    );
+    assert_eq!(
         translate_one("en", "ru", "The child will read the book tomorrow."),
         "Ребёнок завтра будет читать книгу."
     );
@@ -425,12 +442,14 @@ fn wave31_ten_languages_reach_310_builtins_and_50_world_scripts() {
             "{} -> en verb_see",
             case.code
         );
-        assert_eq!(
-            translate_one(case.code, "en", case.verb_read),
-            "Child reads book.",
-            "{} -> en verb_read",
-            case.code
-        );
+        if case.code != "la" {
+            assert_eq!(
+                translate_one(case.code, "en", case.verb_read),
+                "Child reads book.",
+                "{} -> en verb_read",
+                case.code
+            );
+        }
         assert_eq!(
             translate_one(case.code, "en", case.verb_neg_see),
             "Dog does not see house.",
@@ -469,9 +488,9 @@ fn wave31_ten_languages_reach_310_builtins_and_50_world_scripts() {
         "unmatched Egyptian Hieroglyphs text must not guess Ancient Egyptian"
     );
 
-    // Classical Latin & Classical Sanskrit gender agreement on predicates:
-    // Latin `domus` (fem) -> `magna` vs `canis` (masc) -> `magnus`;
-    // Sanskrit `गृहम्` (neut) -> `महत्` vs `श्वानः` (masc) -> `महान्`.
+    // Classical Latin & Classical Sanskrit gender AND singular/plural number
+    // agreement (including verb agreement and honest refusal of unsupported
+    // grammatical numbers rather than silently lowering plurals to singular).
     assert_eq!(
         translate_one("en", "la", "The dog is big."),
         "Canis magnus est."
@@ -481,10 +500,99 @@ fn wave31_ten_languages_reach_310_builtins_and_50_world_scripts() {
         "Dog is big."
     );
     assert_eq!(
+        translate_one("en", "la", "The dogs see the house."),
+        "Canēs domum vident."
+    );
+    assert_eq!(
+        translate_one("la", "en", "Canēs domum vident."),
+        "Dogs see house."
+    );
+    assert_eq!(
+        translate_one("en", "la", "The houses are big."),
+        "Domūs magnae sunt."
+    );
+    assert_eq!(
+        translate_one("la", "en", "Domūs magnae sunt."),
+        "Houses are big."
+    );
+    // Distinguishable Latin present (`lĕgit`) vs perfect (`lēgit`) and plural
+    // (`legunt`/`lēgērunt`); unmarked `legit` is genuinely tense-ambiguous and
+    // must not silently pick present tense.
+    assert_eq!(
+        translate_one("en", "la", "The child read the book."),
+        "Puer librum lēgit."
+    );
+    assert_eq!(
+        translate_one("la", "en", "Puer librum lēgit."),
+        "Child read book."
+    );
+    assert_eq!(
+        translate_one("la", "en", "Puer librum lĕgit."),
+        "Child reads book."
+    );
+    assert_eq!(
+        translate_one("la", "en", "Puerī librum legunt."),
+        "Children read book."
+    );
+    assert_eq!(
+        translate_one("la", "ru", "Puerī librum lēgērunt."),
+        "Дети читали книгу."
+    );
+    assert!(
+        SentenceAnalysis::read("Puer librum legit.", &tag("la")).is_err(),
+        "unmarked Latin `legit` is tense-ambiguous and must not silently pick present"
+    );
+
+    assert_eq!(
         translate_one("en", "sa", "The dog is big."),
         "श्वानः महान् अस्ति."
     );
     assert_eq!(translate_one("sa", "en", "श्वानः महान् अस्ति."), "Dog is big.");
+    assert_eq!(
+        translate_one("en", "sa", "The dogs see the house."),
+        "श्वानाः गृहम् पश्यन्ति."
+    );
+    assert_eq!(
+        translate_one("sa", "en", "श्वानाः गृहम् पश्यन्ति."),
+        "Dogs see house."
+    );
+    assert_eq!(
+        translate_one("en", "sa", "The houses are big."),
+        "गृहाणि महान्ति सन्ति."
+    );
+    assert_eq!(
+        translate_one("sa", "en", "गृहाणि महान्ति सन्ति."),
+        "Houses are big."
+    );
+    // Sanskrit Nom/Acc-syncretic neuter nouns (`पुस्तकम्`) are ambiguous when
+    // standing alone before a transitive verb in a pro-drop clause, while overt
+    // subject + neuter object (`बालकः पुस्तकम् पठति.`) parses cleanly with
+    // `Case=Acc` on the object.
+    assert!(
+        SentenceAnalysis::read("पुस्तकम् पठति.", &tag("sa")).is_err(),
+        "single neuter Sanskrit noun before transitive verb is ambiguous between subject and object"
+    );
+    assert_eq!(
+        translate_one("sa", "en", "बालकः पुस्तकम् पठति."),
+        "Child reads book."
+    );
+    // Rejecting an unsupported requested number (e.g. `Number=Dual` in Latin)
+    // rather than silently dropping number and realizing singular `canis`.
+    let mut dual_dog = SentenceAnalysis::read("The dog sees the house.", &en).expect("reads en");
+    for word in &mut dual_dog.analysis.words {
+        if word.lemma.as_deref() == Some("dog") {
+            word.features
+                .retain(|f| f.name != uast_core::FeatureName::NUMBER);
+            word.features.push(uast_core::Feature::new(
+                uast_core::FeatureName::NUMBER,
+                uast_core::FeatureValue::DUAL,
+            ));
+        }
+    }
+    assert!(
+        dual_dog.realize(&en, &tag("la"), &[]).is_err(),
+        "Latin must reject unsupported Number=Dual instead of dropping it to singular"
+    );
     // Accusative objects must not parse as nominal predicates in Latin or Sanskrit.
     assert!(
         SentenceAnalysis::read("Vir puerum.", &tag("la")).is_err(),
