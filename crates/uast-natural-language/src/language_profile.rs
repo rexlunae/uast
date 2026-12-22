@@ -768,6 +768,16 @@ impl LanguageProfile {
             "itl" => Self::itelmen(),
             "gld" => Self::nanai(),
             "ulc" => Self::ulch(),
+            "taq" => Self::tamasheq(),
+            "thv" => Self::tahaggart_tamahaq(),
+            "ttq" => Self::tawallammat_tamajaq(),
+            "jbn" => Self::nafusi(),
+            "yaq" => Self::yaqui(),
+            "tar" => Self::central_tarahumara(),
+            "ood" => Self::tohono_oodham(),
+            "hop" => Self::hopi(),
+            "tzj" => Self::tzutujil(),
+            "apu" => Self::apurina(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -833,7 +843,8 @@ impl LanguageProfile {
             "yeu", "khr", "mtq", "kjg", "kdt", "bdq", "pbv", "tts", "sou", "za", "pcc", "kmc",
             "swi", "nut", "tyz", "lic", "twh", "lrc", "bqi", "luz", "tly", "haz", "qxq", "slr",
             "sce", "mjg", "dta", "kbd", "rut", "tkr", "vro", "sjd", "sje", "kpv", "itl", "gld",
-            "ulc", "ha", "eo",
+            "ulc", "taq", "thv", "ttq", "jbn", "yaq", "tar", "ood", "hop", "tzj", "apu", "ha",
+            "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -3871,7 +3882,7 @@ impl LanguageProfile {
             order: Linearization::new(rules, Side::After),
             agreement: Agreement::new(
                 &[FeatureName::NUMBER, FeatureName::CASE],
-                &[UniversalRelation::Amod],
+                &[UniversalRelation::Det, UniversalRelation::Amod],
             )
             .taking_from(&[
                 (UniversalRelation::Nsubj, uast_core::UPos::Adj),
@@ -16080,6 +16091,56 @@ impl LanguageProfile {
     /// Ulch (`ulc`): Tungusic SOV in Latin script.
     pub fn ulch() -> Self {
         Self::old_hungarian()
+    }
+
+    /// Tamasheq (`taq`): Berber/Afroasiatic SVO in Latin script.
+    pub fn tamasheq() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tahaggart Tamahaq (`thv`): Berber/Afroasiatic SVO in Latin script.
+    pub fn tahaggart_tamahaq() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tawallammat Tamajaq (`ttq`): Berber/Afroasiatic SVO in Latin script.
+    pub fn tawallammat_tamajaq() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nafusi (`jbn`): Berber/Afroasiatic SVO in Latin script.
+    pub fn nafusi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Yaqui (`yaq`): Uto-Aztecan SOV in Latin script.
+    pub fn yaqui() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Central Tarahumara (`tar`): Uto-Aztecan SOV in Latin script.
+    pub fn central_tarahumara() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Tohono O'odham (`ood`): Uto-Aztecan SOV in Latin script.
+    pub fn tohono_oodham() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Hopi (`hop`): Uto-Aztecan SOV in Latin script.
+    pub fn hopi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Tz'utujil (`tzj`): Mayan SVO in Latin script.
+    pub fn tzutujil() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Apurinã (`apu`): Arawakan SVO in Latin script.
+    pub fn apurina() -> Self {
+        Self::medefaidrin()
     }
 }
 

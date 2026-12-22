@@ -4944,6 +4944,39 @@ impl Translator {
             origins = kept_origins;
         }
 
+        // Propagate unambiguous determiner `Number` (e.g. Japanese `いくつかの`
+        // `Number=Plur` or `この`/`すべての` `Number=Sing`) onto a numberless
+        // target noun when the target inflects `Number`, so both the noun
+        // (`houses`, `дома`, `Häuser`) and any inserted copula/verb agree.
+        if target.inflects.contains(&FeatureName::NUMBER) {
+            let noun_det_numbers: Vec<(usize, Feature)> = (0..out.words.len())
+                .filter_map(|idx| {
+                    let word = &out.words[idx];
+                    if word.upos != UPos::Noun
+                        || word.features.iter().any(|f| f.name == FeatureName::NUMBER)
+                    {
+                        return None;
+                    }
+                    let det_number = out
+                        .words
+                        .iter()
+                        .filter(|dep| {
+                            dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Det
+                        })
+                        .find_map(|det| {
+                            det.features
+                                .iter()
+                                .find(|f| f.name == FeatureName::NUMBER && f.values.len() == 1)
+                                .cloned()
+                        })?;
+                    Some((idx, det_number))
+                })
+                .collect();
+            for (idx, det_number) in noun_det_numbers {
+                out.words[idx].features.push(det_number);
+            }
+        }
+
         // Structural insertion 1: when translating a bare nominal/adjectival
         // predicate (such as Russian *Книга большая.* or Japanese i-adjective
         // *家は大きい。* / *家は大きくない。* / *家は大きかった。*, including
@@ -10764,7 +10797,31 @@ fn subject_agreement(
         }
     }
     if conjuncts.is_empty() {
-        return subject_person_and_number(&words[subject_idx], lang, lexicon);
+        let (person, mut number) = subject_person_and_number(&words[subject_idx], lang, lexicon);
+        // When a subject noun comes from a numberless source (e.g. Japanese
+        // `いくつかの家`), an unambiguous `Number` on its determiner (`Number=Plur`
+        // or `Number=Sing`) overrides the stem-only lexicon fallback.
+        if !words[subject_idx]
+            .features
+            .iter()
+            .any(|f| f.name == FeatureName::NUMBER)
+        {
+            let det_number = words
+                .iter()
+                .filter(|w| {
+                    w.head == Some(subject_idx) && w.relation.relation == UniversalRelation::Det
+                })
+                .find_map(|det| {
+                    det.features
+                        .iter()
+                        .find(|f| f.name == FeatureName::NUMBER && f.values.len() == 1)
+                        .cloned()
+                });
+            if det_number.is_some() {
+                number = det_number;
+            }
+        }
+        return (person, number);
     }
 
     let and_concept: ConceptId = "uast:and".parse().expect("uast:and");
