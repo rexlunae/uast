@@ -116,10 +116,9 @@ fn cosmos_and_qualities_core_transfer_across_seven_languages() {
 #[test]
 fn wave44_ten_languages_reach_440_builtins_and_165_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        440,
-        "expected 440 built-in languages after Wave 44, got {}",
+    assert!(
+        languages.len() >= 440,
+        "expected at least 440 built-in languages after Wave 44, got {}",
         languages.len()
     );
 

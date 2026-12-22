@@ -508,6 +508,16 @@ impl LanguageProfile {
             "frm" => Self::middle_french(),
             "fil" => Self::filipino(),
             "xh" => Self::xhosa(),
+            "lb" => Self::luxembourgish(),
+            "nn" => Self::norwegian_nynorsk(),
+            "tpi" => Self::tok_pisin(),
+            "ckb" => Self::central_kurdish(),
+            "awa" => Self::awadhi(),
+            "hne" => Self::chhattisgarhi(),
+            "bgc" => Self::haryanvi(),
+            "shn" => Self::shan(),
+            "mnw" => Self::mon(),
+            "aa" => Self::afar(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -551,7 +561,8 @@ impl LanguageProfile {
             "mjl", "kfr", "kmr", "nwc", "als", "hsn", "khk", "elx", "mwr", "koi", "ohu", "pmh",
             "psu", "xnr", "anp", "syc", "oar", "tmr", "sbn", "ecy", "aae", "tcy", "mdr", "omy",
             "xbc", "xme", "onw", "lzh", "ved", "bfq", "enm", "yol", "aln", "bap", "gvr", "suz",
-            "wof", "kfq", "kfa", "frm", "fil", "xh", "ha", "eo",
+            "wof", "kfq", "kfa", "frm", "fil", "xh", "lb", "nn", "tpi", "ckb", "awa", "hne", "bgc",
+            "shn", "mnw", "aa", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -14451,6 +14462,56 @@ impl LanguageProfile {
     /// Xhosa (Nguni Bantu SVO in Latin script).
     pub fn xhosa() -> Self {
         Self::medefaidrin()
+    }
+
+    /// Luxembourgish (West Germanic SVO in Latin script).
+    pub fn luxembourgish() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Norwegian Nynorsk (North Germanic SVO in Latin script).
+    pub fn norwegian_nynorsk() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tok Pisin (English-lexifier Creole SVO in Latin script).
+    pub fn tok_pisin() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Central Kurdish / Sorani (Indo-Iranian SOV in Arabic script).
+    pub fn central_kurdish() -> Self {
+        Self::udi()
+    }
+
+    /// Awadhi (Indo-Aryan SOV in Devanagari script).
+    pub fn awadhi() -> Self {
+        Self::udi()
+    }
+
+    /// Chhattisgarhi (Indo-Aryan SOV in Devanagari script).
+    pub fn chhattisgarhi() -> Self {
+        Self::udi()
+    }
+
+    /// Haryanvi (Indo-Aryan SOV in Devanagari script).
+    pub fn haryanvi() -> Self {
+        Self::udi()
+    }
+
+    /// Shan (Kra-Dai analytic SVO in unspaced Myanmar script, `LexiconMorphology`).
+    pub fn shan() -> Self {
+        Self::lao()
+    }
+
+    /// Mon (Austroasiatic analytic SVO in unspaced Myanmar script, `LexiconMorphology`).
+    pub fn mon() -> Self {
+        Self::khmer()
+    }
+
+    /// Afar (Cushitic Afro-Asiatic SOV in Latin script).
+    pub fn afar() -> Self {
+        Self::old_hungarian()
     }
 }
 

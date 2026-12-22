@@ -132,6 +132,60 @@ impl NaturalLanguageParser {
                 }
             }
         }
+        // Myanmar script (`my`, `shn`, `mnw`) is written without mandatory word
+        // spaces, and ICU's dictionary segmenter is Burmese-only so it frequently
+        // splits Shan and Mon words mid-word across pieces. Scan contiguous
+        // Myanmar script spans (excluding Myanmar punctuation `၊`/`။`) so
+        // lexicon-guided detection sees whole words across all Myanmar-script
+        // languages.
+        let myanmar_tags: Vec<&LanguageTag> = catalog
+            .languages
+            .iter()
+            .filter(|language| {
+                language
+                    .scripts
+                    .iter()
+                    .any(|s| s.system == WritingSystem::Myanmar)
+            })
+            .map(|language| &language.code)
+            .collect();
+        if !myanmar_tags.is_empty()
+            && source.chars().any(|c| {
+                ('\u{1000}'..='\u{109F}').contains(&c)
+                    || ('\u{A9E0}'..='\u{A9FF}').contains(&c)
+                    || ('\u{AA60}'..='\u{AA7F}').contains(&c)
+            })
+        {
+            let mut span_start: Option<usize> = None;
+            let mut span_index = 0usize;
+            for (byte_idx, ch) in source.char_indices() {
+                let is_mymr_word_char = (('\u{1000}'..='\u{109F}').contains(&ch)
+                    || ('\u{A9E0}'..='\u{A9FF}').contains(&ch)
+                    || ('\u{AA60}'..='\u{AA7F}').contains(&ch))
+                    && !matches!(ch, '၊' | '။');
+                if is_mymr_word_char {
+                    if span_start.is_none() {
+                        span_start = Some(byte_idx);
+                    }
+                } else if let Some(start) = span_start.take() {
+                    let span = &source[start..byte_idx];
+                    for tag in &myanmar_tags {
+                        if let Some(matches) = catalog.words_in(span, tag) {
+                            add_vote(&mut language_votes, tag, span_index, matches);
+                        }
+                    }
+                    span_index += 1;
+                }
+            }
+            if let Some(start) = span_start {
+                let span = &source[start..];
+                for tag in &myanmar_tags {
+                    if let Some(matches) = catalog.words_in(span, tag) {
+                        add_vote(&mut language_votes, tag, span_index, matches);
+                    }
+                }
+            }
+        }
 
         let hypotheses = rank_hypotheses(catalog, &words, &language_votes, &source);
         let path = hypotheses.first().map(|h| h.path.clone());

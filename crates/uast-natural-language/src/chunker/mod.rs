@@ -2576,7 +2576,10 @@ impl<'a> Chunker<'a> {
             }
         }
         if language.as_str() == "ja"
-            && let Some(suffix) = words.iter().position(|word| word.form == "目")
+            && let Some(suffix) = words
+                .iter()
+                .enumerate()
+                .position(|(i, word)| i > 0 && word.form == "目")
         {
             if suffix < 2
                 || words[suffix - 2].upos != UPos::Num

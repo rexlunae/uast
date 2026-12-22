@@ -994,7 +994,7 @@ impl<'a> Realizer<'a> {
                         && at + 2 < emit_len
                         && matches!(forms[at].to_lowercase().as_str(), "de" | "à")
                         && forms[at + 1].eq_ignore_ascii_case("le")
-                        && (starts_with_french_vowel(&forms[at + 2])
+                        && (starts_with_french_vowel_or_mute_h(&forms[at + 2])
                             || profile
                                 .fusions
                                 .iter()
@@ -1092,7 +1092,7 @@ impl<'a> Realizer<'a> {
                     }
                 } else if language.as_str().split('-').next() == Some("fr")
                     && at + 1 < emit_len
-                    && starts_with_french_vowel(&forms[at + 1])
+                    && starts_with_french_vowel_or_mute_h(&forms[at + 1])
                 {
                     if forms[at].eq_ignore_ascii_case("ne") {
                         width = 2;
@@ -1126,13 +1126,6 @@ impl<'a> Realizer<'a> {
                     } else {
                         forms[at].clone()
                     }
-                } else if lang_base == "fr"
-                    && at + 1 < emit_len
-                    && forms[at].eq_ignore_ascii_case("ce")
-                    && analysis.words[order[at]].upos == UPos::Det
-                    && forms[at + 1].to_lowercase().starts_with("homm")
-                {
-                    "cet".to_string()
                 } else if matches!(lang_base, "lt" | "lv")
                     && at + 1 < emit_len
                     && forms[at].eq_ignore_ascii_case("ne")
@@ -4529,12 +4522,15 @@ fn assign_case(
     }
 }
 
-/// Whether `word` begins with a French orthographic vowel that triggers `ne` -> `n'` elision.
-fn starts_with_french_vowel(word: &str) -> bool {
+/// Whether `word` begins with a French orthographic vowel or mute `h` (*h muet*)
+/// that triggers elision (`l'`, `n'`, `j'`, `m'`, `t'`, `qu'`) and `ce` -> `cet`.
+/// Words with *h aspiré* (such as `haut`, `hibou`, `haricot`, `héros`) return `false`.
+fn starts_with_french_vowel_or_mute_h(word: &str) -> bool {
     let Some(first) = word.chars().next() else {
         return false;
     };
-    first.to_lowercase().next().is_some_and(|ch| {
+    let lower_first = first.to_lowercase().next();
+    if lower_first.is_some_and(|ch| {
         matches!(
             ch,
             'a' | 'e'
@@ -4556,7 +4552,19 @@ fn starts_with_french_vowel(word: &str) -> bool {
                 | 'ü'
                 | 'œ'
         )
-    })
+    }) {
+        return true;
+    }
+    if lower_first == Some('h') {
+        let lower = word.to_lowercase();
+        const MUTE_H_STEMS: &[&str] = &[
+            "homm", "histoir", "heur", "hôt", "hôpit", "habit", "hiver", "herb", "horlog",
+            "humain", "huil", "humeur", "horizon", "honneur", "harmoni", "héroïn", "hésit",
+            "honor",
+        ];
+        return MUTE_H_STEMS.iter().any(|stem| lower.starts_with(stem));
+    }
+    false
 }
 
 /// Resolves an unambiguous grammatical `Gender` feature for `subject`, either
