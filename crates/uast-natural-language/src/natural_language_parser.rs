@@ -558,6 +558,7 @@ fn hypothesis_rationale(
                     | WritingSystem::OldTurkic
                     | WritingSystem::Runic
                     | WritingSystem::Glagolitic
+                    | WritingSystem::Ogham
             )
     });
     if unique.count() > 0

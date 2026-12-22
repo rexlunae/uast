@@ -397,6 +397,61 @@ fn clause_is_negated(words: &[SyntacticWord], root: usize) -> bool {
         })
 }
 
+/// Promotes a Russian negated `пока` clause (`пока ... не`) from temporal
+/// `uast:while` to `uast:until` by tagging the single expletive `не` particle
+/// with `uast:until_neg_expl`. Refuses clauses negated by anything other than a
+/// single `не` particle (e.g. existential `нет` or double negation).
+fn promote_russian_poka_ne_to_until(
+    words: &mut [SyntacticWord],
+    sub_root: usize,
+) -> Result<(), LanguageError> {
+    let has_neg = |w: &SyntacticWord| {
+        w.features
+            .iter()
+            .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
+    };
+    let mut neg_indices: Vec<usize> = Vec::new();
+    if has_neg(&words[sub_root]) {
+        neg_indices.push(sub_root);
+    }
+    for (idx, w) in words.iter().enumerate() {
+        if w.head == Some(sub_root) {
+            if has_neg(w) {
+                neg_indices.push(idx);
+            }
+            if matches!(
+                w.relation.relation,
+                UniversalRelation::Cop | UniversalRelation::Aux
+            ) {
+                for (c_idx, child) in words.iter().enumerate() {
+                    if child.head == Some(idx) && has_neg(child) {
+                        neg_indices.push(c_idx);
+                    }
+                }
+            }
+        }
+    }
+    if neg_indices.len() == 1 {
+        let ne_idx = neg_indices[0];
+        let is_ru_ne = words[ne_idx].relation.relation == UniversalRelation::Advmod
+            && words[ne_idx].upos == UPos::Part
+            && words[ne_idx]
+                .lemma
+                .as_deref()
+                .unwrap_or(&words[ne_idx].form)
+                .to_lowercase()
+                == "не";
+        if is_ru_ne {
+            words[ne_idx].concept =
+                Some("uast:until_neg_expl".parse().expect("uast:until_neg_expl"));
+            return Ok(());
+        }
+    }
+    Err(LanguageError::new(
+        "Russian `пока` with non-`не` or multiple negation cannot be read as `until`",
+    ))
+}
+
 /// Merges a parsed subordinate clause (`sub`) onto `main`'s root as `advcl`,
 /// attaching any subordinating `mark` word to `sub`'s root.
 fn attach_advcl(
@@ -635,19 +690,18 @@ impl<'a> Chunker<'a> {
                         .map(|main| (sub, main))
                 })
             };
-            if let Ok((sub_analysis, mut main_analysis)) = parsed_pair {
+            if let Ok((mut sub_analysis, mut main_analysis)) = parsed_pair {
+                let mut sconj_word = sconj_word;
                 if language.as_str().split('-').next() == Some("ru")
                     && sconj_word
                         .concept
                         .as_ref()
                         .is_some_and(|c| c.as_str() == "uast:while")
-                    && sub_analysis
-                        .root()
-                        .is_some_and(|sub_root| clause_is_negated(&sub_analysis.words, sub_root))
+                    && let Some(sub_root) = sub_analysis.root()
+                    && clause_is_negated(&sub_analysis.words, sub_root)
                 {
-                    return Err(LanguageError::new(
-                        "Russian `пока` with a negated clause means 'until' (`пока не`), not negated 'while'",
-                    ));
+                    promote_russian_poka_ne_to_until(&mut sub_analysis.words, sub_root)?;
+                    sconj_word.concept = Some("uast:until".parse().expect("uast:until"));
                 }
                 attach_advcl(&mut main_analysis, sub_analysis, Some(&sconj_word))?;
                 return Ok(main_analysis);
@@ -1894,6 +1948,8 @@ impl<'a> Chunker<'a> {
                     | "uast:although"
                     | "uast:while"
                     | "uast:whereas"
+                    | "uast:before"
+                    | "uast:until"
             )
         };
         word.concept.as_ref().is_some_and(is_adv_concept)
@@ -8330,9 +8386,8 @@ impl<'a> Chunker<'a> {
                     .is_some_and(|c| c.as_str() == "uast:while")
                 && clause_is_negated(&nodes, sub)
             {
-                return Err(LanguageError::new(
-                    "Russian `пока` with a negated clause means 'until' (`пока не`), not negated 'while'",
-                ));
+                promote_russian_poka_ne_to_until(&mut nodes, sub)?;
+                nodes[mark].concept = Some("uast:until".parse().expect("uast:until"));
             }
             // When `when` (`uast:when_sconj`, e.g. EN `when`, RU `когда`, FR
             // `quand`, EO `kiam`) immediately follows an objectless `ask`/`know`

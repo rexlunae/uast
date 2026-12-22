@@ -1348,6 +1348,34 @@ impl<'a> Realizer<'a> {
                     Some(word.upos),
                     Some(&where_concept),
                 )
+            } else if language.as_str().split('-').next() == Some("ru")
+                && word
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:until")
+            {
+                let while_concept: uast_core::ConceptId = "uast:while".parse().expect("uast:while");
+                lexicon_entry_for_word(
+                    &self.catalog.lexicon,
+                    language,
+                    lemma,
+                    Some(word.upos),
+                    Some(&while_concept),
+                )
+            } else if language.as_str().split('-').next() == Some("ru")
+                && word
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:until_neg_expl")
+            {
+                let not_concept: uast_core::ConceptId = "uast:not".parse().expect("uast:not");
+                lexicon_entry_for_word(
+                    &self.catalog.lexicon,
+                    language,
+                    lemma,
+                    Some(word.upos),
+                    Some(&not_concept),
+                )
             } else {
                 None
             }
@@ -2739,6 +2767,8 @@ impl<'a> Realizer<'a> {
                         | "lud"
                         | "yrk"
                         | "evn"
+                        | "nio"
+                        | "eve"
                         | "se"
                         | "smn"
                         | "sma"

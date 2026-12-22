@@ -28,6 +28,8 @@ fn needs_separate_negator_with_connegative(lang_base: &str) -> bool {
             | "lud"
             | "yrk"
             | "evn"
+            | "nio"
+            | "eve"
             | "se"
             | "smn"
             | "sma"
@@ -1625,6 +1627,23 @@ impl Translator {
                 }
             }
         }
+        // Drop Russian `пока ... не` expletive negator (`uast:until_neg_expl`)
+        // when lowering from Russian into non-Russian targets; the `Mark`
+        // carries `uast:until`, which lowers directly to `until`/`bis`/`hasta
+        // que`/`ĝis` without negating the subordinate predicate.
+        let ru_until_neg_expl_concept: ConceptId =
+            "uast:until_neg_expl".parse().expect("uast:until_neg_expl");
+        let until_concept: ConceptId = "uast:until".parse().expect("uast:until");
+        if from_base == "ru" && to_base != "ru" {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation == UniversalRelation::Advmod
+                    && word.concept.as_ref() == Some(&ru_until_neg_expl_concept)
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
+                {
+                    drop_inf_to.insert(idx);
+                }
+            }
+        }
         if to_base != "es" {
             for (idx, word) in out.words.iter().enumerate() {
                 if word.upos == UPos::Punct
@@ -2325,6 +2344,29 @@ impl Translator {
         let mut ja_without_en_marks = std::collections::HashSet::new();
         let mut to_ja_after_marks = std::collections::HashSet::new();
         let mut to_ja_without_marks = std::collections::HashSet::new();
+        let mut to_ru_until_marks = std::collections::HashSet::new();
+        let mut ru_until_advcl_origins = std::collections::HashSet::new();
+        if to_base == "ru" {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation == UniversalRelation::Mark
+                    && (word.concept.as_ref() == Some(&until_concept)
+                        || self
+                            .source_concept(
+                                from,
+                                word.lemma.as_deref().unwrap_or(&word.form),
+                                word.upos,
+                                word.relation.relation,
+                            )
+                            .as_ref()
+                            == Some(&until_concept))
+                    && let Some(advcl_head) = word.head
+                    && out.words[advcl_head].relation.relation == UniversalRelation::Advcl
+                {
+                    to_ru_until_marks.insert(idx);
+                    ru_until_advcl_origins.insert(advcl_head);
+                }
+            }
+        }
         let inf_feature: Feature = "VerbForm=Inf".parse().expect("VerbForm=Inf");
         for idx in 0..out.words.len() {
             // Strip Japanese adverbial `VerbForm=Inf` (`大きく` -> `big`) when
@@ -2790,6 +2832,13 @@ impl Translator {
                 out.words[at].lemma = Some("without".to_string());
                 out.words[at].form = "without".to_string();
                 out.words[at].concept = Some(without_concept.clone());
+            } else if to_ru_until_marks.contains(&at) {
+                resolved_lexically = true;
+                explicit_origins.insert(at);
+                out.words[at].upos = UPos::Sconj;
+                out.words[at].lemma = Some("пока".to_string());
+                out.words[at].form = "пока".to_string();
+                out.words[at].concept = None;
             } else if let Some((_, _, phrase)) = entry {
                 resolved_lexically = true;
                 explicit_origins.insert(at);
@@ -4513,18 +4562,51 @@ impl Translator {
             }
         }
 
-        // Russian `пока` + negated predicate (`пока не`) means "until", not
-        // negated "while"; check after lexical selection (including explicit
-        // caller lemma overrides) and negation expansion so we refuse honestly
-        // rather than emitting a false friend.
+        // Russian `пока ... не` (`uast:until`) expletive `не` insertion +
+        // Russian `пока` + negated `while` refusal guard:
+        // - Affirmative `uast:until` clauses lowering into Russian insert
+        //   expletive `не` (`пока собака не видит дом`), while already-negated
+        //   `uast:until` clauses refuse (Russian cannot stack `*пока не не`).
+        // - Negated `while`-clauses (`uast:while` or explicit `while -> пока`)
+        //   still refuse honestly so they never turn into Russian 'until'.
         if to_base == "ru" {
             let has_neg = |w: &SyntacticWord| {
                 w.features
                     .iter()
                     .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
             };
+            let is_advcl_neg = |words: &[SyntacticWord], idx: usize| {
+                has_neg(&words[idx])
+                    || words.iter().enumerate().any(|(dep_idx, dep)| {
+                        dep.head == Some(idx)
+                            && (has_neg(dep)
+                                || (matches!(
+                                    dep.relation.relation,
+                                    UniversalRelation::Cop | UniversalRelation::Aux
+                                ) && words
+                                    .iter()
+                                    .any(|child| child.head == Some(dep_idx) && has_neg(child))))
+                    })
+            };
+            let mut need_ru_until_ne: Vec<usize> = Vec::new();
             for (idx, word) in out.words.iter().enumerate() {
                 if word.relation.relation != UniversalRelation::Advcl {
+                    continue;
+                }
+                let came_from_until = origins
+                    .get(idx)
+                    .and_then(|o| *o)
+                    .is_some_and(|orig| ru_until_advcl_origins.contains(&orig));
+                let advcl_is_neg = is_advcl_neg(&out.words, idx);
+                if came_from_until {
+                    if from_base != "ru" && advcl_is_neg {
+                        return Err(LanguageError::new(
+                            "cannot realize a negated `until`-clause into Russian (`пока не` cannot stack negation)",
+                        ));
+                    }
+                    if !advcl_is_neg {
+                        need_ru_until_ne.push(idx);
+                    }
                     continue;
                 }
                 let has_ru_poka_mark = out.words.iter().any(|dep| {
@@ -4536,23 +4618,30 @@ impl Translator {
                             .is_some_and(|c| c.as_str() == "uast:while")
                             || dep.lemma.as_deref().unwrap_or(&dep.form).to_lowercase() == "пока")
                 });
-                let advcl_is_neg = has_neg(word)
-                    || out.words.iter().enumerate().any(|(dep_idx, dep)| {
-                        dep.head == Some(idx)
-                            && (has_neg(dep)
-                                || (matches!(
-                                    dep.relation.relation,
-                                    UniversalRelation::Cop | UniversalRelation::Aux
-                                ) && out
-                                    .words
-                                    .iter()
-                                    .any(|child| child.head == Some(dep_idx) && has_neg(child))))
-                    });
                 if has_ru_poka_mark && advcl_is_neg {
                     return Err(LanguageError::new(
                         "cannot realize a negated `while`-clause into Russian (`пока не` means 'until')",
                     ));
                 }
+            }
+            for head_idx in need_ru_until_ne {
+                out.words.push(SyntacticWord {
+                    form: "не".to_string(),
+                    lemma: Some("не".to_string()),
+                    upos: UPos::Part,
+                    xpos: None,
+                    features: vec![neg_feature.clone()],
+                    head: Some(head_idx),
+                    relation: DependencyRelation {
+                        relation: UniversalRelation::Advmod,
+                        subtype: None,
+                    },
+                    span: None,
+                    misc: None,
+                    concept: Some(not_concept.clone()),
+                    morphemes: Vec::new(),
+                });
+                origins.push(None);
             }
         }
 

@@ -306,15 +306,23 @@ fn temporal_while_and_contrastive_whereas_preserve_sense_distinction_and_refuse_
     );
 
     // 5. Russian `пока не` means "until", NOT negated "while":
-    //    both Russian source analysis and realization of temporal negated `mientras` into Russian
-    //    must refuse honestly, while EN/DE/EO realize it cleanly.
-    assert!(
-        SentenceAnalysis::read("Пока собака не видит дом, ребёнок читает книгу.", &ru).is_err(),
-        "fronted Russian `пока не` means 'until' and must not be read as negated 'while'"
+    //    Russian `пока не` parses as `uast:until` (not negated `while`), while realization of
+    //    temporal negated `mientras` into Russian must refuse honestly and EN/DE/EO realize it cleanly.
+    assert_eq!(
+        translate_one(
+            "ru",
+            "en",
+            "Пока собака не видит дом, ребёнок читает книгу."
+        ),
+        "Child reads book until dog sees house."
     );
-    assert!(
-        SentenceAnalysis::read("Ребёнок читает книгу, пока собака не видит дом.", &ru).is_err(),
-        "trailing Russian `пока не` means 'until' and must not be read as negated 'while'"
+    assert_eq!(
+        translate_one(
+            "ru",
+            "en",
+            "Ребёнок читает книгу, пока собака не видит дом."
+        ),
+        "Child reads book until dog sees house."
     );
     let es_neg_while =
         SentenceAnalysis::read("El niño lee el libro mientras el perro no ve la casa.", &es)

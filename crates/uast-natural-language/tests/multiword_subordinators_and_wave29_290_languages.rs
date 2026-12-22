@@ -267,10 +267,9 @@ fn multiword_subordinators_potomu_chto_parce_que_and_pendant_que_unify_six_langu
 #[test]
 fn wave29_ten_languages_reach_290_builtins_and_46_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        290,
-        "expected 290 built-in languages after Wave 29, got {}",
+    assert!(
+        languages.len() >= 290,
+        "expected at least 290 built-in languages after Wave 29, got {}",
         languages.len()
     );
 
