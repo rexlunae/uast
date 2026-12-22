@@ -606,6 +606,16 @@ fn hypothesis_rationale(
                             | "Buhd"
                             | "Hano"
                             | "Tagb"
+                            | "Cari"
+                            | "Lydi"
+                            | "Hluw"
+                            | "Merc"
+                            | "Narb"
+                            | "Mani"
+                            | "Gong"
+                            | "Rjng"
+                            | "Talu"
+                            | "Ahom"
                     )
             )
     });

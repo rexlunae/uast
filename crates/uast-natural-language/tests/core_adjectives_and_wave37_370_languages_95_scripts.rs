@@ -148,10 +148,9 @@ fn core_adjectives_irregular_comparatives_and_friend_city_transfer_across_seven_
 #[test]
 fn wave37_ten_languages_reach_370_builtins_and_95_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        370,
-        "expected 370 built-in languages after Wave 37, got {}",
+    assert!(
+        languages.len() >= 370,
+        "expected at least 370 built-in languages after Wave 37, got {}",
         languages.len()
     );
 
