@@ -391,7 +391,22 @@ impl Translator {
                 _ => {}
             }
         }
-        matched.map(|lemma| Expression {
+        let lemma = matched?;
+        // Concept-free realization looks up target entries by `(language, lemma,
+        // upos)`: refuse when an unrelated same-POS homograph shares `lemma` so
+        // realization cannot silently select the wrong gender or inflections.
+        let has_unrelated_homograph = lexicon.iter().any(|entry| {
+            entry.language.is_compatible_with(to)
+                && entry.upos == Some(upos)
+                && entry.headword == lemma
+                && !(entry.concepts.len() == concepts.len()
+                    && concepts.iter().all(|c| entry.concepts.contains(c))
+                    && entry.concepts.iter().all(|c| concepts.contains(c)))
+        });
+        if has_unrelated_homograph {
+            return None;
+        }
+        Some(Expression {
             concept: concepts[0].clone(),
             lemma,
             upos: Some(upos),
