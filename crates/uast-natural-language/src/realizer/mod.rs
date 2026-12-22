@@ -2466,6 +2466,37 @@ impl<'a> Realizer<'a> {
                                     effective_known.push(dep_feat.clone());
                                 }
                             }
+                            if let Some(dep_lemma) = dependent.lemma.as_deref()
+                                && let Some(dep_lex) = crate::translate::lexicon_entry_for_word(
+                                    &self.catalog.lexicon,
+                                    language,
+                                    dep_lemma,
+                                    Some(dependent.upos),
+                                    dependent.concept.as_ref(),
+                                )
+                            {
+                                for other_name in &profile.agreement.marked {
+                                    if other_name == name
+                                        || effective_known.iter().any(|k| k.name == *other_name)
+                                    {
+                                        continue;
+                                    }
+                                    let mut lex_vals: Vec<uast_core::Feature> = Vec::new();
+                                    for f in dep_lex
+                                        .inflections
+                                        .iter()
+                                        .flat_map(|i| i.features.iter())
+                                        .filter(|f| f.name == *other_name)
+                                    {
+                                        if !lex_vals.contains(f) {
+                                            lex_vals.push(f.clone());
+                                        }
+                                    }
+                                    if let [only] = lex_vals.as_slice() {
+                                        effective_known.push(only.clone());
+                                    }
+                                }
+                            }
                             let mut compatible_forms: Vec<_> = lexeme
                                 .inflections
                                 .iter()

@@ -942,6 +942,36 @@ impl SentenceAnalysis {
                     })
             })
             .collect();
+        let is_everyone_subject_dependent: Vec<bool> = {
+            let to_base = target_tag.as_str().split('-').next().unwrap_or("");
+            let from_base = source_tag.as_str().split('-').next().unwrap_or("");
+            (0..translated.analysis.words.len())
+                .map(|idx| {
+                    if to_base == from_base {
+                        return false;
+                    }
+                    let w = &translated.analysis.words[idx];
+                    if w.concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:everyone")
+                    {
+                        return true;
+                    }
+                    let has_everyone_subj = |clause_head: usize| {
+                        translated.analysis.words.iter().any(|dep| {
+                            dep.head == Some(clause_head)
+                                && dep.relation.relation == UniversalRelation::Nsubj
+                                && dep
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:everyone")
+                        })
+                    };
+                    (matches!(w.upos, UPos::Verb | UPos::Adj) && has_everyone_subj(idx))
+                        || (w.upos == UPos::Aux && w.head.is_some_and(has_everyone_subj))
+                })
+                .collect()
+        };
         for (word_idx, (word, origin)) in translated
             .analysis
             .words
@@ -995,6 +1025,11 @@ impl SentenceAnalysis {
                 let is_reflex_pron = word.upos == UPos::Pron
                     && (word.concept.as_ref().map(|c| c.as_str()) == Some("uast:self")
                         || word.features.iter().any(|f| f.name == FeatureName::REFLEX));
+                if is_everyone_subject_dependent[word_idx]
+                    && (feature.name == FeatureName::NUMBER || feature.name == FeatureName::GENDER)
+                {
+                    continue;
+                }
                 if is_reflex_pron
                     && matches!(
                         feature.name.as_str(),

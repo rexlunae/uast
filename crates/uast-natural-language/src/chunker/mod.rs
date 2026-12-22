@@ -2035,7 +2035,8 @@ impl<'a> Chunker<'a> {
         };
         let mut multiword_sconjs: Vec<Vec<(String, TokenKind)>> = Vec::new();
         for entry in self.catalog.lexicon.iter().filter(|entry| {
-            entry.language.is_compatible_with(language) && entry.upos == Some(UPos::Sconj)
+            entry.language.is_compatible_with(language)
+                && matches!(entry.upos, Some(UPos::Sconj | UPos::Pron))
         }) {
             if entry.headword.contains(' ') {
                 let parts = split_sconj_surface(&entry.headword);
@@ -2807,33 +2808,38 @@ impl<'a> Chunker<'a> {
                     continue;
                 }
             }
-            // French hyphenated periphrastic `qu'est-ce`: the tokenizer splits
-            // `Qu'est-ce` into `["Qu'est", "-", "ce"]` because `-` is a symbol.
-            // Recombine contiguous `qu'est` + `-` + `ce` into one lexicon word.
-            if language.as_str().split('-').next() == Some("fr")
-                && *kind == TokenKind::Word
-                && matches!(form.to_lowercase().as_str(), "qu'est" | "qu\u{2019}est")
+            // Contiguous hyphenated lexicon words (`qu'est-ce`, Russian
+            // `кто-то`/`кого-то`/`что-то`, etc.): the tokenizer splits `-` as
+            // a symbol; recombine `<word>-<word>` when the hyphenated form
+            // exists in the language's lexicon.
+            if *kind == TokenKind::Word
                 && let Some((hyphen, TokenKind::Symbol, hyphen_span)) = tokens.get(tok_idx)
                 && hyphen == "-"
                 && span.end == hyphen_span.start
-                && let Some((ce_form, TokenKind::Word, ce_span)) = tokens.get(tok_idx + 1)
-                && ce_form.eq_ignore_ascii_case("ce")
-                && hyphen_span.end == ce_span.start
+                && let Some((part2, TokenKind::Word, part2_span)) = tokens.get(tok_idx + 1)
+                && hyphen_span.end == part2_span.start
             {
-                let combined = format!("{form}-{ce_form}");
-                let merged_span = Span {
-                    start: span.start,
-                    end: ce_span.end,
-                };
-                let is_first = words.is_empty();
-                words.push(self.word_candidates_at(
-                    &combined,
-                    language,
-                    Some(merged_span),
-                    is_first,
-                )?);
-                tok_idx += 2;
-                continue;
+                let combined = format!("{form}-{part2}");
+                let in_lexicon = self.catalog.lexicon.iter().any(|entry| {
+                    entry.language.is_compatible_with(language)
+                        && (entry.headword.to_lowercase() == combined.to_lowercase()
+                            || entry.matching_inflections(&combined).next().is_some())
+                });
+                if in_lexicon {
+                    let merged_span = Span {
+                        start: span.start,
+                        end: part2_span.end,
+                    };
+                    let is_first = words.is_empty();
+                    words.push(self.word_candidates_at(
+                        &combined,
+                        language,
+                        Some(merged_span),
+                        is_first,
+                    )?);
+                    tok_idx += 2;
+                    continue;
+                }
             }
             if *kind != TokenKind::Word {
                 return Err(LanguageError::new(format!(

@@ -738,6 +738,16 @@ impl LanguageProfile {
             "kdt" => Self::kuy(),
             "bdq" => Self::bahnar(),
             "pbv" => Self::pnar(),
+            "tts" => Self::northeastern_thai(),
+            "sou" => Self::southern_thai(),
+            "za" => Self::zhuang(),
+            "pcc" => Self::bouyei(),
+            "kmc" => Self::southern_dong(),
+            "swi" => Self::sui(),
+            "nut" => Self::nung(),
+            "tyz" => Self::tay(),
+            "lic" => Self::hlai(),
+            "twh" => Self::tai_don(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -800,7 +810,8 @@ impl LanguageProfile {
             "jgo", "ybb", "bbj", "kjp", "blk", "rki", "cfm", "tcz", "njm", "njo", "nsm", "nmf",
             "njh", "ljp", "mui", "btd", "bts", "btm", "sda", "krj", "msb", "sgd", "ami", "bra",
             "bjj", "wbr", "lmn", "sjp", "rkt", "ctg", "gju", "hno", "dty", "kxu", "kxv", "mjt",
-            "yeu", "khr", "mtq", "kjg", "kdt", "bdq", "pbv", "ha", "eo",
+            "yeu", "khr", "mtq", "kjg", "kdt", "bdq", "pbv", "tts", "sou", "za", "pcc", "kmc",
+            "swi", "nut", "tyz", "lic", "twh", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15895,6 +15906,56 @@ impl LanguageProfile {
 
     /// Pnar (`pbv`): Khasian/Austroasiatic SVO in Latin script.
     pub fn pnar() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Northeastern Thai (`tts`): Tai-Kadai SVO in Latin script.
+    pub fn northeastern_thai() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Southern Thai (`sou`): Tai-Kadai SVO in Latin script.
+    pub fn southern_thai() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Zhuang (`za`): Tai-Kadai SVO in Latin script.
+    pub fn zhuang() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bouyei (`pcc`): Tai-Kadai SVO in Latin script.
+    pub fn bouyei() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Southern Dong (`kmc`): Kam-Sui/Tai-Kadai SVO in Latin script.
+    pub fn southern_dong() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Sui (`swi`): Kam-Sui/Tai-Kadai SVO in Latin script.
+    pub fn sui() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nung (`nut`): Tai-Kadai SVO in Latin script.
+    pub fn nung() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tày (`tyz`): Tai-Kadai SVO in Latin script.
+    pub fn tay() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Hlai (`lic`): Hlai/Tai-Kadai SVO in Latin script.
+    pub fn hlai() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tai Dón (`twh`): Tai-Kadai SVO in Latin script.
+    pub fn tai_don() -> Self {
         Self::medefaidrin()
     }
 }

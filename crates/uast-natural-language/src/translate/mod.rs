@@ -4449,6 +4449,43 @@ impl Translator {
                     feature.name != FeatureName::CASE && feature.name != FeatureName::CLITIC
                 });
             }
+            // Universal human pronoun `uast:everyone` differs in grammatical
+            // number across languages (`everyone`/`jeder`/`tout le monde`/`ĉiu`
+            // are singular, while Russian `все` and Spanish `todos` are plural).
+            // Strip carried `Number` and `Gender` on `uast:everyone` and its
+            // agreeing predicate/copula/auxiliary when crossing languages so
+            // the target realizer derives agreement from the target pronoun.
+            if to_base != from_base {
+                let is_everyone = out.words[at]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:everyone");
+                let agrees_with_everyone = (matches!(out.words[at].upos, UPos::Verb | UPos::Adj)
+                    && out.words.iter().any(|dep| {
+                        dep.head == Some(at)
+                            && dep.relation.relation == UniversalRelation::Nsubj
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:everyone")
+                    }))
+                    || (matches!(out.words[at].upos, UPos::Aux)
+                        && out.words[at].head.is_some_and(|h| {
+                            out.words.iter().any(|dep| {
+                                dep.head == Some(h)
+                                    && dep.relation.relation == UniversalRelation::Nsubj
+                                    && dep
+                                        .concept
+                                        .as_ref()
+                                        .is_some_and(|c| c.as_str() == "uast:everyone")
+                            })
+                        }));
+                if is_everyone || agrees_with_everyone {
+                    carried.retain(|feature| {
+                        feature.name != FeatureName::NUMBER && feature.name != FeatureName::GENDER
+                    });
+                }
+            }
             // Russian `uast:have` (`был`/`была`/`были`/`будет`/`будут`) and
             // Russian/Spanish `uast:like` (`нравиться`/`gustar`) agree with
             // the stimulus (`Obj`), never the experiencer (`Nsubj`), so strip
@@ -5940,11 +5977,9 @@ impl Translator {
                                     .as_deref()
                                     .is_some_and(|l| l.eq_ignore_ascii_case("a")))
                     });
-                    if word
-                        .concept
-                        .as_ref()
-                        .is_some_and(|c| c.as_str() == "uast:who")
-                    {
+                    if word.concept.as_ref().is_some_and(|c| {
+                        matches!(c.as_str(), "uast:who" | "uast:someone" | "uast:everyone")
+                    }) {
                         return !has_case_a;
                     }
                     if !has_definite_det || has_case_a {
