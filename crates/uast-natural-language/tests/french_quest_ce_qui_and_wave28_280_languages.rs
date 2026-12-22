@@ -159,6 +159,12 @@ fn french_quest_ce_qui_and_quest_ce_que_unify_six_language_what_questions() {
         translate_one("fr", "fr", "Qu'est-ce qui me voit?"),
         "Qu'est-ce qui me voit?"
     );
+    assert_eq!(translate_one("fr", "en", "Qui me voit?"), "Who sees me?");
+    assert_eq!(translate_one("fr", "en", "Qui tu vois?"), "Who do you see?");
+    assert_eq!(
+        translate_one("fr", "en", "L'enfant sait qui le chien veut voir."),
+        "The child knows who the dog wants to see."
+    );
     assert_eq!(
         translate_one("fr", "en", "Qu'est-ce que le chien veut voir?"),
         "What does the dog want to see?"

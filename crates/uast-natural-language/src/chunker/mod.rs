@@ -4254,12 +4254,17 @@ impl<'a> Chunker<'a> {
             && leading_int_obj.is_none()
             && !self.profile.order.verb_second
             && words.get(*at).is_some_and(is_int_pron_word)
-            // French `qui` (after `ce` or `qu'est-ce`, or bare `Qui me voit?`)
-            // is the subject of its clause, so a following clitic pronoun
-            // (`Qu'est-ce qui me voit?`, `ce qui me voit`, `Qui me voit?`) is
-            // the object, not a subject after a fronted object.
+            // French `ce qui` / `qu'est-ce qui` is always the subject, and bare
+            // `qui` followed by an object clitic (`Qui me voit?`) is also the
+            // subject; bare `qui` followed by an overt subject (`Qui tu vois?`,
+            // `L'enfant sait qui le chien veut voir.`) is a fronted object.
             && !(language.as_str().split('-').next() == Some("fr")
-                && words[*at].form.eq_ignore_ascii_case("qui"))
+                && words[*at].form.eq_ignore_ascii_case("qui")
+                && (fr_quest_ce.is_some()
+                    || (*at > 0 && words[*at - 1].form.eq_ignore_ascii_case("ce"))
+                    || words.get(*at + 1).is_some_and(|next| {
+                        next.upos == UPos::Pron && self.clitic_inflection(next).is_some()
+                    })))
             && match words.get(*at + 1).map(|w| w.upos) {
                 Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => true,
                 Some(UPos::Adj) => words
