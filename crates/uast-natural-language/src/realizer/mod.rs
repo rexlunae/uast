@@ -894,7 +894,21 @@ impl<'a> Realizer<'a> {
                                     .as_ref()
                                     .is_some_and(|c| c.as_str() == "uast:inf_to")
                         });
-                    (is_marked_advcl || is_comma_rel || is_but_conj || is_de_zu_xcomp)
+                    let is_ru_kak_obl = lang_base == "ru"
+                        && word.relation.relation == UniversalRelation::Obl
+                        && analysis.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                                && dep
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:as_standard")
+                        });
+                    (is_marked_advcl
+                        || is_comma_rel
+                        || is_but_conj
+                        || is_de_zu_xcomp
+                        || is_ru_kak_obl)
                         .then_some(idx)
                 })
                 .collect();
@@ -1345,10 +1359,13 @@ impl<'a> Realizer<'a> {
                     }))
                 || (word.relation.relation == UniversalRelation::Advmod
                     && analysis.words[head].upos == UPos::Adj
-                    && word.features.iter().any(|f| {
+                    && (word.features.iter().any(|f| {
                         f.name == FeatureName::DEGREE
                             && f.values.iter().any(|v| v.as_str() == "Sup")
-                    })
+                    }) || word
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::DEGREE, &uast_core::FeatureValue::EQU)))
                     && lexeme.inflections.iter().any(|inf| {
                         inf.features
                             .iter()
@@ -2621,7 +2638,21 @@ impl<'a> Realizer<'a> {
             //   its separate negator.
             if matches!(
                 language.as_str().split('-').next(),
-                Some("fi" | "et" | "krl" | "vep" | "se" | "smn" | "ga" | "gd" | "gv" | "br")
+                Some(
+                    "fi" | "et"
+                        | "krl"
+                        | "vep"
+                        | "liv"
+                        | "se"
+                        | "smn"
+                        | "sma"
+                        | "smj"
+                        | "sms"
+                        | "ga"
+                        | "gd"
+                        | "gv"
+                        | "br"
+                )
             ) && is_verbal
                 && !features.iter().any(|own| own.name == FeatureName::POLARITY)
             {
@@ -2642,10 +2673,13 @@ impl<'a> Realizer<'a> {
                     uast_core::Feature::new(FeatureName::POLARITY, uast_core::FeatureValue::NEG);
                 let is_finnic = matches!(
                     language.as_str().split('-').next(),
-                    Some("fi" | "et" | "krl" | "vep")
+                    Some("fi" | "et" | "krl" | "vep" | "liv")
                 );
-                let is_uralic_connegative =
-                    is_finnic || matches!(language.as_str().split('-').next(), Some("se" | "smn"));
+                let is_uralic_connegative = is_finnic
+                    || matches!(
+                        language.as_str().split('-').next(),
+                        Some("se" | "smn" | "sma" | "smj" | "sms")
+                    );
                 let lexeme_has_neg_for_tense = is_uralic_connegative
                     || lexeme.inflections.iter().any(|inf| {
                         inf.features.contains(&neg_feat)
@@ -3918,7 +3952,10 @@ pub(crate) fn adposition_governed_case(
         "de" if matches!(adp_lemma, "ohne" | "für" | "durch") => {
             Some("Case=Acc".parse().expect("Case=Acc"))
         }
-        "de" if adp_lemma == "als" => Some("Case=Nom".parse().expect("Case=Nom")),
+        "de" if matches!(adp_lemma, "als" | "wie") => Some(uast_core::Feature::new(
+            FeatureName::CASE,
+            uast_core::FeatureValue::NOM,
+        )),
         "ru" if matches!(adp_lemma, "с" | "со") => Some("Case=Ins".parse().expect("Case=Ins")),
         "ru" if matches!(adp_lemma, "без" | "после" | "из" | "от" | "у" | "до") => {
             Some("Case=Gen".parse().expect("Case=Gen"))
@@ -3927,6 +3964,10 @@ pub(crate) fn adposition_governed_case(
         "ru" if matches!(adp_lemma, "в" | "во" | "на" | "о" | "об") => {
             Some("Case=Loc".parse().expect("Case=Loc"))
         }
+        "ru" if adp_lemma == "как" => Some(uast_core::Feature::new(
+            FeatureName::CASE,
+            uast_core::FeatureValue::NOM,
+        )),
         "uk" if matches!(adp_lemma, "з" | "із" | "зі") => {
             Some("Case=Ins".parse().expect("Case=Ins"))
         }
@@ -3937,8 +3978,15 @@ pub(crate) fn adposition_governed_case(
         "pl" if matches!(adp_lemma, "bez" | "od" | "do") => {
             Some("Case=Gen".parse().expect("Case=Gen"))
         }
-        "eo" if matches!(adp_lemma, "en" | "el" | "pri" | "kun" | "al") => {
-            Some("Case=Nom".parse().expect("Case=Nom"))
+        "eo" if matches!(
+            adp_lemma,
+            "en" | "el" | "pri" | "kun" | "al" | "ol" | "kiel"
+        ) =>
+        {
+            Some(uast_core::Feature::new(
+                FeatureName::CASE,
+                uast_core::FeatureValue::NOM,
+            ))
         }
         _ => None,
     }

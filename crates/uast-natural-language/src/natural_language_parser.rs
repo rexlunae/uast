@@ -553,6 +553,7 @@ fn hypothesis_rationale(
                     | WritingSystem::Greek
                     | WritingSystem::Georgian
                     | WritingSystem::TaiTham
+                    | WritingSystem::Mongolian
             )
     });
     if unique.count() > 0

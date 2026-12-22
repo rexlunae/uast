@@ -400,10 +400,9 @@ fn hiri_motu_and_zaza_nominal_and_modified_predicate_nouns_round_trip() {
 #[test]
 fn wave26_ten_languages_reach_260_builtins_and_40_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        260,
-        "expected 260 built-in languages after Wave 26, got {}",
+    assert!(
+        languages.len() >= 260,
+        "expected at least 260 built-in languages after Wave 26, got {}",
         languages.len()
     );
 

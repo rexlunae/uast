@@ -40,6 +40,10 @@ impl FeatureValue {
     pub const CARD: Self = Self::known("Card");
     /// `NumType=Ord`: an ordinal numeral.
     pub const ORD: Self = Self::known("Ord");
+    /// `Degree=Cmp`: comparative degree.
+    pub const CMP: Self = Self::known("Cmp");
+    /// `Degree=Equ`: equative degree (`as ... as`).
+    pub const EQU: Self = Self::known("Equ");
     /// `VerbForm=Fin`: a finite verb.
     pub const FIN: Self = Self::known("Fin");
     /// `VerbForm=Inf`: an infinitive.
@@ -70,6 +74,8 @@ impl FeatureValue {
         Self::THIRD,
         Self::CARD,
         Self::ORD,
+        Self::CMP,
+        Self::EQU,
         Self::FIN,
         Self::INF,
         Self::PART,

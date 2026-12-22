@@ -18,7 +18,18 @@ type HopOutcome = (DependencyAnalysis, Vec<Option<usize>>, Vec<uast_core::Loss>)
 fn needs_separate_negator_with_connegative(lang_base: &str) -> bool {
     matches!(
         lang_base,
-        "fi" | "et" | "krl" | "vep" | "smn" | "br" | "gd" | "gv" | "se"
+        "fi" | "et"
+            | "krl"
+            | "vep"
+            | "liv"
+            | "se"
+            | "smn"
+            | "sma"
+            | "smj"
+            | "sms"
+            | "br"
+            | "gd"
+            | "gv"
     )
 }
 
@@ -2543,6 +2554,20 @@ impl Translator {
                 source_interrogative_origins.insert(idx);
             }
         }
+        let mut drop_emp_zhe = std::collections::HashSet::new();
+        if from_base == "ru" && to_base != "ru" {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation == UniversalRelation::Discourse
+                    && word
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:emp_zhe")
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
+                {
+                    drop_emp_zhe.insert(idx);
+                }
+            }
+        }
         let mut drop_mask = vec![false; out.words.len()];
         for (at, dropped) in drop_mask.iter_mut().enumerate() {
             if drop_dummy_do.contains(&at)
@@ -2565,6 +2590,7 @@ impl Translator {
                 || drop_sup_most.contains(&at)
                 || drop_sup_det.contains(&at)
                 || drop_perf_aux.contains(&at)
+                || drop_emp_zhe.contains(&at)
                 || fold_neg_words.contains(&at)
             {
                 *dropped = true;
@@ -6051,6 +6077,54 @@ impl Translator {
                         "target language {to} cannot express perfect aspect for {:?}",
                         out.words[verb_idx].form
                     )));
+                }
+            }
+        }
+
+        // Structural insertion 3e2: Russian equative emphatic particle `же`
+        // (`uast:emp_zhe`, `Discourse` child of `такой` / `uast:equative_as`,
+        // producing `такой же большой, как ...` / `такая же большая, как ...`).
+        if to_base == "ru" {
+            let emp_zhe_concept: ConceptId = "uast:emp_zhe".parse().expect("uast:emp_zhe");
+            let eq_indices: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx]
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:equative_as")
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(idx)
+                                && dep.relation.relation == UniversalRelation::Discourse
+                                && dep.concept.as_ref() == Some(&emp_zhe_concept)
+                        })
+                })
+                .collect();
+            for eq_idx in eq_indices {
+                if let Some(zhe_expr) = self.choose_concept(
+                    to,
+                    &emp_zhe_concept,
+                    UPos::Part,
+                    UniversalRelation::Discourse,
+                    &[],
+                    lexicon,
+                ) {
+                    out.words.push(SyntacticWord {
+                        form: zhe_expr.lemma.clone(),
+                        lemma: Some(zhe_expr.lemma),
+                        upos: zhe_expr.upos.unwrap_or(UPos::Part),
+                        xpos: None,
+                        features: zhe_expr.features,
+                        head: Some(eq_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Discourse,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(emp_zhe_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
                 }
             }
         }
