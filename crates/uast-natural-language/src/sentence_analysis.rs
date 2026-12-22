@@ -666,7 +666,11 @@ impl SentenceAnalysis {
                 translated.analysis.words.iter().any(|dep| {
                     dep.head == Some(idx)
                         && dep.relation.relation == UniversalRelation::Advmod
-                        && dep.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                        && (dep.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                            || dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:never"))
                 })
             })
             .collect();

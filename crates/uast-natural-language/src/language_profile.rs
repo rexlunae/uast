@@ -608,6 +608,16 @@ impl LanguageProfile {
             "quh" => Self::south_bolivian_quechua(),
             "ayr" => Self::central_aymara(),
             "gug" => Self::paraguayan_guarani(),
+            "akl" => Self::aklanon(),
+            "kjb" => Self::qanjobal(),
+            "ixl" => Self::ixil(),
+            "poh" => Self::poqomchi(),
+            "jac" => Self::popti(),
+            "bew" => Self::betawi(),
+            "quy" => Self::ayacucho_quechua(),
+            "qvi" => Self::imbabura_highland_quichua(),
+            "bzd" => Self::bribri(),
+            "jiv" => Self::shuar(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -659,7 +669,8 @@ impl LanguageProfile {
             "dag", "bin", "xog", "loz", "ksw", "toi", "nyo", "mas", "gaa", "kac", "brx", "grt",
             "trp", "cnh", "ndc", "nzi", "ttj", "guz", "dav", "gur", "kcg", "ann", "pwo", "ibb",
             "kqn", "mdh", "mrw", "tsg", "gor", "nia", "tzo", "tzh", "mam", "kek", "cak", "lhu",
-            "ahk", "miq", "cni", "agr", "gym", "yrl", "quh", "ayr", "gug", "ha", "eo",
+            "ahk", "miq", "cni", "agr", "gym", "yrl", "quh", "ayr", "gug", "akl", "kjb", "ixl",
+            "poh", "jac", "bew", "quy", "qvi", "bzd", "jiv", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -741,6 +752,7 @@ impl LanguageProfile {
             Rule::after(UniversalRelation::Advmod, 0)
                 .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Aux]),
+            Rule::before(UniversalRelation::Advmod, 6).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 8).only(&["Polarity=Neg"]),
         ];
         rules.extend(shared());
@@ -858,11 +870,21 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Advmod, 8)
                 .only(&["Polarity=Neg"])
                 .when_head_upos(&[UPos::Adj, UPos::Noun, UPos::Propn]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["PronType=Neg"])
+                .when_head(&["VerbForm=Inf"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["PronType=Neg"])
+                .when_head(&["VerbForm=Part"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["PronType=Neg"])
+                .when_head_upos(&[UPos::Adj, UPos::Noun, UPos::Propn]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Cmp"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
             Rule::before(UniversalRelation::Iobj, 8).only(&["Clitic=Yes"]),
             Rule::before(UniversalRelation::Obj, 9).only(&["Clitic=Yes"]),
             Rule::after(UniversalRelation::Advmod, 0).only(&["Polarity=Neg"]),
+            Rule::after(UniversalRelation::Advmod, 0).only(&["PronType=Neg"]),
             Rule::after(UniversalRelation::Iobj, 2),
         ];
         rules.extend(shared());
@@ -935,6 +957,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::after(UniversalRelation::Amod, 1),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Cmp"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
             Rule::before(UniversalRelation::Cop, 7),
@@ -1080,6 +1103,16 @@ impl LanguageProfile {
                 .only(&["Polarity=Neg"])
                 .when_head(&["VerbForm=Part"]),
             Rule::after(UniversalRelation::Advmod, 2).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["PronType=Neg"])
+                .when_head_upos(&[UPos::Adj, UPos::Noun, UPos::Propn]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["PronType=Neg"])
+                .when_head(&["VerbForm=Inf"]),
+            Rule::before(UniversalRelation::Advmod, 8)
+                .only(&["PronType=Neg"])
+                .when_head(&["VerbForm=Part"]),
+            Rule::after(UniversalRelation::Advmod, 2).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Equ"]),
             Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Advmod, 7).when_head(&["VerbForm=Inf"]),
@@ -2006,6 +2039,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -2061,6 +2095,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -2290,6 +2325,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -2336,6 +2372,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -2389,6 +2426,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -2696,6 +2734,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -2846,6 +2885,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -2894,6 +2934,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -2943,6 +2984,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -3040,6 +3082,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -3100,6 +3143,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -3446,6 +3490,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -3500,6 +3545,7 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -3652,6 +3698,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
             Rule::after(UniversalRelation::Iobj, 2),
         ];
@@ -3744,6 +3791,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -3794,6 +3842,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -3837,6 +3886,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
+            Rule::before(UniversalRelation::Advmod, 5).only(&["PronType=Neg"]),
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
         ];
         rules.extend(shared());
@@ -15065,6 +15115,56 @@ impl LanguageProfile {
 
     /// Paraguayan Guaraní (`gug`): Tupian in Latin script.
     pub fn paraguayan_guarani() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Aklanon (`akl`): Philippine Austronesian in Latin script.
+    pub fn aklanon() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Q'anjob'al (`kjb`): Mayan in Latin script.
+    pub fn qanjobal() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ixil (`ixl`): Mayan in Latin script.
+    pub fn ixil() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Poqomchi' (`poh`): Mayan in Latin script.
+    pub fn poqomchi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Popti' (`jac`): Mayan in Latin script.
+    pub fn popti() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Betawi (`bew`): Malayic Austronesian in Latin script.
+    pub fn betawi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ayacucho Quechua (`quy`): Quechuan in Latin script.
+    pub fn ayacucho_quechua() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Imbabura Highland Quichua (`qvi`): Quechuan in Latin script.
+    pub fn imbabura_highland_quichua() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bribri (`bzd`): Chibchan in Latin script.
+    pub fn bribri() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Shuar (`jiv`): Chicham (Jivaroan) in Latin script.
+    pub fn shuar() -> Self {
         Self::medefaidrin()
     }
 }

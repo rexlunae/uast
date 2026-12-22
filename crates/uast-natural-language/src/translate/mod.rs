@@ -722,6 +722,7 @@ impl Translator {
         let to_base = to.as_str().split('-').next().unwrap_or("");
         let not_concept: ConceptId = "uast:not".parse().expect("uast:not");
         let not_pre_concept: ConceptId = "uast:not_pre".parse().expect("uast:not_pre");
+        let never_concept: ConceptId = "uast:never".parse().expect("uast:never");
         let personal_a_concept: ConceptId = "uast:personal_a".parse().expect("uast:personal_a");
         let dat_a_concept: ConceptId = "uast:dat_a".parse().expect("uast:dat_a");
         let dat_clitic_concept: ConceptId = "uast:dat_clitic".parse().expect("uast:dat_clitic");
@@ -1590,6 +1591,7 @@ impl Translator {
                                 && dep.head == Some(head_idx)
                                 && dep.relation.relation == UniversalRelation::Advmod
                                 && (dep.concept.as_ref() == Some(&not_concept)
+                                    || dep.concept.as_ref() == Some(&never_concept)
                                     || (dep.features.contains(&neg_feature)
                                         && !dep.features.contains(&clitic_feature)))
                         })
@@ -1804,6 +1806,27 @@ impl Translator {
                     {
                         ru_until_perf_heads.push(head_idx);
                     }
+                }
+            }
+            // Drop concordant Russian `не` alongside `никогда` (`uast:never`:
+            // `Ребёнок никогда не читает книгу.`) when targeting a language
+            // outside Russian so non-concordant targets (`en`, `de`, `es`, `eo`)
+            // do not double-negate while `fr` and `ja` emit their own concord.
+            for (idx, word) in out.words.iter().enumerate() {
+                let is_plain_ne = word.relation.relation == UniversalRelation::Advmod
+                    && (word.concept.as_ref() == Some(&not_concept)
+                        || word.features.contains(&neg_feature))
+                    && word.concept.as_ref() != Some(&ru_until_neg_expl_concept)
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx));
+                if is_plain_ne
+                    && let Some(head_idx) = word.head
+                    && out.words.iter().any(|sib| {
+                        sib.head == Some(head_idx)
+                            && sib.relation.relation == UniversalRelation::Advmod
+                            && sib.concept.as_ref() == Some(&never_concept)
+                    })
+                {
+                    drop_inf_to.insert(idx);
                 }
             }
             // Russian grammatically requires perfective aspect inside
@@ -2585,6 +2608,30 @@ impl Translator {
                         head
                     };
                     fold_neg_words.insert(idx);
+                    fold_neg_heads.insert(neg_target);
+                }
+            }
+            // Japanese negative-polarity adverb `決して` (`uast:never`) requires
+            // concordant synthetic `Polarity=Neg` on its head verb/adjective
+            // (`子供が本を決して読まない。`).
+            for word in &out.words {
+                if word.relation.relation == UniversalRelation::Advmod
+                    && word.concept.as_ref() == Some(&never_concept)
+                    && let Some(head) = word.head
+                    && let Some(head_word) = out.words.get(head)
+                    && matches!(head_word.upos, UPos::Verb | UPos::Adj)
+                {
+                    let neg_target = if head_word.upos == UPos::Adj {
+                        out.words
+                            .iter()
+                            .position(|dep| {
+                                dep.head == Some(head)
+                                    && dep.relation.relation == UniversalRelation::Cop
+                            })
+                            .unwrap_or(head)
+                    } else {
+                        head
+                    };
                     fold_neg_heads.insert(neg_target);
                 }
             }
@@ -5383,6 +5430,7 @@ impl Translator {
                 dep.head == Some(target_head)
                     && dep.relation.relation == UniversalRelation::Advmod
                     && (dep.concept.as_ref() == Some(&not_concept)
+                        || dep.concept.as_ref() == Some(&never_concept)
                         || dep.features.contains(&neg_feature))
             });
             if !already_negated && !neg_targets.contains(&target_head) {
@@ -5496,6 +5544,7 @@ impl Translator {
                         dep.head == Some(head_idx)
                             && dep.relation.relation == UniversalRelation::Advmod
                             && (dep.concept.as_ref() == Some(&not_concept)
+                                || dep.concept.as_ref() == Some(&never_concept)
                                 || (dep.features.contains(&neg_feature)
                                     && !dep.features.contains(&clitic_feature)))
                     });
@@ -5554,6 +5603,58 @@ impl Translator {
         // - Negated `while`-clauses (`uast:while` or explicit `while -> пока`)
         //   still refuse honestly so they never turn into Russian 'until'.
         if to_base == "ru" {
+            // Russian negative concord with `никогда` (`uast:never`):
+            // insert concordant `не` (`uast:not`) on any predicate carrying
+            // `никогда` that does not already have a `Polarity=Neg` negator
+            // (`Ребёнок никогда не читает книгу.`).
+            let ru_never_heads: Vec<usize> = (0..out.words.len())
+                .filter(|&head_idx| {
+                    let has_never = out.words.iter().any(|dep| {
+                        dep.head == Some(head_idx)
+                            && dep.relation.relation == UniversalRelation::Advmod
+                            && dep.concept.as_ref() == Some(&never_concept)
+                    });
+                    let has_ne = out.words.iter().any(|dep| {
+                        dep.head == Some(head_idx)
+                            && dep.relation.relation == UniversalRelation::Advmod
+                            && (dep.concept.as_ref() == Some(&not_concept)
+                                || dep.features.contains(&neg_feature))
+                    });
+                    has_never && !has_ne
+                })
+                .collect();
+            for head_idx in ru_never_heads {
+                if let Some(ne_expr) = self.choose_concept(
+                    to,
+                    &not_concept,
+                    UPos::Part,
+                    UniversalRelation::Advmod,
+                    std::slice::from_ref(&neg_feature),
+                    lexicon,
+                ) {
+                    let mut features = ne_expr.features;
+                    if !features.contains(&neg_feature) {
+                        features.push(neg_feature.clone());
+                    }
+                    out.words.push(SyntacticWord {
+                        form: ne_expr.lemma.clone(),
+                        lemma: Some(ne_expr.lemma),
+                        upos: ne_expr.upos.unwrap_or(UPos::Part),
+                        xpos: None,
+                        features,
+                        head: Some(head_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Advmod,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(not_concept.clone()),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
+                }
+            }
             let has_neg = |w: &SyntacticWord| {
                 w.features
                     .iter()

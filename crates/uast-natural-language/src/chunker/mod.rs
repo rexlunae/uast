@@ -7829,10 +7829,11 @@ impl<'a> Chunker<'a> {
                 Some(UPos::Adv) => {
                     let first = *at;
                     *at += 1;
-                    let first_is_neg = words[first]
-                        .features
-                        .iter()
-                        .any(|f| f.name == FeatureName::POLARITY);
+                    let first_is_neg = words[first].features.iter().any(|f| {
+                        f.name == FeatureName::POLARITY
+                            || (f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| v.as_str() == "Neg"))
+                    });
                     if !first_is_neg && words.get(*at).is_some_and(|next| next.upos == UPos::Adv) {
                         let head_adv = *at;
                         *at += 1;
