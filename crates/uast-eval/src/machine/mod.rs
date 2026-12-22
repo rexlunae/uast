@@ -125,43 +125,68 @@ fn needs(program: &Program) -> bool {
 }
 
 /// Whether a statement of `body`, or one nested in it, stores to memory or
-/// writes the value a reference reaches.
+/// writes the value a reference reaches. Iterative so deeply nested programs
+/// never overflow the stack.
 fn writes_memory(body: &[Statement]) -> bool {
-    body.iter().any(|s| match s {
-        Statement::Store { .. }
-        | Statement::VolatileStore { .. }
-        | Statement::TypedTry { .. }
-        | Statement::TypedRaise { .. } => true,
-        Statement::Set { place, .. } => place
-            .path
-            .iter()
-            .any(|step| matches!(step, uast_semantic::Projection::Target)),
-        Statement::If {
-            then_body,
-            else_body,
-            ..
-        } => writes_memory(then_body) || writes_memory(else_body),
-        Statement::While { body, .. }
-        | Statement::ForEach { body, .. }
-        | Statement::Defer { body } => writes_memory(body),
-        Statement::Match { arms, .. } => arms.iter().any(|a| writes_memory(&a.body)),
-        Statement::Select { arms, default_body } => {
-            arms.iter().any(|a| writes_memory(&a.body))
-                || default_body.as_deref().is_some_and(writes_memory)
+    let mut stack: Vec<&[Statement]> = vec![body];
+    while let Some(stmts) = stack.pop() {
+        for s in stmts {
+            match s {
+                Statement::Store { .. }
+                | Statement::VolatileStore { .. }
+                | Statement::TypedTry { .. }
+                | Statement::TypedRaise { .. } => return true,
+                Statement::Set { place, .. } => {
+                    if place
+                        .path
+                        .iter()
+                        .any(|step| matches!(step, uast_semantic::Projection::Target))
+                    {
+                        return true;
+                    }
+                }
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    stack.push(then_body);
+                    stack.push(else_body);
+                }
+                Statement::While { body, .. }
+                | Statement::ForEach { body, .. }
+                | Statement::Defer { body } => stack.push(body),
+                Statement::Match { arms, .. } => {
+                    for a in arms {
+                        stack.push(&a.body);
+                    }
+                }
+                Statement::Select { arms, default_body } => {
+                    for a in arms {
+                        stack.push(&a.body);
+                    }
+                    if let Some(d) = default_body {
+                        stack.push(d);
+                    }
+                }
+                Statement::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    stack.push(body);
+                    for h in handlers {
+                        stack.push(&h.body);
+                    }
+                    stack.push(else_body);
+                    stack.push(finally_body);
+                }
+                _ => {}
+            }
         }
-        Statement::Try {
-            body,
-            handlers,
-            else_body,
-            finally_body,
-        } => {
-            writes_memory(body)
-                || handlers.iter().any(|h| writes_memory(&h.body))
-                || writes_memory(else_body)
-                || writes_memory(finally_body)
-        }
-        _ => false,
-    })
+    }
+    false
 }
 
 fn each_expression(s: &Statement, f: &mut dyn FnMut(&uast_semantic::Expression)) {

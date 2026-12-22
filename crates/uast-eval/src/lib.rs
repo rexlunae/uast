@@ -22,6 +22,7 @@ mod code;
 mod collector;
 mod compiled_function;
 mod cursor;
+mod decimal_value;
 mod descriptor;
 mod descriptors;
 mod edge;

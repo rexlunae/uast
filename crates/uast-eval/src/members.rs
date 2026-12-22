@@ -1336,6 +1336,13 @@ impl Interpreter {
                     format!("{f}")
                 }
             }
+            Value::Opaque(op) => {
+                if let Some(d) = op.downcast_ref::<crate::decimal_value::DecimalValue>() {
+                    d.to_string()
+                } else {
+                    format!("{value:?}")
+                }
+            }
             other => format!("{other:?}"),
         }
     }

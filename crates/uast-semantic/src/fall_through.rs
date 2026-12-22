@@ -11,22 +11,25 @@ use std::collections::HashSet;
 /// the condition, by reaching the loop, running off the end of its body or a
 /// reachable `Continue`, or when a reachable `Break` leaves it. A jump into the body
 /// skips the condition until the body ends.
-pub(crate) struct FallThrough {
+pub(crate) struct FallThrough<'a> {
     labels: HashSet<String>,
     /// Whether the walk found a label it had not known was reachable.
     grew: bool,
     /// The enclosing loops: each one's label, and whether a reachable `Break` leaves
     /// it and a reachable `Continue` restarts it.
     loops: Vec<(Option<String>, bool, bool)>,
+    /// Addresses of `Statement::Match` nodes proven exhaustive by the checker.
+    exhaustive_matches: &'a HashSet<usize>,
 }
 
-impl FallThrough {
+impl<'a> FallThrough<'a> {
     /// Whether control entering `body` at its start can leave its end.
-    pub(crate) fn falls_off(body: &[Statement]) -> bool {
+    pub(crate) fn falls_off(body: &[Statement], exhaustive_matches: &'a HashSet<usize>) -> bool {
         let mut walk = Self {
             labels: HashSet::new(),
             grew: true,
             loops: Vec::new(),
+            exhaustive_matches,
         };
         let mut live = true;
         while walk.grew {
@@ -120,33 +123,42 @@ impl FallThrough {
                     self.statements(body, live);
                 }
                 Statement::Match { arms, .. } => {
-                    if !arms.is_empty() {
-                        let irrefutable = |p: &crate::Pattern| {
-                            matches!(p, crate::Pattern::Wildcard | crate::Pattern::Binding(_))
-                        };
-                        let has_catch_all = arms
-                            .iter()
-                            .any(|arm| arm.guard.is_none() && irrefutable(&arm.pattern));
-                        let has_some_and_none = arms.iter().any(|arm| {
-                            arm.guard.is_none()
-                                && matches!(&arm.pattern, crate::Pattern::Some(inner) if irrefutable(inner))
-                        }) && arms.iter().any(|arm| {
-                            arm.guard.is_none() && matches!(arm.pattern, crate::Pattern::None)
-                        });
-                        let has_bool_both = arms.iter().any(|arm| {
-                            arm.guard.is_none()
-                                && matches!(
-                                    arm.pattern,
-                                    crate::Pattern::Literal(Literal::Boolean(true))
-                                )
-                        }) && arms.iter().any(|arm| {
-                            arm.guard.is_none()
-                                && matches!(
-                                    arm.pattern,
-                                    crate::Pattern::Literal(Literal::Boolean(false))
-                                )
-                        });
-                        let exhaustive = has_catch_all || has_some_and_none || has_bool_both;
+                    let known_exhaustive = self
+                        .exhaustive_matches
+                        .contains(&(statement as *const Statement as usize));
+                    if known_exhaustive || !arms.is_empty() {
+                        let exhaustive = known_exhaustive
+                            || {
+                                let irrefutable = |p: &crate::Pattern| {
+                                    matches!(
+                                        p,
+                                        crate::Pattern::Wildcard | crate::Pattern::Binding(_)
+                                    )
+                                };
+                                let has_catch_all = arms
+                                    .iter()
+                                    .any(|arm| arm.guard.is_none() && irrefutable(&arm.pattern));
+                                let has_some_and_none = arms.iter().any(|arm| {
+                                arm.guard.is_none()
+                                    && matches!(&arm.pattern, crate::Pattern::Some(inner) if irrefutable(inner))
+                            }) && arms.iter().any(|arm| {
+                                arm.guard.is_none() && matches!(arm.pattern, crate::Pattern::None)
+                            });
+                                let has_bool_both = arms.iter().any(|arm| {
+                                    arm.guard.is_none()
+                                        && matches!(
+                                            arm.pattern,
+                                            crate::Pattern::Literal(Literal::Boolean(true))
+                                        )
+                                }) && arms.iter().any(|arm| {
+                                    arm.guard.is_none()
+                                        && matches!(
+                                            arm.pattern,
+                                            crate::Pattern::Literal(Literal::Boolean(false))
+                                        )
+                                });
+                                has_catch_all || has_some_and_none || has_bool_both
+                            };
                         let mut any_live = live && !exhaustive;
                         for arm in arms {
                             any_live |= self.statements(&arm.body, live);

@@ -59,6 +59,7 @@ const PRELUDE: &[&str] = &[
 ];
 
 /// The Rust names of what a program defines at the top: its records and globals.
+#[derive(Clone)]
 pub(crate) struct Names {
     /// By type index; `None` for an array, which has no name.
     pub(crate) types: Vec<Option<String>>,
@@ -356,7 +357,25 @@ pub(crate) fn attribute_item(name: &str, arguments: &[&str]) -> S {
         if i > 0 {
             tree.push(tok(","));
         }
-        tree.push(S::leaf("identifier", *a));
+        let kind = if matches!(
+            *a,
+            "i8" | "u8"
+                | "i16"
+                | "u16"
+                | "i32"
+                | "u32"
+                | "i64"
+                | "u64"
+                | "i128"
+                | "u128"
+                | "isize"
+                | "usize"
+        ) {
+            "primitive_type"
+        } else {
+            "identifier"
+        };
+        tree.push(S::leaf(kind, *a));
     }
     tree.push(tok(")"));
     S::node(
@@ -559,15 +578,20 @@ impl Lowerer<'_> {
                             uast_semantic::CaptureKind::Once => "FnOnce",
                             _ => "Fn",
                         };
-                        let mut trait_children =
-                            vec![S::leaf("type_identifier", trait_name), param_list];
+                        let mut trait_children = vec![
+                            S::leaf("type_identifier", trait_name).at("trait"),
+                            param_list.at("parameters"),
+                        ];
                         if *return_type != ValueType::Unit {
                             trait_children.push(tok("->"));
-                            trait_children.push(self.ty(*return_type)?);
+                            trait_children.push(self.ty(*return_type)?.at("return_type"));
                         }
                         let dyn_fn = S::node(
                             "dynamic_type",
-                            vec![tok("dyn"), S::node("function_type", trait_children)],
+                            vec![
+                                tok("dyn"),
+                                S::node("function_type", trait_children).at("trait"),
+                            ],
                         );
                         S::node(
                             "generic_type",
@@ -625,7 +649,7 @@ impl Lowerer<'_> {
                             "type_arguments",
                             vec![
                                 tok("<"),
-                                S::node("dynamic_type", vec![tok("dyn"), fut]),
+                                S::node("dynamic_type", vec![tok("dyn"), fut.at("trait")]),
                                 tok(">"),
                             ],
                         )
@@ -715,8 +739,24 @@ impl Lowerer<'_> {
                 items.push(item);
                 continue;
             }
-            if let TypeDefinition::Enum { variants, .. } = definition {
+            if let TypeDefinition::Enum {
+                variants,
+                discriminant,
+                ..
+            } = definition
+            {
                 let name = self.names.types[index].clone().context("enum name")?;
+                let has_data = variants.iter().any(|v| !v.fields.is_empty());
+                let has_explicit_disc = variants.iter().any(|v| v.discriminant.is_some());
+                let repr_name: Option<String> = match discriminant {
+                    Some(ValueType::Fixed { bits, signedness }) => {
+                        Some(primitive(*bits, *signedness)?)
+                    }
+                    Some(ValueType::Pointer) => Some("usize".into()),
+                    Some(_) => Some("C".into()),
+                    None if has_data && has_explicit_disc => Some("u32".into()),
+                    None => None,
+                };
                 let mut body = vec![tok("{")];
                 for (vi, variant) in variants.iter().enumerate() {
                     if vi > 0 {
@@ -747,9 +787,27 @@ impl Lowerer<'_> {
                         fbody.push(tok("}"));
                         vchildren.push(S::node("field_declaration_list", fbody).at("body"));
                     }
+                    if let Some(disc_val) = variant.discriminant {
+                        let disc_expr = if disc_val < 0 {
+                            S::node(
+                                "unary_expression",
+                                vec![
+                                    tok("-"),
+                                    S::leaf("integer_literal", disc_val.unsigned_abs().to_string()),
+                                ],
+                            )
+                        } else {
+                            S::leaf("integer_literal", disc_val.to_string())
+                        };
+                        vchildren.push(tok("="));
+                        vchildren.push(disc_expr.at("value"));
+                    }
                     body.push(S::node("enum_variant", vchildren));
                 }
                 body.push(tok("}"));
+                if let Some(repr) = repr_name {
+                    items.push(attribute_item("repr", &[repr.as_str()]));
+                }
                 items.push(attribute_item("derive", &["Clone", "Debug", "PartialEq"]));
                 items.push(S::node(
                     "enum_item",

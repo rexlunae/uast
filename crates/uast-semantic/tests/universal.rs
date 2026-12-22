@@ -860,3 +860,136 @@ fn checker_rejects_invalid_spec_0007_constructs() {
     };
     assert!(bad_modules.check().is_err());
 }
+
+#[test]
+fn or_pattern_bindings_exhaustive_enum_atomics_and_cell_layouts() {
+    let i32_ty = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+    let res_ty = ValueType::Aggregate(TypeId(0));
+    let copy_cell = ValueType::Aggregate(TypeId(1));
+    let refcell = ValueType::Aggregate(TypeId(2));
+    let mutex_cell = ValueType::Aggregate(TypeId(3));
+
+    // Valid: Pattern::Or with matching shared binding `x`, exhaustive enum match with no wildcard.
+    let program = Program {
+        types: vec![
+            TypeDefinition::Enum {
+                name: "Res".into(),
+                variants: vec![
+                    Variant {
+                        name: "Ok".into(),
+                        fields: vec![Field {
+                            name: "v".into(),
+                            value_type: i32_ty,
+                        }],
+                        discriminant: Some(0),
+                    },
+                    Variant {
+                        name: "Err".into(),
+                        fields: vec![Field {
+                            name: "e".into(),
+                            value_type: i32_ty,
+                        }],
+                        discriminant: Some(1),
+                    },
+                ],
+                discriminant: Some(ValueType::Fixed {
+                    bits: 8,
+                    signedness: Signedness::Unsigned,
+                }),
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Cell {
+                inner: i32_ty,
+                kind: CellKind::Copy,
+            },
+            TypeDefinition::Cell {
+                inner: i32_ty,
+                kind: CellKind::RuntimeChecked,
+            },
+            TypeDefinition::Cell {
+                inner: i32_ty,
+                kind: CellKind::Mutex,
+            },
+        ],
+        functions: vec![Function {
+            name: "unwrap_either".into(),
+            parameters: vec![Parameter::new("r", res_ty, Span::EMPTY)],
+            return_type: i32_ty,
+            body: vec![Statement::Match {
+                scrutinee: name("r"),
+                arms: vec![MatchArm {
+                    pattern: Pattern::Or(vec![
+                        Pattern::Variant {
+                            variant: "Ok".into(),
+                            bindings: vec![("v".into(), Pattern::Binding("x".into()))],
+                        },
+                        Pattern::Variant {
+                            variant: "Err".into(),
+                            bindings: vec![("e".into(), Pattern::Binding("x".into()))],
+                        },
+                    ]),
+                    guard: None,
+                    body: vec![ret(name("x"))],
+                }],
+            }],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    program
+        .check()
+        .expect("or-pattern and exhaustive enum match check");
+
+    // Cell::Copy keeps inner's layout; RuntimeChecked and Mutex have no fixed C layout.
+    assert_eq!(
+        program.layout(copy_cell),
+        Some(Layout { size: 4, align: 4 })
+    );
+    assert_eq!(program.layout(refcell), None);
+    assert_eq!(program.layout(mutex_cell), None);
+
+    // Invalid: atomic Load with Release ordering.
+    let bad_load = Program {
+        functions: vec![Function {
+            name: "f".into(),
+            parameters: vec![Parameter::new("p", ValueType::Pointer, Span::EMPTY)],
+            return_type: i32_ty,
+            body: vec![ret(e(ExpressionKind::Atomic {
+                op: AtomicOp::Load,
+                address: Box::new(name("p")),
+                value: None,
+                expected: None,
+                ordering: MemoryOrdering::Release,
+                failure_ordering: None,
+                value_type: i32_ty,
+            }))],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    assert!(bad_load.check().is_err());
+
+    // Invalid: atomic CompareExchange with Relaxed success and Acquire failure.
+    let bad_cas = Program {
+        functions: vec![Function {
+            name: "f".into(),
+            parameters: vec![Parameter::new("p", ValueType::Pointer, Span::EMPTY)],
+            return_type: ValueType::Boolean,
+            body: vec![ret(e(ExpressionKind::Atomic {
+                op: AtomicOp::CompareExchange,
+                address: Box::new(name("p")),
+                value: Box::new(i32_lit(1)).into(),
+                expected: Box::new(i32_lit(0)).into(),
+                ordering: MemoryOrdering::Relaxed,
+                failure_ordering: Some(MemoryOrdering::Acquire),
+                value_type: i32_ty,
+            }))],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    assert!(bad_cas.check().is_err());
+}

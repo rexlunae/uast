@@ -201,6 +201,16 @@ pub fn equal(a: &Value, b: &Value) -> bool {
                     && !y.borrow().is_module()
                     && x.borrow().equal(&y.borrow()))
         }
+        (Value::Opaque(x), Value::Opaque(y)) => {
+            if let (Some(dx), Some(dy)) = (
+                x.downcast_ref::<crate::decimal_value::DecimalValue>(),
+                y.downcast_ref::<crate::decimal_value::DecimalValue>(),
+            ) {
+                dx.cmp_exact(*dy) == Some(std::cmp::Ordering::Equal)
+            } else {
+                Rc::ptr_eq(x, y)
+            }
+        }
         _ => a.same(b),
     }
 }

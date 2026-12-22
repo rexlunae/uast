@@ -885,3 +885,510 @@ fn eval_select_receive_can_send_back_and_typed_try_matches_types() {
     program.check().expect("checks");
     assert!(matches!(run_fn(program, "test"), Value::Int(42)));
 }
+
+#[test]
+fn eval_defer_width_cell_exceptions_shifts_channels_decimal_isinstance_and_generators() {
+    let i64_ty = ValueType::Fixed {
+        bits: 64,
+        signedness: Signedness::Signed,
+    };
+    let u8_ty = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Unsigned,
+    };
+    let i8_ty = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Signed,
+    };
+    let i16_ty = ValueType::Fixed {
+        bits: 16,
+        signedness: Signedness::Signed,
+    };
+
+    // 1. Top-level defer whose ONLY fixed-width expression is wrapping i64::MAX + 1 -> i64::MIN.
+    let mut defer_prog = Program {
+        body: vec![
+            Statement::Let {
+                name: "out".into(),
+                value_type: None,
+                value: int(0),
+                span: Span::EMPTY,
+            },
+            Statement::Defer {
+                body: vec![Statement::Assign {
+                    name: "out".into(),
+                    value: e(ExpressionKind::CheckedBinary {
+                        op: BinaryOp::Add,
+                        left: Box::new(e(ExpressionKind::Literal(Literal::Fixed {
+                            value: i64::MAX.to_string(),
+                            bits: 64,
+                            signedness: Signedness::Signed,
+                        }))),
+                        right: Box::new(e(ExpressionKind::Literal(Literal::Fixed {
+                            value: "1".into(),
+                            bits: 64,
+                            signedness: Signedness::Signed,
+                        }))),
+                        mode: ArithmeticMode::Wrapping,
+                        result_type: None,
+                    }),
+                    span: Span::EMPTY,
+                }],
+            },
+        ],
+        ..Program::default()
+    };
+    let mut interp = Interpreter::new(BareHost);
+    let module = interp.run(std::mem::take(&mut defer_prog)).expect("runs");
+    assert!(matches!(
+        interp.member(&module, "out").expect("out"),
+        Value::Int(v) if v == i128::from(i64::MIN)
+    ));
+
+    // 2. CellGet checked negation of i64::MIN -> None; CellGet TypedRaise of i32 skips i16 handler;
+    //    saturating shifts (128u8 << 1 == 255, 64i8 << 1 == 127, -65i8 << 1 == -128);
+    //    IsInstance / Downcast mismatch returns false / None;
+    //    Decimal 1.2 + 3.4 == 4.6;
+    //    Generator yields 10, 12, 20 lazily into ForEach (sum = 42).
+    let cell_i64 = ValueType::Aggregate(TypeId(0));
+    let opt_i64 = ValueType::Aggregate(TypeId(1));
+    let cell_i32 = ValueType::Aggregate(TypeId(2));
+    let opt_str = ValueType::Aggregate(TypeId(3));
+    let gen_ty = ValueType::Aggregate(TypeId(4));
+    let dec_ty = ValueType::Decimal {
+        precision: 10,
+        scale: 1,
+    };
+
+    let mut function_meta = std::collections::BTreeMap::new();
+    function_meta.insert(
+        "gen_nums".into(),
+        FunctionMeta {
+            effects: FunctionEffects {
+                is_generator: true,
+                yield_type: Some(I32),
+                ..FunctionEffects::default()
+            },
+            ..FunctionMeta::default()
+        },
+    );
+
+    let prog = Program {
+        types: vec![
+            TypeDefinition::Cell {
+                inner: i64_ty,
+                kind: CellKind::Copy,
+            },
+            TypeDefinition::Optional { value: i64_ty },
+            TypeDefinition::Cell {
+                inner: I32,
+                kind: CellKind::Copy,
+            },
+            TypeDefinition::Optional {
+                value: ValueType::String,
+            },
+            TypeDefinition::Generator {
+                yielded: I32,
+                returned: ValueType::Unit,
+            },
+        ],
+        function_meta,
+        functions: vec![
+            Function {
+                name: "gen_nums".into(),
+                parameters: vec![],
+                return_type: gen_ty,
+                body: vec![
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Yield {
+                            value: Box::new(i32_lit(10)),
+                        }),
+                    },
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Yield {
+                            value: Box::new(i32_lit(12)),
+                        }),
+                    },
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Yield {
+                            value: Box::new(i32_lit(20)),
+                        }),
+                    },
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "signal_bool".into(),
+                parameters: vec![],
+                return_type: ValueType::Unit,
+                body: vec![Statement::TypedRaise {
+                    value: e(ExpressionKind::Literal(Literal::Boolean(true))),
+                }],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "test".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind("ok", I32, i32_lit(0)),
+                    // CellGet i64::MIN checked negate -> None
+                    bind(
+                        "c64",
+                        cell_i64,
+                        e(ExpressionKind::CellNew {
+                            value_type: cell_i64,
+                            value: Box::new(e(ExpressionKind::Literal(Literal::Fixed {
+                                value: i64::MIN.to_string(),
+                                bits: 64,
+                                signedness: Signedness::Signed,
+                            }))),
+                        }),
+                    ),
+                    bind(
+                        "neg_opt",
+                        opt_i64,
+                        e(ExpressionKind::CheckedUnary {
+                            op: UnaryOp::Negate,
+                            operand: Box::new(e(ExpressionKind::CellGet {
+                                cell: Box::new(name("c64")),
+                            })),
+                            mode: ArithmeticMode::Checked,
+                            result_type: Some(opt_i64),
+                        }),
+                    ),
+                    Statement::Match {
+                        scrutinee: name("neg_opt"),
+                        arms: vec![
+                            MatchArm {
+                                pattern: Pattern::None,
+                                guard: None,
+                                body: vec![Statement::Assign {
+                                    name: "ok".into(),
+                                    value: e(ExpressionKind::Binary {
+                                        op: BinaryOp::Add,
+                                        left: Box::new(name("ok")),
+                                        right: Box::new(i32_lit(1)),
+                                    }),
+                                    span: Span::EMPTY,
+                                }],
+                            },
+                            MatchArm {
+                                pattern: Pattern::Some(Box::new(Pattern::Wildcard)),
+                                guard: None,
+                                body: vec![],
+                            },
+                        ],
+                    },
+                    // CellGet i32 raised under i16 handler then i32 handler -> skips i16, enters i32
+                    bind(
+                        "c32",
+                        cell_i32,
+                        e(ExpressionKind::CellNew {
+                            value_type: cell_i32,
+                            value: Box::new(i32_lit(2)),
+                        }),
+                    ),
+                    Statement::TypedTry {
+                        body: vec![Statement::TypedRaise {
+                            value: e(ExpressionKind::CellGet {
+                                cell: Box::new(name("c32")),
+                            }),
+                        }],
+                        handlers: vec![
+                            TypedHandler {
+                                exception_type: Some(i16_ty),
+                                name: None,
+                                body: vec![],
+                            },
+                            TypedHandler {
+                                exception_type: Some(I32),
+                                name: Some("v".into()),
+                                body: vec![Statement::Assign {
+                                    name: "ok".into(),
+                                    value: e(ExpressionKind::Binary {
+                                        op: BinaryOp::Add,
+                                        left: Box::new(name("ok")),
+                                        right: Box::new(name("v")),
+                                    }),
+                                    span: Span::EMPTY,
+                                }],
+                            },
+                        ],
+                        finally_body: vec![],
+                    },
+                    // Saturating shifts: 128u8 << 1 == 255, 64i8 << 1 == 127
+                    bind(
+                        "su",
+                        u8_ty,
+                        e(ExpressionKind::CheckedBinary {
+                            op: BinaryOp::ShiftLeft,
+                            left: Box::new(e(ExpressionKind::Literal(Literal::Fixed {
+                                value: "128".into(),
+                                bits: 8,
+                                signedness: Signedness::Unsigned,
+                            }))),
+                            right: Box::new(e(ExpressionKind::Literal(Literal::Fixed {
+                                value: "1".into(),
+                                bits: 8,
+                                signedness: Signedness::Unsigned,
+                            }))),
+                            mode: ArithmeticMode::Saturating,
+                            result_type: None,
+                        }),
+                    ),
+                    Statement::If {
+                        condition: e(ExpressionKind::Binary {
+                            op: BinaryOp::Equal,
+                            left: Box::new(name("su")),
+                            right: Box::new(e(ExpressionKind::Literal(Literal::Fixed {
+                                value: "255".into(),
+                                bits: 8,
+                                signedness: Signedness::Unsigned,
+                            }))),
+                        }),
+                        then_body: vec![Statement::Assign {
+                            name: "ok".into(),
+                            value: e(ExpressionKind::Binary {
+                                op: BinaryOp::Add,
+                                left: Box::new(name("ok")),
+                                right: Box::new(i32_lit(4)),
+                            }),
+                            span: Span::EMPTY,
+                        }],
+                        else_body: vec![],
+                    },
+                    bind(
+                        "ss",
+                        i8_ty,
+                        e(ExpressionKind::CheckedBinary {
+                            op: BinaryOp::ShiftLeft,
+                            left: Box::new(e(ExpressionKind::Literal(Literal::Fixed {
+                                value: "64".into(),
+                                bits: 8,
+                                signedness: Signedness::Signed,
+                            }))),
+                            right: Box::new(e(ExpressionKind::Literal(Literal::Fixed {
+                                value: "1".into(),
+                                bits: 8,
+                                signedness: Signedness::Signed,
+                            }))),
+                            mode: ArithmeticMode::Saturating,
+                            result_type: None,
+                        }),
+                    ),
+                    Statement::If {
+                        condition: e(ExpressionKind::Binary {
+                            op: BinaryOp::Equal,
+                            left: Box::new(name("ss")),
+                            right: Box::new(e(ExpressionKind::Literal(Literal::Fixed {
+                                value: "127".into(),
+                                bits: 8,
+                                signedness: Signedness::Signed,
+                            }))),
+                        }),
+                        then_body: vec![Statement::Assign {
+                            name: "ok".into(),
+                            value: e(ExpressionKind::Binary {
+                                op: BinaryOp::Add,
+                                left: Box::new(name("ok")),
+                                right: Box::new(i32_lit(8)),
+                            }),
+                            span: Span::EMPTY,
+                        }],
+                        else_body: vec![],
+                    },
+                    // IsInstance / Downcast mismatch returns false / None
+                    Statement::If {
+                        condition: e(ExpressionKind::Unary {
+                            op: UnaryOp::Not,
+                            operand: Box::new(e(ExpressionKind::IsInstance {
+                                value: Box::new(i32_lit(5)),
+                                target: ValueType::String,
+                            })),
+                        }),
+                        then_body: vec![Statement::Assign {
+                            name: "ok".into(),
+                            value: e(ExpressionKind::Binary {
+                                op: BinaryOp::Add,
+                                left: Box::new(name("ok")),
+                                right: Box::new(i32_lit(16)),
+                            }),
+                            span: Span::EMPTY,
+                        }],
+                        else_body: vec![],
+                    },
+                    bind(
+                        "dc",
+                        opt_str,
+                        e(ExpressionKind::Downcast {
+                            value: Box::new(i32_lit(5)),
+                            target: ValueType::String,
+                            result_type: opt_str,
+                        }),
+                    ),
+                    Statement::Match {
+                        scrutinee: name("dc"),
+                        arms: vec![
+                            MatchArm {
+                                pattern: Pattern::None,
+                                guard: None,
+                                body: vec![Statement::Assign {
+                                    name: "ok".into(),
+                                    value: e(ExpressionKind::Binary {
+                                        op: BinaryOp::Add,
+                                        left: Box::new(name("ok")),
+                                        right: Box::new(i32_lit(32)),
+                                    }),
+                                    span: Span::EMPTY,
+                                }],
+                            },
+                            MatchArm {
+                                pattern: Pattern::Some(Box::new(Pattern::Wildcard)),
+                                guard: None,
+                                body: vec![],
+                            },
+                        ],
+                    },
+                    // Decimal exact arithmetic: 1.2 + 3.4 == 4.6
+                    bind(
+                        "dsum",
+                        dec_ty,
+                        e(ExpressionKind::Binary {
+                            op: BinaryOp::Add,
+                            left: Box::new(e(ExpressionKind::Literal(Literal::Decimal {
+                                value: "1.2".into(),
+                                precision: 10,
+                                scale: 1,
+                            }))),
+                            right: Box::new(e(ExpressionKind::Literal(Literal::Decimal {
+                                value: "3.4".into(),
+                                precision: 10,
+                                scale: 1,
+                            }))),
+                        }),
+                    ),
+                    Statement::If {
+                        condition: e(ExpressionKind::Binary {
+                            op: BinaryOp::Equal,
+                            left: Box::new(name("dsum")),
+                            right: Box::new(e(ExpressionKind::Literal(Literal::Decimal {
+                                value: "4.6".into(),
+                                precision: 10,
+                                scale: 1,
+                            }))),
+                        }),
+                        then_body: vec![Statement::Assign {
+                            name: "ok".into(),
+                            value: e(ExpressionKind::Binary {
+                                op: BinaryOp::Add,
+                                left: Box::new(name("ok")),
+                                right: Box::new(i32_lit(64)),
+                            }),
+                            span: Span::EMPTY,
+                        }],
+                        else_body: vec![],
+                    },
+                    // Generator yields 10, 12, 20 into ForEach
+                    bind("gsum", I32, i32_lit(0)),
+                    Statement::ForEach {
+                        name: "x".into(),
+                        iterable: e(ExpressionKind::Call {
+                            function: "gen_nums".into(),
+                            arguments: vec![],
+                        }),
+                        body: vec![Statement::Assign {
+                            name: "gsum".into(),
+                            value: e(ExpressionKind::Binary {
+                                op: BinaryOp::Add,
+                                left: Box::new(name("gsum")),
+                                right: Box::new(name("x")),
+                            }),
+                            span: Span::EMPTY,
+                        }],
+                        label: None,
+                    },
+                    // Loop calling raising helper repeatedly to verify frame cleanup
+                    bind("iter", I32, i32_lit(0)),
+                    Statement::While {
+                        condition: e(ExpressionKind::Binary {
+                            op: BinaryOp::Less,
+                            left: Box::new(name("iter")),
+                            right: Box::new(i32_lit(50)),
+                        }),
+                        body: vec![
+                            Statement::TypedTry {
+                                body: vec![Statement::Evaluate {
+                                    value: e(ExpressionKind::Call {
+                                        function: "signal_bool".into(),
+                                        arguments: vec![],
+                                    }),
+                                }],
+                                handlers: vec![TypedHandler {
+                                    exception_type: Some(ValueType::Boolean),
+                                    name: None,
+                                    body: vec![],
+                                }],
+                                finally_body: vec![],
+                            },
+                            Statement::Assign {
+                                name: "iter".into(),
+                                value: e(ExpressionKind::Binary {
+                                    op: BinaryOp::Add,
+                                    left: Box::new(name("iter")),
+                                    right: Box::new(i32_lit(1)),
+                                }),
+                                span: Span::EMPTY,
+                            },
+                        ],
+                        label: None,
+                    },
+                    // ok == 1+2+4+8+16+32+64 == 127; gsum == 42 -> return 127 + 42 == 169
+                    ret(e(ExpressionKind::Binary {
+                        op: BinaryOp::Add,
+                        left: Box::new(name("ok")),
+                        right: Box::new(name("gsum")),
+                    })),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    prog.check().expect("checks");
+    assert!(matches!(run_fn(prog, "test"), Value::Int(169)));
+
+    // 3. Bounded channel rejects Send past capacity
+    let ch_ty = ValueType::Aggregate(TypeId(0));
+    let mut cap_prog = Program {
+        types: vec![TypeDefinition::Channel {
+            element: I32,
+            capacity: Some(1),
+        }],
+        body: vec![
+            bind(
+                "ch",
+                ch_ty,
+                e(ExpressionKind::ChannelNew { value_type: ch_ty }),
+            ),
+            Statement::Evaluate {
+                value: e(ExpressionKind::Send {
+                    channel: Box::new(name("ch")),
+                    value: Box::new(i32_lit(1)),
+                }),
+            },
+            Statement::Evaluate {
+                value: e(ExpressionKind::Send {
+                    channel: Box::new(name("ch")),
+                    value: Box::new(i32_lit(2)),
+                }),
+            },
+        ],
+        ..Program::default()
+    };
+    let mut interp2 = Interpreter::new(BareHost);
+    let err = interp2
+        .run(std::mem::take(&mut cap_prog))
+        .expect_err("bounded channel must reject send past capacity");
+    assert_eq!(err.kind, Some(uast_eval::ErrorKind::Runtime));
+}

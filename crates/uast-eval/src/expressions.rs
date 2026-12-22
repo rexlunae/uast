@@ -3,6 +3,7 @@
 use crate::callee::Callee;
 use crate::cell_value::CellValue;
 use crate::channel_value::ChannelValue;
+use crate::decimal_value::DecimalValue;
 use crate::handle_value::HandleValue;
 use crate::optional_value::OptionalValue;
 use crate::shared_ref::SharedRef;
@@ -297,13 +298,16 @@ impl Interpreter {
                 self.eval_fixed_checked_unary(*op, *mode, a, 128, true)?
             }
             K::Variant {
-                variant, fields, ..
+                value_type,
+                variant,
+                fields,
             } => {
                 let mut evaluated = Vec::with_capacity(fields.len());
                 for (name, expr) in fields {
                     evaluated.push((name.clone(), self.expression(code, expr, scope)?));
                 }
                 Value::Opaque(Rc::new(VariantValue {
+                    value_type: *value_type,
                     variant: variant.clone(),
                     fields: evaluated,
                 }))
@@ -426,20 +430,22 @@ impl Interpreter {
                 *cv.0.borrow_mut() = v;
                 Value::None
             }
-            K::IsInstance { value, .. } => {
-                let _ = self.expression(code, value, scope)?;
-                Value::Bool(true)
-            }
-            K::Downcast { value, .. } => {
+            K::IsInstance { value, target } => {
                 let v = self.expression(code, value, scope)?;
-                Value::Opaque(Rc::new(OptionalValue(Some(v))))
+                Value::Bool(value_matches_semantic_type(code, &v, *target))
+            }
+            K::Downcast { value, target, .. } => {
+                let v = self.expression(code, value, scope)?;
+                let matched = value_matches_semantic_type(code, &v, *target).then_some(v);
+                Value::Opaque(Rc::new(OptionalValue(matched)))
             }
             K::Await { future } => {
                 // Eagerly evaluated future value passes directly through.
                 self.expression(code, future, scope)?
             }
             K::Yield { value } => {
-                let _ = self.expression(code, value, scope)?;
+                let v = self.expression(code, value, scope)?;
+                self.suspend(v)?;
                 Value::None
             }
             K::Atomic { .. } | K::VolatileLoad { .. } => {
@@ -474,10 +480,23 @@ impl Interpreter {
                     .take()
                     .ok_or_else(|| self.error(ErrorKind::Runtime, "thread handle already joined"))?
             }
-            K::ChannelNew { .. } => Value::Opaque(Rc::new(ChannelValue {
-                queue: RefCell::new(VecDeque::new()),
-                capacity: None,
-            })),
+            K::ChannelNew { value_type } => {
+                let capacity = match value_type {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match code.program().definition(*id) {
+                            Some(uast_semantic::TypeDefinition::Channel { capacity, .. }) => {
+                                *capacity
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                Value::Opaque(Rc::new(ChannelValue {
+                    queue: RefCell::new(VecDeque::new()),
+                    capacity,
+                }))
+            }
             K::Send { channel, value } => {
                 let ch = self.expression(code, channel, scope)?;
                 let v = self.expression(code, value, scope)?;
@@ -487,6 +506,12 @@ impl Interpreter {
                 let Some(chan) = op.downcast_ref::<ChannelValue>() else {
                     return Err(self.error(ErrorKind::Type, "Send requires a Channel"));
                 };
+                let full = chan
+                    .capacity
+                    .is_some_and(|cap| cap > 0 && chan.queue.borrow().len() as u64 >= cap);
+                if full {
+                    return Err(self.error(ErrorKind::Runtime, "channel is at capacity"));
+                }
                 chan.queue.borrow_mut().push_back(v);
                 Value::None
             }
@@ -896,7 +921,10 @@ impl Interpreter {
             Literal::String(s) => Value::str(s),
             Literal::Bytes(b) => Value::bytes(b),
             Literal::Char(c) => Value::str(c.to_string()),
-            Literal::Decimal { value, .. } => Value::str(value),
+            Literal::Decimal { value, scale, .. } => match DecimalValue::parse(value, *scale) {
+                Some(d) => Value::Opaque(Rc::new(d)),
+                None => return Err(self.error(ErrorKind::Value, &format!("the decimal {value}"))),
+            },
             Literal::Unit => Value::None,
         })
     }
@@ -928,6 +956,13 @@ impl Interpreter {
                 Some(i) => Value::Int(i),
                 None => return Err(self.error(ErrorKind::Overflow, "negation")),
             },
+            (UnaryOp::Negate, Value::Opaque(op)) if op.downcast_ref::<DecimalValue>().is_some() => {
+                let d = op.downcast_ref::<DecimalValue>().expect("checked");
+                match d.neg() {
+                    Some(neg) => Value::Opaque(Rc::new(neg)),
+                    None => return Err(self.error(ErrorKind::Overflow, "decimal negation")),
+                }
+            }
             (UnaryOp::Negate, Value::Bool(b)) => Value::Int(-i128::from(*b)),
             (UnaryOp::Negate, Value::Float(f)) => Value::Float(-f),
             (UnaryOp::BitNot, Value::Int(i)) => Value::Int(!i),
@@ -988,4 +1023,114 @@ pub fn parse_integer(text: &str) -> Option<i128> {
     }
     // Parsed with its sign, so the most negative value fits.
     i128::from_str_radix(&format!("{sign}{digits}"), radix).ok()
+}
+
+/// Runtime check for `IsInstance` and `Downcast` against a semantic [`ValueType`].
+fn value_matches_semantic_type(code: &Code, value: &Value, target: ValueType) -> bool {
+    match target {
+        ValueType::Dynamic => true,
+        ValueType::Never => false,
+        ValueType::Unit => matches!(value, Value::None),
+        ValueType::Boolean => matches!(value, Value::Bool(_)),
+        ValueType::Integer | ValueType::Pointer => matches!(value, Value::Int(_)),
+        ValueType::Fixed { bits, signedness } => match value {
+            Value::Int(n) => {
+                if signedness == uast_semantic::Signedness::Signed {
+                    if bits >= 128 {
+                        true
+                    } else {
+                        let min = -(1i128 << (bits - 1));
+                        let max = (1i128 << (bits - 1)) - 1;
+                        *n >= min && *n <= max
+                    }
+                } else if bits >= 128 {
+                    true
+                } else {
+                    let max = (1i128 << bits) - 1;
+                    *n >= 0 && *n <= max
+                }
+            }
+            _ => false,
+        },
+        ValueType::Float | ValueType::Float32 | ValueType::Float16 | ValueType::Float128 => {
+            matches!(value, Value::Float(_))
+        }
+        ValueType::String => matches!(value, Value::Str(_)),
+        ValueType::Char => matches!(value, Value::Str(s) if s.chars().count() == 1),
+        ValueType::Bytes => matches!(value, Value::Bytes(_)),
+        ValueType::Decimal { .. } => {
+            matches!(value, Value::Opaque(op) if op.downcast_ref::<DecimalValue>().is_some())
+        }
+        ValueType::Aggregate(id) | ValueType::Reference(id) => {
+            let Some(def) = code.program().definition(id) else {
+                return false;
+            };
+            match def {
+                uast_semantic::TypeDefinition::Enum { .. } => matches!(
+                    value,
+                    Value::Opaque(op)
+                        if op
+                            .downcast_ref::<VariantValue>()
+                            .is_some_and(|vv| vv.value_type == target)
+                ),
+                uast_semantic::TypeDefinition::Optional { .. } => matches!(
+                    value,
+                    Value::Opaque(op) if op.downcast_ref::<OptionalValue>().is_some()
+                ),
+                uast_semantic::TypeDefinition::Tuple { elements } => match value {
+                    Value::Tuple(els) => {
+                        els.len() == elements.len()
+                            && els
+                                .iter()
+                                .zip(elements.iter())
+                                .all(|(v, ty)| value_matches_semantic_type(code, v, *ty))
+                    }
+                    _ => false,
+                },
+                uast_semantic::TypeDefinition::Mapping { .. }
+                | uast_semantic::TypeDefinition::Set { .. } => matches!(value, Value::Map(_)),
+                uast_semantic::TypeDefinition::List { .. } => matches!(value, Value::List(_)),
+                uast_semantic::TypeDefinition::Cell { .. } => matches!(
+                    value,
+                    Value::Opaque(op) if op.downcast_ref::<CellValue>().is_some()
+                ),
+                uast_semantic::TypeDefinition::Channel { .. } => matches!(
+                    value,
+                    Value::Opaque(op) if op.downcast_ref::<ChannelValue>().is_some()
+                ),
+                uast_semantic::TypeDefinition::ThreadHandle { .. } => matches!(
+                    value,
+                    Value::Opaque(op) if op.downcast_ref::<HandleValue>().is_some()
+                ),
+                uast_semantic::TypeDefinition::Access { hold, .. } => match hold {
+                    uast_semantic::Hold::Shared { .. } => matches!(
+                        value,
+                        Value::Opaque(op) if op.downcast_ref::<SharedRef>().is_some()
+                    ),
+                    uast_semantic::Hold::Weak { .. } => matches!(
+                        value,
+                        Value::Opaque(op) if op.downcast_ref::<WeakRef>().is_some()
+                    ),
+                    _ => matches!(value, Value::Int(_) | Value::Object(_)),
+                },
+                uast_semantic::TypeDefinition::Function { .. } => {
+                    matches!(value, Value::Function(_) | Value::Native(_))
+                }
+                uast_semantic::TypeDefinition::Generator { .. } => matches!(
+                    value,
+                    Value::Opaque(op) if op.downcast_ref::<crate::Generator>().is_some()
+                ),
+                uast_semantic::TypeDefinition::Record { .. }
+                | uast_semantic::TypeDefinition::Array { .. }
+                | uast_semantic::TypeDefinition::Interface { .. } => {
+                    matches!(value, Value::Int(_) | Value::Object(_))
+                }
+                _ => false,
+            }
+        }
+        ValueType::Vector { .. }
+        | ValueType::FloatVector { .. }
+        | ValueType::Complex { .. }
+        | ValueType::TypeParam(_) => false,
+    }
 }

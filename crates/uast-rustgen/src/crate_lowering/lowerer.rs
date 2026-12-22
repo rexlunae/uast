@@ -1039,17 +1039,23 @@ impl<'a> Lowerer<'a> {
             Statement::TypedRaise { value } => {
                 let ty = self.type_of(value)?;
                 self.check_unwind_safe_exception_type(ty)?;
+                let tag = string_literal_node(&encode_value_type(ty));
                 let v = self.expression(value)?;
-                statement(call(scoped(&["std", "panic", "panic_any"]), vec![v]))
+                let tagged = S::node(
+                    "tuple_expression",
+                    vec![tok("("), tag, tok(","), v, tok(")")],
+                );
+                statement(call(scoped(&["std", "panic", "panic_any"]), vec![tagged]))
             }
-            Statement::VolatileStore { address, value, .. } => {
+            Statement::VolatileStore {
+                address,
+                value,
+                order,
+            } => {
                 let ty = self.type_of(value)?;
-                let target =
-                    super::aggregates::cast_pointer(self.expression(address)?, self.ty(ty)?);
-                statement(unsafe_block(call(
-                    scoped(&["std", "ptr", "write_volatile"]),
-                    vec![target, self.expression(value)?],
-                )))
+                let addr = self.expression(address)?;
+                let val = self.expression(value)?;
+                self.lower_volatile_store(addr, val, ty, *order)?
             }
             Statement::Fence { ordering } => {
                 let ord = ordering_node(*ordering);
@@ -1700,22 +1706,30 @@ impl<'a> Lowerer<'a> {
                 value_type,
                 captures,
             } => {
-                let f = self
+                let f = *self
                     .signatures
                     .get(function.as_str())
                     .with_context(|| format!("unknown closure function `{function}`"))?;
                 let fn_ident = self.names.ident(function)?;
-                let is_plain = matches!(
-                    *value_type,
-                    ValueType::Aggregate(id) | ValueType::Reference(id)
-                        if matches!(
-                            self.definition(id)?,
-                            TypeDefinition::Function { capture: uast_semantic::CaptureKind::None, .. }
-                        )
-                );
+                let (is_plain, fn_param_count) = match *value_type {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.definition(id)? {
+                            TypeDefinition::Function {
+                                parameters,
+                                capture,
+                                ..
+                            } => (
+                                *capture == uast_semantic::CaptureKind::None,
+                                parameters.len(),
+                            ),
+                            _ => (false, f.parameters.len()),
+                        }
+                    }
+                    _ => (false, f.parameters.len()),
+                };
                 if captures.is_empty() && is_plain {
                     fn_ident
-                } else {
+                } else if captures.is_empty() {
                     let mut params = vec![tok("|")];
                     let mut args = vec![];
                     for (i, p) in f.parameters.iter().enumerate() {
@@ -1731,11 +1745,146 @@ impl<'a> Lowerer<'a> {
                         "closure_expression",
                         vec![
                             tok("move"),
-                            S::node("closure_parameters", params),
-                            call(fn_ident, args),
+                            S::node("closure_parameters", params).at("parameters"),
+                            call(fn_ident, args).at("body"),
                         ],
                     );
                     call(scoped(&["Box", "new"]), vec![closure])
+                } else if f.parameters.len() == fn_param_count + captures.len() {
+                    // Lambda-lifted target function: pass captured values as leading arguments.
+                    let mut args = Vec::with_capacity(f.parameters.len());
+                    for cap in captures {
+                        let cid = self.names.ident(&cap.name)?;
+                        match cap.mode {
+                            uast_semantic::CaptureMode::ByValue
+                            | uast_semantic::CaptureMode::ByShared => args.push(cid),
+                            uast_semantic::CaptureMode::ByBorrow => {
+                                bail!(
+                                    "closure borrowing `{}` cannot satisfy `'static` boxed closure",
+                                    cap.name
+                                );
+                            }
+                            uast_semantic::CaptureMode::ByMutBorrow => {
+                                bail!(
+                                    "closure mutably borrowing `{}` cannot satisfy `'static` boxed closure",
+                                    cap.name
+                                );
+                            }
+                        }
+                    }
+                    let mut params = vec![tok("|")];
+                    for (i, p) in f.parameters[captures.len()..].iter().enumerate() {
+                        if i > 0 {
+                            params.push(tok(","));
+                        }
+                        let pid = self.names.ident(&p.name)?;
+                        params.push(pid.clone());
+                        args.push(pid);
+                    }
+                    params.push(tok("|"));
+                    let closure = S::node(
+                        "closure_expression",
+                        vec![
+                            tok("move"),
+                            S::node("closure_parameters", params).at("parameters"),
+                            call(fn_ident, args).at("body"),
+                        ],
+                    );
+                    call(scoped(&["Box", "new"]), vec![closure])
+                } else if f.parameters.len() == fn_param_count {
+                    // Lexically-captured target function: inline `f.body` inside the closure
+                    // with ONLY the listed captures + `f.parameters` in scope so captured
+                    // locals shadow globals and are genuinely captured by the Rust closure.
+                    let mut capture_scope = HashMap::new();
+                    for cap in captures {
+                        if matches!(
+                            cap.mode,
+                            uast_semantic::CaptureMode::ByBorrow
+                                | uast_semantic::CaptureMode::ByMutBorrow
+                        ) {
+                            bail!(
+                                "closure borrowing `{}` cannot satisfy `'static` boxed closure",
+                                cap.name
+                            );
+                        }
+                        let ty = self
+                            .scopes
+                            .iter()
+                            .rev()
+                            .find_map(|s| s.get(&cap.name).copied())
+                            .with_context(|| {
+                                format!("captured variable `{}` is not in scope", cap.name)
+                            })?;
+                        capture_scope.insert(cap.name.clone(), ty);
+                    }
+                    let mut param_scope = HashMap::new();
+                    let mut params = vec![tok("|")];
+                    for (i, p) in f.parameters.iter().enumerate() {
+                        if i > 0 {
+                            params.push(tok(","));
+                        }
+                        param_scope.insert(p.name.clone(), p.value_type);
+                        params.push(S::node(
+                            "parameter",
+                            vec![
+                                S::leaf("mutable_specifier", "mut"),
+                                self.names.ident(&p.name)?.at("pattern"),
+                                tok(":"),
+                                self.ty(p.value_type)?.at("type"),
+                            ],
+                        ));
+                    }
+                    params.push(tok("|"));
+                    let mut child = Lowerer {
+                        program: self.program,
+                        names: self.names.clone(),
+                        signatures: self.signatures.clone(),
+                        declared: self.declared.clone(),
+                        unsafe_functions: self.unsafe_functions.clone(),
+                        scopes: vec![capture_scope, param_scope],
+                        simd: self.simd,
+                        uses_simd: std::cell::Cell::new(self.uses_simd.get()),
+                        needs_simd_level: std::cell::Cell::new(self.needs_simd_level.get()),
+                        uses_text_element: std::cell::Cell::new(self.uses_text_element.get()),
+                        uses_defer: std::cell::Cell::new(self.uses_defer.get()),
+                        defer_counter: std::cell::Cell::new(self.defer_counter.get()),
+                        try_counter: std::cell::Cell::new(self.try_counter.get()),
+                        current_return_type: f.return_type,
+                        in_try_closure: false,
+                        addressed: self.addressed.clone(),
+                        positions: self.positions,
+                        members: self.members.clone(),
+                        receivers: self.receivers.clone(),
+                        by_path: self.by_path.clone(),
+                        receiver: None,
+                        methods: self.methods.clone(),
+                        implemented: self.implemented.clone(),
+                        lent: self.storage_lent(&f.body)?,
+                        owners: self.owners.clone(),
+                        with_members: self.with_members.clone(),
+                    };
+                    let body_stmts = child.statements(&f.body)?;
+                    self.uses_simd.set(child.uses_simd.get());
+                    self.needs_simd_level.set(child.needs_simd_level.get());
+                    self.uses_text_element.set(child.uses_text_element.get());
+                    self.uses_defer.set(child.uses_defer.get());
+                    self.defer_counter.set(child.defer_counter.get());
+                    self.try_counter.set(child.try_counter.get());
+                    let mut closure_children = vec![
+                        tok("move"),
+                        S::node("closure_parameters", params).at("parameters"),
+                    ];
+                    if f.return_type != ValueType::Unit {
+                        closure_children.push(tok("->"));
+                        closure_children.push(self.ty(f.return_type)?.at("return_type"));
+                    }
+                    closure_children.push(block(body_stmts).at("body"));
+                    let closure = S::node("closure_expression", closure_children);
+                    call(scoped(&["Box", "new"]), vec![closure])
+                } else {
+                    bail!(
+                        "closure function `{function}` parameter count does not match function type or captures"
+                    );
                 }
             }
             K::CallValue { callee, arguments } => {
@@ -1909,13 +2058,10 @@ impl<'a> Lowerer<'a> {
             K::VolatileLoad {
                 value_type,
                 address,
-                ..
+                order,
             } => {
-                let target = super::aggregates::cast_pointer(
-                    self.expression(address)?,
-                    self.ty(*value_type)?,
-                );
-                unsafe_block(call(scoped(&["std", "ptr", "read_volatile"]), vec![target]))
+                let addr = self.expression(address)?;
+                self.lower_volatile_load(addr, *value_type, *order)?
             }
             K::Await { future } => S::node(
                 "await_expression",
@@ -2202,6 +2348,12 @@ impl<'a> Lowerer<'a> {
         if has_unenclosed_control_flow(defer_body, true) {
             bail!("defer body with return or non-local break/continue has no sound Rust lowering");
         }
+        if self.may_raise(defer_body) {
+            bail!(
+                "defer body that may raise an exception cannot be soundly lowered through \
+                 Rust Drop during unwinding"
+            );
+        }
         let mut defer_reads = HashSet::new();
         let mut defer_writes = HashSet::new();
         let mut defer_locals = HashSet::new();
@@ -2222,8 +2374,9 @@ impl<'a> Lowerer<'a> {
             &mut rest_reads,
             &mut rest_writes,
         );
+        let is_local = |v: &str| self.scopes.iter().any(|s| s.contains_key(v));
         for v in &defer_writes {
-            if rest_reads.contains(v) || rest_writes.contains(v) {
+            if is_local(v) && (rest_reads.contains(v) || rest_writes.contains(v)) {
                 bail!(
                     "defer mutates `{v}`, which is also used later in the same block; \
                      use a Cell/RefCell/Mutex for shared deferred mutation"
@@ -2231,7 +2384,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         for v in &defer_reads {
-            if rest_writes.contains(v) {
+            if is_local(v) && rest_writes.contains(v) {
                 bail!(
                     "defer reads `{v}`, which is mutated later in the same block; \
                      use a Cell/RefCell/Mutex for shared deferred state"
@@ -2449,6 +2602,27 @@ impl<'a> Lowerer<'a> {
                 let mut h_stmts = h_stmts_res?;
                 if let Some(ex_ty) = h.exception_type {
                     let ex_ty_node = self.ty(ex_ty)?;
+                    let tag_node = string_literal_node(&encode_value_type(ex_ty));
+                    let tagged_ty = S::node(
+                        "tuple_type",
+                        vec![
+                            tok("("),
+                            S::node(
+                                "reference_type",
+                                vec![
+                                    tok("&"),
+                                    S::node(
+                                        "lifetime",
+                                        vec![tok("'"), S::leaf("identifier", "static")],
+                                    ),
+                                    S::leaf("primitive_type", "str").at("type"),
+                                ],
+                            ),
+                            tok(","),
+                            ex_ty_node.clone(),
+                            tok(")"),
+                        ],
+                    );
                     let bind_stmt = if let Some(name) = &h.name {
                         S::node(
                             "let_declaration",
@@ -2457,11 +2631,15 @@ impl<'a> Lowerer<'a> {
                                 S::leaf("mutable_specifier", "mut"),
                                 self.names.ident(name)?.at("pattern"),
                                 tok(":"),
-                                ex_ty_node.clone().at("type"),
+                                ex_ty_node.at("type"),
                                 tok("="),
                                 S::node(
-                                    "unary_expression",
-                                    vec![tok("*"), S::leaf("identifier", box_name.clone())],
+                                    "field_expression",
+                                    vec![
+                                        S::leaf("identifier", box_name.clone()).at("value"),
+                                        tok("."),
+                                        S::leaf("integer_literal", "1").at("field"),
+                                    ],
                                 )
                                 .at("value"),
                                 tok(";"),
@@ -2497,19 +2675,176 @@ impl<'a> Lowerer<'a> {
                                     )
                                     .at("function"),
                                     tok("::"),
-                                    S::node("type_arguments", vec![tok("<"), ex_ty_node, tok(">")])
-                                        .at("type_arguments"),
+                                    S::node(
+                                        "type_arguments",
+                                        vec![tok("<"), tagged_ty.clone(), tok(">")],
+                                    )
+                                    .at("type_arguments"),
                                 ],
                             )
                             .at("function"),
                             arguments(vec![]),
                         ],
                     );
-                    dispatch = S::node(
+                    let tag_check = binary_node(
+                        S::node(
+                            "field_expression",
+                            vec![
+                                S::leaf("identifier", box_name.clone()).at("value"),
+                                tok("."),
+                                S::leaf("integer_literal", "0").at("field"),
+                            ],
+                        ),
+                        "==",
+                        tag_node,
+                    );
+                    let check_expr = S::node(
                         "match_expression",
                         vec![
                             tok("match"),
                             downcast_call.at("value"),
+                            S::node(
+                                "match_block",
+                                vec![
+                                    tok("{"),
+                                    S::node(
+                                        "match_arm",
+                                        vec![
+                                            S::node(
+                                                "match_pattern",
+                                                vec![S::node(
+                                                    "tuple_struct_pattern",
+                                                    vec![
+                                                        S::leaf("identifier", "Ok").at("type"),
+                                                        tok("("),
+                                                        S::leaf("identifier", box_name.clone()),
+                                                        tok(")"),
+                                                    ],
+                                                )],
+                                            )
+                                            .at("pattern"),
+                                            tok("=>"),
+                                            S::node(
+                                                "if_expression",
+                                                vec![
+                                                    tok("if"),
+                                                    tag_check.at("condition"),
+                                                    block(vec![call(
+                                                        S::leaf("identifier", "Ok"),
+                                                        vec![S::leaf(
+                                                            "identifier",
+                                                            box_name.clone(),
+                                                        )],
+                                                    )])
+                                                    .at("consequence"),
+                                                    S::node(
+                                                        "else_clause",
+                                                        vec![
+                                                            tok("else"),
+                                                            block(vec![call(
+                                                                S::leaf("identifier", "Err"),
+                                                                vec![S::leaf(
+                                                                    "identifier",
+                                                                    box_name.clone(),
+                                                                )],
+                                                            )]),
+                                                        ],
+                                                    )
+                                                    .at("alternative"),
+                                                ],
+                                            )
+                                            .at("value"),
+                                        ],
+                                    ),
+                                    S::node(
+                                        "match_arm",
+                                        vec![
+                                            S::node(
+                                                "match_pattern",
+                                                vec![S::node(
+                                                    "tuple_struct_pattern",
+                                                    vec![
+                                                        S::leaf("identifier", "Err").at("type"),
+                                                        tok("("),
+                                                        S::leaf("identifier", exc_name.clone()),
+                                                        tok(")"),
+                                                    ],
+                                                )],
+                                            )
+                                            .at("pattern"),
+                                            tok("=>"),
+                                            call(
+                                                S::leaf("identifier", "Err"),
+                                                vec![S::leaf("identifier", exc_name.clone())],
+                                            )
+                                            .at("value"),
+                                            tok(","),
+                                        ],
+                                    ),
+                                    tok("}"),
+                                ],
+                            )
+                            .at("body"),
+                        ],
+                    );
+                    let check_ty = S::node(
+                        "generic_type",
+                        vec![
+                            S::node(
+                                "scoped_type_identifier",
+                                vec![
+                                    S::node(
+                                        "scoped_identifier",
+                                        vec![
+                                            S::leaf("identifier", "std").at("path"),
+                                            tok("::"),
+                                            S::leaf("identifier", "thread").at("name"),
+                                        ],
+                                    )
+                                    .at("path"),
+                                    tok("::"),
+                                    S::leaf("type_identifier", "Result").at("name"),
+                                ],
+                            )
+                            .at("type"),
+                            S::node(
+                                "type_arguments",
+                                vec![
+                                    tok("<"),
+                                    S::node(
+                                        "generic_type",
+                                        vec![
+                                            S::leaf("type_identifier", "Box").at("type"),
+                                            S::node(
+                                                "type_arguments",
+                                                vec![tok("<"), tagged_ty, tok(">")],
+                                            )
+                                            .at("type_arguments"),
+                                        ],
+                                    ),
+                                    tok(">"),
+                                ],
+                            )
+                            .at("type_arguments"),
+                        ],
+                    );
+                    let check_stmt = S::node(
+                        "let_declaration",
+                        vec![
+                            tok("let"),
+                            S::leaf("identifier", exc_name.clone()).at("pattern"),
+                            tok(":"),
+                            check_ty.at("type"),
+                            tok("="),
+                            check_expr.at("value"),
+                            tok(";"),
+                        ],
+                    );
+                    let dispatch_match = S::node(
+                        "match_expression",
+                        vec![
+                            tok("match"),
+                            S::leaf("identifier", exc_name.clone()).at("value"),
                             S::node(
                                 "match_block",
                                 vec![
@@ -2560,6 +2895,7 @@ impl<'a> Lowerer<'a> {
                             .at("body"),
                         ],
                     );
+                    dispatch = block(vec![check_stmt, statement(dispatch_match)]);
                 } else {
                     // Catch-all handler (`exception_type: None`).
                     h_stmts.insert(
@@ -2794,6 +3130,386 @@ impl<'a> Lowerer<'a> {
         )));
 
         Ok(statement(block(stmts)))
+    }
+
+    /// Lowers a volatile store preserving explicit [`ByteOrder`] on multi-byte
+    /// scalars without splitting a single hardware-width volatile write.
+    fn lower_volatile_store(
+        &self,
+        address: S,
+        value: S,
+        ty: ValueType,
+        order: Option<ByteOrder>,
+    ) -> Result<S> {
+        let Some(ord) = order else {
+            let target = super::aggregates::cast_pointer(address, self.ty(ty)?);
+            return Ok(statement(unsafe_block(call(
+                scoped(&["std", "ptr", "write_volatile"]),
+                vec![target, value],
+            ))));
+        };
+        let to_ord = match ord {
+            ByteOrder::Little => "to_le",
+            ByteOrder::Big => "to_be",
+        };
+        match ty {
+            ValueType::Fixed { .. } => {
+                let target = super::aggregates::cast_pointer(address, self.ty(ty)?);
+                let ordered = method(value, to_ord, vec![]);
+                Ok(statement(unsafe_block(call(
+                    scoped(&["std", "ptr", "write_volatile"]),
+                    vec![target, ordered],
+                ))))
+            }
+            ValueType::Pointer => {
+                let target =
+                    super::aggregates::cast_pointer(address, S::leaf("primitive_type", "usize"));
+                let as_usize = cast(value, S::leaf("primitive_type", "usize"));
+                let ordered = method(as_usize, to_ord, vec![]);
+                Ok(statement(unsafe_block(call(
+                    scoped(&["std", "ptr", "write_volatile"]),
+                    vec![target, ordered],
+                ))))
+            }
+            ValueType::Float32 => {
+                let target =
+                    super::aggregates::cast_pointer(address, S::leaf("primitive_type", "u32"));
+                let bits = method(method(value, "to_bits", vec![]), to_ord, vec![]);
+                Ok(statement(unsafe_block(call(
+                    scoped(&["std", "ptr", "write_volatile"]),
+                    vec![target, bits],
+                ))))
+            }
+            ValueType::Float => {
+                let target =
+                    super::aggregates::cast_pointer(address, S::leaf("primitive_type", "u64"));
+                let bits = method(method(value, "to_bits", vec![]), to_ord, vec![]);
+                Ok(statement(unsafe_block(call(
+                    scoped(&["std", "ptr", "write_volatile"]),
+                    vec![target, bits],
+                ))))
+            }
+            _ => {
+                let target = super::aggregates::cast_pointer(address, self.ty(ty)?);
+                Ok(statement(unsafe_block(call(
+                    scoped(&["std", "ptr", "write_volatile"]),
+                    vec![target, value],
+                ))))
+            }
+        }
+    }
+
+    /// Lowers a volatile load preserving explicit [`ByteOrder`] on multi-byte
+    /// scalars without splitting a single hardware-width volatile read.
+    fn lower_volatile_load(
+        &self,
+        address: S,
+        ty: ValueType,
+        order: Option<ByteOrder>,
+    ) -> Result<S> {
+        let Some(ord) = order else {
+            let target = super::aggregates::cast_pointer(address, self.ty(ty)?);
+            return Ok(unsafe_block(call(
+                scoped(&["std", "ptr", "read_volatile"]),
+                vec![target],
+            )));
+        };
+        let from_ord = match ord {
+            ByteOrder::Little => "from_le",
+            ByteOrder::Big => "from_be",
+        };
+        match ty {
+            ValueType::Fixed { bits, signedness } => {
+                let prim = primitive(bits, signedness)?;
+                let target =
+                    super::aggregates::cast_pointer(address, S::leaf("primitive_type", &prim));
+                let raw =
+                    unsafe_block(call(scoped(&["std", "ptr", "read_volatile"]), vec![target]));
+                Ok(call(scoped(&[prim.as_str(), from_ord]), vec![raw]))
+            }
+            ValueType::Pointer => {
+                let target =
+                    super::aggregates::cast_pointer(address, S::leaf("primitive_type", "usize"));
+                let raw =
+                    unsafe_block(call(scoped(&["std", "ptr", "read_volatile"]), vec![target]));
+                let ordered = call(scoped(&["usize", from_ord]), vec![raw]);
+                Ok(cast(ordered, self.ty(ValueType::Pointer)?))
+            }
+            ValueType::Float32 => {
+                let target =
+                    super::aggregates::cast_pointer(address, S::leaf("primitive_type", "u32"));
+                let raw =
+                    unsafe_block(call(scoped(&["std", "ptr", "read_volatile"]), vec![target]));
+                let ordered = call(scoped(&["u32", from_ord]), vec![raw]);
+                Ok(call(scoped(&["f32", "from_bits"]), vec![ordered]))
+            }
+            ValueType::Float => {
+                let target =
+                    super::aggregates::cast_pointer(address, S::leaf("primitive_type", "u64"));
+                let raw =
+                    unsafe_block(call(scoped(&["std", "ptr", "read_volatile"]), vec![target]));
+                let ordered = call(scoped(&["u64", from_ord]), vec![raw]);
+                Ok(call(scoped(&["f64", "from_bits"]), vec![ordered]))
+            }
+            _ => {
+                let target = super::aggregates::cast_pointer(address, self.ty(ty)?);
+                Ok(unsafe_block(call(
+                    scoped(&["std", "ptr", "read_volatile"]),
+                    vec![target],
+                )))
+            }
+        }
+    }
+
+    /// Whether executing `stmts` may raise an exception (`TypedRaise`, `Raise`,
+    /// an indirect call, or a transitive call to a function that may raise).
+    fn may_raise(&self, stmts: &[Statement]) -> bool {
+        fn expr_may_raise(e: &Expression, raising_fns: &HashSet<&str>) -> bool {
+            match &e.kind {
+                K::Call {
+                    function,
+                    arguments,
+                } => {
+                    raising_fns.contains(function.as_str())
+                        || arguments.iter().any(|a| expr_may_raise(a, raising_fns))
+                }
+                K::CallValue { .. } | K::CallAddress { .. } | K::Invoke { .. } => true,
+                K::Binary { left, right, .. } | K::CheckedBinary { left, right, .. } => {
+                    expr_may_raise(left, raising_fns) || expr_may_raise(right, raising_fns)
+                }
+                K::Unary { operand, .. } | K::CheckedUnary { operand, .. } => {
+                    expr_may_raise(operand, raising_fns)
+                }
+                K::Convert { value, .. }
+                | K::Field { value, .. }
+                | K::Length { value, .. }
+                | K::Own { value, .. }
+                | K::Some { value, .. }
+                | K::Share { value, .. }
+                | K::CellNew { value, .. }
+                | K::IsInstance { value, .. }
+                | K::Downcast { value, .. }
+                | K::Yield { value } => expr_may_raise(value, raising_fns),
+                K::Target { reference }
+                | K::CloneRef { reference }
+                | K::Downgrade { reference, .. }
+                | K::Upgrade { reference, .. } => expr_may_raise(reference, raising_fns),
+                K::Load { address, .. } | K::VolatileLoad { address, .. } => {
+                    expr_may_raise(address, raising_fns)
+                }
+                K::Index { value, index } => {
+                    expr_may_raise(value, raising_fns) || expr_may_raise(index, raising_fns)
+                }
+                K::Record { fields, .. } | K::New { fields, .. } | K::Variant { fields, .. } => {
+                    fields.iter().any(|(_, v)| expr_may_raise(v, raising_fns))
+                }
+                K::Array { elements, .. } => {
+                    elements.iter().any(|(_, v)| expr_may_raise(v, raising_fns))
+                }
+                K::Sequence { elements, .. }
+                | K::Tuple { elements }
+                | K::TypedTuple { elements, .. }
+                | K::SetLiteral { elements, .. } => {
+                    elements.iter().any(|v| expr_may_raise(v, raising_fns))
+                }
+                K::TypedMap { entries, .. } | K::Map { entries } => entries
+                    .iter()
+                    .any(|(k, v)| expr_may_raise(k, raising_fns) || expr_may_raise(v, raising_fns)),
+                K::CellGet { cell } => expr_may_raise(cell, raising_fns),
+                K::CellSet { cell, value } => {
+                    expr_may_raise(cell, raising_fns) || expr_may_raise(value, raising_fns)
+                }
+                K::MapGet { map, key, .. } => {
+                    expr_may_raise(map, raising_fns) || expr_may_raise(key, raising_fns)
+                }
+                K::MapContains { container, key } => {
+                    expr_may_raise(container, raising_fns) || expr_may_raise(key, raising_fns)
+                }
+                K::ContainerLen { container, .. } => expr_may_raise(container, raising_fns),
+                K::Send { channel, value } => {
+                    expr_may_raise(channel, raising_fns) || expr_may_raise(value, raising_fns)
+                }
+                K::Receive { channel, .. } => expr_may_raise(channel, raising_fns),
+                K::Await { future } => expr_may_raise(future, raising_fns),
+                K::Join { handle } => expr_may_raise(handle, raising_fns),
+                K::Spawn {
+                    callee, arguments, ..
+                } => {
+                    expr_may_raise(callee, raising_fns)
+                        || arguments.iter().any(|a| expr_may_raise(a, raising_fns))
+                }
+                K::Repeat { value, count, .. } | K::Resize { value, count, .. } => {
+                    expr_may_raise(value, raising_fns) || expr_may_raise(count, raising_fns)
+                }
+                K::Conditional {
+                    condition,
+                    then_value,
+                    else_value,
+                } => {
+                    expr_may_raise(condition, raising_fns)
+                        || expr_may_raise(then_value, raising_fns)
+                        || expr_may_raise(else_value, raising_fns)
+                }
+                _ => false,
+            }
+        }
+        fn stmts_may_raise(stmts: &[Statement], raising_fns: &HashSet<&str>) -> bool {
+            for s in stmts {
+                let raises = match s {
+                    Statement::TypedRaise { .. } | Statement::Raise { .. } => true,
+                    Statement::Let { value, .. }
+                    | Statement::Assign { value, .. }
+                    | Statement::Evaluate { value }
+                    | Statement::Return { value } => expr_may_raise(value, raising_fns),
+                    Statement::Set { value, .. }
+                    | Statement::Store { value, .. }
+                    | Statement::VolatileStore { value, .. } => expr_may_raise(value, raising_fns),
+                    Statement::Push { list, value } | Statement::SetInsert { set: list, value } => {
+                        expr_may_raise(list, raising_fns) || expr_may_raise(value, raising_fns)
+                    }
+                    Statement::MapInsert { map, key, value } => {
+                        expr_may_raise(map, raising_fns)
+                            || expr_may_raise(key, raising_fns)
+                            || expr_may_raise(value, raising_fns)
+                    }
+                    Statement::ContainerRemove { container, key }
+                    | Statement::Remove { container, key } => {
+                        expr_may_raise(container, raising_fns) || expr_may_raise(key, raising_fns)
+                    }
+                    Statement::If {
+                        condition,
+                        then_body,
+                        else_body,
+                    } => {
+                        expr_may_raise(condition, raising_fns)
+                            || stmts_may_raise(then_body, raising_fns)
+                            || stmts_may_raise(else_body, raising_fns)
+                    }
+                    Statement::While {
+                        condition, body, ..
+                    } => {
+                        expr_may_raise(condition, raising_fns) || stmts_may_raise(body, raising_fns)
+                    }
+                    Statement::ForEach { iterable, body, .. } => {
+                        expr_may_raise(iterable, raising_fns) || stmts_may_raise(body, raising_fns)
+                    }
+                    Statement::Match { scrutinee, arms } => {
+                        expr_may_raise(scrutinee, raising_fns)
+                            || arms.iter().any(|a| {
+                                a.guard
+                                    .as_ref()
+                                    .is_some_and(|g| expr_may_raise(g, raising_fns))
+                                    || stmts_may_raise(&a.body, raising_fns)
+                            })
+                    }
+                    Statement::Defer { body } => stmts_may_raise(body, raising_fns),
+                    Statement::TypedTry {
+                        body,
+                        handlers,
+                        finally_body,
+                    } => {
+                        let has_catch_all = handlers.iter().any(|h| h.exception_type.is_none());
+                        (!has_catch_all && stmts_may_raise(body, raising_fns))
+                            || handlers
+                                .iter()
+                                .any(|h| stmts_may_raise(&h.body, raising_fns))
+                            || stmts_may_raise(finally_body, raising_fns)
+                    }
+                    Statement::Try {
+                        body,
+                        handlers,
+                        else_body,
+                        finally_body,
+                    } => {
+                        stmts_may_raise(body, raising_fns)
+                            || handlers
+                                .iter()
+                                .any(|h| stmts_may_raise(&h.body, raising_fns))
+                            || stmts_may_raise(else_body, raising_fns)
+                            || stmts_may_raise(finally_body, raising_fns)
+                    }
+                    Statement::Select { arms, default_body } => {
+                        arms.iter().any(|a| stmts_may_raise(&a.body, raising_fns))
+                            || default_body
+                                .as_deref()
+                                .is_some_and(|d| stmts_may_raise(d, raising_fns))
+                    }
+                    _ => false,
+                };
+                if raises {
+                    return true;
+                }
+            }
+            false
+        }
+        // Compute fixed point of functions in `self.program` that may raise.
+        let mut raising: HashSet<&str> = HashSet::new();
+        loop {
+            let mut changed = false;
+            for f in &self.program.functions {
+                if !raising.contains(f.name.as_str()) && stmts_may_raise(&f.body, &raising) {
+                    raising.insert(f.name.as_str());
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        stmts_may_raise(stmts, &raising)
+    }
+}
+
+fn string_literal_node(s: &str) -> S {
+    S::node(
+        "string_literal",
+        vec![tok("\""), S::leaf("string_content", s), tok("\"")],
+    )
+}
+
+fn encode_value_type(ty: ValueType) -> String {
+    match ty {
+        ValueType::Integer => "int".into(),
+        ValueType::Float => "f64".into(),
+        ValueType::Float32 => "f32".into(),
+        ValueType::Boolean => "bool".into(),
+        ValueType::String => "str".into(),
+        ValueType::Bytes => "bytes".into(),
+        ValueType::Unit => "unit".into(),
+        ValueType::Fixed { bits, signedness } => format!(
+            "fixed:{}:{}",
+            if signedness == Signedness::Signed {
+                's'
+            } else {
+                'u'
+            },
+            bits
+        ),
+        ValueType::Vector {
+            lanes,
+            bits,
+            signedness,
+        } => format!(
+            "vec:{lanes}:{}:{}",
+            if signedness == Signedness::Signed {
+                's'
+            } else {
+                'u'
+            },
+            bits
+        ),
+        ValueType::Pointer => "ptr".into(),
+        ValueType::Aggregate(id) => format!("agg:{}", id.0),
+        ValueType::Reference(id) => format!("ref:{}", id.0),
+        ValueType::Dynamic => "dyn".into(),
+        ValueType::Char => "char".into(),
+        ValueType::Never => "never".into(),
+        ValueType::Float16 => "f16".into(),
+        ValueType::Float128 => "f128".into(),
+        ValueType::Decimal { precision, scale } => format!("dec:{precision}:{scale}"),
+        ValueType::Complex { format } => format!("cplx:{format:?}"),
+        ValueType::FloatVector { lanes, format } => format!("fvec:{lanes}:{format:?}"),
+        ValueType::TypeParam(idx) => format!("tparam:{idx}"),
     }
 }
 

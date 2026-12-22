@@ -54,6 +54,10 @@ pub(crate) struct Lowering<'p> {
     /// through: its frame ends in a `finally` around the whole body, after
     /// every `finally` of its own has run.
     guarded: Option<String>,
+    /// Whether any function or top-level body in the program uses exceptions
+    /// (`Try`, `TypedTry`, `Raise`, `TypedRaise`), so every lowered function
+    /// must guard its frame in a `finally` to avoid leaking frames on unwind.
+    has_exceptions: bool,
     /// How many bindings the lowering has made up, for their names.
     made: usize,
     /// The functions the program defines, by name, with each one's place
@@ -132,6 +136,8 @@ impl<'p> Lowering<'p> {
                 libc.insert(d.name.clone(), operation);
             }
         }
+        let has_exceptions =
+            has_try(&program.body) || program.functions.iter().any(|f| has_try(&f.body));
         Self {
             owning: uast_semantic::Owners::new(shape),
             owners_of: std::cell::RefCell::new(HashMap::new()),
@@ -149,6 +155,7 @@ impl<'p> Lowering<'p> {
             returning: None,
             frame: None,
             guarded: None,
+            has_exceptions,
             made: 0,
             addresses: program
                 .functions
@@ -266,7 +273,7 @@ impl<'p> Lowering<'p> {
         }
         let frame = self.made("frame");
         let outer_frame = self.frame.replace(frame.clone());
-        let guarded = has_try(&f.body).then(|| self.made("result"));
+        let guarded = (self.has_exceptions || has_try(&f.body)).then(|| self.made("result"));
         let outer_guarded = std::mem::replace(&mut self.guarded, guarded.clone());
         let mut body = vec![];
         for p in &f.parameters {
@@ -808,8 +815,11 @@ impl<'p> Lowering<'p> {
             },
             S::TypedRaise { value } => {
                 let span = value.span;
-                let (v, ty, _) = self.expression(&value);
+                let (mut v, ty, _) = self.expression(&value);
                 if let Some(ty) = ty {
+                    if self.is_memory_aggregate(ty) || self.owns(ty) {
+                        v = call(O::Persist, vec![v], span);
+                    }
                     S::Evaluate {
                         value: call(O::TypedRaise, vec![v, string(&encode_value_type(ty))], span),
                     }
@@ -1345,6 +1355,16 @@ impl<'p> Lowering<'p> {
         };
         match self.shape.definition(id)? {
             TypeDefinition::Access { target, .. } => Some(*target),
+            _ => None,
+        }
+    }
+
+    fn optional_inner(&self, ty: ValueType) -> Option<ValueType> {
+        let (ValueType::Aggregate(id) | ValueType::Reference(id)) = ty else {
+            return None;
+        };
+        match self.shape.definition(id)? {
+            TypeDefinition::Optional { value } => Some(*value),
             _ => None,
         }
     }
@@ -2147,12 +2167,10 @@ impl<'p> Lowering<'p> {
             } => {
                 let (l, a, _) = self.expression(left);
                 let (r, b, _) = self.expression(right);
-                let operand_ty = a.or(b).or_else(|| {
-                    if *mode != uast_semantic::ArithmeticMode::Checked {
-                        *result_type
-                    } else {
-                        None
-                    }
+                let operand_ty = a.or(b).or_else(|| match (mode, result_type) {
+                    (uast_semantic::ArithmeticMode::Checked, Some(rt)) => self.optional_inner(*rt),
+                    (_, Some(rt)) => Some(*rt),
+                    _ => None,
                 });
                 let fixed_width = match operand_ty {
                     Some(ValueType::Fixed { bits, signedness }) => {
@@ -2200,12 +2218,10 @@ impl<'p> Lowering<'p> {
                 result_type,
             } => {
                 let (v, a, _) = self.expression(operand);
-                let operand_ty = a.or_else(|| {
-                    if *mode != uast_semantic::ArithmeticMode::Checked {
-                        *result_type
-                    } else {
-                        None
-                    }
+                let operand_ty = a.or_else(|| match (mode, result_type) {
+                    (uast_semantic::ArithmeticMode::Checked, Some(rt)) => self.optional_inner(*rt),
+                    (_, Some(rt)) => Some(*rt),
+                    _ => None,
                 });
                 let fixed_width = match operand_ty {
                     Some(ValueType::Fixed { bits, signedness }) => {
@@ -2358,13 +2374,22 @@ impl<'p> Lowering<'p> {
                 Some(*value_type),
                 false,
             ),
-            K::CellGet { cell } => (
-                rebuilt(K::CellGet {
-                    cell: Box::new(self.expression(cell).0),
-                }),
-                None,
-                false,
-            ),
+            K::CellGet { cell } => {
+                let (c, cty, _) = self.expression(cell);
+                let inner_ty = cty.and_then(|ty| {
+                    let target = self.access_target(ty).unwrap_or(ty);
+                    match target {
+                        ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                            match self.shape.definition(id) {
+                                Some(TypeDefinition::Cell { inner, .. }) => Some(*inner),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                });
+                (rebuilt(K::CellGet { cell: Box::new(c) }), inner_ty, false)
+            }
             K::CellSet { cell, value } => (
                 rebuilt(K::CellSet {
                     cell: Box::new(self.expression(cell).0),
@@ -2394,13 +2419,25 @@ impl<'p> Lowering<'p> {
                 Some(*result_type),
                 false,
             ),
-            K::Await { future } => (
-                rebuilt(K::Await {
-                    future: Box::new(self.expression(future).0),
-                }),
-                None,
-                false,
-            ),
+            K::Await { future } => {
+                let (f, fty, _) = self.expression(future);
+                let out_ty = fty.and_then(|ty| match ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.shape.definition(id) {
+                            Some(TypeDefinition::Future { output }) => Some(*output),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                });
+                (
+                    rebuilt(K::Await {
+                        future: Box::new(f),
+                    }),
+                    out_ty,
+                    false,
+                )
+            }
             K::Yield { value } => (
                 rebuilt(K::Yield {
                     value: Box::new(self.expression(value).0),
@@ -2421,13 +2458,25 @@ impl<'p> Lowering<'p> {
                 Some(*result_type),
                 false,
             ),
-            K::Join { handle } => (
-                rebuilt(K::Join {
-                    handle: Box::new(self.expression(handle).0),
-                }),
-                None,
-                false,
-            ),
+            K::Join { handle } => {
+                let (h, hty, _) = self.expression(handle);
+                let out_ty = hty.and_then(|ty| match ty {
+                    ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                        match self.shape.definition(id) {
+                            Some(TypeDefinition::ThreadHandle { result }) => Some(*result),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                });
+                (
+                    rebuilt(K::Join {
+                        handle: Box::new(h),
+                    }),
+                    out_ty,
+                    false,
+                )
+            }
             K::ChannelNew { value_type } => (
                 rebuilt(K::ChannelNew {
                     value_type: *value_type,
@@ -2677,16 +2726,42 @@ impl<'p> Lowering<'p> {
 /// Whether `body` has a `try` anywhere in it.
 fn has_try(body: &[Statement]) -> bool {
     use Statement as S;
-    body.iter().any(|s| match s {
-        S::Try { .. } => true,
-        S::If {
-            then_body,
-            else_body,
-            ..
-        } => has_try(then_body) || has_try(else_body),
-        S::While { body, .. } | S::ForEach { body, .. } => has_try(body),
-        _ => false,
-    })
+    let mut stack: Vec<&[Statement]> = vec![body];
+    while let Some(stmts) = stack.pop() {
+        for s in stmts {
+            match s {
+                S::Try { .. } | S::TypedTry { .. } | S::Raise { .. } | S::TypedRaise { .. } => {
+                    return true;
+                }
+                S::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    stack.push(then_body);
+                    stack.push(else_body);
+                }
+                S::While { body, .. } | S::ForEach { body, .. } | S::Defer { body } => {
+                    stack.push(body);
+                }
+                S::Match { arms, .. } => {
+                    for a in arms {
+                        stack.push(&a.body);
+                    }
+                }
+                S::Select { arms, default_body } => {
+                    for a in arms {
+                        stack.push(&a.body);
+                    }
+                    if let Some(d) = default_body {
+                        stack.push(d);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// The scalar variables whose address `body` takes (a place's root).
@@ -2706,69 +2781,111 @@ fn cells_of(body: &[Statement]) -> HashSet<String> {
 
 pub(crate) fn visit_statements(body: &[Statement], f: &mut dyn FnMut(&Expression)) {
     use Statement as S;
-    for s in body {
-        match s {
-            S::Let { value, .. }
-            | S::Assign { value, .. }
-            | S::Return { value }
-            | S::Evaluate { value } => f(value),
-            S::Set { place, value, .. } => {
-                for step in &place.path {
-                    if let Projection::Index(i) = step {
-                        f(i);
+    let mut stack: Vec<&[Statement]> = vec![body];
+    while let Some(stmts) = stack.pop() {
+        for s in stmts {
+            match s {
+                S::Let { value, .. }
+                | S::Assign { value, .. }
+                | S::Return { value }
+                | S::Evaluate { value } => f(value),
+                S::Set { place, value, .. } => {
+                    for step in &place.path {
+                        if let Projection::Index(i) = step {
+                            f(i);
+                        }
+                    }
+                    f(value);
+                }
+                S::Store { address, value, .. } | S::VolatileStore { address, value, .. } => {
+                    f(address);
+                    f(value);
+                }
+                S::Push { list, value } | S::SetInsert { set: list, value } => {
+                    f(list);
+                    f(value);
+                }
+                S::MapInsert { map, key, value } => {
+                    f(map);
+                    f(key);
+                    f(value);
+                }
+                S::If {
+                    condition,
+                    then_body,
+                    else_body,
+                } => {
+                    f(condition);
+                    stack.push(else_body);
+                    stack.push(then_body);
+                }
+                S::While {
+                    condition, body, ..
+                } => {
+                    f(condition);
+                    stack.push(body);
+                }
+                S::ForEach { iterable, body, .. } => {
+                    f(iterable);
+                    stack.push(body);
+                }
+                S::Match { scrutinee, arms } => {
+                    f(scrutinee);
+                    for arm in arms {
+                        if let Some(g) = &arm.guard {
+                            f(g);
+                        }
+                        stack.push(&arm.body);
                     }
                 }
-                f(value);
-            }
-            S::Store { address, value, .. } => {
-                f(address);
-                f(value);
-            }
-            S::Push { list, value } => {
-                f(list);
-                f(value);
-            }
-            S::If {
-                condition,
-                then_body,
-                else_body,
-            } => {
-                f(condition);
-                visit_statements(then_body, f);
-                visit_statements(else_body, f);
-            }
-            S::While {
-                condition, body, ..
-            } => {
-                f(condition);
-                visit_statements(body, f);
-            }
-            S::ForEach { iterable, body, .. } => {
-                f(iterable);
-                visit_statements(body, f);
-            }
-            S::Try {
-                body,
-                handlers,
-                else_body,
-                finally_body,
-            } => {
-                visit_statements(body, f);
-                for h in handlers {
-                    visit_statements(&h.body, f);
+                S::Defer { body } => stack.push(body),
+                S::TypedTry {
+                    body,
+                    handlers,
+                    finally_body,
+                } => {
+                    stack.push(finally_body);
+                    for h in handlers {
+                        stack.push(&h.body);
+                    }
+                    stack.push(body);
                 }
-                visit_statements(else_body, f);
-                visit_statements(finally_body, f);
+                S::TypedRaise { value } => f(value),
+                S::Select { arms, default_body } => {
+                    if let Some(d) = default_body {
+                        stack.push(d);
+                    }
+                    for arm in arms {
+                        f(&arm.channel);
+                        if let Some(v) = &arm.send_value {
+                            f(v);
+                        }
+                        stack.push(&arm.body);
+                    }
+                }
+                S::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    stack.push(finally_body);
+                    stack.push(else_body);
+                    for h in handlers {
+                        stack.push(&h.body);
+                    }
+                    stack.push(body);
+                }
+                S::Print { values } => values.iter().for_each(&mut *f),
+                S::Assert { condition } => f(condition),
+                S::Raise { value: Some(v) } => f(v),
+                S::Remove { container, key } | S::ContainerRemove { container, key } => {
+                    f(container);
+                    f(key);
+                }
+                S::Spread { from, .. } => f(from),
+                _ => {}
             }
-            S::Print { values } => values.iter().for_each(&mut *f),
-            S::Assert { condition } => f(condition),
-            S::Raise { value: Some(v) } => f(v),
-            S::Remove { container, key } => {
-                f(container);
-                f(key);
-            }
-            S::Spread { from, .. } => f(from),
-            _ => {}
         }
     }
 }
@@ -2778,18 +2895,67 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
     f(e);
     let mut each = |e: &Expression| visit_expression(e, f);
     match &e.kind {
-        K::Binary { left, right, .. } => {
+        K::Binary { left, right, .. } | K::CheckedBinary { left, right, .. } => {
             each(left);
             each(right);
         }
         K::Unary { operand: value, .. }
+        | K::CheckedUnary { operand: value, .. }
         | K::Convert { value, .. }
         | K::Field { value, .. }
         | K::Length { value, .. }
         | K::Load { address: value, .. }
+        | K::VolatileLoad { address: value, .. }
         | K::Target { reference: value }
         | K::Own { value, .. }
+        | K::Some { value, .. }
+        | K::Share { value, .. }
+        | K::CloneRef { reference: value }
+        | K::Downgrade {
+            reference: value, ..
+        }
+        | K::Upgrade {
+            reference: value, ..
+        }
+        | K::CellNew { value, .. }
+        | K::CellGet { cell: value }
+        | K::IsInstance { value, .. }
+        | K::Downcast { value, .. }
+        | K::Await { future: value }
+        | K::Yield { value }
+        | K::Join { handle: value }
+        | K::Receive { channel: value, .. }
+        | K::ContainerLen {
+            container: value, ..
+        }
         | K::Assign { value, .. } => each(value),
+        K::CellSet { cell: a, value: b }
+        | K::Send {
+            channel: a,
+            value: b,
+        }
+        | K::MapGet { map: a, key: b, .. }
+        | K::MapContains {
+            container: a,
+            key: b,
+        } => {
+            each(a);
+            each(b);
+        }
+        K::Atomic {
+            address,
+            value,
+            expected,
+            ..
+        } => {
+            each(address);
+            if let Some(v) = value {
+                each(v);
+            }
+            if let Some(e) = expected {
+                each(e);
+            }
+        }
         K::Repeat { value, count, .. } | K::Resize { value, count, .. } => {
             each(value);
             each(count);
@@ -2799,11 +2965,25 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
             each(index);
         }
         K::Call { arguments, .. } => arguments.iter().for_each(each),
-        K::Record { fields, .. } | K::New { fields, .. } => {
+        K::CallValue { callee, arguments }
+        | K::Spawn {
+            callee, arguments, ..
+        } => {
+            each(callee);
+            arguments.iter().for_each(each);
+        }
+        K::Record { fields, .. } | K::New { fields, .. } | K::Variant { fields, .. } => {
             fields.iter().for_each(|(_, v)| each(v))
         }
         K::Array { elements, .. } => elements.iter().for_each(|(_, v)| each(v)),
-        K::Sequence { elements, .. } | K::Tuple { elements } => elements.iter().for_each(each),
+        K::Sequence { elements, .. }
+        | K::Tuple { elements }
+        | K::TypedTuple { elements, .. }
+        | K::SetLiteral { elements, .. } => elements.iter().for_each(each),
+        K::TypedMap { entries, .. } => entries.iter().for_each(|(k, v)| {
+            each(k);
+            each(v);
+        }),
         K::Address(place)
         | K::Measure { place, .. }
         | K::Count { place, .. }
@@ -2874,74 +3054,6 @@ pub(crate) fn visit_expression(e: &Expression, f: &mut dyn FnMut(&Expression)) {
         | K::None { .. }
         | K::Closure { .. }
         | K::ChannelNew { .. } => {}
-        K::CheckedBinary { left, right, .. } => {
-            each(left);
-            each(right);
-        }
-        K::CheckedUnary { operand: value, .. }
-        | K::Some { value, .. }
-        | K::Share { value, .. }
-        | K::CloneRef { reference: value }
-        | K::Downgrade {
-            reference: value, ..
-        }
-        | K::Upgrade {
-            reference: value, ..
-        }
-        | K::CellNew { value, .. }
-        | K::CellGet { cell: value }
-        | K::IsInstance { value, .. }
-        | K::Downcast { value, .. }
-        | K::Await { future: value }
-        | K::Yield { value }
-        | K::VolatileLoad { address: value, .. }
-        | K::Join { handle: value }
-        | K::Receive { channel: value, .. }
-        | K::ContainerLen {
-            container: value, ..
-        } => each(value),
-        K::Variant { fields, .. } => fields.iter().for_each(|(_, v)| each(v)),
-        K::CallValue { callee, arguments }
-        | K::Spawn {
-            callee, arguments, ..
-        } => {
-            each(callee);
-            arguments.iter().for_each(each);
-        }
-        K::CellSet { cell: a, value: b }
-        | K::Send {
-            channel: a,
-            value: b,
-        }
-        | K::MapGet { map: a, key: b, .. }
-        | K::MapContains {
-            container: a,
-            key: b,
-        } => {
-            each(a);
-            each(b);
-        }
-        K::Atomic {
-            address,
-            value,
-            expected,
-            ..
-        } => {
-            each(address);
-            if let Some(v) = value {
-                each(v);
-            }
-            if let Some(exp) = expected {
-                each(exp);
-            }
-        }
-        K::TypedTuple { elements, .. } | K::SetLiteral { elements, .. } => {
-            elements.iter().for_each(each)
-        }
-        K::TypedMap { entries, .. } => entries.iter().for_each(|(k, v)| {
-            each(k);
-            each(v);
-        }),
     }
 }
 

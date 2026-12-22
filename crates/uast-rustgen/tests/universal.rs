@@ -761,3 +761,252 @@ fn rustgen_typed_try_matching_returns_and_finally() {
     let (_src, code) = compile_and_run(&program, "typed_try_full");
     assert_eq!(code, 42);
 }
+
+#[test]
+fn rustgen_defer_globals_and_throwing_defer_declined() {
+    // 1. Defer writing a mutable global while later code reads/returns it must succeed!
+    let prog = Program {
+        globals: vec![Global {
+            name: "flag".into(),
+            value_type: I32,
+            value: i32_lit(42),
+            constant: false,
+            span: Span::EMPTY,
+        }],
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                Statement::Defer {
+                    body: vec![Statement::Assign {
+                        name: "flag".into(),
+                        value: i32_lit(0),
+                        span: Span::EMPTY,
+                    }],
+                },
+                ret(name("flag")),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    let (_src, code) = compile_and_run(&prog, "defer_global");
+    assert_eq!(code, 42);
+
+    // 2. Defer containing TypedRaise must be declined cleanly so Drop cannot double-panic abort.
+    let throwing_defer = Program {
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                Statement::Defer {
+                    body: vec![Statement::TypedRaise { value: i32_lit(2) }],
+                },
+                ret(i32_lit(0)),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    throwing_defer.check().expect("checks semantically");
+    let err = uast_rustgen::compile_program(
+        &throwing_defer,
+        &HashSet::new(),
+        Some("run"),
+        "throwing_defer",
+    )
+    .expect_err("defer that may raise must be declined");
+    assert!(err.to_string().contains("may raise"));
+}
+
+#[test]
+fn rustgen_narrow_exception_widths_enum_discriminants_closures_and_volatile_order() {
+    let i7_ty = ValueType::Fixed {
+        bits: 7,
+        signedness: Signedness::Signed,
+    };
+    let i8_ty = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Signed,
+    };
+    let u8_ty = ValueType::Fixed {
+        bits: 8,
+        signedness: Signedness::Unsigned,
+    };
+    let enum_ty = ValueType::Aggregate(TypeId(0));
+    let fn_ty = ValueType::Aggregate(TypeId(1));
+
+    // Combines:
+    // 1. i7 vs i8 typed exception distinction (both stored as Rust `i8`):
+    //    raising i7(5) under an i8 handler then an i7 handler must skip i8 and enter i7!
+    // 2. Enum with #[repr(u8)] and explicit discriminants (A = 10, B = 32).
+    // 3. Closure capturing local `x = 20` that shadows global `x = 100` -> reads local `20`!
+    // 4. VolatileStore / VolatileLoad with ByteOrder::Big on a stack local -> roundtrips 17!
+    // Total: 5 (i7 exc) + 20 (closure local capture) + 17 (volatile big-endian roundtrip) = 42!
+    let program = Program {
+        types: vec![
+            TypeDefinition::Enum {
+                name: "Code".into(),
+                variants: vec![
+                    Variant {
+                        name: "A".into(),
+                        fields: vec![],
+                        discriminant: Some(10),
+                    },
+                    Variant {
+                        name: "B".into(),
+                        fields: vec![],
+                        discriminant: Some(32),
+                    },
+                ],
+                discriminant: Some(u8_ty),
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Function {
+                parameters: vec![I32],
+                return_type: I32,
+                capture: CaptureKind::Immutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            },
+        ],
+        globals: vec![Global {
+            name: "x".into(),
+            value_type: I32,
+            value: i32_lit(100),
+            constant: false,
+            span: Span::EMPTY,
+        }],
+        functions: vec![
+            Function {
+                name: "add_x".into(),
+                parameters: vec![Parameter::new("y", I32, Span::EMPTY)],
+                return_type: I32,
+                body: vec![ret(e(ExpressionKind::Binary {
+                    op: BinaryOp::Add,
+                    left: Box::new(name("x")),
+                    right: Box::new(name("y")),
+                }))],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    // 1. Narrow integer exception widths (i7 vs i8)
+                    bind("from_exc", I32, i32_lit(0)),
+                    Statement::TypedTry {
+                        body: vec![Statement::TypedRaise {
+                            value: e(ExpressionKind::Literal(Literal::Fixed {
+                                value: "5".into(),
+                                bits: 7,
+                                signedness: Signedness::Signed,
+                            })),
+                        }],
+                        handlers: vec![
+                            TypedHandler {
+                                exception_type: Some(i8_ty),
+                                name: Some("wrong".into()),
+                                body: vec![Statement::Assign {
+                                    name: "from_exc".into(),
+                                    value: i32_lit(99),
+                                    span: Span::EMPTY,
+                                }],
+                            },
+                            TypedHandler {
+                                exception_type: Some(i7_ty),
+                                name: Some("right".into()),
+                                body: vec![Statement::Assign {
+                                    name: "from_exc".into(),
+                                    value: e(ExpressionKind::Convert {
+                                        to: I32,
+                                        value: Box::new(name("right")),
+                                    }),
+                                    span: Span::EMPTY,
+                                }],
+                            },
+                        ],
+                        finally_body: vec![],
+                    },
+                    // 2. Enum with explicit #[repr(u8)] and discriminants
+                    bind(
+                        "tag",
+                        enum_ty,
+                        e(ExpressionKind::Variant {
+                            value_type: enum_ty,
+                            variant: "A".into(),
+                            fields: vec![],
+                        }),
+                    ),
+                    // 3. Local capture `x = 15` shadows global `x = 100`
+                    bind("x", I32, i32_lit(15)),
+                    bind(
+                        "clos",
+                        fn_ty,
+                        e(ExpressionKind::Closure {
+                            function: "add_x".into(),
+                            value_type: fn_ty,
+                            captures: vec![Capture {
+                                name: "x".into(),
+                                mode: CaptureMode::ByValue,
+                            }],
+                        }),
+                    ),
+                    bind(
+                        "from_clos",
+                        I32,
+                        e(ExpressionKind::CallValue {
+                            callee: Box::new(name("clos")),
+                            arguments: vec![i32_lit(5)],
+                        }),
+                    ),
+                    // 4. Volatile store + load with explicit ByteOrder::Big
+                    bind("slot", I32, i32_lit(0)),
+                    Statement::VolatileStore {
+                        address: e(ExpressionKind::Address(Place {
+                            root: "slot".into(),
+                            path: vec![],
+                        })),
+                        value: i32_lit(17),
+                        order: Some(uast_core::ByteOrder::Big),
+                    },
+                    bind(
+                        "from_vol",
+                        I32,
+                        e(ExpressionKind::VolatileLoad {
+                            value_type: I32,
+                            address: Box::new(e(ExpressionKind::Address(Place {
+                                root: "slot".into(),
+                                path: vec![],
+                            }))),
+                            order: Some(uast_core::ByteOrder::Big),
+                        }),
+                    ),
+                    // 5 + 20 + 17 = 42
+                    ret(e(ExpressionKind::Binary {
+                        op: BinaryOp::Add,
+                        left: Box::new(e(ExpressionKind::Binary {
+                            op: BinaryOp::Add,
+                            left: Box::new(name("from_exc")),
+                            right: Box::new(name("from_clos")),
+                        })),
+                        right: Box::new(name("from_vol")),
+                    })),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+
+    let (src, code) = compile_and_run(&program, "narrow_exc_enum_clos_vol");
+    assert!(src.contains("repr ( u8 )"));
+    assert!(src.contains("A = 10"));
+    assert!(src.contains("B = 32"));
+    assert!(src.contains("to_be"));
+    assert!(src.contains("from_be"));
+    assert_eq!(code, 42);
+}

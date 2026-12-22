@@ -1,5 +1,6 @@
 //! Binary operators.
 
+use crate::decimal_value::DecimalValue;
 use crate::number::{Number, number};
 use crate::right_turn::RightTurn;
 use crate::{ErrorKind, Exception, Fault, Inherited, Interpreter, Value, value::equal};
@@ -185,6 +186,14 @@ impl Interpreter {
         right: &Value,
     ) -> Result<Value, Exception> {
         use BinaryOp as B;
+        if let (Value::Opaque(la), Value::Opaque(ra)) = (left, right)
+            && let (Some(ld), Some(rd)) = (
+                la.downcast_ref::<DecimalValue>(),
+                ra.downcast_ref::<DecimalValue>(),
+            )
+        {
+            return self.decimal_binary(op, *ld, *rd);
+        }
         // Objects extending host values, as those values.
         if !matches!(op, B::Is | B::IsNot) {
             // An element is kept as the object it is for membership in a
@@ -1280,6 +1289,53 @@ fn values_hashed_as(now: &crate::Key, k: &crate::Key) -> bool {
         }
         (value, Key::Hashed(hash, _)) if value.is_plain() => value.digest() == *hash,
         _ => true,
+    }
+}
+
+impl Interpreter {
+    fn decimal_binary(
+        &mut self,
+        op: BinaryOp,
+        left: DecimalValue,
+        right: DecimalValue,
+    ) -> Result<Value, Exception> {
+        use BinaryOp as B;
+        let wrap_dec = |res: Option<DecimalValue>, this: &mut Self, msg: &str| {
+            res.map(|d| Value::Opaque(Rc::new(d)))
+                .ok_or_else(|| this.error(ErrorKind::Overflow, msg))
+        };
+        match op {
+            B::Add => wrap_dec(left.add(right), self, "decimal addition overflow"),
+            B::Subtract => wrap_dec(left.sub(right), self, "decimal subtraction overflow"),
+            B::Multiply => wrap_dec(left.mul(right), self, "decimal multiplication overflow"),
+            B::Divide => {
+                if right.scaled == 0 {
+                    return Err(self.error(ErrorKind::ZeroDivision, "decimal division by zero"));
+                }
+                wrap_dec(left.div(right), self, "decimal division overflow")
+            }
+            B::Remainder | B::Modulo => {
+                if right.scaled == 0 {
+                    return Err(self.error(ErrorKind::ZeroDivision, "decimal division by zero"));
+                }
+                wrap_dec(left.rem(right), self, "decimal remainder overflow")
+            }
+            B::Equal | B::NotEqual | B::Less | B::LessEqual | B::Greater | B::GreaterEqual => {
+                let ord = left.cmp_exact(right).ok_or_else(|| {
+                    self.error(ErrorKind::Overflow, "decimal comparison overflow")
+                })?;
+                Ok(Value::Bool(match op {
+                    B::Equal => ord == Ordering::Equal,
+                    B::NotEqual => ord != Ordering::Equal,
+                    B::Less => ord == Ordering::Less,
+                    B::LessEqual => ord != Ordering::Greater,
+                    B::Greater => ord == Ordering::Greater,
+                    B::GreaterEqual => ord != Ordering::Less,
+                    _ => unreachable!(),
+                }))
+            }
+            _ => Err(self.error(ErrorKind::Type, "unsupported decimal binary operator")),
+        }
     }
 }
 

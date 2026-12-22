@@ -1185,8 +1185,39 @@ impl Interpreter {
                                 a % b
                             }
                         }
-                        BinaryOp::ShiftLeft | BinaryOp::ShiftRight => {
-                            checked.unwrap_or(if a < 0 { min_s } else { max_s })
+                        BinaryOp::ShiftLeft => {
+                            if a == 0 {
+                                0
+                            } else if b < 0 {
+                                return Err(self.error(
+                                    ErrorKind::Overflow,
+                                    "negative shift count in saturating shift",
+                                ));
+                            } else if b >= i128::from(bits) {
+                                if a < 0 { min_s } else { max_s }
+                            } else {
+                                let s = b as u32;
+                                let shifted = a.wrapping_shl(s);
+                                if shifted >= min_s && shifted <= max_s && (shifted >> s) == a {
+                                    shifted
+                                } else if a < 0 {
+                                    min_s
+                                } else {
+                                    max_s
+                                }
+                            }
+                        }
+                        BinaryOp::ShiftRight => {
+                            if b < 0 {
+                                return Err(self.error(
+                                    ErrorKind::Overflow,
+                                    "negative shift count in saturating shift",
+                                ));
+                            } else if b >= i128::from(bits) {
+                                if a < 0 { -1 } else { 0 }
+                            } else {
+                                a >> (b as u32)
+                            }
                         }
                         _ => unreachable!("checked above"),
                     };
@@ -1262,7 +1293,25 @@ impl Interpreter {
                         BinaryOp::Multiply => ua.saturating_mul(ub).min(mask),
                         BinaryOp::Divide => ua / ub,
                         BinaryOp::Remainder => ua % ub,
-                        BinaryOp::ShiftLeft | BinaryOp::ShiftRight => checked.unwrap_or(mask),
+                        BinaryOp::ShiftLeft => {
+                            if ua == 0 {
+                                0
+                            } else if ub >= u128::from(bits) {
+                                mask
+                            } else {
+                                let s = ub as u32;
+                                ua.checked_shl(s)
+                                    .filter(|&v| v <= mask && (v >> s) == ua)
+                                    .unwrap_or(mask)
+                            }
+                        }
+                        BinaryOp::ShiftRight => {
+                            if ub >= u128::from(bits) {
+                                0
+                            } else {
+                                ua >> (ub as u32)
+                            }
+                        }
                         _ => unreachable!("checked above"),
                     };
                     Ok(Value::Int(wrap(res as i128, bits, false)))

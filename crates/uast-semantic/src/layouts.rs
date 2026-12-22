@@ -1,4 +1,6 @@
-use crate::{CaptureKind, Layout, Program, RecordLayout, TypeDefinition, TypeId, ValueType};
+use crate::{
+    CaptureKind, CellKind, Layout, Program, RecordLayout, TypeDefinition, TypeId, ValueType,
+};
 use std::collections::HashMap;
 
 /// The layouts of the records and arrays of a program, each found once
@@ -71,7 +73,10 @@ impl Layouts {
                 Some(TypeDefinition::Tuple { elements }) => elements.get(next).copied(),
                 Some(TypeDefinition::Array { element, .. }) => (next == 0).then_some(*element),
                 Some(TypeDefinition::Optional { value }) => (next == 0).then_some(*value),
-                Some(TypeDefinition::Cell { inner, .. }) => (next == 0).then_some(*inner),
+                Some(TypeDefinition::Cell {
+                    inner,
+                    kind: CellKind::Copy,
+                }) => (next == 0).then_some(*inner),
                 Some(TypeDefinition::Enum {
                     variants,
                     discriminant,
@@ -215,7 +220,11 @@ impl Layouts {
                     .checked_add(part.size)?,
                 align: so_far.align.max(part.align),
             }),
-            TypeDefinition::Array { .. } | TypeDefinition::Cell { .. } => Some(part),
+            TypeDefinition::Array { .. }
+            | TypeDefinition::Cell {
+                kind: CellKind::Copy,
+                ..
+            } => Some(part),
             TypeDefinition::Optional { .. } => {
                 // 1-byte discriminant + aligned payload
                 let align = part.align.max(1);
@@ -271,7 +280,11 @@ impl Layouts {
                 size: so_far.size.checked_mul(*length)?,
                 align: so_far.align,
             }),
-            TypeDefinition::Optional { .. } | TypeDefinition::Cell { .. } => Some(so_far),
+            TypeDefinition::Optional { .. }
+            | TypeDefinition::Cell {
+                kind: CellKind::Copy,
+                ..
+            } => Some(so_far),
             TypeDefinition::Enum {
                 variants,
                 discriminant,

@@ -57,6 +57,9 @@ struct Checker<'a> {
     current_type_params: usize,
     /// Whether currently inside a `Defer` block (which may not `Return`).
     in_defer: bool,
+    /// Addresses of `Statement::Match` nodes proven exhaustive against their
+    /// scrutinee's static type (`Enum`, `Optional`, `Boolean`, or catch-all).
+    exhaustive_matches: HashSet<usize>,
 }
 pub(crate) fn check(program: &Program) -> Result<Analysis, Vec<Diagnostic>> {
     let c = checked(program);
@@ -99,6 +102,7 @@ fn checked(program: &Program) -> Checker<'_> {
         current_effects: FunctionEffects::default(),
         current_type_params: 0,
         in_defer: false,
+        exhaustive_matches: HashSet::new(),
     };
     for f in &program.functions {
         c.defined.entry(f.name.as_str()).or_insert(f);
@@ -215,10 +219,20 @@ fn checked(program: &Program) -> Checker<'_> {
             }
         }
         c.block(&f.body, Some(f.return_type), false);
+        let unit_generator = c.current_effects.is_generator
+            && matches!(
+                f.return_type,
+                ValueType::Aggregate(id) | ValueType::Reference(id)
+                    if matches!(
+                        c.program.definition(id),
+                        Some(TypeDefinition::Generator { returned: ValueType::Unit, .. })
+                    )
+            );
         if f.return_type != ValueType::Unit
+            && !unit_generator
             && !c.current_effects.no_return
             && f.return_type != ValueType::Never
-            && FallThrough::falls_off(&f.body)
+            && FallThrough::falls_off(&f.body, &c.exhaustive_matches)
         {
             c.error(f.span, "not all paths return a value");
         }
@@ -616,7 +630,25 @@ impl<'a> Checker<'a> {
                 }
                 TypeDefinition::Access { target, .. } => {
                     self.check_type(*target, Span::EMPTY);
-                    if self.layout(*target).is_none() {
+                    let opaque_value = matches!(
+                        target,
+                        ValueType::Aggregate(id)
+                            if matches!(
+                                self.program.definition(*id),
+                                Some(
+                                    TypeDefinition::Cell { .. }
+                                        | TypeDefinition::Mapping { .. }
+                                        | TypeDefinition::Set { .. }
+                                        | TypeDefinition::Function { .. }
+                                        | TypeDefinition::Future { .. }
+                                        | TypeDefinition::Generator { .. }
+                                        | TypeDefinition::Channel { .. }
+                                        | TypeDefinition::ThreadHandle { .. }
+                                        | TypeDefinition::GenericInstance { .. }
+                                )
+                            )
+                    );
+                    if self.layout(*target).is_none() && !opaque_value {
                         self.error(
                             Span::EMPTY,
                             &format!(
@@ -1358,10 +1390,131 @@ impl<'a> Checker<'a> {
                 }
             }
             Pattern::Or(pats) => {
+                if pats.is_empty() {
+                    self.error(span, "empty or-pattern");
+                    return;
+                }
+                let mut first_bindings: Option<HashMap<String, (SymbolId, ValueType)>> = None;
                 for p in pats {
+                    self.scopes.push(HashMap::new());
                     self.check_pattern(p, scrutinee_ty, span);
+                    let branch = self.scopes.pop().unwrap_or_default();
+                    let branch_typed: HashMap<String, (SymbolId, ValueType)> = branch
+                        .into_iter()
+                        .map(|(name, sym)| {
+                            let ty = self.analysis.symbols[sym.0 as usize].value_type;
+                            (name, (sym, ty))
+                        })
+                        .collect();
+                    if let Some(expected) = &first_bindings {
+                        for (name, &(_, ty)) in expected {
+                            match branch_typed.get(name) {
+                                Some(&(_, other_ty)) if other_ty == ty => {}
+                                Some(&(_, other_ty)) => self.error(
+                                    span,
+                                    &format!(
+                                        "or-pattern binds `{name}` with conflicting types {ty:?} and {other_ty:?}"
+                                    ),
+                                ),
+                                None => self.error(
+                                    span,
+                                    &format!("or-pattern alternative does not bind `{name}`"),
+                                ),
+                            }
+                        }
+                        for name in branch_typed.keys() {
+                            if !expected.contains_key(name) {
+                                self.error(
+                                    span,
+                                    &format!(
+                                        "or-pattern alternative binds `{name}` not bound by earlier alternatives"
+                                    ),
+                                );
+                            }
+                        }
+                    } else {
+                        first_bindings = Some(branch_typed);
+                    }
+                }
+                if let Some(bindings) = first_bindings {
+                    for (name, (sym, _)) in bindings {
+                        let dup = self
+                            .scopes
+                            .last()
+                            .is_some_and(|scope| scope.contains_key(&name));
+                        if dup {
+                            self.error(span, &format!("`{name}` is already bound in this pattern"));
+                        } else if let Some(scope) = self.scopes.last_mut() {
+                            scope.insert(name, sym);
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    /// Whether the unguarded `arms` of a `Statement::Match` exhaustively cover
+    /// every possible value of `scrutinee_ty`.
+    fn match_is_exhaustive(&self, scrutinee_ty: ValueType, arms: &[crate::MatchArm]) -> bool {
+        fn is_irrefutable(p: &Pattern) -> bool {
+            match p {
+                Pattern::Wildcard | Pattern::Binding(_) => true,
+                Pattern::Tuple(ps) => ps.iter().all(is_irrefutable),
+                Pattern::Or(ps) => ps.iter().any(is_irrefutable),
+                _ => false,
+            }
+        }
+        fn collect_leaves<'a>(p: &'a Pattern, out: &mut Vec<&'a Pattern>) {
+            match p {
+                Pattern::Or(ps) => {
+                    for sub in ps {
+                        collect_leaves(sub, out);
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        let mut leaves = Vec::new();
+        for arm in arms {
+            if arm.guard.is_none() {
+                if is_irrefutable(&arm.pattern) {
+                    return true;
+                }
+                collect_leaves(&arm.pattern, &mut leaves);
+            }
+        }
+        match scrutinee_ty {
+            ValueType::Never => true,
+            ValueType::Boolean => {
+                let has_true = leaves
+                    .iter()
+                    .any(|p| matches!(p, Pattern::Literal(Literal::Boolean(true))));
+                let has_false = leaves
+                    .iter()
+                    .any(|p| matches!(p, Pattern::Literal(Literal::Boolean(false))));
+                has_true && has_false
+            }
+            ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                match self.program.definition(id) {
+                    Some(TypeDefinition::Optional { .. }) => {
+                        let has_some = leaves
+                            .iter()
+                            .any(|p| matches!(p, Pattern::Some(inner) if is_irrefutable(inner)));
+                        let has_none = leaves.iter().any(|p| matches!(p, Pattern::None));
+                        has_some && has_none
+                    }
+                    Some(TypeDefinition::Enum { variants, .. }) => variants.iter().all(|v| {
+                        leaves.iter().any(|p| match p {
+                            Pattern::Variant { variant, bindings } if variant == &v.name => {
+                                bindings.iter().all(|(_, sub)| is_irrefutable(sub))
+                            }
+                            _ => false,
+                        })
+                    }),
+                    _ => false,
+                }
+            }
+            _ => false,
         }
     }
     fn block(&mut self, body: &[Statement], returns: Option<ValueType>, scoped: bool) {
@@ -1554,6 +1707,12 @@ impl<'a> Checker<'a> {
                 }
                 Statement::Match { scrutinee, arms } => {
                     let sty = self.expression(scrutinee);
+                    if let Some(sty) = sty
+                        && self.match_is_exhaustive(sty, arms)
+                    {
+                        self.exhaustive_matches
+                            .insert(statement as *const Statement as usize);
+                    }
                     for arm in arms {
                         self.scopes.push(HashMap::new());
                         if let Some(sty) = sty {
@@ -3181,7 +3340,7 @@ impl<'a> Checker<'a> {
                 address,
                 value,
                 expected,
-                ordering: _,
+                ordering,
                 failure_ordering,
                 value_type,
             } => {
@@ -3204,12 +3363,36 @@ impl<'a> Checker<'a> {
                 }
                 match op {
                     AtomicOp::Load => {
+                        if matches!(ordering, MemoryOrdering::Release | MemoryOrdering::AcqRel) {
+                            self.error(
+                                expression.span,
+                                "atomic load ordering cannot be Release or AcqRel",
+                            );
+                        }
+                        if failure_ordering.is_some() {
+                            self.error(
+                                expression.span,
+                                "atomic load cannot specify a failure ordering",
+                            );
+                        }
                         if value.is_some() || expected.is_some() {
                             self.error(expression.span, "atomic load takes no value or expected");
                         }
                         Some(*value_type)
                     }
                     AtomicOp::Store => {
+                        if matches!(ordering, MemoryOrdering::Acquire | MemoryOrdering::AcqRel) {
+                            self.error(
+                                expression.span,
+                                "atomic store ordering cannot be Acquire or AcqRel",
+                            );
+                        }
+                        if failure_ordering.is_some() {
+                            self.error(
+                                expression.span,
+                                "atomic store cannot specify a failure ordering",
+                            );
+                        }
                         match value {
                             Some(v) => self.expect(v, *value_type),
                             None => self.error(expression.span, "atomic store requires a value"),
@@ -3217,6 +3400,24 @@ impl<'a> Checker<'a> {
                         Some(T::Unit)
                     }
                     AtomicOp::CompareExchange => {
+                        if let Some(fail) = failure_ordering {
+                            let stronger = matches!(
+                                (fail, ordering),
+                                (MemoryOrdering::SeqCst, o) if *o != MemoryOrdering::SeqCst
+                            ) || matches!(
+                                (fail, ordering),
+                                (
+                                    MemoryOrdering::Acquire,
+                                    MemoryOrdering::Relaxed | MemoryOrdering::Release
+                                )
+                            );
+                            if stronger {
+                                self.error(
+                                    expression.span,
+                                    "atomic compare-exchange failure ordering cannot be stronger than success ordering",
+                                );
+                            }
+                        }
                         match expected {
                             Some(e) => self.expect(e, *value_type),
                             None => self.error(
