@@ -1332,6 +1332,45 @@ impl Translator {
                 }
             }
         }
+        // Russian `пока` + negated predicate (`пока не`) means "until", not
+        // negated "while"; refuse honestly rather than emitting a false friend.
+        if to_base == "ru" {
+            let has_neg = |w: &SyntacticWord| {
+                w.features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
+            };
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation != UniversalRelation::Advcl {
+                    continue;
+                }
+                let has_while_mark = out.words.iter().any(|dep| {
+                    dep.head == Some(idx)
+                        && dep.relation.relation == UniversalRelation::Mark
+                        && dep
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c.as_str() == "uast:while")
+                });
+                let advcl_is_neg = has_neg(word)
+                    || out.words.iter().enumerate().any(|(dep_idx, dep)| {
+                        dep.head == Some(idx)
+                            && (has_neg(dep)
+                                || (matches!(
+                                    dep.relation.relation,
+                                    UniversalRelation::Cop | UniversalRelation::Aux
+                                ) && out
+                                    .words
+                                    .iter()
+                                    .any(|child| child.head == Some(dep_idx) && has_neg(child))))
+                    });
+                if has_while_mark && advcl_is_neg {
+                    return Err(LanguageError::new(
+                        "cannot realize a negated `while`-clause into Russian (`пока не` means 'until')",
+                    ));
+                }
+            }
+        }
         let mut drop_french_neg_clitics = std::collections::HashSet::new();
         let mut promote_sole_french_ne = std::collections::HashSet::new();
         if from_base == "fr" && to_base != "fr" {
@@ -2105,7 +2144,10 @@ impl Translator {
                     fold_neg_heads.insert(neg_target);
                 }
             }
-        } else if !matches!(to_base, "fi" | "et" | "krl" | "br" | "gd" | "gv" | "se") {
+        } else if !matches!(
+            to_base,
+            "fi" | "et" | "krl" | "vep" | "smn" | "br" | "gd" | "gv" | "se"
+        ) {
             // Data-driven fused negative copula: whenever the target language's
             // copula paradigm explicitly lists a `Polarity=Neg` form for the
             // clause's tense (e.g. Gujarati `નથી`, Malayalam `അല്ല`, Kannada

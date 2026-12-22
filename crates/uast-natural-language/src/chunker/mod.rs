@@ -375,6 +375,28 @@ fn attach_quoted_ccomps(
     analysis.check()
 }
 
+/// Whether the clause headed by `root` carries negative polarity (`Polarity=Neg`)
+/// directly on `root`, on an immediate dependent (such as an `advmod` negator),
+/// or on a modifier of its auxiliary/copula.
+fn clause_is_negated(words: &[SyntacticWord], root: usize) -> bool {
+    let has_neg = |w: &SyntacticWord| {
+        w.features
+            .iter()
+            .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
+    };
+    has_neg(&words[root])
+        || words.iter().enumerate().any(|(i, dep)| {
+            dep.head == Some(root)
+                && (has_neg(dep)
+                    || (matches!(
+                        dep.relation.relation,
+                        UniversalRelation::Cop | UniversalRelation::Aux
+                    ) && words
+                        .iter()
+                        .any(|child| child.head == Some(i) && has_neg(child))))
+        })
+}
+
 /// Merges a parsed subordinate clause (`sub`) onto `main`'s root as `advcl`,
 /// attaching any subordinating `mark` word to `sub`'s root.
 fn attach_advcl(
@@ -613,6 +635,19 @@ impl<'a> Chunker<'a> {
                 })
             };
             if let Ok((sub_analysis, mut main_analysis)) = parsed_pair {
+                if language.as_str().split('-').next() == Some("ru")
+                    && sconj_word
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:while")
+                    && sub_analysis
+                        .root()
+                        .is_some_and(|sub_root| clause_is_negated(&sub_analysis.words, sub_root))
+                {
+                    return Err(LanguageError::new(
+                        "Russian `пока` with a negated clause means 'until' (`пока не`), not negated 'while'",
+                    ));
+                }
                 attach_advcl(&mut main_analysis, sub_analysis, Some(&sconj_word))?;
                 return Ok(main_analysis);
             }
@@ -3034,6 +3069,8 @@ impl<'a> Chunker<'a> {
                                             | "uast:if"
                                             | "uast:after"
                                             | "uast:without"
+                                            | "uast:although"
+                                            | "uast:while"
                                     )
                                 })
                         }) {
@@ -5678,9 +5715,9 @@ impl<'a> Chunker<'a> {
                     }
                 }
                 Some(UPos::Sconj) => {
-                    // Adverbial subordinators (`because`, `when`, `if`, `after`, `without`)
-                    // attach as `advcl` at clause level rather than as a verb's
-                    // reported `ccomp` complement (`that`). Polar-question `if`
+                    // Adverbial subordinators (`because`, `when`, `if`, `after`, `without`,
+                    // `although`, `while`) attach as `advcl` at clause level rather than as a
+                    // verb's reported `ccomp` complement (`that`). Polar-question `if`
                     // ambiguity is checked after quote attachment in
                     // `reject_ambiguous_polar_if`.
                     let is_adverbial = words[*at].concept.as_ref().is_some_and(|c| {
@@ -5691,6 +5728,8 @@ impl<'a> Chunker<'a> {
                                 | "uast:if"
                                 | "uast:after"
                                 | "uast:without"
+                                | "uast:although"
+                                | "uast:while"
                         )
                     });
                     if is_adverbial {
@@ -7674,6 +7713,17 @@ impl<'a> Chunker<'a> {
                 }
                 self.attach(&mut nodes, cnd_idx, sub, UniversalRelation::Aux);
             }
+            if language.as_str().split('-').next() == Some("ru")
+                && words[mark]
+                    .concept
+                    .as_ref()
+                    .is_some_and(|c| c.as_str() == "uast:while")
+                && clause_is_negated(&nodes, sub)
+            {
+                return Err(LanguageError::new(
+                    "Russian `пока` with a negated clause means 'until' (`пока не`), not negated 'while'",
+                ));
+            }
             // When `when` (`uast:when_sconj`, e.g. EN `when`, RU `когда`, FR
             // `quand`, EO `kiam`) immediately follows an objectless `ask`/`know`
             // matrix verb (`The child asks when the dog reads the book.`,
@@ -9592,12 +9642,18 @@ impl<'a> Chunker<'a> {
         if tail == 0 {
             return Err(LanguageError::new("the SOV clause has no predicate"));
         }
+        let has_pre_pred_cop = !self.follows_its_head(UniversalRelation::Cop)
+            && words[..tail.saturating_sub(1)]
+                .iter()
+                .any(|w| w.upos == UPos::Aux);
         let root = match words[tail - 1].upos {
             UPos::Verb | UPos::Adj => {
                 tail -= 1;
                 tail
             }
-            UPos::Noun | UPos::Propn if trailing_cop.is_some() || !post_pred_mods.is_empty() => {
+            UPos::Noun | UPos::Propn
+                if trailing_cop.is_some() || has_pre_pred_cop || !post_pred_mods.is_empty() =>
+            {
                 tail -= 1;
                 tail
             }

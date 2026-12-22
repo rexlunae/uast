@@ -2621,7 +2621,7 @@ impl<'a> Realizer<'a> {
             //   its separate negator.
             if matches!(
                 language.as_str().split('-').next(),
-                Some("fi" | "et" | "krl" | "se" | "ga" | "gd" | "gv" | "br")
+                Some("fi" | "et" | "krl" | "vep" | "se" | "smn" | "ga" | "gd" | "gv" | "br")
             ) && is_verbal
                 && !features.iter().any(|own| own.name == FeatureName::POLARITY)
             {
@@ -2641,7 +2641,7 @@ impl<'a> Realizer<'a> {
                 let neg_feat: uast_core::Feature = "Polarity=Neg".parse().expect("Polarity=Neg");
                 let is_finnic = matches!(
                     language.as_str().split('-').next(),
-                    Some("fi" | "et" | "krl")
+                    Some("fi" | "et" | "krl" | "vep")
                 );
                 let lexeme_has_neg_for_tense = is_finnic
                     || lexeme.inflections.iter().any(|inf| {

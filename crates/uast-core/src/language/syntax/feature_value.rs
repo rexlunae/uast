@@ -16,6 +16,8 @@ pub struct FeatureValue(Cow<'static, str>);
 impl FeatureValue {
     /// `Yes`, the value of a boolean feature such as `Poss` or `Reflex`.
     pub const YES: Self = Self::known("Yes");
+    /// `Polarity=Neg`: negative polarity.
+    pub const NEG: Self = Self::known("Neg");
     /// `PronType=Rel`: a relative pronoun or determiner.
     pub const REL: Self = Self::known("Rel");
     /// `Number=Sing`: singular.
@@ -56,6 +58,7 @@ impl FeatureValue {
     /// The constants above, for tests and lookups.
     pub const KNOWN: &'static [Self] = &[
         Self::YES,
+        Self::NEG,
         Self::REL,
         Self::SING,
         Self::PLUR,

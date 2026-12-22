@@ -152,10 +152,9 @@ fn french_indirect_ce_que_and_ce_qui_transfer_across_six_languages() {
 #[test]
 fn wave25_ten_languages_reach_250_builtins_and_38_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        250,
-        "expected 250 built-in languages after Wave 25, got {}",
+    assert!(
+        languages.len() >= 250,
+        "expected at least 250 built-in languages after Wave 25, got {}",
         languages.len()
     );
 
