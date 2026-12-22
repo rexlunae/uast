@@ -165,6 +165,32 @@ fn french_quest_ce_qui_and_quest_ce_que_unify_six_language_what_questions() {
         translate_one("fr", "en", "L'enfant sait qui le chien veut voir."),
         "The child knows who the dog wants to see."
     );
+    // Long-distance extraction out of a finite `Ccomp` (`Qui tu sais que le chien voit?`)
+    // must attach `qui` to the embedded verb `voit`, never to matrix `sais`, and refuse
+    // when the embedded verb already has an explicit object.
+    let long_dist = SentenceAnalysis::read("Qui tu sais que le chien voit?", &fr)
+        .expect("reads long-distance French wh-object extraction");
+    let qui_idx = long_dist
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.form.eq_ignore_ascii_case("qui"))
+        .expect("qui word");
+    let voit_idx = long_dist
+        .analysis
+        .words
+        .iter()
+        .position(|w| w.form.eq_ignore_ascii_case("voit"))
+        .expect("voit word");
+    assert_eq!(
+        long_dist.analysis.words[qui_idx].head,
+        Some(voit_idx),
+        "`qui` must attach to embedded `voit`, not matrix `sais`"
+    );
+    assert!(
+        SentenceAnalysis::read("Qui tu sais que le chien voit la maison?", &fr).is_err(),
+        "long-distance `qui` must refuse when embedded `voit` already has an explicit object"
+    );
     assert_eq!(
         translate_one("fr", "en", "Qu'est-ce que le chien veut voir?"),
         "What does the dog want to see?"

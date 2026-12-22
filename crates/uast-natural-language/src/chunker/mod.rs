@@ -4932,7 +4932,55 @@ impl<'a> Chunker<'a> {
             } else {
                 None
             };
-            let target = xcomp_target.unwrap_or(root);
+            let ccomp_children: Vec<usize> = nodes
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, dep)| {
+                    (dep.head == Some(root) && dep.relation.relation == UniversalRelation::Ccomp)
+                        .then_some(idx)
+                })
+                .collect();
+            let target = if let Some(x_idx) = xcomp_target {
+                x_idx
+            } else if !ccomp_children.is_empty() {
+                // Long-distance extraction out of a finite complement (`Qui tu
+                // sais que je vois?`): resolve against the complement verb's
+                // open object slot rather than misattaching to the matrix verb.
+                let open_ccomp_target = if ccomp_children.len() == 1 {
+                    let ccomp_root = ccomp_children[0];
+                    let inner = if is_xcomp_inf_verb(&words[ccomp_root]) {
+                        nodes
+                            .iter()
+                            .enumerate()
+                            .find_map(|(idx, dep)| {
+                                (dep.head == Some(ccomp_root)
+                                    && dep.relation.relation == UniversalRelation::Xcomp
+                                    && dep.upos == UPos::Verb)
+                                    .then_some(idx)
+                            })
+                            .unwrap_or(ccomp_root)
+                    } else {
+                        ccomp_root
+                    };
+                    let has_obj = nodes.iter().any(|dep| {
+                        dep.head == Some(inner) && dep.relation.relation == UniversalRelation::Obj
+                    });
+                    (nodes[inner].upos == UPos::Verb
+                        && !has_obj
+                        && self.valency_of(&words[inner], language) == Some(true))
+                    .then_some(inner)
+                } else {
+                    None
+                };
+                open_ccomp_target.ok_or_else(|| {
+                    LanguageError::new(format!(
+                        "fronted interrogative object {:?} cannot attach to matrix verb {:?} governing a finite complement",
+                        words[wh_obj].form, words[root].form
+                    ))
+                })?
+            } else {
+                root
+            };
             if nodes.iter().any(|dep| {
                 dep.head == Some(target) && dep.relation.relation == UniversalRelation::Obj
             }) {
