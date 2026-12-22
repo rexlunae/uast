@@ -682,30 +682,15 @@ impl Linearization {
         // to the front of the enclosing clause while leaving genuine indirect
         // questions (`Do you know who the dog sees?`, `The child knows who the
         // dog sees.`) inside their complement.
-        let is_local_wh = |xkid: usize| -> bool {
-            analysis.words[xkid]
-                .features
-                .iter()
-                .any(|f| f.has(&FeatureName::PRON_TYPE, &FeatureValue::INT))
-                || children[xkid].iter().any(|&det| {
-                    matches!(
-                        analysis.words[det].relation.relation,
-                        UniversalRelation::Det | UniversalRelation::Case
-                    ) && analysis.words[det]
-                        .features
-                        .iter()
-                        .any(|f| f.has(&FeatureName::PRON_TYPE, &FeatureValue::INT))
-                })
-        };
         let extracted_wh = (!has_mark && !pre_has_wh_opener)
             .then(|| {
                 kids.iter().find_map(|&kid| {
                     let kid_rel = analysis.words[kid].relation.relation;
                     if kid_rel == UniversalRelation::Xcomp {
-                        return children[kid]
-                            .iter()
-                            .copied()
-                            .find(|&xkid| keys[xkid].0 == Side::Before && is_local_wh(xkid));
+                        return children[kid].iter().copied().find(|&xkid| {
+                            keys[xkid].0 == Side::Before
+                                && subtree_has_local_wh(analysis, children, xkid)
+                        });
                     }
                     if kid_rel == UniversalRelation::Ccomp
                         && is_question_clause
@@ -723,7 +708,7 @@ impl Linearization {
                             if let Some(wh) = children[search_root].iter().copied().find(|&xkid| {
                                 keys[xkid].0 == Side::Before
                                     && self.fronts_wh(analysis.words[xkid].relation.relation)
-                                    && is_local_wh(xkid)
+                                    && subtree_has_local_wh(analysis, children, xkid)
                             }) {
                                 return Some(wh);
                             }
@@ -1116,6 +1101,33 @@ fn subtree_has_feature(
         .any(|&kid| subtree_has_feature(analysis, children, kid, name, value))
 }
 
+/// Whether `at` or a non-clausal modifier inside its local phrase carries
+/// `PronType=Int` (`who`, `which book`, `wie schnell`), stopping at embedded
+/// clause boundaries (`acl`, `advcl`, `ccomp`, `csubj`, `xcomp`, `conj`,
+/// `parataxis`) so an indirect question inside a relative clause never marks
+/// the enclosing noun phrase as an extracted interrogative.
+fn subtree_has_local_wh(analysis: &DependencyAnalysis, children: &[Vec<usize>], at: usize) -> bool {
+    if analysis.words[at]
+        .features
+        .iter()
+        .any(|feature| feature.has(&FeatureName::PRON_TYPE, &FeatureValue::INT))
+    {
+        return true;
+    }
+    children[at].iter().any(|&kid| {
+        !matches!(
+            analysis.words[kid].relation.relation,
+            UniversalRelation::Acl
+                | UniversalRelation::Advcl
+                | UniversalRelation::Ccomp
+                | UniversalRelation::Csubj
+                | UniversalRelation::Xcomp
+                | UniversalRelation::Conj
+                | UniversalRelation::Parataxis
+        ) && subtree_has_local_wh(analysis, children, kid)
+    })
+}
+
 /// Whether a word is a finite verb, which is the one a verb-second language
 /// moves: not an infinitive, a participle or a gerund.
 fn finite_verb(word: &SyntacticWord) -> bool {
@@ -1469,6 +1481,45 @@ mod tests {
             [
                 "Does", "she", "know", "that", "the", "man", "who", "knows", "what", "the", "dog",
                 "sees", "reads", "the", "book", "?"
+            ]
+        );
+
+        // Interrogative adverbial phrase inside an infinitival `xcomp`
+        // ("Wie schnell versucht das Kind zu laufen?"): `wie` modifies
+        // `schnell` as non-clausal `advmod`, so the whole phrase fronts.
+        let german = Linearization::new(
+            vec![
+                Rule::before(UniversalRelation::Nsubj, 2),
+                Rule::before(UniversalRelation::Det, 1),
+                Rule::before(UniversalRelation::Mark, 0),
+                Rule::before(UniversalRelation::Advmod, 1),
+                Rule::after(UniversalRelation::Xcomp, 4),
+                Rule::after(UniversalRelation::Punct, 10),
+            ],
+            Side::After,
+        )
+        .verb_second();
+        let wie_schnell = DependencyAnalysis::from_conllu(
+            "1\tWie\twie\tADV\t_\tPronType=Int\t2\tadvmod\t_\t_\n\
+             2\tschnell\tschnell\tADV\t_\t_\t7\tadvmod\t_\t_\n\
+             3\tversucht\tversuchen\tVERB\t_\tMood=Int|Tense=Pres\t0\troot\t_\t_\n\
+             4\tdas\tdas\tDET\t_\t_\t5\tdet\t_\t_\n\
+             5\tKind\tKind\tNOUN\t_\t_\t3\tnsubj\t_\t_\n\
+             6\tzu\tzu\tPART\t_\t_\t7\tmark\t_\t_\n\
+             7\tlaufen\tlaufen\tVERB\t_\tVerbForm=Inf\t3\txcomp\t_\t_\n\
+             8\t?\t?\tPUNCT\t_\t_\t3\tpunct\t_\t_\n",
+        )
+        .expect("wie schnell analysis");
+        let de_forms: Vec<&str> = german
+            .order(&wie_schnell)
+            .expect("orders wie schnell")
+            .into_iter()
+            .map(|i| wie_schnell.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            de_forms,
+            [
+                "Wie", "schnell", "versucht", "das", "Kind", "zu", "laufen", "?"
             ]
         );
     }
