@@ -682,21 +682,30 @@ impl Linearization {
         // to the front of the enclosing clause while leaving genuine indirect
         // questions (`Do you know who the dog sees?`, `The child knows who the
         // dog sees.`) inside their complement.
+        let is_local_wh = |xkid: usize| -> bool {
+            analysis.words[xkid]
+                .features
+                .iter()
+                .any(|f| f.has(&FeatureName::PRON_TYPE, &FeatureValue::INT))
+                || children[xkid].iter().any(|&det| {
+                    matches!(
+                        analysis.words[det].relation.relation,
+                        UniversalRelation::Det | UniversalRelation::Case
+                    ) && analysis.words[det]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::PRON_TYPE, &FeatureValue::INT))
+                })
+        };
         let extracted_wh = (!has_mark && !pre_has_wh_opener)
             .then(|| {
                 kids.iter().find_map(|&kid| {
                     let kid_rel = analysis.words[kid].relation.relation;
                     if kid_rel == UniversalRelation::Xcomp {
-                        return children[kid].iter().copied().find(|&xkid| {
-                            keys[xkid].0 == Side::Before
-                                && subtree_has_feature(
-                                    analysis,
-                                    children,
-                                    xkid,
-                                    &FeatureName::PRON_TYPE,
-                                    "Int",
-                                )
-                        });
+                        return children[kid]
+                            .iter()
+                            .copied()
+                            .find(|&xkid| keys[xkid].0 == Side::Before && is_local_wh(xkid));
                     }
                     if kid_rel == UniversalRelation::Ccomp
                         && is_question_clause
@@ -714,13 +723,7 @@ impl Linearization {
                             if let Some(wh) = children[search_root].iter().copied().find(|&xkid| {
                                 keys[xkid].0 == Side::Before
                                     && self.fronts_wh(analysis.words[xkid].relation.relation)
-                                    && subtree_has_feature(
-                                        analysis,
-                                        children,
-                                        xkid,
-                                        &FeatureName::PRON_TYPE,
-                                        "Int",
-                                    )
+                                    && is_local_wh(xkid)
                             }) {
                                 return Some(wh);
                             }
@@ -1413,6 +1416,60 @@ mod tests {
         assert_eq!(
             paren_forms,
             ["Er", "sagt", "(", "dass", "der", "Hund", "liest", ")", "."]
+        );
+    }
+
+    #[test]
+    fn nested_wh_inside_ccomp_subject_relative_clause_is_not_extracted_to_matrix() {
+        let english = Linearization::new(
+            vec![
+                Rule::before(UniversalRelation::Nsubj, 1).only(&["PronType=Int"]),
+                Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
+                Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+                Rule::before(UniversalRelation::Nsubj, 4),
+                Rule::before(UniversalRelation::Det, 1),
+                Rule::before(UniversalRelation::Mark, 0),
+                Rule::after(UniversalRelation::Obj, 1),
+                Rule::after(UniversalRelation::Acl, 4),
+                Rule::after(UniversalRelation::Ccomp, 4),
+                Rule::after(UniversalRelation::Punct, 10),
+            ],
+            Side::After,
+        );
+        // "Does she know that the man who knows what the dog sees reads the book?"
+        // `what` belongs to `sees` inside the relative clause modifying `man`;
+        // `man` is an ordinary subject of `reads` and must NOT be fronted before `Does`.
+        let nested = DependencyAnalysis::from_conllu(
+            "1\tDoes\tdo\tAUX\t_\tTense=Pres\t3\taux\t_\t_\n\
+             2\tshe\tshe\tPRON\t_\tCase=Nom\t3\tnsubj\t_\t_\n\
+             3\tknow\tknow\tVERB\t_\tMood=Int\t0\troot\t_\t_\n\
+             4\tthat\tthat\tSCONJ\t_\t_\t13\tmark\t_\t_\n\
+             5\tthe\tthe\tDET\t_\t_\t6\tdet\t_\t_\n\
+             6\tman\tman\tNOUN\t_\t_\t13\tnsubj\t_\t_\n\
+             7\twho\twho\tPRON\t_\tPronType=Rel\t8\tnsubj\t_\t_\n\
+             8\tknows\tknow\tVERB\t_\tTense=Pres\t6\tacl:relcl\t_\t_\n\
+             9\twhat\twhat\tPRON\t_\tPronType=Int\t12\tobj\t_\t_\n\
+             10\tthe\tthe\tDET\t_\t_\t11\tdet\t_\t_\n\
+             11\tdog\tdog\tNOUN\t_\t_\t12\tnsubj\t_\t_\n\
+             12\tsees\tsee\tVERB\t_\tTense=Pres\t8\tccomp\t_\t_\n\
+             13\treads\tread\tVERB\t_\tTense=Pres\t3\tccomp\t_\t_\n\
+             14\tthe\tthe\tDET\t_\t_\t15\tdet\t_\t_\n\
+             15\tbook\tbook\tNOUN\t_\t_\t13\tobj\t_\t_\n\
+             16\t?\t?\tPUNCT\t_\t_\t3\tpunct\t_\t_\n",
+        )
+        .expect("nested wh analysis");
+        let forms: Vec<&str> = english
+            .order(&nested)
+            .expect("orders nested indirect question")
+            .into_iter()
+            .map(|i| nested.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            forms,
+            [
+                "Does", "she", "know", "that", "the", "man", "who", "knows", "what", "the", "dog",
+                "sees", "reads", "the", "book", "?"
+            ]
         );
     }
 }
