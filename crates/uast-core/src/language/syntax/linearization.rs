@@ -697,11 +697,21 @@ impl Linearization {
                         && children[kid].iter().any(|&ckid| {
                             analysis.words[ckid].relation.relation == UniversalRelation::Mark
                         })
-                        && !children[kid].iter().any(|&ckid| {
-                            is_opening_quote(&analysis.words[ckid])
-                                || is_closing_quote(&analysis.words[ckid])
-                        })
                     {
+                        let quote_bounds = children[kid]
+                            .iter()
+                            .copied()
+                            .find(|&ckid| is_opening_quote(&analysis.words[ckid]))
+                            .zip(
+                                children[kid]
+                                    .iter()
+                                    .copied()
+                                    .find(|&ckid| is_closing_quote(&analysis.words[ckid])),
+                            );
+                        let has_post_mark = children[kid].iter().any(|&ckid| {
+                            analysis.words[ckid].relation.relation == UniversalRelation::Mark
+                                && keys[ckid].0 == Side::After
+                        });
                         let mut search_roots = vec![kid];
                         if let Some(inner_xcomp) = children[kid].iter().copied().find(|&ckid| {
                             analysis.words[ckid].relation.relation == UniversalRelation::Xcomp
@@ -710,7 +720,12 @@ impl Linearization {
                         }
                         for search_root in search_roots {
                             if let Some(wh) = children[search_root].iter().copied().find(|&xkid| {
-                                keys[xkid].0 == Side::Before
+                                let enclosed_by_quote =
+                                    quote_bounds.is_some_and(|(open_q, close_q)| {
+                                        (open_q < xkid && xkid < close_q) || has_post_mark
+                                    });
+                                !enclosed_by_quote
+                                    && keys[xkid].0 == Side::Before
                                     && self.fronts_wh(analysis.words[xkid].relation.relation)
                                     && subtree_has_local_wh(analysis, children, xkid)
                             }) {
@@ -1581,6 +1596,33 @@ mod tests {
                 "の",
                 "？"
             ]
+        );
+
+        // Scare quotes attached only to an embedded verb (`What did she say that
+        // he 'borrowed'?`) do NOT enclose the extracted matrix wh-word `What`.
+        let scare_quoted = DependencyAnalysis::from_conllu(
+            "1\tWhat\twhat\tPRON\t_\tPronType=Int\t8\tobj\t_\t_\n\
+             2\tdid\tdo\tAUX\t_\tTense=Past\t4\taux\t_\t_\n\
+             3\tshe\tshe\tPRON\t_\tCase=Nom\t4\tnsubj\t_\t_\n\
+             4\tsay\tsay\tVERB\t_\tMood=Int\t0\troot\t_\t_\n\
+             5\tthat\tthat\tSCONJ\t_\t_\t8\tmark\t_\t_\n\
+             6\the\the\tPRON\t_\tCase=Nom\t8\tnsubj\t_\t_\n\
+             7\t'\t'\tPUNCT\t_\tPunctSide=Ini\t8\tpunct\t_\t_\n\
+             8\tborrowed\tborrow\tVERB\t_\tTense=Past\t4\tccomp\t_\t_\n\
+             9\t'\t'\tPUNCT\t_\tPunctSide=Fin\t8\tpunct\t_\t_\n\
+             10\t?\t?\tPUNCT\t_\t_\t4\tpunct\t_\t_\n",
+        )
+        .expect("scare-quoted analysis");
+        let en_scare_forms: Vec<&str> = english
+            .order(&scare_quoted)
+            .expect("orders scare-quoted complement")
+            .into_iter()
+            .map(|i| scare_quoted.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            en_scare_forms.first().copied(),
+            Some("What"),
+            "extracted matrix `What` must still front ahead of `did she say`: {en_scare_forms:?}"
         );
     }
 }
