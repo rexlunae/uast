@@ -940,7 +940,7 @@ impl SentenceAnalysis {
                         translated.analysis.words[h]
                             .concept
                             .as_ref()
-                            .is_some_and(|c| c.as_str() == "uast:want")
+                            .is_some_and(|c| matches!(c.as_str(), "uast:want" | "uast:cause"))
                     })
             })
             .collect();
@@ -1136,7 +1136,7 @@ impl SentenceAnalysis {
                     || (is_want_xcomp[word_idx]
                         && matches!(
                             feature.name.as_str(),
-                            "Tense" | "Person" | "Number" | "Mood" | "Polarity"
+                            "Tense" | "Person" | "Number" | "Mood" | "Polarity" | "Voice"
                         ))
                     || (feature.name == FeatureName::POLARITY
                         && (has_neg_advmod[word_idx] || has_without_mark[word_idx]))

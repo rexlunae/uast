@@ -778,6 +778,16 @@ impl LanguageProfile {
             "hop" => Self::hopi(),
             "tzj" => Self::tzutujil(),
             "apu" => Self::apurina(),
+            "bba" => Self::baatonum(),
+            "kbp" => Self::kabiye(),
+            "dga" => Self::southern_dagaare(),
+            "kss" => Self::southern_kisi(),
+            "gba" => Self::gbaya(),
+            "sba" => Self::ngambay(),
+            "cpu" => Self::pichis_asheninka(),
+            "pib" => Self::yine(),
+            "com" => Self::comanche(),
+            "shh" => Self::shoshoni(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -843,8 +853,8 @@ impl LanguageProfile {
             "yeu", "khr", "mtq", "kjg", "kdt", "bdq", "pbv", "tts", "sou", "za", "pcc", "kmc",
             "swi", "nut", "tyz", "lic", "twh", "lrc", "bqi", "luz", "tly", "haz", "qxq", "slr",
             "sce", "mjg", "dta", "kbd", "rut", "tkr", "vro", "sjd", "sje", "kpv", "itl", "gld",
-            "ulc", "taq", "thv", "ttq", "jbn", "yaq", "tar", "ood", "hop", "tzj", "apu", "ha",
-            "eo",
+            "ulc", "taq", "thv", "ttq", "jbn", "yaq", "tar", "ood", "hop", "tzj", "apu", "bba",
+            "kbp", "dga", "kss", "gba", "sba", "cpu", "pib", "com", "shh", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -1057,9 +1067,14 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Advmod, 9).only(&["Degree=Sup"]),
             Rule::before(UniversalRelation::Iobj, 8).only(&["Clitic=Yes"]),
             Rule::before(UniversalRelation::Obj, 9).only(&["Clitic=Yes"]),
+            Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
             Rule::after(UniversalRelation::Advmod, 0).only(&["Polarity=Neg"]),
             Rule::after(UniversalRelation::Advmod, 0).only(&["PronType=Neg"]),
-            Rule::after(UniversalRelation::Iobj, 2),
+            Rule::after(UniversalRelation::Xcomp, 1).when_head_upos(&[UPos::Verb]),
+            Rule::after(UniversalRelation::Obj, 2),
+            Rule::after(UniversalRelation::Iobj, 3),
+            Rule::after(UniversalRelation::Obl, 4),
+            Rule::after(UniversalRelation::Advmod, 5).when_head_upos(&[UPos::Verb]),
         ];
         rules.extend(shared());
         Self {
@@ -1148,6 +1163,7 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Expl, 6).only(&["Clitic=Yes"]),
             Rule::before(UniversalRelation::Iobj, 6).only(&["Clitic=Yes"]),
             Rule::before(UniversalRelation::Obj, 7).only(&["Clitic=Yes"]),
+            Rule::after(UniversalRelation::Xcomp, 0).when_head_upos(&[UPos::Verb]),
             Rule::after(UniversalRelation::Iobj, 2),
         ];
         rules.extend(shared());
@@ -16141,6 +16157,56 @@ impl LanguageProfile {
     /// Apurinã (`apu`): Arawakan SVO in Latin script.
     pub fn apurina() -> Self {
         Self::medefaidrin()
+    }
+
+    /// Baatonum (`bba`): Niger-Congo SOV in Latin script.
+    pub fn baatonum() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Kabiyè (`kbp`): Gur/Niger-Congo SVO in Latin script.
+    pub fn kabiye() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Southern Dagaare (`dga`): Gur/Niger-Congo SVO in Latin script.
+    pub fn southern_dagaare() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Southern Kisi (`kss`): Atlantic-Congo/Niger-Congo SVO in Latin script.
+    pub fn southern_kisi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Gbaya (`gba`): Ubangi/Niger-Congo SVO in Latin script.
+    pub fn gbaya() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ngambay (`sba`): Central Sudanic SVO in Latin script.
+    pub fn ngambay() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Pichis Ashéninka (`cpu`): Arawakan SVO in Latin script.
+    pub fn pichis_asheninka() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Yine (`pib`): Arawakan SVO in Latin script.
+    pub fn yine() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Comanche (`com`): Uto-Aztecan SOV in Latin script.
+    pub fn comanche() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Shoshoni (`shh`): Uto-Aztecan SOV in Latin script.
+    pub fn shoshoni() -> Self {
+        Self::old_hungarian()
     }
 }
 

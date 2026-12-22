@@ -758,6 +758,8 @@ impl Translator {
         let pot_feature: Feature = "Mood=Pot".parse().expect("Mood=Pot");
         let des_feature: Feature = "Mood=Des".parse().expect("Mood=Des");
         let want_concept: ConceptId = "uast:want".parse().expect("uast:want");
+        let cau_feature: Feature = "Voice=Cau".parse().expect("Voice=Cau");
+        let cause_concept: ConceptId = "uast:cause".parse().expect("uast:cause");
         let mut drop_want_verb = std::collections::HashSet::new();
         let past_feature: Feature = "Tense=Past".parse().expect("Tense=Past");
         let fut_feature: Feature = "Tense=Fut".parse().expect("Tense=Fut");
@@ -1719,10 +1721,9 @@ impl Translator {
                     }
                     if out.words[role_node].relation.relation == UniversalRelation::Iobj
                         && out.words[role_node].head.is_some_and(|v_idx| {
-                            out.words[v_idx]
-                                .concept
-                                .as_ref()
-                                .is_some_and(|c| matches!(c.as_str(), "uast:give" | "uast:send"))
+                            out.words[v_idx].concept.as_ref().is_some_and(|c| {
+                                matches!(c.as_str(), "uast:give" | "uast:send" | "uast:cause")
+                            })
                         })
                     {
                         drop_recipient_to.insert(idx);
@@ -2649,6 +2650,74 @@ impl Translator {
                 }
                 drop_want_verb.insert(want_idx);
             }
+            // Fold analytic causative `uast:cause` (`make`/`заставлять`/`lassen`/
+            // `faire`/`hacer`/`igi`) + infinitive `Xcomp` into Japanese synthetic
+            // causative (`Voice=Cau`: `走らせる`/`読ませる`/`走らせた`/`走らせない`),
+            // marking an intransitive causee with `Obj` (`を`) and a transitive
+            // causee with `Iobj` (`に`).
+            let cause_xcomps: Vec<(usize, usize)> = (0..out.words.len())
+                .filter_map(|cause_idx| {
+                    if out.words[cause_idx].concept.as_ref() != Some(&cause_concept)
+                        || out.words[cause_idx].upos != UPos::Verb
+                    {
+                        return None;
+                    }
+                    let xcomp_idx = (0..out.words.len()).find(|&x| {
+                        out.words[x].head == Some(cause_idx)
+                            && out.words[x].relation.relation == UniversalRelation::Xcomp
+                            && out.words[x].upos == UPos::Verb
+                    })?;
+                    Some((cause_idx, xcomp_idx))
+                })
+                .collect();
+            for (cause_idx, xcomp_idx) in cause_xcomps {
+                let cause_head = out.words[cause_idx].head;
+                let cause_rel = out.words[cause_idx].relation.clone();
+                let cause_tense = carried_from_do
+                    .get(&cause_idx)
+                    .and_then(|fs| fs.iter().find(|f| f.name == FeatureName::TENSE).cloned())
+                    .or_else(|| {
+                        out.words[cause_idx]
+                            .features
+                            .iter()
+                            .find(|f| f.name == FeatureName::TENSE)
+                            .cloned()
+                    })
+                    .unwrap_or_else(|| pres_feature.clone());
+                let cause_is_neg = out.words[cause_idx].features.contains(&neg_feature);
+                let xcomp_has_theme = out.words.iter().any(|w| {
+                    w.head == Some(xcomp_idx) && w.relation.relation == UniversalRelation::Obj
+                });
+                for dep_idx in 0..out.words.len() {
+                    if dep_idx != xcomp_idx && out.words[dep_idx].head == Some(cause_idx) {
+                        out.words[dep_idx].head = Some(xcomp_idx);
+                        if matches!(
+                            out.words[dep_idx].relation.relation,
+                            UniversalRelation::Obj | UniversalRelation::Iobj
+                        ) {
+                            out.words[dep_idx].relation.relation = if xcomp_has_theme {
+                                UniversalRelation::Iobj
+                            } else {
+                                UniversalRelation::Obj
+                            };
+                        }
+                    }
+                }
+                out.words[xcomp_idx].head = cause_head;
+                out.words[xcomp_idx].relation = cause_rel;
+                out.words[xcomp_idx].features.retain(|f| {
+                    !matches!(
+                        f.name.as_str(),
+                        "VerbForm" | "Tense" | "Person" | "Number" | "Gender" | "Mood" | "Voice"
+                    )
+                });
+                out.words[xcomp_idx].features.push(cau_feature.clone());
+                out.words[xcomp_idx].features.push(cause_tense);
+                if cause_is_neg && !out.words[xcomp_idx].features.contains(&neg_feature) {
+                    out.words[xcomp_idx].features.push(neg_feature.clone());
+                }
+                drop_want_verb.insert(cause_idx);
+            }
             for (idx, word) in out.words.iter().enumerate() {
                 if word.relation.relation == UniversalRelation::Aux
                     && word.concept.as_ref() == Some(&can_modal_concept)
@@ -3161,7 +3230,45 @@ impl Translator {
         let mut explicit_origins = std::collections::HashSet::new();
         let mut source_negated_origins = std::collections::HashSet::new();
         let mut source_potential_origins = std::collections::HashSet::new();
+        // Cross-European causative causee relation mapping: French (`faire`)
+        // and Spanish (`hacer`) mark a transitive causative's causee as `Iobj`
+        // (`à l'enfant` / `al niño`), while EN/RU/DE/EO mark it as `Obj`.
+        if to_base != "ja" {
+            let cause_verbs: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Verb
+                        && out.words[idx].concept.as_ref() == Some(&cause_concept)
+                })
+                .collect();
+            for cause_idx in cause_verbs {
+                let xcomp_has_theme = out.words.iter().enumerate().any(|(x_idx, x)| {
+                    x.head == Some(cause_idx)
+                        && x.relation.relation == UniversalRelation::Xcomp
+                        && out.words.iter().any(|t| {
+                            t.head == Some(x_idx) && t.relation.relation == UniversalRelation::Obj
+                        })
+                });
+                if matches!(to_base, "fr" | "es") && xcomp_has_theme {
+                    for dep in &mut out.words {
+                        if dep.head == Some(cause_idx)
+                            && dep.relation.relation == UniversalRelation::Obj
+                        {
+                            dep.relation.relation = UniversalRelation::Iobj;
+                        }
+                    }
+                } else if !matches!(to_base, "fr" | "es") {
+                    for dep in &mut out.words {
+                        if dep.head == Some(cause_idx)
+                            && dep.relation.relation == UniversalRelation::Iobj
+                        {
+                            dep.relation.relation = UniversalRelation::Obj;
+                        }
+                    }
+                }
+            }
+        }
         let mut source_desiderative_origins = std::collections::HashSet::new();
+        let mut source_causative_origins = std::collections::HashSet::new();
         let mut source_progressive_origins = std::collections::HashSet::new();
         let mut source_interrogative_origins = std::collections::HashSet::new();
         let mut source_past_origins = std::collections::HashSet::new();
@@ -4690,6 +4797,15 @@ impl Translator {
             if carried_des && !kept_des {
                 source_desiderative_origins.insert(at);
             }
+            let carried_cau = carried.iter().any(|f| {
+                f.name == FeatureName::VOICE && f.values.iter().any(|v| v.as_str() == "Cau")
+            });
+            let kept_cau = kept.iter().any(|f| {
+                f.name == FeatureName::VOICE && f.values.iter().any(|v| v.as_str() == "Cau")
+            });
+            if carried_cau && !kept_cau {
+                source_causative_origins.insert(at);
+            }
             let carried_prog = carried.iter().any(|f| {
                 f.name == FeatureName::ASPECT && f.values.iter().any(|v| v.as_str() == "Prog")
             });
@@ -5564,6 +5680,187 @@ impl Translator {
                     }
                 }
                 decrement_loss(&mut losses, &FeatureName::MOOD);
+            }
+        }
+
+        // Structural insertion 2a-cau: cross-lingual synthetic causative
+        // (`Voice=Cau`, e.g. Japanese `走らせる`/`読ませる`/`走らせた`/`走らせない`)
+        // into targets that express causation analytically via `uast:cause`
+        // (`make`/`заставлять`/`lassen`/`faire`/`hacer`/`igi`) + infinitive `Xcomp`.
+        if !source_causative_origins.is_empty() {
+            let inf_feature: Feature = "VerbForm=Inf".parse().expect("VerbForm=Inf");
+            let cau_verbs: Vec<usize> = (0..out.words.len())
+                .filter(|&idx| {
+                    out.words[idx].upos == UPos::Verb
+                        && origins[idx].is_some_and(|orig| source_causative_origins.contains(&orig))
+                })
+                .collect();
+            for verb_idx in cau_verbs {
+                let subject_idx = out.words.iter().position(|dep| {
+                    dep.head == Some(verb_idx)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Nsubj | UniversalRelation::Csubj
+                        )
+                });
+                let verb_is_past = origins[verb_idx]
+                    .is_some_and(|orig| source_past_origins.contains(&orig))
+                    || out.words[verb_idx].features.contains(&past_feature);
+                let tense = if verb_is_past {
+                    past_feature.clone()
+                } else {
+                    pres_feature.clone()
+                };
+                let verb_is_neg =
+                    origins[verb_idx].is_some_and(|orig| source_negated_origins.contains(&orig));
+                let mut req_features = vec![tense.clone()];
+                if let Some(subj_idx) = subject_idx {
+                    let (subj_person, subj_number) =
+                        subject_agreement(&out.words, subj_idx, to, lexicon);
+                    if let Some(p) = subj_person {
+                        req_features.push(p);
+                    }
+                    if let Some(n) = subj_number {
+                        req_features.push(n);
+                    }
+                }
+                let Some(cause_expr) = self.choose_concept(
+                    to,
+                    &cause_concept,
+                    UPos::Verb,
+                    UniversalRelation::Root,
+                    &req_features,
+                    lexicon,
+                ) else {
+                    continue;
+                };
+                let mut cause_features = cause_expr.features;
+                for f in req_features {
+                    if !cause_features.iter().any(|own| own.name == f.name) {
+                        cause_features.push(f);
+                    }
+                }
+                let cause_says = Says {
+                    lexicon,
+                    profile: target,
+                    language: to,
+                    lemma: &cause_expr.lemma,
+                    upos: cause_expr.upos.or(Some(UPos::Verb)),
+                    concept: Some(&cause_concept),
+                    entry: None,
+                };
+                let writeable_cause = cause_says.writeable(&cause_features);
+                let kept_cause_features = if writeable_cause.is_empty() {
+                    vec![tense]
+                } else {
+                    writeable_cause
+                };
+                let orig_head = out.words[verb_idx].head;
+                let orig_rel = out.words[verb_idx].relation.clone();
+                let cause_idx = out.words.len();
+                out.words.push(SyntacticWord {
+                    form: cause_expr.lemma.clone(),
+                    lemma: Some(cause_expr.lemma),
+                    upos: cause_expr.upos.unwrap_or(UPos::Verb),
+                    xpos: None,
+                    features: kept_cause_features,
+                    head: orig_head,
+                    relation: orig_rel,
+                    span: None,
+                    misc: None,
+                    concept: Some(cause_concept.clone()),
+                    morphemes: Vec::new(),
+                });
+                origins.push(None);
+                // Identify the causee on `verb_idx`:
+                // - If `verb_idx` has an `Iobj` (transitive Japanese causative
+                //   `子供に本を読ませる`), that `Iobj` is the causee and the `Obj`
+                //   (`本`) stays on `verb_idx` as the theme.
+                // - Otherwise an `Obj` (intransitive `犬を走らせる`) is the causee.
+                let iobj_causee = (0..cause_idx).find(|&idx| {
+                    out.words[idx].head == Some(verb_idx)
+                        && out.words[idx].relation.relation == UniversalRelation::Iobj
+                });
+                let obj_causee = if iobj_causee.is_none() {
+                    (0..cause_idx).find(|&idx| {
+                        out.words[idx].head == Some(verb_idx)
+                            && out.words[idx].relation.relation == UniversalRelation::Obj
+                    })
+                } else {
+                    None
+                };
+                for dep_idx in 0..cause_idx {
+                    if dep_idx != verb_idx
+                        && out.words[dep_idx].head == Some(verb_idx)
+                        && matches!(
+                            out.words[dep_idx].relation.relation,
+                            UniversalRelation::Nsubj
+                                | UniversalRelation::Csubj
+                                | UniversalRelation::Punct
+                                | UniversalRelation::Advcl
+                        )
+                    {
+                        out.words[dep_idx].head = Some(cause_idx);
+                    }
+                }
+                if let Some(c_idx) = iobj_causee {
+                    out.words[c_idx].head = Some(cause_idx);
+                    out.words[c_idx].relation.relation = if matches!(to_base, "fr" | "es") {
+                        UniversalRelation::Iobj
+                    } else {
+                        UniversalRelation::Obj
+                    };
+                } else if let Some(c_idx) = obj_causee {
+                    out.words[c_idx].head = Some(cause_idx);
+                    out.words[c_idx].relation.relation = UniversalRelation::Obj;
+                }
+                out.words[verb_idx].head = Some(cause_idx);
+                out.words[verb_idx].relation = DependencyRelation {
+                    relation: UniversalRelation::Xcomp,
+                    subtype: None,
+                };
+                out.words[verb_idx].features = if target.inflects.contains(&FeatureName::VERB_FORM)
+                {
+                    vec![inf_feature.clone()]
+                } else {
+                    Vec::new()
+                };
+                if verb_is_neg {
+                    if let Some(orig) = origins[verb_idx] {
+                        source_negated_origins.remove(&orig);
+                    }
+                    if let Some(not_expr) = self.choose_concept(
+                        to,
+                        &not_concept,
+                        UPos::Part,
+                        UniversalRelation::Advmod,
+                        std::slice::from_ref(&neg_feature),
+                        lexicon,
+                    ) {
+                        let mut not_features = not_expr.features;
+                        if !not_features.contains(&neg_feature) {
+                            not_features.push(neg_feature.clone());
+                        }
+                        out.words.push(SyntacticWord {
+                            form: not_expr.lemma.clone(),
+                            lemma: Some(not_expr.lemma),
+                            upos: not_expr.upos.unwrap_or(UPos::Part),
+                            xpos: None,
+                            features: not_features,
+                            head: Some(cause_idx),
+                            relation: DependencyRelation {
+                                relation: UniversalRelation::Advmod,
+                                subtype: None,
+                            },
+                            span: None,
+                            misc: None,
+                            concept: Some(not_concept.clone()),
+                            morphemes: Vec::new(),
+                        });
+                        origins.push(None);
+                    }
+                }
+                decrement_loss(&mut losses, &FeatureName::VOICE);
             }
         }
 
@@ -10128,10 +10425,9 @@ impl Translator {
                     let v_idx = word.head?;
                     let v = &out.words[v_idx];
                     if v.upos != UPos::Verb
-                        || !v
-                            .concept
-                            .as_ref()
-                            .is_some_and(|c| matches!(c.as_str(), "uast:give" | "uast:send"))
+                        || !v.concept.as_ref().is_some_and(|c| {
+                            matches!(c.as_str(), "uast:give" | "uast:send" | "uast:cause")
+                        })
                     {
                         return None;
                     }

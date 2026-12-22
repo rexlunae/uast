@@ -6790,6 +6790,7 @@ impl<'a> Chunker<'a> {
         let mut subject = subject;
         let mut indirect_object = None;
         let mut object = None;
+        let mut cause_theme: Option<usize> = None;
         let mut pending_pred_adj: Option<usize> = None;
         let is_copula_aux_word = |w: &Word| {
             w.upos == UPos::Aux
@@ -7538,6 +7539,96 @@ impl<'a> Chunker<'a> {
                         }
                     }
                 }
+                // Analytic causative + infinitival `Xcomp`:
+                // - German V2 (`Der Mann lässt den Hund laufen.`,
+                //   `Der Mann lässt das Kind das Buch lesen.`)
+                // - English / Russian / Esperanto (`The man makes the dog run.`,
+                //   `Человек заставляет ребёнка читать книгу.`,
+                //   `La viro igas la infanon legi la libron.`)
+                // - French / Spanish (`L'homme fait courir le chien.`,
+                //   `L'homme fait lire le livre à l'enfant.`,
+                //   `El hombre hace leer el libro al niño.`).
+                Some(UPos::Verb) if self.has_lexicon_concept(&words[verb], "uast:cause") => {
+                    let lang_base = language.as_str().split('-').next().unwrap_or("");
+                    let cause_concept: uast_core::ConceptId =
+                        "uast:cause".parse().expect("uast:cause");
+                    if self.profile.order.verb_second {
+                        let inf_verb = *at;
+                        *at += 1;
+                        self.require_infinitive_form(words, nodes, inf_verb)?;
+                        if let Some(theme) = cause_theme.take() {
+                            self.attach(nodes, theme, inf_verb, UniversalRelation::Obj);
+                        }
+                        for node in nodes.iter_mut() {
+                            if node.head == Some(verb)
+                                && matches!(
+                                    node.relation.relation,
+                                    UniversalRelation::Obl | UniversalRelation::Iobj
+                                )
+                            {
+                                node.head = Some(inf_verb);
+                            }
+                        }
+                        self.attach(nodes, inf_verb, verb, UniversalRelation::Xcomp);
+                        nodes[verb].concept = Some(cause_concept);
+                        break;
+                    } else if matches!(lang_base, "fr" | "es") && object.is_none() {
+                        let xcomp = self.verbal(words, nodes, at, None, language)?;
+                        self.require_infinitive_form(words, nodes, xcomp)?;
+                        self.attach(nodes, xcomp, verb, UniversalRelation::Xcomp);
+                        nodes[verb].concept = Some(cause_concept);
+                        // Hoist the causee from `xcomp` up onto `faire`/`hacer`:
+                        // - Transitive `xcomp` (`lire le livre à l'enfant`): an
+                        //   `Iobj` or `à`/`a`-marked `Obl` becomes `Iobj` of `verb`.
+                        // - Intransitive `xcomp` (`courir le chien`): if `verbal`
+                        //   attached a post-infinitive NP as `Obj` of `xcomp`,
+                        //   hoist it to `Obj` of `verb`.
+                        let xcomp_has_obj = nodes.iter().any(|n| {
+                            n.head == Some(xcomp) && n.relation.relation == UniversalRelation::Obj
+                        });
+                        if xcomp_has_obj {
+                            if let Some(causee_idx) = (0..nodes.len()).find(|&idx| {
+                                nodes[idx].head == Some(xcomp)
+                                    && (nodes[idx].relation.relation == UniversalRelation::Iobj
+                                        || (nodes[idx].relation.relation == UniversalRelation::Obl
+                                            && nodes.iter().any(|c| {
+                                                c.head == Some(idx)
+                                                    && c.relation.relation
+                                                        == UniversalRelation::Case
+                                                    && c.lemma.as_deref().is_some_and(|l| {
+                                                        matches!(
+                                                            l.to_lowercase().as_str(),
+                                                            "à" | "a"
+                                                        )
+                                                    })
+                                            })))
+                            }) {
+                                nodes[causee_idx].head = Some(verb);
+                                nodes[causee_idx].relation = DependencyRelation {
+                                    relation: UniversalRelation::Iobj,
+                                    subtype: None,
+                                };
+                                indirect_object = Some(causee_idx);
+                            } else if self.valency_of(&words[xcomp], language) == Some(false)
+                                && let Some(causee_idx) = (0..nodes.len()).find(|&idx| {
+                                    nodes[idx].head == Some(xcomp)
+                                        && nodes[idx].relation.relation == UniversalRelation::Obj
+                                })
+                            {
+                                nodes[causee_idx].head = Some(verb);
+                                object = Some(causee_idx);
+                            }
+                        }
+                    } else if object.is_some() {
+                        let xcomp = self.verbal(words, nodes, at, None, language)?;
+                        self.require_infinitive_form(words, nodes, xcomp)?;
+                        self.attach(nodes, xcomp, verb, UniversalRelation::Xcomp);
+                        nodes[verb].concept = Some(cause_concept);
+                        break;
+                    } else {
+                        break;
+                    }
+                }
                 // Bare infinitive `Xcomp` after a control verb:
                 // - German V2 bracket (`Der Hund will das Haus sehen.`,
                 //   `Der Hund will das Haus nicht sehen.`, `Will der Hund das Haus sehen?`)
@@ -7765,6 +7856,13 @@ impl<'a> Chunker<'a> {
                             indirect_object = Some(nominal);
                             continue;
                         }
+                        if self.has_lexicon_concept(&words[verb], "uast:cause")
+                            && self.profile.order.verb_second
+                            && cause_theme.is_none()
+                        {
+                            cause_theme = Some(nominal);
+                            continue;
+                        }
                         *at = start;
                         if let Some(saved) = saved_nodes {
                             nodes.clone_from_slice(&saved);
@@ -7975,6 +8073,15 @@ impl<'a> Chunker<'a> {
                 relation: UniversalRelation::Nsubj,
                 subtype: None,
             };
+        }
+        // Polysemous `make`/`faire`/`hacer` carries both `uast:make` and
+        // `uast:cause`; when no causative `Xcomp` attached, resolve to lexical
+        // `uast:make`.
+        if nodes[verb].concept.is_none()
+            && self.has_lexicon_concept(&words[verb], "uast:make")
+            && self.has_lexicon_concept(&words[verb], "uast:cause")
+        {
+            nodes[verb].concept = Some("uast:make".parse().expect("uast:make"));
         }
         Ok(verb)
     }
