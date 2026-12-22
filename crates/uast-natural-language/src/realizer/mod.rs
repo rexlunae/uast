@@ -1253,8 +1253,9 @@ impl<'a> Realizer<'a> {
                 && let Some(space_pos) = token.rfind(' ')
             {
                 // Keep the multi-word French subordinator (`parce qu'un`) as
-                // one semantic unit while aligning the following word (`un`)
-                // and the orthographic fusion token solely to `qu'un`.
+                // one semantic unit and one full-range `MultiwordToken`
+                // (`parce qu'un`) covering both syntactic words, while aligning
+                // the following word's (`un`) individual span solely to `qu'un`.
                 let fused_offset = space_pos + 1;
                 let fused_start = full_start + fused_offset as u64;
                 let fused_span =
@@ -1262,10 +1263,10 @@ impl<'a> Realizer<'a> {
                 spans[at] = span;
                 spans[at + 1] = fused_span;
                 multiword_tokens.push(MultiwordToken {
-                    form: token[fused_offset..].to_string(),
+                    form: token,
                     first: at,
                     last: at + 1,
-                    span: Some(fused_span),
+                    span: Some(span),
                     misc: None,
                 });
             } else {

@@ -121,6 +121,21 @@ fn multiword_subordinators_potomu_chto_parce_que_and_pendant_que_unify_six_langu
         "qu'un",
         "span of `un` must cover `qu'un`, not `parce qu'un`"
     );
+    let mwt = realized
+        .multiword_tokens
+        .iter()
+        .find(|m| m.last == un_idx)
+        .expect("multiword token covering parce qu'un");
+    assert_eq!(
+        mwt.form, "parce qu'un",
+        "MultiwordToken covering both syntactic words must preserve full `parce qu'un` text"
+    );
+    let mwt_span = mwt.span.expect("multiword token span");
+    assert_eq!(
+        &realized.text[mwt_span.start as usize..mwt_span.end as usize],
+        "parce qu'un",
+        "MultiwordToken span must cover all bytes of `parce qu'un`"
+    );
     assert_eq!(
         translate_one(
             "en",
