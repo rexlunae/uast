@@ -7363,6 +7363,10 @@ impl Translator {
                         morphemes: Vec::new(),
                     });
                     origins.push(None);
+                } else {
+                    return Err(LanguageError::new(
+                        "the French catalog has no `ce` for an indirect `what` clause",
+                    ));
                 }
             }
         }

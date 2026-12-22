@@ -9566,14 +9566,15 @@ impl LanguageProfile {
         }
     }
 
-    /// Gilbertese (Taetae ni Kiribati): Kiribati Micronesian Austronesian VSO
+    /// Gilbertese (Taetae ni Kiribati): Kiribati Micronesian Austronesian VOS
     /// with definite article `te`, post-nominal adjectives, bare predicates,
     /// and clause-initial `tiaki` negation.
     pub fn gilbertese() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Advmod, 2).only(&["Polarity=Neg"]),
-            Rule::after(UniversalRelation::Nsubj, 0),
-            Rule::after(UniversalRelation::Obj, 1),
+            // Kiribati's basic order is verb-object-subject.
+            Rule::after(UniversalRelation::Obj, 0),
+            Rule::after(UniversalRelation::Nsubj, 1),
             Rule::after(UniversalRelation::Amod, 1),
         ];
         rules.extend(shared());
@@ -9600,6 +9601,9 @@ impl LanguageProfile {
     pub fn hiri_motu() -> Self {
         let mut rules = vec![
             Rule::after(UniversalRelation::Amod, 1),
+            // Nominal objects stand before the verb (`ese` after the subject and
+            // the verb's subject pronoun `ia` are not modelled).
+            Rule::before(UniversalRelation::Obj, 5),
             Rule::before(UniversalRelation::Cop, 7),
             Rule::after(UniversalRelation::Advmod, 9).only(&["Polarity=Neg"]),
         ];
@@ -9612,7 +9616,7 @@ impl LanguageProfile {
             relatives: Vec::new(),
             case: Vec::new(),
             null_subject: NullSubject::Never,
-            clause_order: ClauseOrder::SubjectFirst,
+            clause_order: ClauseOrder::VerbLast,
             case_marking: CaseMarking::None,
             orthography: Orthography::spaced(),
             numbers: NumberFormat::english(),

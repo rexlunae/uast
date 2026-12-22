@@ -4007,6 +4007,12 @@ impl<'a> Chunker<'a> {
             && leading_int_obj.is_none()
             && !self.profile.order.verb_second
             && words.get(*at).is_some_and(is_int_pron_word)
+            // French `ce qui` is the subject of its clause, so a clitic after it
+            // (`ce qui me voit`) is the object, not a fronted-object opener.
+            && !(language.as_str().split('-').next() == Some("fr")
+                && *at > 0
+                && words[*at - 1].form.eq_ignore_ascii_case("ce")
+                && words[*at].form.eq_ignore_ascii_case("qui"))
             && match words.get(*at + 1).map(|w| w.upos) {
                 Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => true,
                 Some(UPos::Adj) => words
@@ -5021,7 +5027,7 @@ impl<'a> Chunker<'a> {
                 if words[j].upos == UPos::Verb
                     && !words[j].features.iter().any(|f| {
                         f.name == FeatureName::VERB_FORM
-                            && f.values.iter().any(|v| v.as_str() == "Inf")
+                            && f.values.iter().any(|v| *v == uast_core::FeatureValue::INF)
                     })
                 {
                     break;
@@ -5076,6 +5082,15 @@ impl<'a> Chunker<'a> {
             }
             let zu_idx = *at;
             *at += 1;
+            // A nominal or locative predicate (`ein Kind zu sein`, `im Haus zu
+            // sein`) takes the copula the way an adjective does.
+            if pre_pred_adj.is_none()
+                && words.get(*at).is_some_and(|w| {
+                    w.upos == UPos::Aux && w.concept.as_ref() == Some(&uast_core::ConceptId::COPULA)
+                })
+            {
+                pre_pred_adj = pre_nps.pop().or_else(|| pre_obls.pop());
+            }
             if let Some(pred_adj) = pre_pred_adj
                 && words.get(*at).is_some_and(|w| {
                     w.upos == UPos::Aux && w.concept.as_ref() == Some(&uast_core::ConceptId::COPULA)
@@ -10610,6 +10625,9 @@ where
     F: FnMut(Vec<Word>) -> Result<DependencyAnalysis, LanguageError>,
 {
     const MAX_ATTEMPTS: usize = 64;
+    if candidates.iter().any(|options| options.is_empty()) {
+        return Err(LanguageError::new("a word has no reading in this catalog"));
+    }
     let mut indices = vec![0usize; candidates.len()];
     let mut first_error = None;
     let mut first_ok: Option<(DependencyAnalysis, Vec<usize>)> = None;
