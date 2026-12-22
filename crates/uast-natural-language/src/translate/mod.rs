@@ -5832,26 +5832,36 @@ impl Translator {
             }
         }
 
-        // Guard Spanish `hasta que` (`uast:until`): indicative is valid for
-        // factual/habitual/past endpoints (`El niño lee el libro hasta que el
-        // perro ve la casa.`), whereas prospective endpoints (imperatives,
-        // future, conditional, or prospective control verbs `want`/`must`)
-        // require the Spanish subjunctive mood, which is not yet modeled.
+        // Guard Spanish `hasta que` (`uast:until`) and `después de que`
+        // (`uast:after`): indicative is valid for factual/habitual/past events
+        // (`El niño lee el libro hasta que / después de que el perro ve la
+        // casa.`), whereas prospective matrix clauses (imperatives, future,
+        // conditional, or prospective modals/control verbs) require the
+        // Spanish subjunctive mood, which is not yet modeled.
         if to_base == "es" {
             for (idx, word) in out.words.iter().enumerate() {
                 if word.relation.relation != UniversalRelation::Advcl {
                     continue;
                 }
-                let has_until_mark = out.words.iter().any(|dep| {
-                    dep.head == Some(idx)
-                        && dep.relation.relation == UniversalRelation::Mark
-                        && (dep.concept.as_ref() == Some(&until_concept)
-                            || dep.lemma.as_deref().unwrap_or(&dep.form).to_lowercase()
-                                == "hasta que")
+                let es_temporal_mark = out.words.iter().find_map(|dep| {
+                    if dep.head == Some(idx) && dep.relation.relation == UniversalRelation::Mark {
+                        let lower = dep.lemma.as_deref().unwrap_or(&dep.form).to_lowercase();
+                        if dep.concept.as_ref() == Some(&until_concept) || lower == "hasta que" {
+                            Some("hasta que")
+                        } else if dep.concept.as_ref() == Some(&after_concept)
+                            || lower == "después de que"
+                        {
+                            Some("después de que")
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
                 });
-                if !has_until_mark {
+                let Some(mark_name) = es_temporal_mark else {
                     continue;
-                }
+                };
                 let Some(matrix_idx) = word.head else {
                     continue;
                 };
@@ -5888,9 +5898,9 @@ impl Translator {
                                 }))
                     });
                 if matrix_is_prospective {
-                    return Err(LanguageError::new(
-                        "Spanish `hasta que` with a prospective matrix clause requires the subjunctive mood",
-                    ));
+                    return Err(LanguageError::new(format!(
+                        "Spanish `{mark_name}` with a prospective matrix clause requires the subjunctive mood"
+                    )));
                 }
             }
         }

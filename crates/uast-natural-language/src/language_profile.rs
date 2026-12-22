@@ -728,6 +728,16 @@ impl LanguageProfile {
             "gju" => Self::gujari(),
             "hno" => Self::northern_hindko(),
             "dty" => Self::dotyali(),
+            "kxu" => Self::kui(),
+            "kxv" => Self::kuvi(),
+            "mjt" => Self::sauria_paharia(),
+            "yeu" => Self::yerukula(),
+            "khr" => Self::kharia(),
+            "mtq" => Self::muong(),
+            "kjg" => Self::khmu(),
+            "kdt" => Self::kuy(),
+            "bdq" => Self::bahnar(),
+            "pbv" => Self::pnar(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -789,7 +799,8 @@ impl LanguageProfile {
             "bss", "bfd", "bkm", "swb", "wni", "wlc", "saq", "vun", "rwk", "mgo", "agq", "nnh",
             "jgo", "ybb", "bbj", "kjp", "blk", "rki", "cfm", "tcz", "njm", "njo", "nsm", "nmf",
             "njh", "ljp", "mui", "btd", "bts", "btm", "sda", "krj", "msb", "sgd", "ami", "bra",
-            "bjj", "wbr", "lmn", "sjp", "rkt", "ctg", "gju", "hno", "dty", "ha", "eo",
+            "bjj", "wbr", "lmn", "sjp", "rkt", "ctg", "gju", "hno", "dty", "kxu", "kxv", "mjt",
+            "yeu", "khr", "mtq", "kjg", "kdt", "bdq", "pbv", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15835,6 +15846,56 @@ impl LanguageProfile {
     /// Dotyali (`dty`): Indo-Aryan/Indo-European SOV in Latin script.
     pub fn dotyali() -> Self {
         Self::old_hungarian()
+    }
+
+    /// Kui (`kxu`): South-Central Dravidian SOV in Latin script.
+    pub fn kui() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Kuvi (`kxv`): South-Central Dravidian SOV in Latin script.
+    pub fn kuvi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Sauria Paharia (`mjt`): Northern Dravidian SOV in Latin script.
+    pub fn sauria_paharia() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Yerukula (`yeu`): Southern Dravidian SOV in Latin script.
+    pub fn yerukula() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Kharia (`khr`): Munda/Austroasiatic SOV in Latin script.
+    pub fn kharia() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Muong (`mtq`): Vietic/Austroasiatic SVO in Latin script.
+    pub fn muong() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Khmu (`kjg`): Khmuic/Austroasiatic SVO in Latin script.
+    pub fn khmu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kuy (`kdt`): Katuic/Austroasiatic SVO in Latin script.
+    pub fn kuy() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bahnar (`bdq`): Bahnaric/Austroasiatic SVO in Latin script.
+    pub fn bahnar() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Pnar (`pbv`): Khasian/Austroasiatic SVO in Latin script.
+    pub fn pnar() -> Self {
+        Self::medefaidrin()
     }
 }
 
