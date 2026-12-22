@@ -1760,6 +1760,29 @@ impl Translator {
                 }
             }
         }
+        // Drop Japanese compound adnominal linker `の` (`での`, `からの`,
+        // `との`, `への`) when leaving Japanese for non-Japanese targets; the
+        // primary `Case` postposition (`uast:in`/`from`/`with`/`to`) carries
+        // the full semantic relation.
+        if from_base == "ja" && to_base != "ja" {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation == UniversalRelation::Case
+                    && word.lemma.as_deref() == Some("の")
+                    && word.concept.is_none()
+                    && word.head.is_some_and(|nmod_idx| {
+                        out.words[nmod_idx].relation.relation == UniversalRelation::Nmod
+                            && out.words.iter().enumerate().any(|(j, other)| {
+                                j != idx
+                                    && other.head == Some(nmod_idx)
+                                    && other.relation.relation == UniversalRelation::Case
+                                    && other.concept.is_some()
+                            })
+                    })
+                {
+                    drop_of_adp.insert(idx);
+                }
+            }
+        }
         if to_base == "ru" {
             for (nmod_idx, nmod) in out.words.iter().enumerate() {
                 if nmod.relation.relation == UniversalRelation::Nmod {
@@ -3558,11 +3581,12 @@ impl Translator {
                     .as_ref()
                     .is_some_and(|c| c.as_str() == "uast:in")
                 && out.words[at].head.is_some_and(|obl_idx| {
-                    out.words[obl_idx].relation.relation == UniversalRelation::Obl
-                        && out.words[obl_idx].head.is_some_and(|pred_idx| {
-                            out.words[pred_idx].upos == UPos::Verb
-                                && out.words[pred_idx].concept.as_ref() != Some(&exist_concept)
-                        })
+                    out.words[obl_idx].relation.relation == UniversalRelation::Nmod
+                        || (out.words[obl_idx].relation.relation == UniversalRelation::Obl
+                            && out.words[obl_idx].head.is_some_and(|pred_idx| {
+                                out.words[pred_idx].upos == UPos::Verb
+                                    && out.words[pred_idx].concept.as_ref() != Some(&exist_concept)
+                            }))
                 })
             {
                 resolved_lexically = true;
@@ -4419,7 +4443,12 @@ impl Translator {
                 to_base != from_base
                     && (out.words[role_node].relation.relation == UniversalRelation::Iobj
                         || (out.words[role_node].relation.relation == UniversalRelation::Nmod
-                            && to_base != "ru"))
+                            && (to_base != "ru"
+                                || out.words.iter().any(|dep| {
+                                    dep.head == Some(role_node)
+                                        && dep.relation.relation == UniversalRelation::Case
+                                        && dep.concept.as_ref() != Some(&of_adp_concept)
+                                }))))
             };
             if crosses_ru_dative_modal_subj
                 || crosses_ru_gen_fear_obj
@@ -7396,6 +7425,53 @@ impl Translator {
                     });
                     origins.push(None);
                 }
+            }
+        }
+
+        // Structural insertion 3c-4: Japanese adnominal non-genitive `Nmod`
+        // modifiers (`in`/`from`/`with`/`to`) require the linker `の` after
+        // the case postposition (`森での静けさ`, `友達からの手紙`, `犬との子供`).
+        if to_base == "ja" {
+            let ja_nmod_heads: Vec<usize> = (0..out.words.len())
+                .filter_map(|case_idx| {
+                    if out.words[case_idx].relation.relation == UniversalRelation::Case
+                        && out.words[case_idx].upos == UPos::Adp
+                        && matches!(
+                            out.words[case_idx].lemma.as_deref(),
+                            Some("で" | "から" | "と" | "へ")
+                        )
+                        && let Some(nmod_idx) = out.words[case_idx].head
+                        && out.words[nmod_idx].relation.relation == UniversalRelation::Nmod
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(nmod_idx)
+                                && dep.relation.relation == UniversalRelation::Case
+                                && dep.lemma.as_deref() == Some("の")
+                        })
+                    {
+                        Some(nmod_idx)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for nmod_idx in ja_nmod_heads {
+                out.words.push(SyntacticWord {
+                    form: "の".to_string(),
+                    lemma: Some("の".to_string()),
+                    upos: UPos::Adp,
+                    xpos: None,
+                    features: Vec::new(),
+                    head: Some(nmod_idx),
+                    relation: DependencyRelation {
+                        relation: UniversalRelation::Case,
+                        subtype: None,
+                    },
+                    span: None,
+                    misc: None,
+                    concept: None,
+                    morphemes: Vec::new(),
+                });
+                origins.push(None);
             }
         }
 

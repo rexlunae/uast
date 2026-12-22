@@ -889,9 +889,13 @@ impl SentenceAnalysis {
                     || is_dat_help_obj
                     || is_ru_ins_obj
                     || (to_base != from_base
-                        && to_base != "ru"
                         && translated.analysis.words[role_node].relation.relation
-                            == UniversalRelation::Nmod)
+                            == UniversalRelation::Nmod
+                        && (to_base != "ru"
+                            || translated.analysis.words.iter().any(|dep| {
+                                dep.head == Some(role_node)
+                                    && dep.relation.relation == UniversalRelation::Case
+                            })))
                     || (translated.analysis.words[role_node].relation.relation
                         == UniversalRelation::Nsubj
                         && translated.analysis.words[role_node]

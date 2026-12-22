@@ -698,6 +698,16 @@ impl LanguageProfile {
             "jgo" => Self::ngomba(),
             "ybb" => Self::yemba(),
             "bbj" => Self::ghomala(),
+            "kjp" => Self::pwo_eastern_karen(),
+            "blk" => Self::pao_karen(),
+            "rki" => Self::rakhine(),
+            "cfm" => Self::falam_chin(),
+            "tcz" => Self::thado_chin(),
+            "njm" => Self::angami_naga(),
+            "njo" => Self::ao_naga(),
+            "nsm" => Self::sumi_naga(),
+            "nmf" => Self::tangkhul_naga(),
+            "njh" => Self::lotha_naga(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -757,7 +767,8 @@ impl LanguageProfile {
             "tem", "dua", "bas", "bum", "fan", "ebu", "ksb", "seh", "zdj", "mgh", "sbp", "bez",
             "asa", "rof", "jmc", "lag", "lgg", "lun", "tuv", "adh", "alz", "kdi", "lue", "yav",
             "bss", "bfd", "bkm", "swb", "wni", "wlc", "saq", "vun", "rwk", "mgo", "agq", "nnh",
-            "jgo", "ybb", "bbj", "ha", "eo",
+            "jgo", "ybb", "bbj", "kjp", "blk", "rki", "cfm", "tcz", "njm", "njo", "nsm", "nmf",
+            "njh", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -15653,6 +15664,56 @@ impl LanguageProfile {
     /// Ghomálá' (`bbj`): Grassfields Bantu/Niger-Congo in Latin script.
     pub fn ghomala() -> Self {
         Self::medefaidrin()
+    }
+
+    /// Pwo Eastern Karen (`kjp`): Karenic/Sino-Tibetan SVO in Latin script.
+    pub fn pwo_eastern_karen() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Pa'o Karen (`blk`): Karenic/Sino-Tibetan SVO in Latin script.
+    pub fn pao_karen() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Rakhine (`rki`): Lolo-Burmese/Sino-Tibetan SOV in Latin script.
+    pub fn rakhine() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Falam Chin (`cfm`): Kuki-Chin/Sino-Tibetan SOV in Latin script.
+    pub fn falam_chin() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Thado Chin (`tcz`): Kuki-Chin/Sino-Tibetan SOV in Latin script.
+    pub fn thado_chin() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Angami Naga (`njm`): Angami-Pochuri/Sino-Tibetan SOV in Latin script.
+    pub fn angami_naga() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Ao Naga (`njo`): Ao/Sino-Tibetan SOV in Latin script.
+    pub fn ao_naga() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Sumi Naga (`nsm`): Angami-Pochuri/Sino-Tibetan SOV in Latin script.
+    pub fn sumi_naga() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Tangkhul Naga (`nmf`): Tangkhulic/Sino-Tibetan SOV in Latin script.
+    pub fn tangkhul_naga() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Lotha Naga (`njh`): Ao/Sino-Tibetan SOV in Latin script.
+    pub fn lotha_naga() -> Self {
+        Self::old_hungarian()
     }
 }
 

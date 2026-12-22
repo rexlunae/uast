@@ -9060,6 +9060,52 @@ impl<'a> Chunker<'a> {
                     nodes.clone_from_slice(&saved_nodes);
                 }
             }
+            // Pre-predicate prepositional nominal modifier (`Nmod`):
+            // e.g. `The book on the table is red.`, `Книга на столе красная.`,
+            // `Das Buch auf dem Tisch ist rot.`, `Le livre sur la table est
+            // rouge.`, `El libro sobre la mesa es rojo.`, `La libro sur la
+            // tablo estas ruĝa.`. Guarded to `!after_predicate` (avoiding
+            // silent resolution of post-verbal PP-attachment ambiguity) and
+            // requiring a predicate token (`Verb`, `Aux`, or `Adj`) later in
+            // the clause so bare Russian locative predicates (`Книга на столе.`)
+            // remain locative predicates rather than `Nmod`.
+            if !after_predicate
+                && self.follows_its_head(UniversalRelation::Nmod)
+                && let Some(adp_word) = words.get(*at)
+                && adp_word.upos == UPos::Adp
+                && !self.has_lexicon_concept(adp_word, "uast:of")
+                && !self.has_lexicon_concept(adp_word, "uast:than")
+                && !self.has_lexicon_concept(adp_word, "uast:as_standard")
+                && !self.has_lexicon_concept(adp_word, "uast:by_agent")
+                && words.get(*at + 1).is_some_and(|next| {
+                    matches!(
+                        next.upos,
+                        UPos::Det | UPos::Num | UPos::Adj | UPos::Noun | UPos::Propn | UPos::Pron
+                    )
+                })
+            {
+                let saved_at = *at;
+                let saved_nodes = nodes.to_vec();
+                let adp_idx = *at;
+                *at += 1;
+                if let Ok(pp_np) = self.noun_phrase_inner(
+                    words,
+                    nodes,
+                    at,
+                    language,
+                    stop_before_predicative_adj,
+                    after_predicate,
+                ) && words[*at..]
+                    .iter()
+                    .any(|w| matches!(w.upos, UPos::Verb | UPos::Aux | UPos::Adj))
+                {
+                    self.attach(nodes, adp_idx, pp_np, UniversalRelation::Case);
+                    self.attach(nodes, pp_np, noun, UniversalRelation::Nmod);
+                    continue;
+                }
+                *at = saved_at;
+                nodes.clone_from_slice(&saved_nodes);
+            }
             break;
         }
 
@@ -12315,7 +12361,13 @@ impl<'a> Chunker<'a> {
         // auxiliaries attach as `aux`.
         let predicate = words
             .iter()
-            .rposition(|word| matches!(word.upos, UPos::Verb | UPos::Aux))
+            .enumerate()
+            .rposition(|(idx, word)| {
+                matches!(word.upos, UPos::Verb | UPos::Aux)
+                    && !(is_ja
+                        && word.form == "で"
+                        && !words.get(idx + 1).is_some_and(|next| next.lemma == "ある"))
+            })
             .or_else(|| {
                 let mut end = words.len();
                 while end > 0 && matches!(words[end - 1].upos, UPos::Part | UPos::Adp) {
@@ -12495,36 +12547,74 @@ impl<'a> Chunker<'a> {
                 focus_also: false,
             };
             // A の glues its phrase to the noun that follows it: 日本の活火山 is
-            // one phrase, the possessor 日本 said as a `case` of 活火山. Only の
-            // glues: が, を and に name a role, so they end a phrase -- 富士山が
-            // 日本に is a subject and a place, and treating が as a linker would
-            // read it as one and leave the に unread. After gluing, fall through
-            // so any role particle on the glued head (`子供の犬が走る`) is still
-            // read onto `phrase`.
-            while at < content_end
-                && let Some(marker) = markers.iter().find(|marker| {
-                    marker.particle == words[at].form
-                        && marker.own == UniversalRelation::Case
-                        && marker.relation == Some(UniversalRelation::Nmod)
-                })
-                && self.starts_noun_phrase(&words, at + 1)
-            {
-                let particle = at;
-                at += 1;
-                let head = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
-                if is_ja && words[particle].form == "の" {
-                    nodes[particle].upos = UPos::Adp;
-                    nodes[particle].lemma = Some("の".to_string());
-                    nodes[particle].features.clear();
-                    nodes[particle].concept = Some("uast:of".parse().expect("uast:of"));
+            // one phrase, the possessor 日本 said as a `case` of 活火山. Compound
+            // Japanese adnominal particles (`での` = `in`, `からの` = `from`,
+            // `との` = `with`, `への` = `to`) similarly glue a pre-nominal
+            // modifier (`森での静けさ`, `友達からの手紙`, `犬との子供`) as `Nmod`
+            // with `Fixed` `の` attached to the primary `Case` postposition.
+            loop {
+                if at < content_end
+                    && let Some(marker) = markers.iter().find(|marker| {
+                        marker.particle == words[at].form
+                            && marker.own == UniversalRelation::Case
+                            && marker.relation == Some(UniversalRelation::Nmod)
+                    })
+                    && self.starts_noun_phrase(&words, at + 1)
+                {
+                    let particle = at;
+                    at += 1;
+                    let head = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
+                    if is_ja && words[particle].form == "の" {
+                        nodes[particle].upos = UPos::Adp;
+                        nodes[particle].lemma = Some("の".to_string());
+                        nodes[particle].features.clear();
+                        nodes[particle].concept = Some("uast:of".parse().expect("uast:of"));
+                    }
+                    self.attach(&mut nodes, particle, phrase.noun, marker.own);
+                    self.attach(&mut nodes, phrase.noun, head, UniversalRelation::Nmod);
+                    phrase = Phrase {
+                        noun: head,
+                        marker: None,
+                        focus_also: false,
+                    };
+                    continue;
                 }
-                self.attach(&mut nodes, particle, phrase.noun, marker.own);
-                self.attach(&mut nodes, phrase.noun, head, UniversalRelation::Nmod);
-                phrase = Phrase {
-                    noun: head,
-                    marker: None,
-                    focus_also: false,
-                };
+                if is_ja
+                    && at + 1 < content_end
+                    && matches!(words[at].form.as_str(), "で" | "から" | "と" | "へ")
+                    && words[at + 1].form == "の"
+                    && self.starts_noun_phrase(&words, at + 2)
+                {
+                    let particle = at;
+                    let no_linker = at + 1;
+                    let concept_id = match words[particle].form.as_str() {
+                        "で" => "uast:in",
+                        "から" => "uast:from",
+                        "と" => "uast:with",
+                        "へ" => "uast:to",
+                        _ => unreachable!(),
+                    };
+                    at += 2;
+                    let head = self.noun_phrase(&words, &mut nodes, &mut at, language)?;
+                    nodes[particle].upos = UPos::Adp;
+                    nodes[particle].lemma = Some(words[particle].form.clone());
+                    nodes[particle].features.clear();
+                    nodes[particle].concept = Some(concept_id.parse().expect("valid concept"));
+                    nodes[no_linker].upos = UPos::Adp;
+                    nodes[no_linker].lemma = Some("の".to_string());
+                    nodes[no_linker].features.clear();
+                    nodes[no_linker].concept = None;
+                    self.attach(&mut nodes, particle, phrase.noun, UniversalRelation::Case);
+                    self.attach(&mut nodes, no_linker, phrase.noun, UniversalRelation::Case);
+                    self.attach(&mut nodes, phrase.noun, head, UniversalRelation::Nmod);
+                    phrase = Phrase {
+                        noun: head,
+                        marker: None,
+                        focus_also: false,
+                    };
+                    continue;
+                }
+                break;
             }
             let coordinates = at + 1 < content_end
                 && markers.iter().any(|marker| {
