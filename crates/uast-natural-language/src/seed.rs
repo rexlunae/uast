@@ -6464,23 +6464,23 @@ impl Catalog {
                             ("видят", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             (
                                 "увижу",
-                                &["Aspect=Perf", "Number=Sing", "Person=1", "Tense=Pres"],
+                                &["Aspect=Perf", "Number=Sing", "Person=1", "Tense=Fut"],
                             ),
                             (
                                 "увидишь",
-                                &["Aspect=Perf", "Number=Sing", "Person=2", "Tense=Pres"],
+                                &["Aspect=Perf", "Number=Sing", "Person=2", "Tense=Fut"],
                             ),
                             (
                                 "увидит",
-                                &["Aspect=Perf", "Number=Sing", "Person=3", "Tense=Pres"],
+                                &["Aspect=Perf", "Number=Sing", "Person=3", "Tense=Fut"],
                             ),
                             (
                                 "увидим",
-                                &["Aspect=Perf", "Number=Plur", "Person=1", "Tense=Pres"],
+                                &["Aspect=Perf", "Number=Plur", "Person=1", "Tense=Fut"],
                             ),
                             (
                                 "увидят",
-                                &["Aspect=Perf", "Number=Plur", "Person=3", "Tense=Pres"],
+                                &["Aspect=Perf", "Number=Plur", "Person=3", "Tense=Fut"],
                             ),
                             ("видел", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
                             ("видела", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
@@ -6603,23 +6603,23 @@ impl Catalog {
                             ("читают", &["Number=Plur", "Person=3", "Tense=Pres"]),
                             (
                                 "прочитаю",
-                                &["Aspect=Perf", "Number=Sing", "Person=1", "Tense=Pres"],
+                                &["Aspect=Perf", "Number=Sing", "Person=1", "Tense=Fut"],
                             ),
                             (
                                 "прочитаешь",
-                                &["Aspect=Perf", "Number=Sing", "Person=2", "Tense=Pres"],
+                                &["Aspect=Perf", "Number=Sing", "Person=2", "Tense=Fut"],
                             ),
                             (
                                 "прочитает",
-                                &["Aspect=Perf", "Number=Sing", "Person=3", "Tense=Pres"],
+                                &["Aspect=Perf", "Number=Sing", "Person=3", "Tense=Fut"],
                             ),
                             (
                                 "прочитаем",
-                                &["Aspect=Perf", "Number=Plur", "Person=1", "Tense=Pres"],
+                                &["Aspect=Perf", "Number=Plur", "Person=1", "Tense=Fut"],
                             ),
                             (
                                 "прочитают",
-                                &["Aspect=Perf", "Number=Plur", "Person=3", "Tense=Pres"],
+                                &["Aspect=Perf", "Number=Plur", "Person=3", "Tense=Fut"],
                             ),
                             ("читал", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
                             ("читала", &["Gender=Fem", "Number=Sing", "Tense=Past"]),

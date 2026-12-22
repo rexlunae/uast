@@ -1068,9 +1068,18 @@ impl Translator {
                                     .iter()
                                     .any(|inf| inf.features.contains(&fut_feature))
                         });
+                let source_is_perf = head_word
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF));
                 let lexeme_has_synth_fut = |lex: &uast_core::Lexeme| {
                     lex.inflections.iter().any(|inf| {
+                        let inf_is_perf = inf
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF));
                         inf.features.contains(&fut_feature)
+                            && (!inf_is_perf || source_is_perf)
                             && subj_person.as_ref().is_none_or(|p| {
                                 !target.inflects.contains(&FeatureName::PERSON)
                                     || !inf.features.iter().any(|f| f.name == FeatureName::PERSON)
@@ -1645,23 +1654,40 @@ impl Translator {
                     if let Some(head_idx) = word.head
                         && out.words[head_idx].relation.relation == UniversalRelation::Advcl
                         && out.words[head_idx].upos == UPos::Verb
-                        && !out.words[head_idx]
-                            .features
-                            .iter()
-                            .any(|f| f.has(&FeatureName::TENSE, &FeatureValue::PAST))
                     {
                         ru_until_perf_heads.push(head_idx);
                     }
                 }
             }
-            // Russian grammatically requires perfective non-past aspect inside
-            // `пока ... не` (`пока собака не увидит дом`); strip that
+            // Russian grammatically requires perfective aspect inside
+            // `пока ... не` (`пока собака не увидит дом` = non-past endpoint,
+            // `пока собака не увидела дом` = past endpoint). Strip that
             // construction-required `Aspect=Perf` when lowering out of Russian
-            // so non-Slavic targets realize plain present (`until the dog sees`).
+            // so past endpoints stay simple past (`until the dog saw`, not
+            // `has seen`) and perfective-future non-past endpoints shift back
+            // to plain present (`until the dog sees`, not `will see`).
+            let pres_feature = Feature::new(FeatureName::TENSE, FeatureValue::PRES);
             for head_idx in ru_until_perf_heads {
                 out.words[head_idx]
                     .features
                     .retain(|f| !f.has(&FeatureName::ASPECT, &FeatureValue::PERF));
+                if out.words[head_idx]
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::TENSE, &FeatureValue::FUT))
+                {
+                    out.words[head_idx]
+                        .features
+                        .retain(|f| !f.has(&FeatureName::TENSE, &FeatureValue::FUT));
+                    if !out.words[head_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.name == FeatureName::TENSE)
+                    {
+                        out.words[head_idx].features.push(pres_feature.clone());
+                    }
+                    source_future_origins.remove(&head_idx);
+                }
             }
         }
         if to_base != "es" {
@@ -1717,6 +1743,21 @@ impl Translator {
                     }))
             {
                 source_perf_origins.insert(idx);
+            }
+        }
+        // Standalone Russian perfective future (`Собака увидит дом.` =
+        // `Aspect=Perf, Tense=Fut`) crosses into non-Slavic targets via its
+        // future tense (`Dog will see house.`) rather than failing as a
+        // Japanese-style nonpast completive.
+        if from_base == "ru" && to_base != "ru" && !target.inflects.contains(&FeatureName::ASPECT) {
+            for word in &mut out.words {
+                if word.upos == UPos::Verb
+                    && word.features.contains(&aspect_perf_feature)
+                    && word.features.contains(&fut_feature)
+                {
+                    word.features
+                        .retain(|f| !f.has(&FeatureName::ASPECT, &FeatureValue::PERF));
+                }
             }
         }
         // Nonpast completive (`Aspect=Perf` without `Tense=Past` and without a
@@ -4673,6 +4714,22 @@ impl Translator {
                 {
                     out.words[head_idx].features.push(perf_feature.clone());
                 }
+                if !out.words[head_idx]
+                    .features
+                    .iter()
+                    .any(|f| f.has(&FeatureName::TENSE, &FeatureValue::PAST))
+                {
+                    out.words[head_idx]
+                        .features
+                        .retain(|f| !f.has(&FeatureName::TENSE, &FeatureValue::PRES));
+                    if !out.words[head_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::TENSE, &FeatureValue::FUT))
+                    {
+                        out.words[head_idx].features.push(fut_feature.clone());
+                    }
+                }
                 out.words.push(SyntacticWord {
                     form: "не".to_string(),
                     lemma: Some("не".to_string()),
@@ -4734,7 +4791,18 @@ impl Translator {
                                 dep.relation.relation,
                                 UniversalRelation::Aux | UniversalRelation::Cop
                             )
-                            && has_prospective_feature(dep)
+                            && (has_prospective_feature(dep)
+                                || dep.concept.as_ref().is_some_and(|c| {
+                                    matches!(
+                                        c.as_str(),
+                                        "uast:must_modal"
+                                            | "uast:prohibit_modal"
+                                            | "uast:may_modal"
+                                            | "uast:want"
+                                            | "uast:must"
+                                            | "uast:need"
+                                    )
+                                }))
                     });
                 if matrix_is_prospective {
                     return Err(LanguageError::new(
@@ -5281,8 +5349,17 @@ impl Translator {
                         out.words[head_idx].concept.as_ref(),
                     )
                     .is_some_and(|entry| {
+                        let head_is_perf = out.words[head_idx]
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF));
                         entry.inflections.iter().any(|inf| {
+                            let inf_is_perf = inf
+                                .features
+                                .iter()
+                                .any(|f| f.has(&FeatureName::ASPECT, &FeatureValue::PERF));
                             inf.features.contains(&fut_feature)
+                                && (!inf_is_perf || head_is_perf)
                                 && subj_person.as_ref().is_none_or(|p| {
                                     !target.inflects.contains(&FeatureName::PERSON)
                                         || !inf

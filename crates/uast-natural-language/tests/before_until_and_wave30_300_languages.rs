@@ -166,6 +166,64 @@ fn temporal_before_and_until_with_russian_poka_ne_transfer_across_languages() {
         realized_hop_en.text,
         "Child reads book until dog sees house."
     );
+    // Past-tense recorded multi-hop EN -> RU -> EN preserves simple past
+    // (`until dog saw house`), rather than turning into present perfect (`has seen`).
+    let en_past_until =
+        SentenceAnalysis::read("The child read the book until the dog saw the house.", &en)
+            .expect("reads past English until");
+    let hop_ru_past = Translator::new()
+        .with_source_lexicon(&en_cat)
+        .with_lexicon(&ru_cat)
+        .in_profile(&en, en_prof.clone())
+        .in_profile(&ru, LanguageProfile::russian())
+        .translate_recorded(&en_past_until.analysis, &en, &ru)
+        .expect("en->ru past until recorded hop");
+    let realized_ru_past = Realizer::new(&ru_cat)
+        .realize(&hop_ru_past.analysis, &ru, &LanguageProfile::russian())
+        .expect("realizes en->ru past until");
+    assert_eq!(
+        realized_ru_past.text,
+        "Ребёнок читал книгу, пока собака не увидела дом."
+    );
+    let hop_en_past = Translator::new()
+        .with_source_lexicon(&ru_cat)
+        .with_lexicon(&en_cat)
+        .in_profile(&ru, LanguageProfile::russian())
+        .in_profile(&en, en_prof.clone())
+        .translate_recorded(&hop_ru_past.analysis, &ru, &en)
+        .expect("ru->en past until recorded hop");
+    let realized_hop_en_past = Realizer::new(&en_cat)
+        .realize(&hop_en_past.analysis, &en, &en_prof)
+        .expect("realizes en->ru->en past until hop");
+    assert_eq!(
+        realized_hop_en_past.text,
+        "Child read book until dog saw house."
+    );
+    // Standalone Russian perfective future (`Собака увидит дом.`, `Tense=Fut,
+    // Aspect=Perf`) translates cleanly as future across targets without
+    // collapsing into a nonpast completive error.
+    let ru_perf_fut = SentenceAnalysis::read("Собака увидит дом.", &ru)
+        .expect("reads standalone Russian perfective future");
+    assert_eq!(
+        ru_perf_fut.realize(&ru, &en, &[]).expect("ru perf fut->en"),
+        "Dog will see house."
+    );
+    assert_eq!(
+        ru_perf_fut.realize(&ru, &de, &[]).expect("ru perf fut->de"),
+        "Hund wird Haus sehen."
+    );
+    assert_eq!(
+        ru_perf_fut.realize(&ru, &fr, &[]).expect("ru perf fut->fr"),
+        "Chien verra maison."
+    );
+    assert_eq!(
+        ru_perf_fut.realize(&ru, &es, &[]).expect("ru perf fut->es"),
+        "Perro verá casa."
+    );
+    assert_eq!(
+        ru_perf_fut.realize(&ru, &eo, &[]).expect("ru perf fut->eo"),
+        "Hundo vidos domon."
+    );
     assert_eq!(
         en_until.realize(&en, &de, &[]).expect("en->de until"),
         "Das Kind liest das Buch, bis der Hund das Haus sieht."
@@ -198,6 +256,15 @@ fn temporal_before_and_until_with_russian_poka_ne_transfer_across_languages() {
     assert!(
         en_fut_until.realize(&en, &es, &[]).is_err(),
         "Spanish future + `hasta que` requires subjunctive and must refuse honestly"
+    );
+    let en_must_until = SentenceAnalysis::read(
+        "The child must read the book until the dog sees the house.",
+        &en,
+    )
+    .expect("reads obligation modal until");
+    assert!(
+        en_must_until.realize(&en, &es, &[]).is_err(),
+        "Spanish obligation modal + `hasta que` requires subjunctive and must refuse honestly"
     );
 
     // 3. One Russian perfective `пока ... не` analysis lowers to EN `until`,
