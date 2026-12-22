@@ -4965,8 +4965,13 @@ impl<'a> Chunker<'a> {
                     let has_obj = nodes.iter().any(|dep| {
                         dep.head == Some(inner) && dep.relation.relation == UniversalRelation::Obj
                     });
+                    let inner_is_passive = nodes[inner]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::VOICE, &FeatureValue::PASS));
                     (nodes[inner].upos == UPos::Verb
                         && !has_obj
+                        && (!inner_is_passive || is_ditransitive_verb(&words[inner]))
                         && self.valency_of(&words[inner], language) == Some(true))
                     .then_some(inner)
                 } else {
@@ -4981,6 +4986,17 @@ impl<'a> Chunker<'a> {
             } else {
                 root
             };
+            if nodes[target]
+                .features
+                .iter()
+                .any(|f| f.has(&FeatureName::VOICE, &FeatureValue::PASS))
+                && !is_ditransitive_verb(&words[target])
+            {
+                return Err(LanguageError::new(format!(
+                    "passive verb {:?} cannot govern fronted direct object {:?}",
+                    words[target].form, words[wh_obj].form
+                )));
+            }
             if nodes.iter().any(|dep| {
                 dep.head == Some(target) && dep.relation.relation == UniversalRelation::Obj
             }) {

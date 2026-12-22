@@ -576,6 +576,17 @@ impl Linearization {
     }
 
     /// Writes the subtree at `at` into `out`, before-dependents first.
+    fn fronts_wh(&self, relation: UniversalRelation) -> bool {
+        self.rules.iter().any(|rule| {
+            rule.side == Side::Before
+                && rule.relation == relation
+                && rule
+                    .when
+                    .iter()
+                    .any(|f| f.has(&FeatureName::PRON_TYPE, &FeatureValue::INT))
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn emit(
         &self,
@@ -649,35 +660,73 @@ impl Linearization {
             .flatten();
         let is_v2_aux_clause =
             (root || is_direct_quote || is_coordinated_main) && finite_aux_kid.is_some();
-        let is_interrogative = word.features.iter().any(|feature| {
-            feature.name == FeatureName::MOOD
-                && feature.values.iter().any(|value| value.as_str() == "Int")
+        let is_interrogative = word
+            .features
+            .iter()
+            .any(|feature| feature.has(&FeatureName::MOOD, &FeatureValue::INT));
+        let has_question_mark = kids.iter().any(|&kid| {
+            analysis.words[kid].upos == UPos::Punct
+                && matches!(analysis.words[kid].form.as_str(), "?" | "？" | "؟")
         });
+        let is_question_clause = is_interrogative || has_question_mark;
         let pre_has_wh_opener = pre_constituents.first().is_some_and(|&kid| {
             subtree_has_feature(analysis, children, kid, &FeatureName::PRON_TYPE, "Int")
         });
         // Long-distance `wh`-extraction out of an infinitival `Xcomp` (`Who does
         // the dog want to help?`, `The child knows who the dog wants to help.`,
         // `Das Kind weiß, wem der Hund helfen will.`, `Ребёнок знает, кому
-        // собака хочет помогать.`): when a `wh`-fronting language places an
-        // interrogative dependent before its `Xcomp` verb, lift it to the front
-        // of the enclosing control clause.
+        // собака хочет помогать.`) or out of a marked finite `Ccomp` inside an
+        // interrogative matrix clause (`Who do you know that the dog sees?`,
+        // `Wen weißt du, dass der Hund sieht?`): when a `wh`-fronting language
+        // places an interrogative dependent before its embedded verb, lift it
+        // to the front of the enclosing clause while leaving genuine indirect
+        // questions (`Do you know who the dog sees?`, `The child knows who the
+        // dog sees.`) inside their complement.
         let extracted_wh = (!has_mark && !pre_has_wh_opener)
             .then(|| {
                 kids.iter().find_map(|&kid| {
-                    if analysis.words[kid].relation.relation != UniversalRelation::Xcomp {
-                        return None;
+                    let kid_rel = analysis.words[kid].relation.relation;
+                    if kid_rel == UniversalRelation::Xcomp {
+                        return children[kid].iter().copied().find(|&xkid| {
+                            keys[xkid].0 == Side::Before
+                                && subtree_has_feature(
+                                    analysis,
+                                    children,
+                                    xkid,
+                                    &FeatureName::PRON_TYPE,
+                                    "Int",
+                                )
+                        });
                     }
-                    children[kid].iter().copied().find(|&xkid| {
-                        keys[xkid].0 == Side::Before
-                            && subtree_has_feature(
-                                analysis,
-                                children,
-                                xkid,
-                                &FeatureName::PRON_TYPE,
-                                "Int",
-                            )
-                    })
+                    if kid_rel == UniversalRelation::Ccomp
+                        && is_question_clause
+                        && children[kid].iter().any(|&ckid| {
+                            analysis.words[ckid].relation.relation == UniversalRelation::Mark
+                        })
+                    {
+                        let mut search_roots = vec![kid];
+                        if let Some(inner_xcomp) = children[kid].iter().copied().find(|&ckid| {
+                            analysis.words[ckid].relation.relation == UniversalRelation::Xcomp
+                        }) {
+                            search_roots.push(inner_xcomp);
+                        }
+                        for search_root in search_roots {
+                            if let Some(wh) = children[search_root].iter().copied().find(|&xkid| {
+                                keys[xkid].0 == Side::Before
+                                    && self.fronts_wh(analysis.words[xkid].relation.relation)
+                                    && subtree_has_feature(
+                                        analysis,
+                                        children,
+                                        xkid,
+                                        &FeatureName::PRON_TYPE,
+                                        "Int",
+                                    )
+                            }) {
+                                return Some(wh);
+                            }
+                        }
+                    }
+                    None
                 })
             })
             .flatten();

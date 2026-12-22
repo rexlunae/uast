@@ -187,9 +187,56 @@ fn french_quest_ce_qui_and_quest_ce_que_unify_six_language_what_questions() {
         Some(voit_idx),
         "`qui` must attach to embedded `voit`, not matrix `sais`"
     );
+    assert_eq!(
+        long_dist.realize(&fr, &en, &[]).expect("fr->en long-dist"),
+        "Who do you know that the dog sees?"
+    );
+    assert_eq!(
+        long_dist.realize(&fr, &de, &[]).expect("fr->de long-dist"),
+        "Wen weißt du, dass der Hund sieht?"
+    );
+    assert_eq!(
+        long_dist.realize(&fr, &ru, &[]).expect("fr->ru long-dist"),
+        "Кого ты знаешь, что собака видит?"
+    );
+    assert_eq!(
+        long_dist.realize(&fr, &fr, &[]).expect("fr->fr long-dist"),
+        "Qui tu sais que le chien voit?"
+    );
+    let long_dist_child = SentenceAnalysis::read("Qui l'enfant sait que le chien voit?", &fr)
+        .expect("reads long-distance French wh-object extraction with nominal subject");
+    assert_eq!(
+        long_dist_child
+            .realize(&fr, &en, &[])
+            .expect("fr->en child long-dist"),
+        "Who does the child know that the dog sees?"
+    );
+    assert_eq!(
+        long_dist_child
+            .realize(&fr, &eo, &[])
+            .expect("fr->eo child long-dist"),
+        "Kiun la infano scias ke la hundo vidas?"
+    );
+    // Genuine indirect questions inside matrix questions must keep the wh-word in the complement.
+    assert_eq!(
+        translate_one("en", "en", "Does the child know who the dog sees?"),
+        "Does the child know who the dog sees?"
+    );
+    assert_eq!(
+        translate_one("en", "de", "Does the child know who the dog sees?"),
+        "Weiß das Kind, wen der Hund sieht?"
+    );
+    assert_eq!(
+        translate_one("en", "ru", "Does the child know who the dog sees?"),
+        "Ребёнок знает, кого собака видит?"
+    );
     assert!(
         SentenceAnalysis::read("Qui tu sais que le chien voit la maison?", &fr).is_err(),
         "long-distance `qui` must refuse when embedded `voit` already has an explicit object"
+    );
+    assert!(
+        SentenceAnalysis::read("Qui tu sais que le chien est vu?", &fr).is_err(),
+        "long-distance `qui` must refuse when embedded passive `est vu` has no direct-object slot"
     );
     assert_eq!(
         translate_one("fr", "en", "Qu'est-ce que le chien veut voir?"),

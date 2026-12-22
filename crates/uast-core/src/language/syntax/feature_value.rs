@@ -18,8 +18,12 @@ impl FeatureValue {
     pub const YES: Self = Self::known("Yes");
     /// `Polarity=Neg`: negative polarity.
     pub const NEG: Self = Self::known("Neg");
+    /// `PronType=Int` / `Mood=Int`: interrogative.
+    pub const INT: Self = Self::known("Int");
     /// `PronType=Rel`: a relative pronoun or determiner.
     pub const REL: Self = Self::known("Rel");
+    /// `Voice=Pass`: passive voice.
+    pub const PASS: Self = Self::known("Pass");
     /// `Number=Sing`: singular.
     pub const SING: Self = Self::known("Sing");
     /// `Number=Plur`: plural.
@@ -63,7 +67,9 @@ impl FeatureValue {
     pub const KNOWN: &'static [Self] = &[
         Self::YES,
         Self::NEG,
+        Self::INT,
         Self::REL,
+        Self::PASS,
         Self::SING,
         Self::PLUR,
         Self::DUAL,

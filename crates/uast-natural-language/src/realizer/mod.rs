@@ -928,7 +928,7 @@ impl<'a> Realizer<'a> {
             if marked_advcls.is_empty() {
                 Vec::new()
             } else {
-                (0..analysis.words.len())
+                let mut owners: Vec<Option<usize>> = (0..analysis.words.len())
                     .map(|idx| {
                         let mut curr = Some(idx);
                         while let Some(node) = curr {
@@ -939,7 +939,35 @@ impl<'a> Realizer<'a> {
                         }
                         None
                     })
-                    .collect()
+                    .collect();
+                // An interrogative word extracted out of a marked `Ccomp` into
+                // the matrix clause (`Wen weißt du, dass der Hund sieht?`,
+                // `Кого ты знаешь, что собака видит?`) sits linearly before
+                // the complement's `Mark` (`dass`/`что`), so it belongs to the
+                // enclosing clause surface span rather than triggering a comma
+                // right after the fronted wh-word.
+                for &clause_idx in &marked_advcls {
+                    if analysis.words[clause_idx].relation.relation != UniversalRelation::Ccomp {
+                        continue;
+                    }
+                    let mark_pos = order.iter().position(|&tok| {
+                        analysis.words[tok].head == Some(clause_idx)
+                            && analysis.words[tok].relation.relation == UniversalRelation::Mark
+                    });
+                    if let Some(mark_pos) = mark_pos {
+                        for pos in 0..mark_pos {
+                            let tok = order[pos];
+                            if owners[tok] == Some(clause_idx)
+                                && order[pos + 1..mark_pos]
+                                    .iter()
+                                    .any(|&between| owners[between] != Some(clause_idx))
+                            {
+                                owners[tok] = None;
+                            }
+                        }
+                    }
+                }
+                owners
             }
         };
         while at < emit_len {
