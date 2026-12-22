@@ -697,6 +697,10 @@ impl Linearization {
                         && children[kid].iter().any(|&ckid| {
                             analysis.words[ckid].relation.relation == UniversalRelation::Mark
                         })
+                        && !children[kid].iter().any(|&ckid| {
+                            is_opening_quote(&analysis.words[ckid])
+                                || is_closing_quote(&analysis.words[ckid])
+                        })
                     {
                         let mut search_roots = vec![kid];
                         if let Some(inner_xcomp) = children[kid].iter().copied().find(|&ckid| {
@@ -1520,6 +1524,62 @@ mod tests {
             de_forms,
             [
                 "Wie", "schnell", "versucht", "das", "Kind", "zu", "laufen", "?"
+            ]
+        );
+
+        // Direct quotation with a quotative `mark` (`と`) is an extraction island:
+        // an interrogative adverbial inside `「...」` must stay inside the quote.
+        let japanese = Linearization::new(
+            vec![
+                Rule::before(UniversalRelation::Punct, 0).only(&["PunctSide=Ini"]),
+                Rule::after(UniversalRelation::Punct, 3).only(&["PunctSide=Fin"]),
+                Rule::after(UniversalRelation::Punct, 2),
+                Rule::after(UniversalRelation::Mark, 4),
+                Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
+                Rule::before(UniversalRelation::Nsubj, 3),
+                Rule::before(UniversalRelation::Advmod, 9),
+                Rule::before(UniversalRelation::Ccomp, 9),
+                Rule::after(UniversalRelation::Case, 0),
+                Rule::after(UniversalRelation::Discourse, 0),
+            ],
+            Side::Before,
+        );
+        let ja_quote = DependencyAnalysis::from_conllu(
+            "1\t子供\t子供\tNOUN\t_\t_\t10\tnsubj\t_\t_\n\
+             2\tは\tは\tADP\t_\t_\t1\tcase\t_\t_\n\
+             3\t「\t「\tPUNCT\t_\tPunctSide=Ini\t6\tpunct\t_\t_\n\
+             4\tどれほど\tどれほど\tADV\t_\tPronType=Int\t5\tadvmod\t_\t_\n\
+             5\t速く\t速く\tADV\t_\t_\t6\tadvmod\t_\t_\n\
+             6\t走る\t走る\tVERB\t_\tTense=Pres\t10\tccomp\t_\t_\n\
+             7\t？\t？\tPUNCT\t_\t_\t6\tpunct\t_\t_\n\
+             8\t」\t」\tPUNCT\t_\tPunctSide=Fin\t6\tpunct\t_\t_\n\
+             9\tと\tと\tSCONJ\t_\t_\t6\tmark\t_\t_\n\
+             10\t言った\t言う\tVERB\t_\tMood=Int|Tense=Past\t0\troot\t_\t_\n\
+             11\tの\tの\tPART\t_\t_\t10\tdiscourse\t_\t_\n\
+             12\t？\t？\tPUNCT\t_\t_\t10\tpunct\t_\t_\n",
+        )
+        .expect("ja quote analysis");
+        let ja_forms: Vec<&str> = japanese
+            .order(&ja_quote)
+            .expect("orders Japanese direct quote")
+            .into_iter()
+            .map(|i| ja_quote.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            ja_forms,
+            [
+                "子供",
+                "は",
+                "「",
+                "どれほど",
+                "速く",
+                "走る",
+                "？",
+                "」",
+                "と",
+                "言った",
+                "の",
+                "？"
             ]
         );
     }
