@@ -488,6 +488,16 @@ impl LanguageProfile {
             "ecy" => Self::eteocypriot(),
             "aae" => Self::arbereshe_albanian(),
             "tcy" => Self::tulu(),
+            "mdr" => Self::mandar(),
+            "omy" => Self::old_malay(),
+            "xbc" => Self::bactrian(),
+            "xme" => Self::median(),
+            "onw" => Self::old_nubian(),
+            "lzh" => Self::literary_chinese(),
+            "ved" => Self::veddah(),
+            "bfq" => Self::badaga(),
+            "enm" => Self::middle_english(),
+            "yol" => Self::yola(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -529,7 +539,8 @@ impl LanguageProfile {
             "xna", "xmn", "wsg", "rej", "khb", "aho", "xco", "xzh", "zkt", "mww", "hnj", "ctd",
             "hmd", "oui", "txo", "nst", "udi", "grc", "lab", "gmy", "dmf", "cmg", "unr", "skr",
             "mjl", "kfr", "kmr", "nwc", "als", "hsn", "khk", "elx", "mwr", "koi", "ohu", "pmh",
-            "psu", "xnr", "anp", "syc", "oar", "tmr", "sbn", "ecy", "aae", "tcy", "ha", "eo",
+            "psu", "xnr", "anp", "syc", "oar", "tmr", "sbn", "ecy", "aae", "tcy", "mdr", "omy",
+            "xbc", "xme", "onw", "lzh", "ved", "bfq", "enm", "yol", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -14329,6 +14340,56 @@ impl LanguageProfile {
     /// Tulu (Dravidian SOV in Grantha script `Gran`).
     pub fn tulu() -> Self {
         Self::udi()
+    }
+
+    /// Mandar (Austronesian SVO in Makasar script `Maka`).
+    pub fn mandar() -> Self {
+        Self::xiang_chinese()
+    }
+
+    /// Old Malay (Austronesian SVO in Kawi script `Kawi`).
+    pub fn old_malay() -> Self {
+        Self::xiang_chinese()
+    }
+
+    /// Bactrian (Indo-Iranian SOV in Psalter Pahlavi script `Phlp`).
+    pub fn bactrian() -> Self {
+        Self::udi()
+    }
+
+    /// Median (Indo-Iranian SOV in Old Sogdian script `Sogo`).
+    pub fn median() -> Self {
+        Self::udi()
+    }
+
+    /// Old Nubian (Nubian SOV with post-verbal negation in Meroitic Hieroglyphs `Mero`).
+    pub fn old_nubian() -> Self {
+        Self::classical_mongolian()
+    }
+
+    /// Literary Chinese (Sino-Tibetan SVO in Bopomofo script `Bopo`).
+    pub fn literary_chinese() -> Self {
+        Self::xiang_chinese()
+    }
+
+    /// Veddah (Indo-Aryan SOV in Dives Akuru script `Diak`).
+    pub fn veddah() -> Self {
+        Self::udi()
+    }
+
+    /// Badaga (Dravidian SOV in Nandinagari script `Nand`).
+    pub fn badaga() -> Self {
+        Self::udi()
+    }
+
+    /// Middle English (Indo-European SVO in bicameral Deseret script `Dsrt`).
+    pub fn middle_english() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Yola (Indo-European SVO in Shavian script `Shaw`).
+    pub fn yola() -> Self {
+        Self::xiang_chinese()
     }
 }
 

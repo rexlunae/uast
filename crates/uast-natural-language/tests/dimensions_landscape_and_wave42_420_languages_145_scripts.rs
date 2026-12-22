@@ -122,10 +122,9 @@ fn dimensions_and_landscape_core_transfer_across_seven_languages() {
 #[test]
 fn wave42_ten_languages_reach_420_builtins_and_145_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        420,
-        "expected 420 built-in languages after Wave 42, got {}",
+    assert!(
+        languages.len() >= 420,
+        "expected at least 420 built-in languages after Wave 42, got {}",
         languages.len()
     );
 

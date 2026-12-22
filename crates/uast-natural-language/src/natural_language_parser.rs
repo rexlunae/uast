@@ -570,6 +570,7 @@ fn hypothesis_rationale(
                     | WritingSystem::Sundanese
                     | WritingSystem::Kaithi
                     | WritingSystem::Modi
+                    | WritingSystem::Bopomofo
             )
             && !matches!(
                 system,
@@ -656,6 +657,15 @@ fn hypothesis_rationale(
                             | "Cpmn"
                             | "Elba"
                             | "Gran"
+                            | "Maka"
+                            | "Kawi"
+                            | "Phlp"
+                            | "Sogo"
+                            | "Mero"
+                            | "Diak"
+                            | "Nand"
+                            | "Dsrt"
+                            | "Shaw"
                     )
             )
     });

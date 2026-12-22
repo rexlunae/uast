@@ -3152,6 +3152,22 @@ impl<'a> Chunker<'a> {
                     continue;
                 }
             }
+            // German orthography capitalizes all nouns (`Fragen`, `Namen`, `Essen`)
+            // and never capitalizes verbs mid-sentence (`fragen`, `essen`).
+            if language.as_str().split('-').next() == Some("de") {
+                let starts_upper = form.chars().next().is_some_and(char::is_uppercase);
+                let head_starts_upper = lexeme
+                    .headword
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_uppercase);
+                if upos == UPos::Noun && head_starts_upper && !starts_upper {
+                    continue;
+                }
+                if upos == UPos::Verb && !head_starts_upper && starts_upper && !at_sentence_start {
+                    continue;
+                }
+            }
             if readings.iter().any(|word: &Word| {
                 word.upos == upos && (upos != UPos::Pron || word.concept == lexeme_concept)
             }) {
