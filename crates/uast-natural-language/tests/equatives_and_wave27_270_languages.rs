@@ -115,6 +115,33 @@ fn equative_comparisons_transfer_across_six_languages_from_one_analysis() {
         translate_one("ru", "en", "Собака не была такая же большая, как дом."),
         "Dog was not as big as house."
     );
+    // Coordinated Russian equatives enforce case agreement between the equative
+    // modifier (`такие` Nom vs `такими` Ins) and the plural predicate adjective
+    // (`большие` Nom vs `большими` Ins).
+    assert_eq!(
+        translate_one(
+            "ru",
+            "en",
+            "Собака и ребёнок были такими же большими, как дом."
+        ),
+        "Dog and child were as big as house."
+    );
+    assert_eq!(
+        translate_one(
+            "ru",
+            "en",
+            "Собака и ребёнок были такие же большие, как дом."
+        ),
+        "Dog and child were as big as house."
+    );
+    assert!(
+        SentenceAnalysis::read("Собака и ребёнок были такими же большие, как дом.", &ru).is_err(),
+        "coordinated Russian equative must reject instrumental `такими` with nominative `большие`"
+    );
+    assert!(
+        SentenceAnalysis::read("Собака и ребёнок были такие же большими, как дом.", &ru).is_err(),
+        "coordinated Russian equative must reject nominative `такие` with instrumental `большими`"
+    );
     assert_eq!(
         translate_one("de", "en", "Der Hund ist so groß wie das Haus."),
         "The dog is as big as the house."
@@ -503,4 +530,32 @@ fn wave27_ten_languages_reach_270_builtins_and_42_world_scripts() {
             "{code} -> en bare nominal round-trip failed for {nom_sent:?}"
         );
     }
+
+    // Bare nominal predicates with a prenominal adjective on the predicate noun vs.
+    // the subject noun must attach the adjective to the right head, and accusative-only
+    // objects (`баланы`, `паланы`) must not be accepted as bare nominal predicates.
+    assert_eq!(
+        translate_one("crh", "en", "Адам буюк бала."),
+        "Man is big child."
+    );
+    assert_eq!(
+        translate_one("crh", "en", "Буюк адам бала."),
+        "Big man is child."
+    );
+    assert_eq!(
+        translate_one("en", "crh", "The man is a big child."),
+        "Адам буюк бала."
+    );
+    assert!(
+        SentenceAnalysis::read("Адам баланы.", &tag("crh")).is_err(),
+        "Crimean Tatar accusative `баланы` must not be read as a bare nominal predicate"
+    );
+    assert!(
+        SentenceAnalysis::read("Адам эвни.", &tag("crh")).is_err(),
+        "Crimean Tatar accusative `эвни` must not be read as a bare nominal predicate"
+    );
+    assert!(
+        SentenceAnalysis::read("Кижи паланы.", &tag("cjs")).is_err(),
+        "Shor accusative `паланы` must not be read as a bare nominal predicate"
+    );
 }

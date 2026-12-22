@@ -9538,6 +9538,9 @@ impl<'a> Chunker<'a> {
                     && !nodes.iter().any(|dep| {
                         dep.head == Some(target) && dep.relation.relation == UniversalRelation::Aux
                     });
+                let explicit_copula = nodes.iter().any(|word| {
+                    word.head == Some(predicate) && word.relation.relation == UniversalRelation::Cop
+                });
                 let mut matching: Vec<_> = entry
                     .matching_inflections(&words[target].form)
                     .filter(|inf| {
@@ -9565,6 +9568,24 @@ impl<'a> Chunker<'a> {
                     })
                     .map(|inf| inf.features.clone())
                     .collect();
+                if explicit_copula && language.as_str().split('-').next() == Some("ru") {
+                    for reading in &mut matching {
+                        if let Some(case) = reading
+                            .iter_mut()
+                            .find(|feature| feature.name == FeatureName::CASE)
+                        {
+                            case.values.retain(|value| {
+                                *value == FeatureValue::NOM || *value == FeatureValue::INS
+                            });
+                        }
+                    }
+                    matching.retain(|reading| {
+                        reading
+                            .iter()
+                            .find(|feature| feature.name == FeatureName::CASE)
+                            .is_none_or(|case| !case.values.is_empty())
+                    });
+                }
                 let has_surface_entries = entry
                     .matching_inflections(&words[target].form)
                     .next()
@@ -9574,6 +9595,64 @@ impl<'a> Chunker<'a> {
                         "predicate {:?} does not agree in {expected_number} with coordinated subject",
                         words[target].form
                     )));
+                }
+                let pred_cases: Vec<Feature> = matching
+                    .iter()
+                    .filter_map(|r| r.iter().find(|f| f.name == FeatureName::CASE).cloned())
+                    .collect();
+                // Agreeing equative modifiers on coordinated-subject predicate
+                // adjectives (e.g. Russian `Собака и ребёнок были такими же большими, как дом.`)
+                // must agree in Number with the coordinated subject and in Case
+                // with the predicate adjective.
+                if nodes[target].upos == UPos::Adj {
+                    for dep_idx in 0..nodes.len() {
+                        let is_agreeing_eq = nodes[dep_idx].head == Some(target)
+                            && nodes[dep_idx].relation.relation == UniversalRelation::Advmod
+                            && nodes[dep_idx]
+                                .features
+                                .iter()
+                                .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::EQU));
+                        if !is_agreeing_eq {
+                            continue;
+                        }
+                        if let Some(eq_entry) =
+                            self.catalog.lexicon.get(words[dep_idx].lexeme_index)
+                            && eq_entry.inflections.iter().any(|inf| {
+                                inf.features.iter().any(|f| {
+                                    f.name == FeatureName::GENDER || f.name == FeatureName::NUMBER
+                                })
+                            })
+                        {
+                            let mut eq_readings: Vec<Vec<Feature>> = eq_entry
+                                .matching_inflections(&words[dep_idx].form)
+                                .map(|inf| inf.features.clone())
+                                .collect();
+                            eq_readings.retain(|reading| {
+                                reading
+                                    .iter()
+                                    .find(|f| f.name == FeatureName::NUMBER)
+                                    .is_none_or(|num| num.covers(&expected_number))
+                            });
+                            if !pred_cases.is_empty() {
+                                eq_readings.retain(|reading| {
+                                    reading
+                                        .iter()
+                                        .find(|f| f.name == FeatureName::CASE)
+                                        .is_none_or(|c| {
+                                            pred_cases.iter().any(|pc| pc.intersection(c).is_some())
+                                        })
+                                });
+                            }
+                            if eq_readings.is_empty() {
+                                return Err(LanguageError::new(
+                                    "equative modifier does not match the predicate adjective's case or number",
+                                ));
+                            }
+                            if let Some(eq_best) = eq_readings.into_iter().next() {
+                                nodes[dep_idx].features = eq_best;
+                            }
+                        }
+                    }
                 }
                 if let Some(best) = matching
                     .drain(..)
@@ -9994,7 +10073,8 @@ impl<'a> Chunker<'a> {
                 .iter()
                 .any(|w| w.upos == UPos::Aux);
         let mut predicate_post_amods: Vec<usize> = Vec::new();
-        let root = match words[tail - 1].upos {
+        let mut nominal_predicate = false;
+        let mut root = match words[tail - 1].upos {
             UPos::Verb => {
                 tail -= 1;
                 tail
@@ -10031,8 +10111,12 @@ impl<'a> Chunker<'a> {
                             .iter()
                             .any(|w| matches!(w.upos, UPos::Noun | UPos::Propn | UPos::Pron))) =>
             {
-                tail -= 1;
-                tail
+                // Keep the final predicate noun inside `0..tail` while parsing
+                // noun phrases so prenominal modifiers of the predicate noun
+                // (e.g. Crimean Tatar `Адам кучюк бала.` = "The man is a small
+                // child.") attach to the predicate noun rather than the subject.
+                nominal_predicate = true;
+                tail - 1
             }
             _ => {
                 return Err(LanguageError::new(format!(
@@ -10045,7 +10129,8 @@ impl<'a> Chunker<'a> {
         // 4. Optional pre-predicate negation/adverbial modifiers (e.g. Hindi
         //    `नहीं` before a lexical verb: `कुत्ता घर नहीं देखता है।`).
         let mut pre_pred_mods: Vec<usize> = Vec::new();
-        while tail > 0
+        while !nominal_predicate
+            && tail > 0
             && (words[tail - 1].upos == UPos::Part
                 && words[tail - 1]
                     .features
@@ -10060,6 +10145,7 @@ impl<'a> Chunker<'a> {
         //    from `0..tail`.
         let mut at = 0usize;
         let mut leading_mods: Vec<usize> = Vec::new();
+        let mut pre_pred_cops: Vec<usize> = Vec::new();
         let mut core_nps: Vec<usize> = Vec::new();
         let mut obliques: Vec<usize> = Vec::new();
         while at < tail {
@@ -10096,16 +10182,55 @@ impl<'a> Chunker<'a> {
             }
             if words[at].upos == UPos::Aux
                 && !self.follows_its_head(UniversalRelation::Cop)
-                && words[root].upos != UPos::Verb
+                && (nominal_predicate || words[root].upos != UPos::Verb)
             {
-                let cop = at;
+                pre_pred_cops.push(at);
                 at += 1;
-                self.attach(&mut nodes, cop, root, UniversalRelation::Cop);
                 continue;
             }
             return Err(LanguageError::new(format!(
                 "unexpected {:?} in SOV clause before predicate {:?}",
                 words[at].form, words[root].form
+            )));
+        }
+        if nominal_predicate {
+            let Some(pred_np) = core_nps.pop() else {
+                return Err(LanguageError::new(
+                    "SOV nominal predicate clause has no predicate noun phrase",
+                ));
+            };
+            if !matches!(words[pred_np].upos, UPos::Noun | UPos::Propn) {
+                return Err(LanguageError::new(format!(
+                    "expected a nominal predicate in SOV clause, found {:?}",
+                    words[pred_np].form
+                )));
+            }
+            root = pred_np;
+            if trailing_cop.is_none()
+                && pre_pred_cops.is_empty()
+                && post_pred_mods.is_empty()
+                && core_nps.is_empty()
+            {
+                return Err(LanguageError::new(format!(
+                    "bare nominal SOV predicate {:?} requires an explicit subject",
+                    words[root].form
+                )));
+            }
+        }
+        for cop in pre_pred_cops {
+            self.attach(&mut nodes, cop, root, UniversalRelation::Cop);
+        }
+        // Validate nominal predicate case: in case-marking SOV languages where
+        // subjects/predicates take nominative (e.g. Crimean Tatar `бала` vs.
+        // accusative `баланы`, Shor `пала` vs. `паланы`), reject an accusative
+        // object masquerading as a bare/copular nominal predicate.
+        if matches!(words[root].upos, UPos::Noun | UPos::Propn)
+            && self.nominal_case(&words, &nodes, root, UniversalRelation::Nsubj, language)?
+                == Some(false)
+        {
+            return Err(LanguageError::new(format!(
+                "nominal predicate {:?} does not carry predicate (nominative) case",
+                words[root].form
             )));
         }
 
