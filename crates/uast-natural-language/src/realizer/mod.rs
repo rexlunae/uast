@@ -4325,7 +4325,11 @@ pub(crate) fn adposition_governed_case(
         "de" if matches!(adp_lemma, "ohne" | "für" | "durch" | "gegen" | "um") => {
             Some("Case=Acc".parse().expect("Case=Acc"))
         }
-        "de" if matches!(adp_lemma, "während" | "trotz" | "wegen" | "statt") => {
+        "de" if matches!(
+            adp_lemma,
+            "während" | "trotz" | "wegen" | "statt" | "außerhalb"
+        ) =>
+        {
             Some("Case=Gen".parse().expect("Case=Gen"))
         }
         "de" if matches!(adp_lemma, "als" | "wie") => Some(uast_core::Feature::new(
@@ -4350,6 +4354,7 @@ pub(crate) fn adposition_governed_case(
                 | "вместо"
                 | "кроме"
                 | "около"
+                | "вне"
         ) =>
         {
             Some("Case=Gen".parse().expect("Case=Gen"))

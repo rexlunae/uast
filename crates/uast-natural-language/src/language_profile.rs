@@ -888,6 +888,16 @@ impl LanguageProfile {
             "kby" => Self::manga_kanuri(),
             "bwr" => Self::bura_pabir(),
             "bol" => Self::bole(),
+            "ngi" => Self::ngizim(),
+            "anc" => Self::ngas(),
+            "mfi" => Self::wandala(),
+            "moz" => Self::mukulu(),
+            "maf" => Self::mafa(),
+            "xsm" => Self::kasem(),
+            "kus" => Self::kusaal(),
+            "bim" => Self::bimoba(),
+            "bud" => Self::ntcham(),
+            "bqc" => Self::boko(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -963,7 +973,8 @@ impl LanguageProfile {
             "apt", "taj", "tdg", "sip", "bft", "lbj", "tsj", "bru", "brv", "pac", "sed", "cma",
             "kew", "yss", "kpr", "nco", "kcb", "sck", "hoj", "gbl", "vas", "dub", "bfz", "kfc",
             "kfb", "pci", "pcj", "fub", "ffm", "fuc", "fue", "fuq", "fuh", "knc", "kby", "bwr",
-            "bol", "ha", "eo",
+            "bol", "ngi", "anc", "mfi", "moz", "maf", "xsm", "kus", "bim", "bud", "bqc", "ha",
+            "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -16835,6 +16846,56 @@ impl LanguageProfile {
     /// Bole (`bol`): Chadic Afro-Asiatic SVO in Latin script.
     pub fn bole() -> Self {
         Self::medefaidrin()
+    }
+
+    /// Ngizim (`ngi`): Chadic Afro-Asiatic SVO in Latin script.
+    pub fn ngizim() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ngas (`anc`): Chadic Afro-Asiatic SVO in Latin script.
+    pub fn ngas() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Wandala (`mfi`): Chadic Afro-Asiatic SVO in Latin script.
+    pub fn wandala() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Mukulu (`moz`): Chadic Afro-Asiatic SVO in Latin script.
+    pub fn mukulu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Mafa (`maf`): Chadic Afro-Asiatic SVO in Latin script.
+    pub fn mafa() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kasem (`xsm`): Gur Niger-Congo SVO in Latin script.
+    pub fn kasem() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kusaal (`kus`): Gur Niger-Congo SVO in Latin script.
+    pub fn kusaal() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bimoba (`bim`): Gur Niger-Congo SVO in Latin script.
+    pub fn bimoba() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ntcham (`bud`): Gur Niger-Congo SVO in Latin script.
+    pub fn ntcham() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Boko (`bqc`): Mande Niger-Congo SOV in Latin script.
+    pub fn boko() -> Self {
+        Self::old_hungarian()
     }
 }
 
