@@ -2310,6 +2310,41 @@ impl<'a> Chunker<'a> {
                     out.push((rest, TokenKind::Word, rest_span));
                 }
                 i += m.consumed;
+            } else if is_fr
+                && let Some((prefix_len, rest)) = [
+                    ("puisqu'", 7usize),
+                    ("Puisqu'", 7usize),
+                    ("puisqu\u{2019}", 6 + '\u{2019}'.len_utf8()),
+                    ("Puisqu\u{2019}", 6 + '\u{2019}'.len_utf8()),
+                ]
+                .into_iter()
+                .find_map(|(prefix, len)| {
+                    tokens[i]
+                        .0
+                        .strip_prefix(prefix)
+                        .filter(|rest| !rest.is_empty())
+                        .map(|rest| (len, rest.to_string()))
+                })
+            {
+                let span = tokens[i].2;
+                let split_point = (span.start + prefix_len as u64).min(span.end);
+                out.push((
+                    "puisque".to_string(),
+                    TokenKind::Word,
+                    Span {
+                        start: span.start,
+                        end: split_point,
+                    },
+                ));
+                out.push((
+                    rest,
+                    TokenKind::Word,
+                    Span {
+                        start: split_point,
+                        end: span.end,
+                    },
+                ));
+                i += 1;
             } else {
                 out.push(tokens[i].clone());
                 i += 1;
@@ -2375,6 +2410,8 @@ impl<'a> Chunker<'a> {
                     | "uast:before"
                     | "uast:until"
                     | "uast:in_order_to"
+                    | "uast:as_soon_as"
+                    | "uast:since_reason"
             )
         };
         word.concept.as_ref().is_some_and(is_adv_concept)
@@ -3075,6 +3112,10 @@ impl<'a> Chunker<'a> {
                     ("Qu'", "que"),
                     ("qu\u{2019}", "que"),
                     ("Qu\u{2019}", "que"),
+                    ("puisqu'", "puisque"),
+                    ("Puisqu'", "puisque"),
+                    ("puisqu\u{2019}", "puisque"),
+                    ("Puisqu\u{2019}", "puisque"),
                 ]
                 .into_iter()
                 .find_map(|(prefix, full)| {

@@ -878,6 +878,16 @@ impl LanguageProfile {
             "kfb" => Self::northwestern_kolami(),
             "pci" => Self::duruwa(),
             "pcj" => Self::parenga(),
+            "fub" => Self::adamawa_fulfulde(),
+            "ffm" => Self::maasina_fulfulde(),
+            "fuc" => Self::pulaar(),
+            "fue" => Self::borgu_fulfulde(),
+            "fuq" => Self::central_eastern_niger_fulfulde(),
+            "fuh" => Self::western_niger_fulfulde(),
+            "knc" => Self::central_kanuri(),
+            "kby" => Self::manga_kanuri(),
+            "bwr" => Self::bura_pabir(),
+            "bol" => Self::bole(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -952,7 +962,8 @@ impl LanguageProfile {
             "pyu", "bnn", "szy", "tao", "bcl", "mrn", "ivb", "kqe", "dob", "mjw", "njz", "adi",
             "apt", "taj", "tdg", "sip", "bft", "lbj", "tsj", "bru", "brv", "pac", "sed", "cma",
             "kew", "yss", "kpr", "nco", "kcb", "sck", "hoj", "gbl", "vas", "dub", "bfz", "kfc",
-            "kfb", "pci", "pcj", "ha", "eo",
+            "kfb", "pci", "pcj", "fub", "ffm", "fuc", "fue", "fuq", "fuh", "knc", "kby", "bwr",
+            "bol", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -16774,6 +16785,56 @@ impl LanguageProfile {
     /// Parenga / Gorum (`pcj`): Munda Austroasiatic SOV in Latin script.
     pub fn parenga() -> Self {
         Self::old_hungarian()
+    }
+
+    /// Adamawa Fulfulde (`fub`): Atlantic Niger-Congo SVO in Latin script.
+    pub fn adamawa_fulfulde() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Maasina Fulfulde (`ffm`): Atlantic Niger-Congo SVO in Latin script.
+    pub fn maasina_fulfulde() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Pulaar (`fuc`): Atlantic Niger-Congo SVO in Latin script.
+    pub fn pulaar() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Borgu Fulfulde (`fue`): Atlantic Niger-Congo SVO in Latin script.
+    pub fn borgu_fulfulde() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Central-Eastern Niger Fulfulde (`fuq`): Atlantic Niger-Congo SVO in Latin script.
+    pub fn central_eastern_niger_fulfulde() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Western Niger Fulfulde (`fuh`): Atlantic Niger-Congo SVO in Latin script.
+    pub fn western_niger_fulfulde() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Central Kanuri (`knc`): Saharan SOV in Latin script.
+    pub fn central_kanuri() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Manga Kanuri (`kby`): Saharan SOV in Latin script.
+    pub fn manga_kanuri() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Bura-Pabir (`bwr`): Chadic Afro-Asiatic SVO in Latin script.
+    pub fn bura_pabir() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bole (`bol`): Chadic Afro-Asiatic SVO in Latin script.
+    pub fn bole() -> Self {
+        Self::medefaidrin()
     }
 }
 

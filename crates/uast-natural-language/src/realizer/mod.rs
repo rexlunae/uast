@@ -1182,6 +1182,14 @@ impl<'a> Realizer<'a> {
                     } else if forms[at].eq_ignore_ascii_case("que") {
                         width = 2;
                         format!("qu'{}", forms[at + 1])
+                    } else if forms[at].eq_ignore_ascii_case("puisque")
+                        && matches!(
+                            forms[at + 1].to_lowercase().as_str(),
+                            "il" | "ils" | "elle" | "elles" | "on" | "un" | "une" | "en"
+                        )
+                    {
+                        width = 2;
+                        format!("puisqu'{}", forms[at + 1])
                     } else if let Some(prefix) = forms[at]
                         .strip_suffix(" que")
                         .or_else(|| forms[at].strip_suffix(" Que"))
