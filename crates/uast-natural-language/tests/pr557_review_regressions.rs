@@ -232,6 +232,14 @@ fn pr530_directional_spatial_analysis_and_russian_color_cases() {
         translate_text("de", "eo", "Der Hund geht hinter das Haus."),
         "La hundo iras malantaŭ la domon."
     );
+    assert_eq!(
+        translate_text("de", "de", "Der Hund geht über das Haus."),
+        "Der Hund geht über das Haus."
+    );
+    assert_eq!(
+        translate_text("de", "ru", "Das Kind spricht über das Buch."),
+        "Ребёнок говорит о книге."
+    );
 
     let ru = translate_text("en", "ru", "I see the red book.");
     assert!(

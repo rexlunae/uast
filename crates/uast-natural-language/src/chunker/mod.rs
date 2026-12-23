@@ -10153,6 +10153,9 @@ impl<'a> Chunker<'a> {
                             nodes[idx].concept = Some("uast:about".parse().expect("uast:about"));
                         } else if saw_case && dat_possible && !acc_possible {
                             nodes[idx].concept = Some("uast:over".parse().expect("uast:over"));
+                        } else if !on_topic_verb && saw_case && acc_possible && !dat_possible {
+                            nodes[idx].concept = Some("uast:over".parse().expect("uast:over"));
+                            nodes[idx].relation.subtype = Some("dir".parse().expect("dir"));
                         }
                     } else if on_topic_verb {
                         nodes[idx].concept = Some("uast:about".parse().expect("uast:about"));
