@@ -1190,6 +1190,8 @@ fn deinflect_verb(surface: &str, out: &mut Vec<Deinflected>) {
         ("たい", &["Mood=Des", "Tense=Pres"]),
         ("たくなくて", &["Mood=Des", "Polarity=Neg", "VerbForm=Conv"]),
         ("たくて", &["Mood=Des", "VerbForm=Conv"]),
+        ("たくなければ", &["Mood=Des", "Mood=Cnd", "Polarity=Neg"]),
+        ("たければ", &["Mood=Des", "Mood=Cnd"]),
     ];
     for &(ending, specs) in DESID_ENDINGS {
         if let Some(stem) = surface.strip_suffix(ending)

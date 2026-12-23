@@ -1155,6 +1155,27 @@ impl Translator {
                 source_future_origins.insert(head);
             }
         }
+        let imp_feature: Feature = Feature::new(FeatureName::MOOD, FeatureValue::IMP);
+        let source_imperative_origins: std::collections::HashSet<usize> = out
+            .words
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, word)| {
+                if word.features.contains(&imp_feature) {
+                    if matches!(
+                        word.relation.relation,
+                        UniversalRelation::Aux | UniversalRelation::Cop
+                    ) && let Some(head) = word.head
+                    {
+                        Some(head)
+                    } else {
+                        Some(idx)
+                    }
+                } else {
+                    None
+                }
+            })
+            .collect();
         for (idx, word) in out.words.iter().enumerate() {
             let Some(head) = word.head else {
                 continue;
@@ -1814,6 +1835,19 @@ impl Translator {
                         })
                     {
                         ru_gen_nmod_origins.insert(nmod_idx);
+                    }
+                }
+            }
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for (conj_idx, word) in out.words.iter().enumerate() {
+                    if word.relation.relation == UniversalRelation::Conj
+                        && matches!(word.upos, UPos::Noun | UPos::Propn | UPos::Pron)
+                        && word.head.is_some_and(|h| ru_gen_nmod_origins.contains(&h))
+                        && ru_gen_nmod_origins.insert(conj_idx)
+                    {
+                        changed = true;
                     }
                 }
             }
@@ -2640,6 +2674,22 @@ impl Translator {
                 })
                 .collect();
             for (want_idx, xcomp_idx) in want_xcomps {
+                let xcomp_is_neg = out.words[xcomp_idx].features.contains(&neg_feature)
+                    || out.words.iter().any(|dep| {
+                        dep.head == Some(xcomp_idx)
+                            && matches!(
+                                dep.relation.relation,
+                                UniversalRelation::Advmod | UniversalRelation::Aux
+                            )
+                            && (dep.concept.as_ref() == Some(&not_concept)
+                                || dep.features.contains(&neg_feature))
+                    });
+                if xcomp_is_neg {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot preserve complement negation scope under synthetic desiderative for {:?}",
+                        out.words[xcomp_idx].form
+                    )));
+                }
                 let want_head = out.words[want_idx].head;
                 let want_rel = out.words[want_idx].relation.clone();
                 let want_tense = carried_from_do
@@ -2653,6 +2703,12 @@ impl Translator {
                             .cloned()
                     })
                     .unwrap_or_else(|| pres_feature.clone());
+                if want_tense == fut_feature || source_future_origins.contains(&want_idx) {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot express future tense on synthetic desiderative for {:?}",
+                        out.words[xcomp_idx].form
+                    )));
+                }
                 let want_is_neg = out.words[want_idx].features.contains(&neg_feature);
                 for dep_idx in 0..out.words.len() {
                     if dep_idx != xcomp_idx && out.words[dep_idx].head == Some(want_idx) {
@@ -2695,6 +2751,15 @@ impl Translator {
                 })
                 .collect();
             for (cause_idx, xcomp_idx) in cause_xcomps {
+                if source_imperative_origins.contains(&cause_idx)
+                    || source_cnd_origins.contains(&cause_idx)
+                    || source_future_origins.contains(&cause_idx)
+                {
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot express imperative, conditional, or future mood/tense on synthetic causative for {:?}",
+                        out.words[xcomp_idx].form
+                    )));
+                }
                 let cause_head = out.words[cause_idx].head;
                 let cause_rel = out.words[cause_idx].relation.clone();
                 let cause_tense = carried_from_do
@@ -5605,7 +5670,10 @@ impl Translator {
                     &req_features,
                     lexicon,
                 ) else {
-                    continue;
+                    return Err(LanguageError::new(format!(
+                        "target language {to} cannot express desiderative mood (`Mood=Des`) on {:?}",
+                        out.words[verb_idx].form
+                    )));
                 };
                 let mut want_features = want_expr.features;
                 for f in req_features {
@@ -5645,18 +5713,18 @@ impl Translator {
                     morphemes: Vec::new(),
                 });
                 origins.push(None);
-                for dep_idx in 0..want_idx {
+                for (dep_idx, word) in out.words.iter_mut().enumerate().take(want_idx) {
                     if dep_idx != verb_idx
-                        && out.words[dep_idx].head == Some(verb_idx)
+                        && word.head == Some(verb_idx)
                         && matches!(
-                            out.words[dep_idx].relation.relation,
+                            word.relation.relation,
                             UniversalRelation::Nsubj
                                 | UniversalRelation::Csubj
                                 | UniversalRelation::Punct
                                 | UniversalRelation::Advcl
                         )
                     {
-                        out.words[dep_idx].head = Some(want_idx);
+                        word.head = Some(want_idx);
                     }
                 }
                 out.words[verb_idx].head = Some(want_idx);
@@ -5815,18 +5883,18 @@ impl Translator {
                 } else {
                     None
                 };
-                for dep_idx in 0..cause_idx {
+                for (dep_idx, word) in out.words.iter_mut().enumerate().take(cause_idx) {
                     if dep_idx != verb_idx
-                        && out.words[dep_idx].head == Some(verb_idx)
+                        && word.head == Some(verb_idx)
                         && matches!(
-                            out.words[dep_idx].relation.relation,
+                            word.relation.relation,
                             UniversalRelation::Nsubj
                                 | UniversalRelation::Csubj
                                 | UniversalRelation::Punct
                                 | UniversalRelation::Advcl
                         )
                     {
-                        out.words[dep_idx].head = Some(cause_idx);
+                        word.head = Some(cause_idx);
                     }
                 }
                 if let Some(c_idx) = iobj_causee {
@@ -6400,6 +6468,22 @@ impl Translator {
                         morphemes: Vec::new(),
                     });
                     origins.push(None);
+                    // Spanish negative imperatives (`No leas ningún libro!`,
+                    // `No veas a nadie!`, `No vayas a ninguna parte!`) take
+                    // present subjunctive rather than affirmative imperative.
+                    if out.words[head_idx]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::MOOD, &FeatureValue::IMP))
+                    {
+                        out.words[head_idx].features.retain(|f| {
+                            f.name != FeatureName::MOOD && f.name != FeatureName::TENSE
+                        });
+                        out.words[head_idx]
+                            .features
+                            .push(Feature::new(FeatureName::MOOD, FeatureValue::SUB));
+                        out.words[head_idx].features.push(pres_feature.clone());
+                    }
                 }
             }
             let personal_a_targets: Vec<usize> = (0..out.words.len())
@@ -6703,7 +6787,9 @@ impl Translator {
                             UniversalRelation::Nsubj | UniversalRelation::Csubj
                         )
                 });
-                let is_imperative = target.null_subject.allows(&out.words[verb_idx].features);
+                let is_imperative = target.null_subject.allows(&out.words[verb_idx].features)
+                    || origins[verb_idx]
+                        .is_some_and(|orig| source_imperative_origins.contains(&orig));
                 if subject_idx.is_none() && !is_imperative {
                     return Err(LanguageError::new(format!(
                         "target language {to} requires an explicit subject for {:?}, but the source does not identify one",
@@ -6918,7 +7004,13 @@ impl Translator {
                         origins.push(None);
                         decrement_loss(&mut losses, &FeatureName::TENSE);
                     }
-                } else if head_upos == UPos::Verb {
+                } else if head_upos == UPos::Verb
+                    || (head_upos == UPos::Aux
+                        && out.words[head_idx]
+                            .concept
+                            .as_ref()
+                            .is_some_and(|c| c == &ConceptId::COPULA || c == &exist_concept))
+                {
                     let verb_lemma = out.words[head_idx]
                         .lemma
                         .clone()
@@ -6937,7 +7029,7 @@ impl Translator {
                         lexicon,
                         to,
                         &verb_lemma,
-                        Some(UPos::Verb),
+                        Some(head_upos),
                         out.words[head_idx].concept.as_ref(),
                     )
                     .is_some_and(|entry| {
@@ -8486,7 +8578,9 @@ impl Translator {
                             UniversalRelation::Nsubj | UniversalRelation::Csubj
                         )
                 });
-                let is_imperative = target.null_subject.allows(&out.words[verb_idx].features);
+                let is_imperative = target.null_subject.allows(&out.words[verb_idx].features)
+                    || origins[verb_idx]
+                        .is_some_and(|orig| source_imperative_origins.contains(&orig));
                 if (is_potential
                     || is_progressive
                     || is_interrogative
@@ -8757,10 +8851,20 @@ impl Translator {
                         "target language {to} has no verified gerund form for {verb_lemma:?} to express progressive aspect"
                     )));
                 }
+                let verb_is_cond = origins[verb_idx]
+                    .is_some_and(|orig| source_cnd_origins.contains(&orig))
+                    || out.words[verb_idx].features.contains(&cnd_feature);
+                let verb_is_fut = origins[verb_idx]
+                    .is_some_and(|orig| source_future_origins.contains(&orig))
+                    || out.words[verb_idx].features.contains(&fut_feature);
                 let verb_is_past = origins[verb_idx]
                     .is_some_and(|orig| source_past_origins.contains(&orig))
                     || out.words[verb_idx].features.contains(&past_feature);
-                let tense = if verb_is_past {
+                let tam_feature = if verb_is_cond {
+                    cnd_feature.clone()
+                } else if verb_is_fut {
+                    fut_feature.clone()
+                } else if verb_is_past {
                     past_feature.clone()
                 } else {
                     pres_feature.clone()
@@ -8796,7 +8900,7 @@ impl Translator {
                         out.words[verb_idx].form
                     )));
                 };
-                let mut estar_features = vec![tense, subject_person];
+                let mut estar_features = vec![tam_feature.clone(), subject_person];
                 if let Some(subject_number) = subject_number {
                     estar_features.push(subject_number);
                 }
@@ -8808,6 +8912,23 @@ impl Translator {
                     &estar_features,
                     lexicon,
                 ) {
+                    let estar_says = Says {
+                        lexicon,
+                        profile: target,
+                        language: to,
+                        lemma: &estar_expr.lemma,
+                        upos: Some(estar_expr.upos.unwrap_or(UPos::Aux)),
+                        concept: Some(&loc_copula_concept),
+                        entry: None,
+                    };
+                    if (verb_is_cond || verb_is_fut)
+                        && !estar_says.states(std::slice::from_ref(&tam_feature))
+                    {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} has no verified {tam_feature} form for progressive auxiliary {:?}",
+                            estar_expr.lemma
+                        )));
+                    }
                     let mut features = estar_expr.features;
                     for f in estar_features {
                         if !features.iter().any(|own| own.name == f.name) {
@@ -9115,7 +9236,13 @@ impl Translator {
                     .collect();
                 let is_neg = !neg_adv_indices.is_empty()
                     || out.words[loc_idx].features.contains(&neg_feature)
-                    || cop_idx.is_some_and(|c| out.words[c].features.contains(&neg_feature));
+                    || cop_idx.is_some_and(|c| out.words[c].features.contains(&neg_feature))
+                    || out.words.iter().enumerate().any(|(i, dep)| {
+                        dep.head == Some(loc_idx)
+                            && (is_neg_concord_pronoun(dep)
+                                || is_neg_concord_adv(dep)
+                                || has_neg_concord_det(&out.words, i))
+                    });
                 let tense = cop_idx
                     .and_then(|c| {
                         out.words[c]
@@ -9157,10 +9284,10 @@ impl Translator {
                 out.words[loc_idx]
                     .features
                     .retain(|f| f.name != FeatureName::POLARITY && f.name != FeatureName::TENSE);
-                for i in 0..new_verb_idx {
-                    if out.words[i].head == Some(loc_idx)
+                for (i, word) in out.words.iter_mut().enumerate().take(new_verb_idx) {
+                    if word.head == Some(loc_idx)
                         && !matches!(
-                            out.words[i].relation.relation,
+                            word.relation.relation,
                             UniversalRelation::Case
                                 | UniversalRelation::Det
                                 | UniversalRelation::Amod
@@ -9170,7 +9297,7 @@ impl Translator {
                         )
                         && !neg_adv_indices.contains(&i)
                     {
-                        out.words[i].head = Some(new_verb_idx);
+                        word.head = Some(new_verb_idx);
                     }
                 }
                 out.words[loc_idx].head = Some(new_verb_idx);

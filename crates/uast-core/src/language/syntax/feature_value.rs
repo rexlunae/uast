@@ -101,6 +101,7 @@ impl FeatureValue {
         Self::EQU,
         Self::IMP,
         Self::CND,
+        Self::SUB,
         Self::PRES,
         Self::PAST,
         Self::FUT,

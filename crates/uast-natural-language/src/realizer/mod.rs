@@ -434,7 +434,36 @@ impl<'a> Realizer<'a> {
                     }
                     false
                 };
-                if let Some(clause_start) = order.iter().position(|&idx| in_subtree(v_idx, idx)) {
+                // Keep subordinate clause markers (`Mark`) and coordinators (`Cc`)
+                // at the head of the clause rather than moving the fronted
+                // location before them (`потому что в саду есть собака`).
+                let is_clause_intro = |idx: usize| -> bool {
+                    let mut curr = idx;
+                    let mut steps = 0;
+                    while steps < analysis.words.len() {
+                        if analysis.words[curr].head == Some(v_idx)
+                            && matches!(
+                                analysis.words[curr].relation.relation,
+                                UniversalRelation::Mark | UniversalRelation::Cc
+                            )
+                        {
+                            return true;
+                        }
+                        let Some(h) = analysis.words[curr].head else {
+                            return false;
+                        };
+                        if h == v_idx {
+                            return false;
+                        }
+                        curr = h;
+                        steps += 1;
+                    }
+                    false
+                };
+                if let Some(clause_start) = order
+                    .iter()
+                    .position(|&idx| in_subtree(v_idx, idx) && !is_clause_intro(idx))
+                {
                     let obl_tokens: Vec<usize> = order
                         .iter()
                         .copied()
@@ -492,22 +521,25 @@ impl<'a> Realizer<'a> {
                                         .is_some_and(|c| c.as_str() == "uast:quest_ce_expl")
                             })
                     };
+                    let is_wh_obj = |dep_idx: usize| -> bool {
+                        let dep = &analysis.words[dep_idx];
+                        (dep.features.iter().any(|f| {
+                            f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| v.as_str() == "Int")
+                        }) || analysis.words.iter().any(|det| {
+                            det.head == Some(dep_idx)
+                                && det.relation.relation == UniversalRelation::Det
+                                && det.features.iter().any(|f| {
+                                    f.name == FeatureName::PRON_TYPE
+                                        && f.values.iter().any(|v| v.as_str() == "Int")
+                                })
+                        })) && !has_quest_ce_expl(dep_idx)
+                    };
                     let has_direct_wh_obj = (lang_base_pre != "fr" || is_direct_question)
                         && analysis.words.iter().enumerate().any(|(dep_idx, dep)| {
                             dep.head == Some(v_idx)
                                 && dep.relation.relation == UniversalRelation::Obj
-                                && (dep.features.iter().any(|f| {
-                                    f.name == FeatureName::PRON_TYPE
-                                        && f.values.iter().any(|v| v.as_str() == "Int")
-                                }) || analysis.words.iter().any(|det| {
-                                    det.head == Some(dep_idx)
-                                        && det.relation.relation == UniversalRelation::Det
-                                        && det.features.iter().any(|f| {
-                                            f.name == FeatureName::PRON_TYPE
-                                                && f.values.iter().any(|v| v.as_str() == "Int")
-                                        })
-                                }))
-                                && !has_quest_ce_expl(dep_idx)
+                                && is_wh_obj(dep_idx)
                         });
                     let has_xcomp_wh_obj = is_direct_question
                         && analysis.words.iter().enumerate().any(|(dep_idx, dep)| {
@@ -517,11 +549,7 @@ impl<'a> Realizer<'a> {
                                         && analysis.words[h].relation.relation
                                             == UniversalRelation::Xcomp
                                 })
-                                && dep.features.iter().any(|f| {
-                                    f.name == FeatureName::PRON_TYPE
-                                        && f.values.iter().any(|v| v.as_str() == "Int")
-                                })
-                                && !has_quest_ce_expl(dep_idx)
+                                && is_wh_obj(dep_idx)
                         });
                     let has_wh_obj = has_direct_wh_obj || has_xcomp_wh_obj;
                     let has_aux = analysis.words.iter().any(|dep| {
@@ -4197,13 +4225,26 @@ pub(crate) fn adposition_allowed_cases(
     adp_lemma: &str,
 ) -> Option<uast_core::Feature> {
     match lang_base {
-        "de" if matches!(adp_lemma, "in" | "auf" | "über") => {
+        "de" if matches!(
+            adp_lemma,
+            "in" | "auf" | "über" | "unter" | "hinter" | "zwischen" | "vor" | "neben" | "an"
+        ) =>
+        {
             Some("Case=Acc,Dat".parse().expect("Case=Acc,Dat"))
         }
         "ru" if matches!(adp_lemma, "в" | "во" | "на") => {
             Some("Case=Acc,Loc".parse().expect("Case=Acc,Loc"))
         }
-        "eo" if adp_lemma == "en" => Some("Case=Acc,Nom".parse().expect("Case=Acc,Nom")),
+        "ru" if matches!(adp_lemma, "под" | "за") => {
+            Some("Case=Acc,Ins".parse().expect("Case=Acc,Ins"))
+        }
+        "eo" if matches!(
+            adp_lemma,
+            "en" | "sur" | "sub" | "malantaŭ" | "inter" | "antaŭ" | "apud" | "super"
+        ) =>
+        {
+            Some("Case=Acc,Nom".parse().expect("Case=Acc,Nom"))
+        }
         _ => adposition_governed_case(lang_base, adp_lemma),
     }
 }
@@ -4778,7 +4819,7 @@ fn starts_with_french_vowel_or_mute_h(word: &str) -> bool {
     if lower_first == Some('h') {
         let lower = word.to_lowercase();
         const MUTE_H_STEMS: &[&str] = &[
-            "homm", "histoir", "heur", "hôt", "hôpit", "habit", "hiver", "herb", "horlog",
+            "homm", "histoir", "heure", "hôt", "hôpit", "habit", "hiver", "herb", "horlog",
             "humain", "huil", "humeur", "horizon", "honneur", "harmoni", "héroïn", "hésit",
             "honor",
         ];

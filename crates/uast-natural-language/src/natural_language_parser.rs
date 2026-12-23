@@ -156,6 +156,7 @@ impl NaturalLanguageParser {
                     || ('\u{AA60}'..='\u{AA7F}').contains(&c)
             })
         {
+            let mut mymr_span_votes: Vec<(&LanguageTag, usize, usize)> = Vec::new();
             let mut span_start: Option<usize> = None;
             let mut span_index = 0usize;
             for (byte_idx, ch) in source.char_indices() {
@@ -171,7 +172,7 @@ impl NaturalLanguageParser {
                     let span = &source[start..byte_idx];
                     for tag in &myanmar_tags {
                         if let Some(matches) = catalog.words_in(span, tag) {
-                            add_vote(&mut language_votes, tag, span_index, matches);
+                            add_vote(&mut mymr_span_votes, tag, span_index, matches);
                         }
                     }
                     span_index += 1;
@@ -181,8 +182,19 @@ impl NaturalLanguageParser {
                 let span = &source[start..];
                 for tag in &myanmar_tags {
                     if let Some(matches) = catalog.words_in(span, tag) {
-                        add_vote(&mut language_votes, tag, span_index, matches);
+                        add_vote(&mut mymr_span_votes, tag, span_index, matches);
                     }
+                }
+            }
+            // Full-span Myanmar segmentation replaces rather than double-counts
+            // ICU word votes for the same language.
+            for (tag, span_count, idx) in mymr_span_votes {
+                let existing = language_votes
+                    .iter()
+                    .find(|(candidate, _, _)| *candidate == tag)
+                    .map_or(0, |(_, count, _)| *count);
+                if span_count > existing {
+                    add_vote(&mut language_votes, tag, idx, span_count - existing);
                 }
             }
         }

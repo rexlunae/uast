@@ -3136,7 +3136,18 @@ impl<'a> Chunker<'a> {
                 if let Some((first_part, second_part)) = split_pair {
                     let first = words.len();
                     let is_first = words.is_empty();
-                    words.push(self.word_candidates_at(first_part, language, None, is_first)?);
+                    let first_form = if form.chars().next().is_some_and(char::is_uppercase)
+                        && first_part.chars().next().is_some_and(char::is_lowercase)
+                    {
+                        let mut chars = first_part.chars();
+                        match chars.next() {
+                            Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+                            None => first_part.to_string(),
+                        }
+                    } else {
+                        first_part.to_string()
+                    };
+                    words.push(self.word_candidates_at(&first_form, language, None, is_first)?);
                     words.push(self.word_candidates(second_part, language, None)?);
                     multiword.push(MultiwordToken {
                         form: form.clone(),
@@ -4467,7 +4478,14 @@ impl<'a> Chunker<'a> {
             let saved_at = *at;
             let saved_nodes = nodes.to_vec();
             if let Ok(wh_np) = self.noun_phrase(words, nodes, at, language)
-                && words.get(*at).is_some_and(is_modal_or_do_aux)
+                && words.get(*at).is_some_and(|w| {
+                    is_modal_or_do_aux(w)
+                        || (w.upos == UPos::Aux
+                            && w.concept.as_ref() == Some(&uast_core::ConceptId::COPULA)
+                            && words[*at + 1..]
+                                .iter()
+                                .any(|later| later.upos == UPos::Verb))
+                })
                 && self.starts_noun_phrase(words, *at + 1)
             {
                 leading_int_obj = Some(wh_np);
@@ -4483,15 +4501,36 @@ impl<'a> Chunker<'a> {
         // *Warum kann der Hund den Mann sehen?*.
         // Null-subject languages (such as Spanish *Es grande.* / *Es la casa.*)
         // keep their normal null-subject copular reading.
+        let is_contracted_neg_after_aux = words.get(*at + 1).is_some_and(|neg| {
+            (neg.upos == UPos::Part || neg.upos == UPos::Adv)
+                && neg
+                    .features
+                    .iter()
+                    .any(|feature| feature.name == FeatureName::POLARITY)
+        }) && self.starts_noun_phrase(words, *at + 2);
+        let is_en_existential_inversion = is_question
+            && language.as_str().split('-').next() == Some("en")
+            && words
+                .get(*at)
+                .is_some_and(|w| w.upos == UPos::Aux && w.lemma == "be")
+            && words
+                .get(*at + 1)
+                .is_some_and(|w| w.form.eq_ignore_ascii_case("there"));
         if with_subject
+            && !is_en_existential_inversion
             && !(language.as_str().split('-').next() == Some("eo") && !is_question)
             && words.get(*at).is_some_and(|word| {
                 word.upos == UPos::Aux && !self.profile.null_subject.allows(&word.features)
             })
-            && self.starts_noun_phrase(words, *at + 1)
+            && (self.starts_noun_phrase(words, *at + 1) || is_contracted_neg_after_aux)
         {
             let aux = *at;
             *at += 1;
+            let mut post_subject_modifiers = Vec::new();
+            if !self.starts_noun_phrase(words, *at) && is_contracted_neg_after_aux {
+                post_subject_modifiers.push(*at);
+                *at += 1;
+            }
             // Only a copular auxiliary (*is/are/was/were*) can introduce a
             // predicative adjective directly after the subject; modal and `do`
             // auxiliaries (*can/could/do/does/did*) require a following verb,
@@ -4513,7 +4552,6 @@ impl<'a> Chunker<'a> {
                     ));
             let subject =
                 self.noun_phrase_inner(words, nodes, at, language, is_copular_aux, false)?;
-            let mut post_subject_modifiers = Vec::new();
             while words.get(*at).is_some_and(|word| {
                 word.upos == UPos::Adv
                     || (word.upos == UPos::Part
@@ -5202,15 +5240,25 @@ impl<'a> Chunker<'a> {
             let saved_nodes = nodes.to_vec();
             let exist_concept: uast_core::ConceptId = "uast:exist".parse().expect("uast:exist");
             match lang_base {
-                "en" if words
+                "en" if (words
                     .get(*at)
                     .is_some_and(|w| w.form.eq_ignore_ascii_case("there"))
                     && words
                         .get(*at + 1)
-                        .is_some_and(|w| w.upos == UPos::Aux && w.lemma == "be") =>
+                        .is_some_and(|w| w.upos == UPos::Aux && w.lemma == "be"))
+                    || (is_question
+                        && words
+                            .get(*at)
+                            .is_some_and(|w| w.upos == UPos::Aux && w.lemma == "be")
+                        && words
+                            .get(*at + 1)
+                            .is_some_and(|w| w.form.eq_ignore_ascii_case("there"))) =>
                 {
-                    let expl = *at;
-                    let verb = *at + 1;
+                    let (expl, verb) = if words[*at].form.eq_ignore_ascii_case("there") {
+                        (*at, *at + 1)
+                    } else {
+                        (*at + 1, *at)
+                    };
                     *at += 2;
                     let neg_idx = if words.get(*at).is_some_and(|w| {
                         w.upos == UPos::Part
@@ -13093,6 +13141,11 @@ impl<'a> Chunker<'a> {
                 .features
                 .iter()
                 .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
+                || (is_na_adj_copula
+                    && nodes[predicate]
+                        .features
+                        .iter()
+                        .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG)))
                 || nodes.iter().any(|dep| {
                     dep.head == Some(clause_root)
                         && dep.relation.relation == UniversalRelation::Cop
@@ -13239,6 +13292,21 @@ impl<'a> Chunker<'a> {
                     nodes[clause_root].concept =
                         Some("uast:loc_exist".parse().expect("uast:loc_exist"));
                 }
+            } else if nominal.is_none()
+                && matches!(words[predicate].lemma.as_str(), "ある" | "いる")
+                && !nodes.iter().any(|dep| {
+                    dep.head == Some(clause_root)
+                        && matches!(
+                            dep.relation.relation,
+                            UniversalRelation::Obj
+                                | UniversalRelation::Iobj
+                                | UniversalRelation::Obl
+                        )
+                })
+            {
+                // Locationless `犬がいる。` / `本がある。` -> existential (`uast:exist`).
+                nodes[clause_root].upos = UPos::Verb;
+                nodes[clause_root].concept = Some("uast:exist".parse().expect("uast:exist"));
             }
         }
         // Trailing words after the predicate: sentence-final particles (`よ`,
