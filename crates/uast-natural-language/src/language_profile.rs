@@ -828,6 +828,16 @@ impl LanguageProfile {
             "cwe" => Self::kwere(),
             "kdc" => Self::kutu(),
             "vid" => Self::vidunda(),
+            "gay" => Self::gayo(),
+            "kvr" => Self::kerinci(),
+            "mkn" => Self::kupang_malay(),
+            "abs" => Self::ambonese_malay(),
+            "xmm" => Self::manado_malay(),
+            "nij" => Self::ngaju(),
+            "kxd" => Self::brunei_malay(),
+            "mhy" => Self::maanyan(),
+            "tay" => Self::atayal(),
+            "pwn" => Self::paiwan(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -898,7 +908,8 @@ impl LanguageProfile {
             "kaq", "cbr", "guq", "quv", "mhc", "bqm", "mxh", "cko", "kpo", "mbu", "ksf", "baf",
             "ngn", "nwe", "eko", "nnb", "nym", "pbb", "kbc", "xav", "bor", "cax", "suk", "nyk",
             "kiz", "sbs", "kde", "mwn", "nyy", "cjk", "kng", "yey", "rim", "gog", "cwe", "kdc",
-            "vid", "ha", "eo",
+            "vid", "gay", "kvr", "mkn", "abs", "xmm", "nij", "kxd", "mhy", "tay", "pwn", "ha",
+            "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -916,9 +927,10 @@ fn shared() -> Vec<Rule> {
         Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
         Rule::before(UniversalRelation::Advmod, 9).when_head_upos(&[UPos::Adj, UPos::Adv]),
         Rule::before(UniversalRelation::Case, 0),
-        Rule::before(UniversalRelation::Det, 1),
-        Rule::before(UniversalRelation::Clf, 1),
-        Rule::before(UniversalRelation::Nummod, 2),
+        Rule::before(UniversalRelation::Det, 1).only(&["PronType=Tot"]),
+        Rule::before(UniversalRelation::Det, 2),
+        Rule::before(UniversalRelation::Clf, 2),
+        Rule::before(UniversalRelation::Nummod, 3),
         Rule::before(UniversalRelation::Nsubj, 4),
         Rule::before(UniversalRelation::Aux, 6),
         Rule::before(UniversalRelation::Cop, 7),
@@ -16468,6 +16480,56 @@ impl LanguageProfile {
 
     /// Vidunda (`vid`): Bantu/Niger-Congo SVO in Latin script.
     pub fn vidunda() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Gayo (`gay`): Austronesian SVO in Latin script.
+    pub fn gayo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kerinci (`kvr`): Austronesian SVO in Latin script.
+    pub fn kerinci() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kupang Malay (`mkn`): Austronesian SVO in Latin script.
+    pub fn kupang_malay() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ambonese Malay (`abs`): Austronesian SVO in Latin script.
+    pub fn ambonese_malay() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Manado Malay (`xmm`): Austronesian SVO in Latin script.
+    pub fn manado_malay() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ngaju Dayak (`nij`): Austronesian SVO in Latin script.
+    pub fn ngaju() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Brunei Malay (`kxd`): Austronesian SVO in Latin script.
+    pub fn brunei_malay() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ma'anyan (`mhy`): Austronesian SVO in Latin script.
+    pub fn maanyan() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Atayal (`tay`): Formosan Austronesian in Latin script.
+    pub fn atayal() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Paiwan (`pwn`): Formosan Austronesian in Latin script.
+    pub fn paiwan() -> Self {
         Self::medefaidrin()
     }
 }

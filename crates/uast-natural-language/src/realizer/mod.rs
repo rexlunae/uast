@@ -3083,6 +3083,23 @@ impl<'a> Realizer<'a> {
             if !features.contains(&short_feat) {
                 features.push(short_feat);
             }
+        } else if language.as_str().split('-').next() == Some("de")
+            && word.upos == UPos::Adj
+            && word.relation.relation != UniversalRelation::Amod
+            && !features
+                .iter()
+                .any(|f| f.has(&FeatureName::DEGREE, &FeatureValue::SUP))
+        {
+            // German predicative adjectives (`Alle Häuser sind groß.`, `Die
+            // Hunde sind schnell.`) are invariant and must not take plural
+            // attributive `-e` inflection from a plural subject or source
+            // predicative adjective (`grandes`, `большие`).
+            features.retain(|f| {
+                f.name != FeatureName::GENDER
+                    && f.name != FeatureName::NUMBER
+                    && f.name != FeatureName::CASE
+                    && f.name != FeatureName::DEFINITE
+            });
         }
 
         // A feature the language assigns by agreement, which neither the word

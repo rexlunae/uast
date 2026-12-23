@@ -9197,6 +9197,7 @@ impl<'a> Chunker<'a> {
                 }
             }
             if lang_base == "ru"
+                && words[noun].upos != UPos::Pron
                 && !words[noun].features.iter().any(|f| {
                     f.name == FeatureName::CASE && f.values.iter().any(|v| v.as_str() == "Dat")
                 })
@@ -9236,6 +9237,7 @@ impl<'a> Chunker<'a> {
                 nodes.clone_from_slice(&saved_nodes);
             }
             if lang_base == "de"
+                && words[noun].upos != UPos::Pron
                 && !words[noun].features.iter().any(|f| {
                     f.name == FeatureName::CASE
                         && f.values.iter().any(|v| v.as_str() == "Dat")
