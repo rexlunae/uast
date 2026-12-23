@@ -1842,6 +1842,9 @@ impl Translator {
                                             | "uast:begin"
                                             | "uast:try"
                                             | "uast:decide"
+                                            | "uast:learn"
+                                            | "uast:forget"
+                                            | "uast:promise"
                                     )
                                 })
                             })
@@ -10208,18 +10211,23 @@ impl Translator {
                         (
                             "en",
                             "uast:want" | "uast:ready" | "uast:happy" | "uast:begin" | "uast:try"
-                            | "uast:decide",
+                            | "uast:decide" | "uast:learn" | "uast:forget" | "uast:promise",
                         ) => (inf_to_concept.clone(), UPos::Part),
                         (
                             "de",
-                            "uast:ready" | "uast:happy" | "uast:begin" | "uast:try" | "uast:decide",
+                            "uast:ready" | "uast:happy" | "uast:begin" | "uast:try" | "uast:decide"
+                            | "uast:learn" | "uast:forget" | "uast:promise",
                         ) => (inf_to_concept.clone(), UPos::Part),
-                        ("fr", "uast:ready" | "uast:begin") => (to_adp_concept.clone(), UPos::Adp),
-                        ("fr", "uast:happy" | "uast:try" | "uast:decide") => {
-                            (of_concept.clone(), UPos::Adp)
+                        ("fr", "uast:ready" | "uast:begin" | "uast:learn") => {
+                            (to_adp_concept.clone(), UPos::Adp)
                         }
+                        (
+                            "fr",
+                            "uast:happy" | "uast:try" | "uast:decide" | "uast:forget"
+                            | "uast:promise",
+                        ) => (of_concept.clone(), UPos::Adp),
                         ("es", "uast:ready") => (for_concept.clone(), UPos::Adp),
-                        ("es", "uast:begin") => (to_adp_concept.clone(), UPos::Adp),
+                        ("es", "uast:begin" | "uast:learn") => (to_adp_concept.clone(), UPos::Adp),
                         ("es", "uast:happy") => (of_concept.clone(), UPos::Adp),
                         _ => return None,
                     };

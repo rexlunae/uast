@@ -3636,6 +3636,21 @@ impl Catalog {
                     seed_concept("decide"),
                 ),
                 concept(
+                    entry(
+                        UPos::Verb,
+                        "promise",
+                        &[
+                            ("promise", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("promise", &["Number=Plur,Sing", "Person=2", "Tense=Pres"]),
+                            ("promise", &["Number=Plur", "Tense=Pres"]),
+                            ("promises", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("promised", &["Tense=Past"]),
+                            ("promise", &["VerbForm=Inf"]),
+                        ],
+                    ),
+                    seed_concept("promise"),
+                ),
+                concept(
                     transitive(entry(
                         UPos::Verb,
                         "fear",
@@ -4373,6 +4388,23 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("decide"),
+                ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Verb,
+                        "promettre",
+                        &[
+                            ("promets", &["Number=Sing", "Person=1,2", "Tense=Pres"]),
+                            ("promet", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("promettons", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("promettent", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("promettait", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("promettaient", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("promettre", &["VerbForm=Inf"]),
+                        ],
+                    ),
+                    seed_concept("promise"),
                 ),
                 concept(
                     transitive(entry_in(
@@ -16779,6 +16811,24 @@ impl Catalog {
                     seed_concept("decide"),
                 ),
                 concept(
+                    entry_in(
+                        es,
+                        UPos::Verb,
+                        "prometer",
+                        &[
+                            ("prometo", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("prometes", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("promete", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("prometemos", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("prometen", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("prometió", &["Number=Sing", "Person=3", "Tense=Past"]),
+                            ("prometieron", &["Number=Plur", "Person=3", "Tense=Past"]),
+                            ("prometer", &["VerbForm=Inf"]),
+                        ],
+                    ),
+                    seed_concept("promise"),
+                ),
+                concept(
                     transitive(entry_in(
                         es,
                         UPos::Verb,
@@ -23203,6 +23253,23 @@ impl Catalog {
                     seed_concept("decide"),
                 ),
                 concept(
+                    entry_in(
+                        de,
+                        UPos::Verb,
+                        "versprechen",
+                        &[
+                            ("verspreche", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("versprichst", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("verspricht", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("versprechen", &["Number=Plur", "Person=1,3", "Tense=Pres"]),
+                            ("versprach", &["Number=Sing", "Person=1,3", "Tense=Past"]),
+                            ("versprachen", &["Number=Plur", "Person=1,3", "Tense=Past"]),
+                            ("versprechen", &["VerbForm=Inf"]),
+                        ],
+                    ),
+                    seed_concept("promise"),
+                ),
+                concept(
                     transitive(entry_in(
                         de,
                         UPos::Verb,
@@ -24595,6 +24662,26 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("decide"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Verb,
+                        "обещать",
+                        &[
+                            ("обещаю", &["Number=Sing", "Person=1", "Tense=Pres"]),
+                            ("обещаешь", &["Number=Sing", "Person=2", "Tense=Pres"]),
+                            ("обещает", &["Number=Sing", "Person=3", "Tense=Pres"]),
+                            ("обещаем", &["Number=Plur", "Person=1", "Tense=Pres"]),
+                            ("обещают", &["Number=Plur", "Person=3", "Tense=Pres"]),
+                            ("обещал", &["Gender=Masc", "Number=Sing", "Tense=Past"]),
+                            ("обещала", &["Gender=Fem", "Number=Sing", "Tense=Past"]),
+                            ("обещало", &["Gender=Neut", "Number=Sing", "Tense=Past"]),
+                            ("обещали", &["Number=Plur", "Tense=Past"]),
+                            ("обещать", &["VerbForm=Inf"]),
+                        ],
+                    ),
+                    seed_concept("promise"),
                 ),
                 concept(
                     transitive(entry_in(
@@ -43386,6 +43473,22 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("decide"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Verb,
+                        "promesi",
+                        &[
+                            ("promesi", &["VerbForm=Inf"]),
+                            ("promesas", &["Tense=Pres"]),
+                            ("promesis", &["Tense=Past"]),
+                            ("promesos", &["Tense=Fut"]),
+                            ("promesus", &["Mood=Cnd"]),
+                            ("promesu", &["Mood=Imp"]),
+                        ],
+                    ),
+                    seed_concept("promise"),
                 ),
                 concept(
                     transitive(entry_in(
@@ -92826,6 +92929,526 @@ impl Catalog {
         }
     }
 
+    /// The Taroko / Seediq (`trv`, Formosan Austronesian) seed.
+    pub fn seed_taroko() -> Self {
+        let trv = "trv";
+        Self {
+            languages: vec![language_record(trv).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(trv, UPos::Noun, "saptrv", &[("saptrv", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(trv, UPos::Adj, "partrv", &[("partrv", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(trv, UPos::Noun, "hultrv", &[("hultrv", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        trv,
+                        UPos::Verb,
+                        "qittrv",
+                        &[("qittrv", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(trv, UPos::Noun, "laqtrv", &[("laqtrv", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(trv, UPos::Noun, "pattrv", &[("pattrv", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        trv,
+                        UPos::Verb,
+                        "smpttrv",
+                        &[("smpttrv", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(trv, UPos::Part, "initrv", &[("initrv", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Puyuma (`pyu`, Formosan Austronesian) seed.
+    pub fn seed_puyuma() -> Self {
+        let pyu = "pyu";
+        Self {
+            languages: vec![language_record(pyu).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(pyu, UPos::Noun, "rumpyu", &[("rumpyu", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(pyu, UPos::Adj, "maipyu", &[("maipyu", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(pyu, UPos::Noun, "soapyu", &[("soapyu", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        pyu,
+                        UPos::Verb,
+                        "menpyu",
+                        &[("menpyu", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(pyu, UPos::Noun, "walpyu", &[("walpyu", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(pyu, UPos::Noun, "tilpyu", &[("tilpyu", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        pyu,
+                        UPos::Verb,
+                        "tempyu",
+                        &[("tempyu", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(pyu, UPos::Part, "adipyu", &[("adipyu", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Bunun (`bnn`, Formosan Austronesian) seed.
+    pub fn seed_bunun() -> Self {
+        let bnn = "bnn";
+        Self {
+            languages: vec![language_record(bnn).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(bnn, UPos::Noun, "lumbnn", &[("lumbnn", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(bnn, UPos::Adj, "daibnn", &[("daibnn", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(bnn, UPos::Noun, "asubnn", &[("asubnn", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bnn,
+                        UPos::Verb,
+                        "sadbnn",
+                        &[("sadbnn", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(bnn, UPos::Noun, "uvabnn", &[("uvabnn", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(bnn, UPos::Noun, "patbnn", &[("patbnn", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bnn,
+                        UPos::Verb,
+                        "masbnn",
+                        &[("masbnn", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(bnn, UPos::Part, "nibnn", &[("nibnn", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Sakizaya (`szy`, Formosan Austronesian) seed.
+    pub fn seed_sakizaya() -> Self {
+        let szy = "szy";
+        Self {
+            languages: vec![language_record(szy).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(szy, UPos::Noun, "lumszy", &[("lumszy", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(szy, UPos::Adj, "tabszy", &[("tabszy", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(szy, UPos::Noun, "wacszy", &[("wacszy", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        szy,
+                        UPos::Verb,
+                        "miazszy",
+                        &[("miazszy", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(szy, UPos::Noun, "wawszy", &[("wawszy", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(szy, UPos::Noun, "cudszy", &[("cudszy", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        szy,
+                        UPos::Verb,
+                        "miaszy",
+                        &[("miaszy", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(szy, UPos::Part, "cayszy", &[("cayszy", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Yami / Tao (`tao`, Philippine Austronesian) seed.
+    pub fn seed_yami() -> Self {
+        let tao = "tao";
+        Self {
+            languages: vec![language_record(tao).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(tao, UPos::Noun, "vahtao", &[("vahtao", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(tao, UPos::Adj, "raktao", &[("raktao", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(tao, UPos::Noun, "inutao", &[("inutao", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        tao,
+                        UPos::Verb,
+                        "citatao",
+                        &[("citatao", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(tao, UPos::Noun, "anatao", &[("anatao", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(tao, UPos::Noun, "vaztao", &[("vaztao", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        tao,
+                        UPos::Verb,
+                        "manatao",
+                        &[("manatao", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(tao, UPos::Part, "jitao", &[("jitao", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Central Bikol (`bcl`, Philippine Austronesian) seed.
+    pub fn seed_central_bikol() -> Self {
+        let bcl = "bcl";
+        Self {
+            languages: vec![language_record(bcl).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(bcl, UPos::Noun, "harbcl", &[("harbcl", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(bcl, UPos::Adj, "dakbcl", &[("dakbcl", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(bcl, UPos::Noun, "ayabcl", &[("ayabcl", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bcl,
+                        UPos::Verb,
+                        "hilbcl",
+                        &[("hilbcl", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(bcl, UPos::Noun, "akibcl", &[("akibcl", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(bcl, UPos::Noun, "libbcl", &[("libbcl", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bcl,
+                        UPos::Verb,
+                        "basbcl",
+                        &[("basbcl", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(bcl, UPos::Part, "daibcl", &[("daibcl", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Cheke Holo (`mrn`, Oceanic Austronesian) seed.
+    pub fn seed_cheke_holo() -> Self {
+        let mrn = "mrn";
+        Self {
+            languages: vec![language_record(mrn).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(mrn, UPos::Noun, "suhmrn", &[("suhmrn", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(mrn, UPos::Adj, "blamrn", &[("blamrn", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(mrn, UPos::Noun, "kumrn", &[("kumrn", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mrn,
+                        UPos::Verb,
+                        "filmrn",
+                        &[("filmrn", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(mrn, UPos::Noun, "tunmrn", &[("tunmrn", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(mrn, UPos::Noun, "bukmrn", &[("bukmrn", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mrn,
+                        UPos::Verb,
+                        "ridmrn",
+                        &[("ridmrn", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(mrn, UPos::Part, "themrn", &[("themrn", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Ibatan (`ivb`, Philippine Austronesian) seed.
+    pub fn seed_ibatan() -> Self {
+        let ivb = "ivb";
+        Self {
+            languages: vec![language_record(ivb).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(ivb, UPos::Noun, "vahivb", &[("vahivb", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ivb, UPos::Adj, "rakivb", &[("rakivb", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(ivb, UPos::Noun, "itoivb", &[("itoivb", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ivb,
+                        UPos::Verb,
+                        "citivb",
+                        &[("citivb", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(ivb, UPos::Noun, "anaivb", &[("anaivb", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(ivb, UPos::Noun, "libivb", &[("libivb", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ivb,
+                        UPos::Verb,
+                        "basivb",
+                        &[("basivb", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ivb, UPos::Part, "arivb", &[("arivb", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Kalagan (`kqe`, Philippine Austronesian) seed.
+    pub fn seed_kalagan() -> Self {
+        let kqe = "kqe";
+        Self {
+            languages: vec![language_record(kqe).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(kqe, UPos::Noun, "balkqe", &[("balkqe", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(kqe, UPos::Adj, "dakkqe", &[("dakkqe", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(kqe, UPos::Noun, "idukqe", &[("idukqe", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kqe,
+                        UPos::Verb,
+                        "kitkqe",
+                        &[("kitkqe", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(kqe, UPos::Noun, "isakqe", &[("isakqe", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(kqe, UPos::Noun, "libkqe", &[("libkqe", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kqe,
+                        UPos::Verb,
+                        "baskqe",
+                        &[("baskqe", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(kqe, UPos::Part, "dikqe", &[("dikqe", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Dobu (`dob`, Oceanic Austronesian) seed.
+    pub fn seed_dobu() -> Self {
+        let dob = "dob";
+        Self {
+            languages: vec![language_record(dob).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(dob, UPos::Noun, "anwdob", &[("anwdob", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(dob, UPos::Adj, "sinadob", &[("sinadob", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(dob, UPos::Noun, "keddob", &[("keddob", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        dob,
+                        UPos::Verb,
+                        "itadob",
+                        &[("itadob", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(dob, UPos::Noun, "gwadob", &[("gwadob", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(dob, UPos::Noun, "bukdob", &[("bukdob", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        dob,
+                        UPos::Verb,
+                        "sawdob",
+                        &[("sawdob", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(dob, UPos::Part, "nigdob", &[("nigdob", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
     /// The demonstration lexicon for a profiled language or dialect.
     ///
     /// Seed data is deliberately small; an absent catalog is not an empty
@@ -93600,6 +94223,16 @@ impl Catalog {
             "mhy" => Self::seed_maanyan(),
             "tay" => Self::seed_atayal(),
             "pwn" => Self::seed_paiwan(),
+            "trv" => Self::seed_taroko(),
+            "pyu" => Self::seed_puyuma(),
+            "bnn" => Self::seed_bunun(),
+            "szy" => Self::seed_sakizaya(),
+            "tao" => Self::seed_yami(),
+            "bcl" => Self::seed_central_bikol(),
+            "mrn" => Self::seed_cheke_holo(),
+            "ivb" => Self::seed_ibatan(),
+            "kqe" => Self::seed_kalagan(),
+            "dob" => Self::seed_dobu(),
             "ha" => Self::seed_hausa(),
             "eo" => Self::seed_esperanto(),
             _ => return None,
