@@ -2230,6 +2230,46 @@ impl<'a> Chunker<'a> {
                         }
                     }
                 }
+                // French multi-word `... de` + `le`/`les` contraction
+                // (`près du`, `près des`, `au lieu du`, `au lieu des`):
+                // split `du`/`des` into `<prefix> de` + `le`/`les`.
+                if is_fr
+                    && parts.iter().all(|(_, kind)| *kind == TokenKind::Word)
+                    && parts.last().map(|(p, _)| p.as_str()) == Some("de")
+                    && (0..n - 1).all(|k| tokens[i + k].0.to_lowercase() == parts[k].0)
+                    && let Some(article) = if tokens[i + n - 1].0.eq_ignore_ascii_case("du") {
+                        Some("le")
+                    } else if tokens[i + n - 1].0.eq_ignore_ascii_case("des") {
+                        Some("les")
+                    } else {
+                        None
+                    }
+                {
+                    let last_tok = &tokens[i + n - 1];
+                    let mut combined_parts: Vec<&str> = tokens[i..i + n - 1]
+                        .iter()
+                        .map(|(form, _, _)| form.as_str())
+                        .collect();
+                    combined_parts.push("de");
+                    let combined = combined_parts.join(" ");
+                    let split_point = (last_tok.2.start + 1).min(last_tok.2.end);
+                    let merged_span = Span {
+                        start: tokens[i].2.start,
+                        end: split_point,
+                    };
+                    let rest_span = Span {
+                        start: split_point,
+                        end: last_tok.2.end,
+                    };
+                    if best.as_ref().is_none_or(|m| n > m.consumed) {
+                        best = Some(MultiwordSconjMatch {
+                            consumed: n,
+                            combined,
+                            merged_span,
+                            trailing: Some((article.to_string(), rest_span)),
+                        });
+                    }
+                }
                 // Spanish multi-word `... de` + `el` contraction (`antes del`,
                 // `después del`): split `del` into `<prefix> de` + `el`.
                 if is_es

@@ -1203,6 +1203,26 @@ impl<'a> Realizer<'a> {
                     } else {
                         forms[at].clone()
                     }
+                } else if lang_base == "fr"
+                    && at + 1 < emit_len
+                    && let Some(prefix) = forms[at]
+                        .strip_suffix(" de")
+                        .or_else(|| forms[at].strip_suffix(" De"))
+                    && (forms[at + 1].eq_ignore_ascii_case("les")
+                        || (forms[at + 1].eq_ignore_ascii_case("le")
+                            && !(at + 2 < emit_len
+                                && (starts_with_french_vowel_or_mute_h(&forms[at + 2])
+                                    || profile
+                                        .fusions
+                                        .iter()
+                                        .any(|f| f.writes(&forms[at + 1..at + 3]))))))
+                {
+                    width = 2;
+                    if forms[at + 1].eq_ignore_ascii_case("les") {
+                        format!("{prefix} des")
+                    } else {
+                        format!("{prefix} du")
+                    }
                 } else if lang_base == "es"
                     && at + 1 < emit_len
                     && forms[at + 1].eq_ignore_ascii_case("el")
@@ -4288,6 +4308,8 @@ pub(crate) fn adposition_governed_case(
                 | "hinter"
                 | "zwischen"
                 | "vor"
+                | "außer"
+                | "neben"
         ) =>
         {
             Some("Case=Dat".parse().expect("Case=Dat"))
@@ -4295,7 +4317,7 @@ pub(crate) fn adposition_governed_case(
         "de" if matches!(adp_lemma, "ohne" | "für" | "durch" | "gegen" | "um") => {
             Some("Case=Acc".parse().expect("Case=Acc"))
         }
-        "de" if matches!(adp_lemma, "während" | "trotz" | "wegen") => {
+        "de" if matches!(adp_lemma, "während" | "trotz" | "wegen" | "statt") => {
             Some("Case=Gen".parse().expect("Case=Gen"))
         }
         "de" if matches!(adp_lemma, "als" | "wie") => Some(uast_core::Feature::new(
@@ -4317,6 +4339,9 @@ pub(crate) fn adposition_governed_case(
                 | "против"
                 | "вокруг"
                 | "во время"
+                | "вместо"
+                | "кроме"
+                | "около"
         ) =>
         {
             Some("Case=Gen".parse().expect("Case=Gen"))
