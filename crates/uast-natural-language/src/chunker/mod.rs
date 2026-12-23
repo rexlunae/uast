@@ -13078,6 +13078,81 @@ impl<'a> Chunker<'a> {
         }
 
         self.assign_phrases(&mut nodes, &phrases, clause_root, &words, language)?;
+        // Japanese negative determiner circumfix `どの <Noun> も ... ない`
+        // (`どの子供も本を読まない。`, `子供がどの本も読まない。`,
+        // `どの家も大きくない。`): under a negated non-interrogative clause,
+        // reclassify `どの` + `も` on an argument into `uast:no_det` +
+        // `uast:no_det_mo`, and reject bare `uast:no_det` outside this frame
+        // so interrogative `どの <Noun> が ... か？` always stays `uast:which_det`.
+        if is_ja {
+            let clause_is_int = nodes[clause_root]
+                .features
+                .iter()
+                .any(|f| f.has(&FeatureName::MOOD, &FeatureValue::INT));
+            let clause_is_neg = nodes[clause_root]
+                .features
+                .iter()
+                .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
+                || nodes.iter().any(|dep| {
+                    dep.head == Some(clause_root)
+                        && dep.relation.relation == UniversalRelation::Cop
+                        && dep
+                            .features
+                            .iter()
+                            .any(|f| f.has(&FeatureName::POLARITY, &FeatureValue::NEG))
+                });
+            let no_det_concept: uast_core::ConceptId = "uast:no_det".parse().expect("uast:no_det");
+            let no_det_mo_concept: uast_core::ConceptId =
+                "uast:no_det_mo".parse().expect("uast:no_det_mo");
+            let mut matched_no_dets = std::collections::HashSet::new();
+            if clause_is_neg && !clause_is_int {
+                for np_idx in 0..nodes.len() {
+                    if nodes[np_idx].head != Some(clause_root) {
+                        continue;
+                    }
+                    let dono_det = (0..nodes.len()).find(|&j| {
+                        nodes[j].head == Some(np_idx)
+                            && nodes[j].relation.relation == UniversalRelation::Det
+                            && words[j].form == "どの"
+                    });
+                    let mo_adv = (0..nodes.len()).find(|&j| {
+                        nodes[j].head == Some(np_idx)
+                            && nodes[j].relation.relation == UniversalRelation::Advmod
+                            && words[j].form == "も"
+                    });
+                    if let (Some(det_idx), Some(mo_idx)) = (dono_det, mo_adv) {
+                        nodes[det_idx].concept = Some(no_det_concept.clone());
+                        nodes[det_idx]
+                            .features
+                            .retain(|f| f.name != FeatureName::PRON_TYPE);
+                        nodes[det_idx]
+                            .features
+                            .push("PronType=Neg".parse().expect("PronType=Neg"));
+                        nodes[mo_idx].relation.relation = UniversalRelation::Discourse;
+                        nodes[mo_idx].concept = Some(no_det_mo_concept.clone());
+                        matched_no_dets.insert(det_idx);
+                    }
+                }
+            }
+            let which_det_concept: uast_core::ConceptId =
+                "uast:which_det".parse().expect("uast:which_det");
+            for (idx, node) in nodes.iter_mut().enumerate() {
+                if node.relation.relation == UniversalRelation::Det
+                    && node.concept.as_ref() == Some(&no_det_concept)
+                    && !matched_no_dets.contains(&idx)
+                {
+                    return Err(LanguageError::new(
+                        "Japanese negative determiner どの requires circumfixal も and a negated non-interrogative predicate",
+                    ));
+                }
+                if node.relation.relation == UniversalRelation::Det
+                    && words[idx].form == "どの"
+                    && !matched_no_dets.contains(&idx)
+                {
+                    node.concept = Some(which_det_concept.clone());
+                }
+            }
+        }
         // Japanese comparative standard `より` (`uast:than`) marks `Degree=Cmp`
         // on an adjectival predicate (`太陽は月より暖かい`) and carries no target
         // morphological `Case=Abl` on the standard noun.

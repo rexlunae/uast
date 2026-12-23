@@ -808,6 +808,16 @@ impl LanguageProfile {
             "eko" => Self::koti(),
             "nnb" => Self::nande(),
             "nym" => Self::nyamwezi(),
+            "pbb" => Self::paez(),
+            "kbc" => Self::kadiweu(),
+            "xav" => Self::xavante(),
+            "bor" => Self::bororo(),
+            "cax" => Self::chiquitano(),
+            "suk" => Self::sukuma(),
+            "nyk" => Self::nyaneka(),
+            "kiz" => Self::kisi(),
+            "sbs" => Self::subiya(),
+            "kde" => Self::makonde(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -876,7 +886,8 @@ impl LanguageProfile {
             "ulc", "taq", "thv", "ttq", "jbn", "yaq", "tar", "ood", "hop", "tzj", "apu", "bba",
             "kbp", "dga", "kss", "gba", "sba", "cpu", "pib", "com", "shh", "kpc", "bwi", "cot",
             "kaq", "cbr", "guq", "quv", "mhc", "bqm", "mxh", "cko", "kpo", "mbu", "ksf", "baf",
-            "ngn", "nwe", "eko", "nnb", "nym", "ha", "eo",
+            "ngn", "nwe", "eko", "nnb", "nym", "pbb", "kbc", "xav", "bor", "cax", "suk", "nyk",
+            "kiz", "sbs", "kde", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -16346,6 +16357,56 @@ impl LanguageProfile {
 
     /// Nyamwezi (`nym`): Bantu/Niger-Congo SVO in Latin script.
     pub fn nyamwezi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Páez / Nasa Yuwe (`pbb`): isolate SOV in Latin script.
+    pub fn paez() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Kadiwéu (`kbc`): Guaicuruan SVO in Latin script.
+    pub fn kadiweu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Xavánte (`xav`): Macro-Jê SOV in Latin script.
+    pub fn xavante() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Borôro (`bor`): Bororoan SOV in Latin script.
+    pub fn bororo() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Chiquitano / Bésiro (`cax`): Chiquitano SVO in Latin script.
+    pub fn chiquitano() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Sukuma (`suk`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn sukuma() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nyaneka (`nyk`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn nyaneka() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kisi (`kiz`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn kisi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Subiya (`sbs`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn subiya() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Makonde (`kde`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn makonde() -> Self {
         Self::medefaidrin()
     }
 }

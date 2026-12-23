@@ -1617,6 +1617,7 @@ impl Translator {
                                 && dep.head == Some(head_idx)
                                 && (is_neg_concord_pronoun(dep)
                                     || is_neg_concord_adv(dep)
+                                    || has_neg_concord_det(&out.words, other_idx)
                                     || (dep.relation.relation == UniversalRelation::Advmod
                                         && (dep.concept.as_ref() == Some(&not_concept)
                                             || (dep.features.contains(&neg_feature)
@@ -1906,9 +1907,11 @@ impl Translator {
                     && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx));
                 if is_plain_ne
                     && let Some(head_idx) = word.head
-                    && out.words.iter().any(|sib| {
+                    && out.words.iter().enumerate().any(|(sib_idx, sib)| {
                         sib.head == Some(head_idx)
-                            && (is_neg_concord_pronoun(sib) || is_neg_concord_adv(sib))
+                            && (is_neg_concord_pronoun(sib)
+                                || is_neg_concord_adv(sib)
+                                || has_neg_concord_det(&out.words, sib_idx))
                     })
                 {
                     drop_inf_to.insert(idx);
@@ -1957,16 +1960,30 @@ impl Translator {
                     && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx));
                 if is_plain_no
                     && let Some(head_idx) = word.head
-                    && out.words.iter().any(|sib| {
+                    && out.words.iter().enumerate().any(|(sib_idx, sib)| {
                         sib.head == Some(head_idx)
                             && ((matches!(
                                 sib.relation.relation,
                                 UniversalRelation::Obj
                                     | UniversalRelation::Iobj
                                     | UniversalRelation::Obl
-                            ) && is_neg_concord_pronoun(sib))
+                            ) && (is_neg_concord_pronoun(sib)
+                                || has_neg_concord_det(&out.words, sib_idx)))
                                 || is_nowhere_adv(sib))
                     })
+                {
+                    drop_inf_to.insert(idx);
+                }
+            }
+        }
+        if from_base == "ja" && to_base != "ja" {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation == UniversalRelation::Discourse
+                    && word
+                        .concept
+                        .as_ref()
+                        .is_some_and(|c| c.as_str() == "uast:no_det_mo")
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
                 {
                     drop_inf_to.insert(idx);
                 }
@@ -2778,8 +2795,10 @@ impl Translator {
             // `uast:nowhere`) and negative indefinite pronouns (`誰も` `uast:nobody`,
             // `何も` `uast:nothing`) require concordant synthetic `Polarity=Neg` on
             // their head verb/adjective (`誰も家を見ない。`, `犬がどこにも寝ない。`).
-            for word in &out.words {
-                if (is_neg_concord_adv(word) || is_neg_concord_pronoun(word))
+            for (idx, word) in out.words.iter().enumerate() {
+                if (is_neg_concord_adv(word)
+                    || is_neg_concord_pronoun(word)
+                    || has_neg_concord_det(&out.words, idx))
                     && let Some(head) = word.head
                     && let Some(head_word) = out.words.get(head)
                     && matches!(head_word.upos, UPos::Verb | UPos::Adj)
@@ -5889,10 +5908,11 @@ impl Translator {
             } else {
                 idx
             };
-            let already_negated = out.words.iter().any(|dep| {
+            let already_negated = out.words.iter().enumerate().any(|(dep_idx, dep)| {
                 dep.head == Some(target_head)
                     && (is_neg_concord_pronoun(dep)
                         || is_neg_concord_adv(dep)
+                        || has_neg_concord_det(&out.words, dep_idx)
                         || (dep.relation.relation == UniversalRelation::Advmod
                             && (dep.concept.as_ref() == Some(&not_concept)
                                 || dep.features.contains(&neg_feature))))
@@ -6004,10 +6024,11 @@ impl Translator {
         if to_base == "fr" {
             let fr_neg_heads: Vec<usize> = (0..out.words.len())
                 .filter(|&head_idx| {
-                    let has_pas = out.words.iter().any(|dep| {
+                    let has_pas = out.words.iter().enumerate().any(|(dep_idx, dep)| {
                         dep.head == Some(head_idx)
                             && (is_neg_concord_pronoun(dep)
                                 || is_neg_concord_adv(dep)
+                                || has_neg_concord_det(&out.words, dep_idx)
                                 || (dep.relation.relation == UniversalRelation::Advmod
                                     && (dep.concept.as_ref() == Some(&not_concept)
                                         || (dep.features.contains(&neg_feature)
@@ -6074,9 +6095,11 @@ impl Translator {
             // (`Ребёнок никогда не читает книгу.`).
             let ru_never_heads: Vec<usize> = (0..out.words.len())
                 .filter(|&head_idx| {
-                    let has_never = out.words.iter().any(|dep| {
+                    let has_never = out.words.iter().enumerate().any(|(dep_idx, dep)| {
                         dep.head == Some(head_idx)
-                            && (is_neg_concord_pronoun(dep) || is_neg_concord_adv(dep))
+                            && (is_neg_concord_pronoun(dep)
+                                || is_neg_concord_adv(dep)
+                                || has_neg_concord_det(&out.words, dep_idx))
                     });
                     let has_ne = out.words.iter().any(|dep| {
                         dep.head == Some(head_idx)
@@ -6320,20 +6343,23 @@ impl Translator {
         if to_base == "es" {
             let es_postverbal_neg_heads: Vec<usize> = (0..out.words.len())
                 .filter(|&head_idx| {
-                    let has_postverbal_nword = out.words.iter().any(|dep| {
-                        dep.head == Some(head_idx)
-                            && ((matches!(
-                                dep.relation.relation,
-                                UniversalRelation::Obj
-                                    | UniversalRelation::Iobj
-                                    | UniversalRelation::Obl
-                            ) && is_neg_concord_pronoun(dep))
-                                || is_nowhere_adv(dep))
-                    });
-                    let has_preverbal_nword = out.words.iter().any(|dep| {
+                    let has_postverbal_nword =
+                        out.words.iter().enumerate().any(|(dep_idx, dep)| {
+                            dep.head == Some(head_idx)
+                                && ((matches!(
+                                    dep.relation.relation,
+                                    UniversalRelation::Obj
+                                        | UniversalRelation::Iobj
+                                        | UniversalRelation::Obl
+                                ) && (is_neg_concord_pronoun(dep)
+                                    || has_neg_concord_det(&out.words, dep_idx)))
+                                    || is_nowhere_adv(dep))
+                        });
+                    let has_preverbal_nword = out.words.iter().enumerate().any(|(dep_idx, dep)| {
                         dep.head == Some(head_idx)
                             && dep.relation.relation == UniversalRelation::Nsubj
-                            && is_neg_concord_pronoun(dep)
+                            && (is_neg_concord_pronoun(dep)
+                                || has_neg_concord_det(&out.words, dep_idx))
                     });
                     let has_no = out.words.iter().any(|dep| {
                         dep.head == Some(head_idx)
@@ -6397,7 +6423,11 @@ impl Translator {
                     let has_definite_det = out.words.iter().any(|dep| {
                         dep.head == Some(obj_idx)
                             && dep.relation.relation == UniversalRelation::Det
-                            && dep.concept.as_ref() == Some(&ConceptId::DEFINITE_ARTICLE)
+                            && (dep.concept.as_ref() == Some(&ConceptId::DEFINITE_ARTICLE)
+                                || dep
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:no_det"))
                     });
                     let has_case_a = out.words.iter().any(|dep| {
                         dep.head == Some(obj_idx)
@@ -9183,6 +9213,41 @@ impl Translator {
         // (skipping nominals already marked by additive focus `も` / `uast:also`).
         if to_base == "ja" && source_profile.case_marking == CaseMarking::None {
             let also_concept: ConceptId = "uast:also".parse().expect("uast:also");
+            // Japanese negative determiner `どの <Noun> も ... ない`: attach
+            // circumfixal `も` (`uast:no_det_mo`) to any nominal carrying
+            // `uast:no_det`, which automatically suppresses `が`/`を` below.
+            let no_det_mo_targets: Vec<usize> = (0..out.words.len())
+                .filter(|&np_idx| {
+                    has_neg_concord_det(&out.words, np_idx)
+                        && !out.words.iter().any(|dep| {
+                            dep.head == Some(np_idx)
+                                && matches!(
+                                    dep.relation.relation,
+                                    UniversalRelation::Advmod | UniversalRelation::Discourse
+                                )
+                                && dep.lemma.as_deref() == Some("も")
+                        })
+                })
+                .collect();
+            for np_idx in no_det_mo_targets {
+                out.words.push(SyntacticWord {
+                    form: "も".to_string(),
+                    lemma: Some("も".to_string()),
+                    upos: UPos::Adv,
+                    xpos: None,
+                    features: Vec::new(),
+                    head: Some(np_idx),
+                    relation: DependencyRelation {
+                        relation: UniversalRelation::Discourse,
+                        subtype: None,
+                    },
+                    span: None,
+                    misc: None,
+                    concept: None,
+                    morphemes: Vec::new(),
+                });
+                origins.push(None);
+            }
             let role_targets: Vec<(usize, &str, Feature)> = out
                 .words
                 .iter()
@@ -11719,6 +11784,19 @@ fn is_neg_concord_pronoun(word: &SyntacticWord) -> bool {
     word.concept
         .as_ref()
         .is_some_and(|c| matches!(c.as_str(), "uast:nobody" | "uast:nothing"))
+}
+
+/// Whether a nominal carries the negative determiner `uast:no_det` (`no`,
+/// `никакой`, `kein`, `aucun`, `ningún`, `neniu`, Japanese `どの ... も`).
+fn has_neg_concord_det(words: &[SyntacticWord], np_idx: usize) -> bool {
+    words.iter().any(|dep| {
+        dep.head == Some(np_idx)
+            && dep.relation.relation == UniversalRelation::Det
+            && dep
+                .concept
+                .as_ref()
+                .is_some_and(|c| c.as_str() == "uast:no_det")
+    })
 }
 
 /// Whether a word is a negative-concord adverb (`uast:never` or `uast:nowhere`)

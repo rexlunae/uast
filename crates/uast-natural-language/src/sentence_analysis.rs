@@ -663,17 +663,30 @@ impl SentenceAnalysis {
             .collect();
         let has_neg_advmod: Vec<bool> = (0..translated.analysis.words.len())
             .map(|idx| {
-                translated.analysis.words.iter().any(|dep| {
-                    dep.head == Some(idx)
-                        && ((dep.relation.relation == UniversalRelation::Advmod
-                            && (dep.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                translated
+                    .analysis
+                    .words
+                    .iter()
+                    .enumerate()
+                    .any(|(dep_idx, dep)| {
+                        dep.head == Some(idx)
+                            && ((dep.relation.relation == UniversalRelation::Advmod
+                                && (dep.features.iter().any(|f| f.name == FeatureName::POLARITY)
+                                    || dep.concept.as_ref().is_some_and(|c| {
+                                        matches!(c.as_str(), "uast:never" | "uast:nowhere")
+                                    })))
                                 || dep.concept.as_ref().is_some_and(|c| {
-                                    matches!(c.as_str(), "uast:never" | "uast:nowhere")
-                                })))
-                            || dep.concept.as_ref().is_some_and(|c| {
-                                matches!(c.as_str(), "uast:nobody" | "uast:nothing")
-                            }))
-                })
+                                    matches!(c.as_str(), "uast:nobody" | "uast:nothing")
+                                })
+                                || translated.analysis.words.iter().any(|det| {
+                                    det.head == Some(dep_idx)
+                                        && det.relation.relation == UniversalRelation::Det
+                                        && det
+                                            .concept
+                                            .as_ref()
+                                            .is_some_and(|c| c.as_str() == "uast:no_det")
+                                }))
+                    })
             })
             .collect();
         let has_modal_aux: Vec<bool> = (0..translated.analysis.words.len())
