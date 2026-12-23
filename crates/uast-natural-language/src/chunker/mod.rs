@@ -2074,7 +2074,7 @@ impl<'a> Chunker<'a> {
             entry.language.is_compatible_with(language)
                 && matches!(
                     entry.upos,
-                    Some(UPos::Sconj | UPos::Pron | UPos::Adv | UPos::Det)
+                    Some(UPos::Sconj | UPos::Pron | UPos::Adv | UPos::Det | UPos::Adp)
                 )
         }) {
             if entry.headword.contains(' ') {
@@ -2102,6 +2102,7 @@ impl<'a> Chunker<'a> {
             trailing: Option<(String, Span)>,
         }
         let is_fr = language.as_str().split('-').next() == Some("fr");
+        let is_es = language.as_str().split('-').next() == Some("es");
         let mut out = Vec::with_capacity(tokens.len());
         let mut i = 0usize;
         while i < tokens.len() {
@@ -2227,6 +2228,39 @@ impl<'a> Chunker<'a> {
                                 trailing: Some((rest, rest_span)),
                             });
                         }
+                    }
+                }
+                // Spanish multi-word `... de` + `el` contraction (`antes del`,
+                // `después del`): split `del` into `<prefix> de` + `el`.
+                if is_es
+                    && parts.iter().all(|(_, kind)| *kind == TokenKind::Word)
+                    && parts.last().map(|(p, _)| p.as_str()) == Some("de")
+                    && (0..n - 1).all(|k| tokens[i + k].0.to_lowercase() == parts[k].0)
+                    && tokens[i + n - 1].0.eq_ignore_ascii_case("del")
+                {
+                    let last_tok = &tokens[i + n - 1];
+                    let mut combined_parts: Vec<&str> = tokens[i..i + n - 1]
+                        .iter()
+                        .map(|(form, _, _)| form.as_str())
+                        .collect();
+                    combined_parts.push("de");
+                    let combined = combined_parts.join(" ");
+                    let split_point = (last_tok.2.start + 1).min(last_tok.2.end);
+                    let merged_span = Span {
+                        start: tokens[i].2.start,
+                        end: split_point,
+                    };
+                    let rest_span = Span {
+                        start: split_point,
+                        end: last_tok.2.end,
+                    };
+                    if best.as_ref().is_none_or(|m| n > m.consumed) {
+                        best = Some(MultiwordSconjMatch {
+                            consumed: n,
+                            combined,
+                            merged_span,
+                            trailing: Some(("el".to_string(), rest_span)),
+                        });
                     }
                 }
             }

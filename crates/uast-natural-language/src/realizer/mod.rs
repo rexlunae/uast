@@ -1203,6 +1203,15 @@ impl<'a> Realizer<'a> {
                     } else {
                         forms[at].clone()
                     }
+                } else if lang_base == "es"
+                    && at + 1 < emit_len
+                    && forms[at + 1].eq_ignore_ascii_case("el")
+                    && let Some(prefix) = forms[at]
+                        .strip_suffix(" de")
+                        .or_else(|| forms[at].strip_suffix(" De"))
+                {
+                    width = 2;
+                    format!("{prefix} del")
                 } else if matches!(lang_base, "lt" | "lv")
                     && at + 1 < emit_len
                     && forms[at].eq_ignore_ascii_case("ne")
@@ -4278,6 +4287,7 @@ pub(crate) fn adposition_governed_case(
                 | "unter"
                 | "hinter"
                 | "zwischen"
+                | "vor"
         ) =>
         {
             Some("Case=Dat".parse().expect("Case=Dat"))
@@ -4297,7 +4307,16 @@ pub(crate) fn adposition_governed_case(
         }
         "ru" if matches!(
             adp_lemma,
-            "без" | "после" | "из" | "от" | "у" | "до" | "для" | "против" | "вокруг"
+            "без"
+                | "после"
+                | "из"
+                | "от"
+                | "у"
+                | "до"
+                | "для"
+                | "против"
+                | "вокруг"
+                | "во время"
         ) =>
         {
             Some("Case=Gen".parse().expect("Case=Gen"))

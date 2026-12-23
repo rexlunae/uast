@@ -858,6 +858,16 @@ impl LanguageProfile {
             "bft" => Self::balti(),
             "lbj" => Self::ladakhi(),
             "tsj" => Self::tshangla(),
+            "bru" => Self::eastern_bru(),
+            "brv" => Self::western_bru(),
+            "pac" => Self::pacoh(),
+            "sed" => Self::sedang(),
+            "cma" => Self::maa(),
+            "kew" => Self::west_kewa(),
+            "yss" => Self::yessan_mayo(),
+            "kpr" => Self::korafe(),
+            "nco" => Self::sibe(),
+            "kcb" => Self::kawacha(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -930,7 +940,8 @@ impl LanguageProfile {
             "kiz", "sbs", "kde", "mwn", "nyy", "cjk", "kng", "yey", "rim", "gog", "cwe", "kdc",
             "vid", "gay", "kvr", "mkn", "abs", "xmm", "nij", "kxd", "mhy", "tay", "pwn", "trv",
             "pyu", "bnn", "szy", "tao", "bcl", "mrn", "ivb", "kqe", "dob", "mjw", "njz", "adi",
-            "apt", "taj", "tdg", "sip", "bft", "lbj", "tsj", "ha", "eo",
+            "apt", "taj", "tdg", "sip", "bft", "lbj", "tsj", "bru", "brv", "pac", "sed", "cma",
+            "kew", "yss", "kpr", "nco", "kcb", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -16651,6 +16662,56 @@ impl LanguageProfile {
 
     /// Tshangla (`tsj`): Sino-Tibetan SOV in Latin script.
     pub fn tshangla() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Eastern Bru (`bru`): Austroasiatic SVO in Latin script.
+    pub fn eastern_bru() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Western Bru (`brv`): Austroasiatic SVO in Latin script.
+    pub fn western_bru() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Pacoh (`pac`): Austroasiatic SVO in Latin script.
+    pub fn pacoh() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Sedang (`sed`): Austroasiatic SVO in Latin script.
+    pub fn sedang() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Maa (`cma`): Austroasiatic SVO in Latin script.
+    pub fn maa() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// West Kewa (`kew`): Trans-New Guinea SOV in Latin script.
+    pub fn west_kewa() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Yessan-Mayo (`yss`): Sepik SOV in Latin script.
+    pub fn yessan_mayo() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Korafe-Yegha (`kpr`): Trans-New Guinea SOV in Latin script.
+    pub fn korafe() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Sibe / Nagovisi (`nco`): South Bougainville SOV in Latin script.
+    pub fn sibe() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Kawacha (`kcb`): Trans-New Guinea SOV in Latin script.
+    pub fn kawacha() -> Self {
         Self::old_hungarian()
     }
 }
