@@ -10026,7 +10026,7 @@ impl<'a> Chunker<'a> {
                 let other_two_way_static: Option<&str> = match lang_base {
                     "de" if matches!(
                         adp_lemma.as_str(),
-                        "auf" | "über" | "unter" | "hinter" | "zwischen" | "vor" | "neben" | "an"
+                        "auf" | "unter" | "hinter" | "zwischen" | "vor" | "neben" | "an"
                     ) =>
                     {
                         Some("Dat")
