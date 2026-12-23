@@ -788,6 +788,16 @@ impl LanguageProfile {
             "pib" => Self::yine(),
             "com" => Self::comanche(),
             "shh" => Self::shoshoni(),
+            "kpc" => Self::curripaco(),
+            "bwi" => Self::baniwa(),
+            "cot" => Self::caquinte(),
+            "kaq" => Self::capanahua(),
+            "cbr" => Self::cashibo_cacataibo(),
+            "guq" => Self::ache(),
+            "quv" => Self::sacapulteco(),
+            "mhc" => Self::mocho(),
+            "bqm" => Self::wumboko(),
+            "mxh" => Self::mvuba(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -854,7 +864,8 @@ impl LanguageProfile {
             "swi", "nut", "tyz", "lic", "twh", "lrc", "bqi", "luz", "tly", "haz", "qxq", "slr",
             "sce", "mjg", "dta", "kbd", "rut", "tkr", "vro", "sjd", "sje", "kpv", "itl", "gld",
             "ulc", "taq", "thv", "ttq", "jbn", "yaq", "tar", "ood", "hop", "tzj", "apu", "bba",
-            "kbp", "dga", "kss", "gba", "sba", "cpu", "pib", "com", "shh", "ha", "eo",
+            "kbp", "dga", "kss", "gba", "sba", "cpu", "pib", "com", "shh", "kpc", "bwi", "cot",
+            "kaq", "cbr", "guq", "quv", "mhc", "bqm", "mxh", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -16207,6 +16218,56 @@ impl LanguageProfile {
     /// Shoshoni (`shh`): Uto-Aztecan SOV in Latin script.
     pub fn shoshoni() -> Self {
         Self::old_hungarian()
+    }
+
+    /// Curripaco (`kpc`): Arawakan SVO in Latin script.
+    pub fn curripaco() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Baniwa (`bwi`): Arawakan SVO in Latin script.
+    pub fn baniwa() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Caquinte (`cot`): Arawakan SVO in Latin script.
+    pub fn caquinte() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Capanahua (`kaq`): Panoan SOV in Latin script.
+    pub fn capanahua() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Cashibo-Cacataibo (`cbr`): Panoan SOV in Latin script.
+    pub fn cashibo_cacataibo() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Aché (`guq`): Tupian SOV in Latin script.
+    pub fn ache() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Sacapulteco (`quv`): Mayan SVO in Latin script.
+    pub fn sacapulteco() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Mocho (`mhc`): Mayan SVO in Latin script.
+    pub fn mocho() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Wumboko (`bqm`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn wumboko() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Mvuba (`mxh`): Central Sudanic SVO in Latin script.
+    pub fn mvuba() -> Self {
+        Self::medefaidrin()
     }
 }
 

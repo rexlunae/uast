@@ -940,7 +940,16 @@ impl SentenceAnalysis {
                         translated.analysis.words[h]
                             .concept
                             .as_ref()
-                            .is_some_and(|c| matches!(c.as_str(), "uast:want" | "uast:cause"))
+                            .is_some_and(|c| {
+                                matches!(
+                                    c.as_str(),
+                                    "uast:want"
+                                        | "uast:cause"
+                                        | "uast:begin"
+                                        | "uast:try"
+                                        | "uast:decide"
+                                )
+                            })
                     })
             })
             .collect();

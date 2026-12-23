@@ -1834,7 +1834,14 @@ impl Translator {
                         out.words[x_idx].relation.relation == UniversalRelation::Xcomp
                             && out.words[x_idx].head.is_some_and(|adj_idx| {
                                 out.words[adj_idx].concept.as_ref().is_some_and(|c| {
-                                    matches!(c.as_str(), "uast:ready" | "uast:happy")
+                                    matches!(
+                                        c.as_str(),
+                                        "uast:ready"
+                                            | "uast:happy"
+                                            | "uast:begin"
+                                            | "uast:try"
+                                            | "uast:decide"
+                                    )
                                 })
                             })
                     });
@@ -10032,13 +10039,21 @@ impl Translator {
                     let head_idx = out.words[idx].head?;
                     let head_concept = out.words[head_idx].concept.as_ref()?.as_str();
                     let (mark_concept, mark_upos) = match (to_base, head_concept) {
-                        ("en", "uast:want" | "uast:ready" | "uast:happy") => {
-                            (inf_to_concept.clone(), UPos::Part)
+                        (
+                            "en",
+                            "uast:want" | "uast:ready" | "uast:happy" | "uast:begin" | "uast:try"
+                            | "uast:decide",
+                        ) => (inf_to_concept.clone(), UPos::Part),
+                        (
+                            "de",
+                            "uast:ready" | "uast:happy" | "uast:begin" | "uast:try" | "uast:decide",
+                        ) => (inf_to_concept.clone(), UPos::Part),
+                        ("fr", "uast:ready" | "uast:begin") => (to_adp_concept.clone(), UPos::Adp),
+                        ("fr", "uast:happy" | "uast:try" | "uast:decide") => {
+                            (of_concept.clone(), UPos::Adp)
                         }
-                        ("de", "uast:ready" | "uast:happy") => (inf_to_concept.clone(), UPos::Part),
-                        ("fr", "uast:ready") => (to_adp_concept.clone(), UPos::Adp),
-                        ("fr", "uast:happy") => (of_concept.clone(), UPos::Adp),
                         ("es", "uast:ready") => (for_concept.clone(), UPos::Adp),
+                        ("es", "uast:begin") => (to_adp_concept.clone(), UPos::Adp),
                         ("es", "uast:happy") => (of_concept.clone(), UPos::Adp),
                         _ => return None,
                     };

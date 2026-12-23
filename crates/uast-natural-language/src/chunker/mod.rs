@@ -123,9 +123,22 @@ fn is_cnd_part(word: &Word) -> bool {
 /// complement (e.g. English `want to <V>`, Russian `хотеть <V>`, German `wollen`,
 /// French `vouloir`, Spanish `querer`, Esperanto `voli`).
 fn is_xcomp_inf_verb(word: &Word) -> bool {
-    word.concept
-        .as_ref()
-        .is_some_and(|c| c.as_str() == "uast:want")
+    word.concept.as_ref().is_some_and(|c| {
+        matches!(
+            c.as_str(),
+            "uast:want" | "uast:begin" | "uast:try" | "uast:decide"
+        )
+    })
+}
+
+/// Whether `word` is a subject-control verb whose infinitival `Xcomp` takes
+/// a language-specific marker (`to` EN, extraposed `zu` DE, `à`/`de` FR, `a` ES).
+fn is_marked_xcomp_verb(word: &Word) -> bool {
+    word.upos == UPos::Verb
+        && word
+            .concept
+            .as_ref()
+            .is_some_and(|c| matches!(c.as_str(), "uast:begin" | "uast:try" | "uast:decide"))
 }
 
 /// Resolves the local or subject-controlled subject (`Nsubj`) of `verb_idx`,
@@ -141,10 +154,17 @@ pub(crate) fn controlling_subject(nodes: &[SyntacticWord], verb_idx: usize) -> O
     let mut steps = 0;
     while steps < nodes.len() && nodes[curr].relation.relation == UniversalRelation::Xcomp {
         let parent = nodes[curr].head?;
-        let is_subject_control = nodes[parent]
-            .concept
-            .as_ref()
-            .is_some_and(|c| matches!(c.as_str(), "uast:want" | "uast:ready" | "uast:happy"));
+        let is_subject_control = nodes[parent].concept.as_ref().is_some_and(|c| {
+            matches!(
+                c.as_str(),
+                "uast:want"
+                    | "uast:ready"
+                    | "uast:happy"
+                    | "uast:begin"
+                    | "uast:try"
+                    | "uast:decide"
+            )
+        });
         if !is_subject_control {
             break;
         }
@@ -6544,7 +6564,9 @@ impl<'a> Chunker<'a> {
         adjective: usize,
         language: &LanguageTag,
     ) -> Result<(), LanguageError> {
-        if !is_xcomp_inf_adj(&words[adjective]) || *at >= words.len() {
+        if (!is_xcomp_inf_adj(&words[adjective]) && !is_marked_xcomp_verb(&words[adjective]))
+            || *at >= words.len()
+        {
             return Ok(());
         }
         let lang_base = language.as_str().split('-').next().unwrap_or("");
@@ -6593,9 +6615,10 @@ impl<'a> Chunker<'a> {
         }
         if matches!(lang_base, "fr" | "es") {
             let expected_marker = match (lang_base, adj_concept) {
-                ("fr", "uast:ready") => "à",
-                ("fr", "uast:happy") => "de",
+                ("fr", "uast:ready" | "uast:begin") => "à",
+                ("fr", "uast:happy" | "uast:try" | "uast:decide") => "de",
                 ("es", "uast:ready") => "para",
+                ("es", "uast:begin") => "a",
                 ("es", "uast:happy") => "de",
                 _ => return Ok(()),
             };
@@ -7220,6 +7243,30 @@ impl<'a> Chunker<'a> {
                     }
                     *at = saved_at;
                     nodes.clone_from_slice(&saved_nodes);
+                }
+            }
+            // Subject-control phasal/conative verbs (`begin`/`try`/`decide`)
+            // taking an extraposed German `zu`-infinitive (`Das Kind beginnt,
+            // das Buch zu lesen.`) or French/Spanish prepositional infinitive
+            // (`L'enfant commence à lire le livre.`, `L'enfant essaie de lire
+            // le livre.`, `El niño empieza a leer el libro.`).
+            if object.is_none()
+                && is_marked_xcomp_verb(&words[verb])
+                && matches!(
+                    language.as_str().split('-').next(),
+                    Some("de" | "fr" | "es")
+                )
+                && !words.get(*at).is_some_and(is_neg_word)
+            {
+                let before = *at;
+                self.parse_adjective_xcomp(words, nodes, at, verb, language)?;
+                if *at > before {
+                    if let Some(xcomp_idx) = nodes.iter().position(|n| {
+                        n.head == Some(verb) && n.relation.relation == UniversalRelation::Xcomp
+                    }) {
+                        object = Some(xcomp_idx);
+                    }
+                    continue;
                 }
             }
             match words.get(*at).map(|word| word.upos) {
