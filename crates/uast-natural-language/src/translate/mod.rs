@@ -1989,6 +1989,32 @@ impl Translator {
                 }
             }
         }
+        // Drop redundant definite article alongside collective universal
+        // `uast:all_det` (`all the houses`, `tous les livres`, `todos los
+        // libros`) when targeting languages where `all` replaces the article
+        // (`ru` `все дома`, `de` `alle Häuser`, `eo` `ĉiuj domoj`, `ja`
+        // `全部の家`). French and Spanish require the article (`tous les`,
+        // `todos los`) and English permits `all the`.
+        if !matches!(to_base, "fr" | "es" | "en") {
+            for (idx, word) in out.words.iter().enumerate() {
+                if word.relation.relation == UniversalRelation::Det
+                    && word.concept.as_ref() == Some(&ConceptId::DEFINITE_ARTICLE)
+                    && !(0..out.words.len()).any(|j| out.words[j].head == Some(idx))
+                    && word.head.is_some_and(|np_idx| {
+                        out.words.iter().any(|sib| {
+                            sib.head == Some(np_idx)
+                                && sib.relation.relation == UniversalRelation::Det
+                                && sib
+                                    .concept
+                                    .as_ref()
+                                    .is_some_and(|c| c.as_str() == "uast:all_det")
+                        })
+                    })
+                {
+                    drop_inf_to.insert(idx);
+                }
+            }
+        }
         if to_base != "es" {
             for (idx, word) in out.words.iter().enumerate() {
                 if word.upos == UPos::Punct
@@ -4310,6 +4336,20 @@ impl Translator {
             if inherits_noun_gender {
                 carried.retain(|feature| feature.name != FeatureName::GENDER);
             }
+            // German and Dutch predicative adjectives (`groß`, `groot`) are
+            // uninflected, whereas source languages like French/Spanish/Russian/
+            // Esperanto mark `Number`/`Case` on predicative adjectives
+            // (`grandes`, `большие`, `grandaj`). Strip those inherited agreement
+            // features so the target selects the invariant predicative form
+            // rather than an attributive inflected form (`*große`).
+            if matches!(to_base, "de" | "nl")
+                && out.words[at].upos == UPos::Adj
+                && out.words[at].relation.relation != UniversalRelation::Amod
+            {
+                carried.retain(|feature| {
+                    feature.name != FeatureName::NUMBER && feature.name != FeatureName::CASE
+                });
+            }
             if to_base != from_base {
                 carried.retain(|feature| {
                     feature.name != FeatureName::NOUN_CLASS && feature.name.as_str() != "Variant"
@@ -6330,6 +6370,60 @@ impl Translator {
                     return Err(LanguageError::new(format!(
                         "Spanish `{mark_name}` with a prospective matrix clause requires the subjunctive mood"
                     )));
+                }
+            }
+        }
+
+        // Structural insertion 2b-2: French and Spanish obligatory definite
+        // article after collective universal predeterminer `uast:all_det`
+        // (`tous les livres`, `toutes les maisons`, `todos los niños`,
+        // `todas las casas`). Inserted before Spanish personal `a` so
+        // `all men` -> `a todos los hombres` triggers personal `a` cleanly.
+        if matches!(to_base, "fr" | "es") {
+            let all_det_heads: Vec<usize> = (0..out.words.len())
+                .filter(|&np_idx| {
+                    let has_all_det = out.words.iter().any(|dep| {
+                        dep.head == Some(np_idx)
+                            && dep.relation.relation == UniversalRelation::Det
+                            && dep
+                                .concept
+                                .as_ref()
+                                .is_some_and(|c| c.as_str() == "uast:all_det")
+                    });
+                    let has_def = out.words.iter().any(|dep| {
+                        dep.head == Some(np_idx)
+                            && dep.relation.relation == UniversalRelation::Det
+                            && dep.concept.as_ref() == Some(&ConceptId::DEFINITE_ARTICLE)
+                    });
+                    has_all_det && !has_def
+                })
+                .collect();
+            for head_idx in all_det_heads {
+                if let Some(det_expr) = self.choose_concept(
+                    to,
+                    &ConceptId::DEFINITE_ARTICLE,
+                    UPos::Det,
+                    UniversalRelation::Det,
+                    &[],
+                    lexicon,
+                ) {
+                    out.words.push(SyntacticWord {
+                        form: det_expr.lemma.clone(),
+                        lemma: Some(det_expr.lemma),
+                        upos: det_expr.upos.unwrap_or(UPos::Det),
+                        xpos: None,
+                        features: det_expr.features,
+                        head: Some(head_idx),
+                        relation: DependencyRelation {
+                            relation: UniversalRelation::Det,
+                            subtype: None,
+                        },
+                        span: None,
+                        misc: None,
+                        concept: Some(ConceptId::DEFINITE_ARTICLE),
+                        morphemes: Vec::new(),
+                    });
+                    origins.push(None);
                 }
             }
         }
