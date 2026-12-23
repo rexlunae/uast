@@ -838,6 +838,16 @@ impl LanguageProfile {
             "mhy" => Self::maanyan(),
             "tay" => Self::atayal(),
             "pwn" => Self::paiwan(),
+            "trv" => Self::taroko(),
+            "pyu" => Self::puyuma(),
+            "bnn" => Self::bunun(),
+            "szy" => Self::sakizaya(),
+            "tao" => Self::yami(),
+            "bcl" => Self::central_bikol(),
+            "mrn" => Self::cheke_holo(),
+            "ivb" => Self::ibatan(),
+            "kqe" => Self::kalagan(),
+            "dob" => Self::dobu(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -908,8 +918,8 @@ impl LanguageProfile {
             "kaq", "cbr", "guq", "quv", "mhc", "bqm", "mxh", "cko", "kpo", "mbu", "ksf", "baf",
             "ngn", "nwe", "eko", "nnb", "nym", "pbb", "kbc", "xav", "bor", "cax", "suk", "nyk",
             "kiz", "sbs", "kde", "mwn", "nyy", "cjk", "kng", "yey", "rim", "gog", "cwe", "kdc",
-            "vid", "gay", "kvr", "mkn", "abs", "xmm", "nij", "kxd", "mhy", "tay", "pwn", "ha",
-            "eo",
+            "vid", "gay", "kvr", "mkn", "abs", "xmm", "nij", "kxd", "mhy", "tay", "pwn", "trv",
+            "pyu", "bnn", "szy", "tao", "bcl", "mrn", "ivb", "kqe", "dob", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -16530,6 +16540,56 @@ impl LanguageProfile {
 
     /// Paiwan (`pwn`): Formosan Austronesian in Latin script.
     pub fn paiwan() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Taroko / Seediq (`trv`): Formosan Austronesian in Latin script.
+    pub fn taroko() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Puyuma (`pyu`): Formosan Austronesian in Latin script.
+    pub fn puyuma() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bunun (`bnn`): Formosan Austronesian in Latin script.
+    pub fn bunun() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Sakizaya (`szy`): Formosan Austronesian in Latin script.
+    pub fn sakizaya() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Yami / Tao (`tao`): Philippine Austronesian in Latin script.
+    pub fn yami() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Central Bikol (`bcl`): Philippine Austronesian in Latin script.
+    pub fn central_bikol() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Cheke Holo (`mrn`): Oceanic Austronesian in Latin script.
+    pub fn cheke_holo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ibatan (`ivb`): Philippine Austronesian in Latin script.
+    pub fn ibatan() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kalagan (`kqe`): Philippine Austronesian in Latin script.
+    pub fn kalagan() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Dobu (`dob`): Oceanic Austronesian in Latin script.
+    pub fn dobu() -> Self {
         Self::medefaidrin()
     }
 }

@@ -126,7 +126,13 @@ fn is_xcomp_inf_verb(word: &Word) -> bool {
     word.concept.as_ref().is_some_and(|c| {
         matches!(
             c.as_str(),
-            "uast:want" | "uast:begin" | "uast:try" | "uast:decide"
+            "uast:want"
+                | "uast:begin"
+                | "uast:try"
+                | "uast:decide"
+                | "uast:learn"
+                | "uast:forget"
+                | "uast:promise"
         )
     })
 }
@@ -135,10 +141,17 @@ fn is_xcomp_inf_verb(word: &Word) -> bool {
 /// a language-specific marker (`to` EN, extraposed `zu` DE, `à`/`de` FR, `a` ES).
 fn is_marked_xcomp_verb(word: &Word) -> bool {
     word.upos == UPos::Verb
-        && word
-            .concept
-            .as_ref()
-            .is_some_and(|c| matches!(c.as_str(), "uast:begin" | "uast:try" | "uast:decide"))
+        && word.concept.as_ref().is_some_and(|c| {
+            matches!(
+                c.as_str(),
+                "uast:begin"
+                    | "uast:try"
+                    | "uast:decide"
+                    | "uast:learn"
+                    | "uast:forget"
+                    | "uast:promise"
+            )
+        })
 }
 
 /// Resolves the local or subject-controlled subject (`Nsubj`) of `verb_idx`,
@@ -163,6 +176,9 @@ pub(crate) fn controlling_subject(nodes: &[SyntacticWord], verb_idx: usize) -> O
                     | "uast:begin"
                     | "uast:try"
                     | "uast:decide"
+                    | "uast:learn"
+                    | "uast:forget"
+                    | "uast:promise"
             )
         });
         if !is_subject_control {
@@ -6683,10 +6699,13 @@ impl<'a> Chunker<'a> {
         }
         if matches!(lang_base, "fr" | "es") {
             let expected_marker = match (lang_base, adj_concept) {
-                ("fr", "uast:ready" | "uast:begin") => "à",
-                ("fr", "uast:happy" | "uast:try" | "uast:decide") => "de",
+                ("fr", "uast:ready" | "uast:begin" | "uast:learn") => "à",
+                (
+                    "fr",
+                    "uast:happy" | "uast:try" | "uast:decide" | "uast:forget" | "uast:promise",
+                ) => "de",
                 ("es", "uast:ready") => "para",
-                ("es", "uast:begin") => "a",
+                ("es", "uast:begin" | "uast:learn") => "a",
                 ("es", "uast:happy") => "de",
                 _ => return Ok(()),
             };

@@ -961,6 +961,9 @@ impl SentenceAnalysis {
                                         | "uast:begin"
                                         | "uast:try"
                                         | "uast:decide"
+                                        | "uast:learn"
+                                        | "uast:forget"
+                                        | "uast:promise"
                                 )
                             })
                     })
