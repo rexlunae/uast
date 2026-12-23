@@ -964,6 +964,8 @@ impl SentenceAnalysis {
                                         | "uast:learn"
                                         | "uast:forget"
                                         | "uast:promise"
+                                        | "uast:plan"
+                                        | "uast:intend"
                                 )
                             })
                     })

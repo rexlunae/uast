@@ -133,6 +133,8 @@ fn is_xcomp_inf_verb(word: &Word) -> bool {
                 | "uast:learn"
                 | "uast:forget"
                 | "uast:promise"
+                | "uast:plan"
+                | "uast:intend"
         )
     })
 }
@@ -150,6 +152,8 @@ fn is_marked_xcomp_verb(word: &Word) -> bool {
                     | "uast:learn"
                     | "uast:forget"
                     | "uast:promise"
+                    | "uast:plan"
+                    | "uast:intend"
             )
         })
 }
@@ -179,6 +183,8 @@ pub(crate) fn controlling_subject(nodes: &[SyntacticWord], verb_idx: usize) -> O
                     | "uast:learn"
                     | "uast:forget"
                     | "uast:promise"
+                    | "uast:plan"
+                    | "uast:intend"
             )
         });
         if !is_subject_control {
@@ -6826,7 +6832,8 @@ impl<'a> Chunker<'a> {
                 ("fr", "uast:ready" | "uast:begin" | "uast:learn") => "à",
                 (
                     "fr",
-                    "uast:happy" | "uast:try" | "uast:decide" | "uast:forget" | "uast:promise",
+                    "uast:happy" | "uast:try" | "uast:decide" | "uast:forget" | "uast:promise"
+                    | "uast:plan",
                 ) => "de",
                 ("es", "uast:ready") => "para",
                 ("es", "uast:begin" | "uast:learn") => "a",
