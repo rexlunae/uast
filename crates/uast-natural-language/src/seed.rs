@@ -2553,6 +2553,10 @@ impl Catalog {
                     seed_concept("near"),
                 ),
                 concept(
+                    entry(UPos::Adp, "outside", &[("outside", &[])]),
+                    seed_concept("outside_adp"),
+                ),
+                concept(
                     entry(UPos::Adp, "despite", &[("despite", &[])]),
                     seed_concept("despite"),
                 ),
@@ -8305,6 +8309,18 @@ impl Catalog {
                 concept(
                     entry_in(fr, UPos::Adp, "malgré", &[("malgré", &[])]),
                     seed_concept("despite"),
+                ),
+                concept(
+                    entry_in(fr, UPos::Adp, "à travers", &[("à travers", &[])]),
+                    seed_concept("through"),
+                ),
+                concept(
+                    entry_in(fr, UPos::Adp, "autour de", &[("autour de", &[])]),
+                    seed_concept("around"),
+                ),
+                concept(
+                    entry_in(fr, UPos::Adp, "hors de", &[("hors de", &[])]),
+                    seed_concept("outside_adp"),
                 ),
                 concept(
                     entry_in(fr, UPos::Adp, "derrière", &[("derrière", &[])]),
@@ -15194,6 +15210,22 @@ impl Catalog {
                     seed_concept("near"),
                 ),
                 concept(
+                    entry_in(es, UPos::Adp, "a pesar de", &[("a pesar de", &[])]),
+                    seed_concept("despite"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adp, "a través de", &[("a través de", &[])]),
+                    seed_concept("through"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adp, "alrededor de", &[("alrededor de", &[])]),
+                    seed_concept("around"),
+                ),
+                concept(
+                    entry_in(es, UPos::Adp, "fuera de", &[("fuera de", &[])]),
+                    seed_concept("outside_adp"),
+                ),
+                concept(
                     entry_in(es, UPos::Adp, "tras", &[("tras", &[])]),
                     seed_concept("behind"),
                 ),
@@ -21042,6 +21074,10 @@ impl Catalog {
                 concept(
                     entry_in(de, UPos::Adp, "neben", &[("neben", &[])]),
                     seed_concept("near"),
+                ),
+                concept(
+                    entry_in(de, UPos::Adp, "außerhalb", &[("außerhalb", &[])]),
+                    seed_concept("outside_adp"),
                 ),
                 concept(
                     entry_in(de, UPos::Adp, "trotz", &[("trotz", &[])]),
@@ -32655,6 +32691,10 @@ impl Catalog {
                 concept(
                     entry_in(ru, UPos::Adp, "около", &[("около", &[])]),
                     seed_concept("near"),
+                ),
+                concept(
+                    entry_in(ru, UPos::Adp, "вне", &[("вне", &[])]),
+                    seed_concept("outside_adp"),
                 ),
                 concept(
                     entry_in(ru, UPos::Adp, "через", &[("через", &[])]),
@@ -47114,6 +47154,10 @@ impl Catalog {
                 concept(
                     entry_in(eo, UPos::Adp, "apud", &[("apud", &[])]),
                     seed_concept("near"),
+                ),
+                concept(
+                    entry_in(eo, UPos::Adp, "ekster", &[("ekster", &[])]),
+                    seed_concept("outside_adp"),
                 ),
                 concept(
                     entry_in(eo, UPos::Adp, "malgraŭ", &[("malgraŭ", &[])]),
@@ -96046,6 +96090,526 @@ impl Catalog {
         }
     }
 
+    /// The Ngizim (`ngi`, Chadic Afro-Asiatic SVO) seed.
+    pub fn seed_ngizim() -> Self {
+        let ngi = "ngi";
+        Self {
+            languages: vec![language_record(ngi).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(ngi, UPos::Noun, "gidngi", &[("gidngi", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ngi, UPos::Adj, "babngi", &[("babngi", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(ngi, UPos::Noun, "jangi", &[("jangi", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ngi,
+                        UPos::Verb,
+                        "naangi",
+                        &[("naangi", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(ngi, UPos::Noun, "marngi", &[("marngi", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(ngi, UPos::Noun, "kitngi", &[("kitngi", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ngi,
+                        UPos::Verb,
+                        "karangi",
+                        &[("karangi", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ngi, UPos::Part, "baingi", &[("baingi", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Ngas (`anc`, Chadic Afro-Asiatic SVO) seed.
+    pub fn seed_ngas() -> Self {
+        let anc = "anc";
+        Self {
+            languages: vec![language_record(anc).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(anc, UPos::Noun, "luanc", &[("luanc", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(anc, UPos::Adj, "nananc", &[("nananc", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(anc, UPos::Noun, "asanc", &[("asanc", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        anc,
+                        UPos::Verb,
+                        "neanc",
+                        &[("neanc", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(anc, UPos::Noun, "laanc", &[("laanc", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(anc, UPos::Noun, "takanc", &[("takanc", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        anc,
+                        UPos::Verb,
+                        "karanc",
+                        &[("karanc", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(anc, UPos::Part, "kaanc", &[("kaanc", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Wandala (`mfi`, Chadic Afro-Asiatic SVO) seed.
+    pub fn seed_wandala() -> Self {
+        let mfi = "mfi";
+        Self {
+            languages: vec![language_record(mfi).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(mfi, UPos::Noun, "hgamfi", &[("hgamfi", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(mfi, UPos::Adj, "kwanmfi", &[("kwanmfi", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(mfi, UPos::Noun, "kremfi", &[("kremfi", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mfi,
+                        UPos::Verb,
+                        "nafmfi",
+                        &[("nafmfi", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(mfi, UPos::Noun, "zremfi", &[("zremfi", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(mfi, UPos::Noun, "defmfi", &[("defmfi", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mfi,
+                        UPos::Verb,
+                        "janmfi",
+                        &[("janmfi", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(mfi, UPos::Part, "kamfi", &[("kamfi", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Mukulu (`moz`, Chadic Afro-Asiatic SVO) seed.
+    pub fn seed_mukulu() -> Self {
+        let moz = "moz";
+        Self {
+            languages: vec![language_record(moz).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(moz, UPos::Noun, "bidmoz", &[("bidmoz", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(moz, UPos::Adj, "kormoz", &[("kormoz", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(moz, UPos::Noun, "kanmoz", &[("kanmoz", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        moz,
+                        UPos::Verb,
+                        "olmoz",
+                        &[("olmoz", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(moz, UPos::Noun, "ulmoz", &[("ulmoz", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(moz, UPos::Noun, "kitmoz", &[("kitmoz", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        moz,
+                        UPos::Verb,
+                        "karmoz",
+                        &[("karmoz", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(moz, UPos::Part, "amoz", &[("amoz", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Mafa (`maf`, Chadic Afro-Asiatic SVO) seed.
+    pub fn seed_mafa() -> Self {
+        let maf = "maf";
+        Self {
+            languages: vec![language_record(maf).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(maf, UPos::Noun, "gaymaf", &[("gaymaf", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(maf, UPos::Adj, "ngamaf", &[("ngamaf", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(maf, UPos::Noun, "kudmaf", &[("kudmaf", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        maf,
+                        UPos::Verb,
+                        "nakmaf",
+                        &[("nakmaf", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(maf, UPos::Noun, "kraimaf", &[("kraimaf", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(maf, UPos::Noun, "defmaf", &[("defmaf", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        maf,
+                        UPos::Verb,
+                        "janmaf",
+                        &[("janmaf", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(maf, UPos::Part, "wamaf", &[("wamaf", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Kasem (`xsm`, Gur Niger-Congo SVO) seed.
+    pub fn seed_kasem() -> Self {
+        let xsm = "xsm";
+        Self {
+            languages: vec![language_record(xsm).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(xsm, UPos::Noun, "sonxsm", &[("sonxsm", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(xsm, UPos::Adj, "kamxsm", &[("kamxsm", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(xsm, UPos::Noun, "kukxsm", &[("kukxsm", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        xsm,
+                        UPos::Verb,
+                        "naaxsm",
+                        &[("naaxsm", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(xsm, UPos::Noun, "buxsm", &[("buxsm", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(xsm, UPos::Noun, "tonxsm", &[("tonxsm", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        xsm,
+                        UPos::Verb,
+                        "karxsm",
+                        &[("karxsm", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(xsm, UPos::Part, "baxsm", &[("baxsm", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Kusaal (`kus`, Gur Niger-Congo SVO) seed.
+    pub fn seed_kusaal() -> Self {
+        let kus = "kus";
+        Self {
+            languages: vec![language_record(kus).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(kus, UPos::Noun, "yirkus", &[("yirkus", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(kus, UPos::Adj, "titkus", &[("titkus", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(kus, UPos::Noun, "baakus", &[("baakus", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kus,
+                        UPos::Verb,
+                        "nyekus",
+                        &[("nyekus", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(kus, UPos::Noun, "biikus", &[("biikus", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(kus, UPos::Noun, "gbakus", &[("gbakus", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kus,
+                        UPos::Verb,
+                        "karkus",
+                        &[("karkus", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(kus, UPos::Part, "pukus", &[("pukus", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Bimoba (`bim`, Gur Niger-Congo SVO) seed.
+    pub fn seed_bimoba() -> Self {
+        let bim = "bim";
+        Self {
+            languages: vec![language_record(bim).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(bim, UPos::Noun, "ŋabim", &[("ŋabim", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(bim, UPos::Adj, "bakbim", &[("bakbim", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(bim, UPos::Noun, "bobim", &[("bobim", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bim,
+                        UPos::Verb,
+                        "laabim",
+                        &[("laabim", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(bim, UPos::Noun, "bikbim", &[("bikbim", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(bim, UPos::Noun, "gbabim", &[("gbabim", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bim,
+                        UPos::Verb,
+                        "karbim",
+                        &[("karbim", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(bim, UPos::Part, "kiibim", &[("kiibim", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Ntcham (`bud`, Gur Niger-Congo SVO) seed.
+    pub fn seed_ntcham() -> Self {
+        let bud = "bud";
+        Self {
+            languages: vec![language_record(bud).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(bud, UPos::Noun, "dibud", &[("dibud", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(bud, UPos::Adj, "kpaabud", &[("kpaabud", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(bud, UPos::Noun, "kubud", &[("kubud", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bud,
+                        UPos::Verb,
+                        "kanbud",
+                        &[("kanbud", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(bud, UPos::Noun, "bibud", &[("bibud", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(bud, UPos::Noun, "gbabud", &[("gbabud", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bud,
+                        UPos::Verb,
+                        "karbud",
+                        &[("karbud", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(bud, UPos::Part, "aabud", &[("aabud", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Boko (`bqc`, Mande Niger-Congo SOV) seed.
+    pub fn seed_boko() -> Self {
+        let bqc = "bqc";
+        Self {
+            languages: vec![language_record(bqc).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(bqc, UPos::Noun, "kpabqc", &[("kpabqc", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(bqc, UPos::Adj, "gbabqc", &[("gbabqc", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(bqc, UPos::Noun, "gbebqc", &[("gbebqc", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bqc,
+                        UPos::Verb,
+                        "ebqc",
+                        &[("ebqc", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(bqc, UPos::Noun, "nebqc", &[("nebqc", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(bqc, UPos::Noun, "takbqc", &[("takbqc", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        bqc,
+                        UPos::Verb,
+                        "karbqc",
+                        &[("karbqc", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(bqc, UPos::Part, "abqc", &[("abqc", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
     /// The demonstration lexicon for a profiled language or dialect.
     ///
     /// Seed data is deliberately small; an absent catalog is not an empty
@@ -96870,6 +97434,16 @@ impl Catalog {
             "kby" => Self::seed_manga_kanuri(),
             "bwr" => Self::seed_bura_pabir(),
             "bol" => Self::seed_bole(),
+            "ngi" => Self::seed_ngizim(),
+            "anc" => Self::seed_ngas(),
+            "mfi" => Self::seed_wandala(),
+            "moz" => Self::seed_mukulu(),
+            "maf" => Self::seed_mafa(),
+            "xsm" => Self::seed_kasem(),
+            "kus" => Self::seed_kusaal(),
+            "bim" => Self::seed_bimoba(),
+            "bud" => Self::seed_ntcham(),
+            "bqc" => Self::seed_boko(),
             "ha" => Self::seed_hausa(),
             "eo" => Self::seed_esperanto(),
             _ => return None,
