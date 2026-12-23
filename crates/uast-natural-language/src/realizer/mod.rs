@@ -1189,6 +1189,13 @@ impl<'a> Realizer<'a> {
                         width = 2;
                         french_split_elision = true;
                         format!("{prefix} qu'{}", forms[at + 1])
+                    } else if let Some(prefix) = forms[at]
+                        .strip_suffix(" de")
+                        .or_else(|| forms[at].strip_suffix(" De"))
+                    {
+                        width = 2;
+                        french_split_elision = true;
+                        format!("{prefix} d'{}", forms[at + 1])
                     } else if forms[at].eq_ignore_ascii_case("ce")
                         && analysis.words[order[at]].upos == UPos::Det
                     {

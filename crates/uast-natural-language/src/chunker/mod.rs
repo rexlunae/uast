@@ -2072,7 +2072,10 @@ impl<'a> Chunker<'a> {
         let mut multiword_sconjs: Vec<Vec<(String, TokenKind)>> = Vec::new();
         for entry in self.catalog.lexicon.iter().filter(|entry| {
             entry.language.is_compatible_with(language)
-                && matches!(entry.upos, Some(UPos::Sconj | UPos::Pron | UPos::Adv))
+                && matches!(
+                    entry.upos,
+                    Some(UPos::Sconj | UPos::Pron | UPos::Adv | UPos::Det)
+                )
         }) {
             if entry.headword.contains(' ') {
                 let parts = split_sconj_surface(&entry.headword);
@@ -2140,30 +2143,36 @@ impl<'a> Chunker<'a> {
                     }
                     continue;
                 }
-                // French vowel-elided multi-word `... que` subordinators
-                // (`parce qu'un`, `parce qu'il`, `pendant qu'un`): split the
-                // elided `qu'<rest>` token into `<prefix> que` + `<rest>` when
+                // French vowel-elided multi-word `... que` / `... de` expressions
+                // (`parce qu'un`, `parce qu'il`, `pendant qu'un`, `beaucoup
+                // d'enfants`, `peu d'hommes`): split the elided `qu'`/`d'`<rest>
+                // token into `<prefix> que`/`<prefix> de` + `<rest>` when
                 // `<rest>` begins with a French vowel or mute `h`.
                 if is_fr
                     && parts.iter().all(|(_, kind)| *kind == TokenKind::Word)
-                    && parts.last().map(|(p, _)| p.as_str()) == Some("que")
+                    && let Some((full_tail, elided_prefix)) =
+                        match parts.last().map(|(p, _)| p.as_str()) {
+                            Some("que") => Some(("que", "qu")),
+                            Some("de") => Some(("de", "d")),
+                            _ => None,
+                        }
                     && (0..n - 1).all(|k| tokens[i + k].0.to_lowercase() == parts[k].0)
                 {
                     let last_tok = &tokens[i + n - 1];
                     let elided = last_tok
                         .0
-                        .get(..2)
-                        .filter(|p| p.eq_ignore_ascii_case("qu"))
+                        .get(..elided_prefix.len())
+                        .filter(|p| p.eq_ignore_ascii_case(elided_prefix))
                         .and_then(|_| {
-                            let after_qu = &last_tok.0[2..];
-                            let apos_len = if after_qu.starts_with('\'') {
+                            let after_prefix = &last_tok.0[elided_prefix.len()..];
+                            let apos_len = if after_prefix.starts_with('\'') {
                                 1
-                            } else if after_qu.starts_with('\u{2019}') {
+                            } else if after_prefix.starts_with('\u{2019}') {
                                 '\u{2019}'.len_utf8()
                             } else {
                                 return None;
                             };
-                            let rest = &after_qu[apos_len..];
+                            let rest = &after_prefix[apos_len..];
                             rest.chars()
                                 .next()
                                 .filter(|ch| {
@@ -2191,14 +2200,14 @@ impl<'a> Chunker<'a> {
                                         )
                                     )
                                 })
-                                .map(|_| (2 + apos_len, rest.to_string()))
+                                .map(|_| (elided_prefix.len() + apos_len, rest.to_string()))
                         });
                     if let Some((prefix_len, rest)) = elided {
                         let mut combined_parts: Vec<&str> = tokens[i..i + n - 1]
                             .iter()
                             .map(|(form, _, _)| form.as_str())
                             .collect();
-                        combined_parts.push("que");
+                        combined_parts.push(full_tail);
                         let combined = combined_parts.join(" ");
                         let split_point =
                             (last_tok.2.start + prefix_len as u64).min(last_tok.2.end);

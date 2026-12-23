@@ -848,6 +848,16 @@ impl LanguageProfile {
             "ivb" => Self::ibatan(),
             "kqe" => Self::kalagan(),
             "dob" => Self::dobu(),
+            "mjw" => Self::karbi(),
+            "njz" => Self::nyishi(),
+            "adi" => Self::adi(),
+            "apt" => Self::apatani(),
+            "taj" => Self::eastern_tamang(),
+            "tdg" => Self::western_tamang(),
+            "sip" => Self::sikkimese(),
+            "bft" => Self::balti(),
+            "lbj" => Self::ladakhi(),
+            "tsj" => Self::tshangla(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -919,7 +929,8 @@ impl LanguageProfile {
             "ngn", "nwe", "eko", "nnb", "nym", "pbb", "kbc", "xav", "bor", "cax", "suk", "nyk",
             "kiz", "sbs", "kde", "mwn", "nyy", "cjk", "kng", "yey", "rim", "gog", "cwe", "kdc",
             "vid", "gay", "kvr", "mkn", "abs", "xmm", "nij", "kxd", "mhy", "tay", "pwn", "trv",
-            "pyu", "bnn", "szy", "tao", "bcl", "mrn", "ivb", "kqe", "dob", "ha", "eo",
+            "pyu", "bnn", "szy", "tao", "bcl", "mrn", "ivb", "kqe", "dob", "mjw", "njz", "adi",
+            "apt", "taj", "tdg", "sip", "bft", "lbj", "tsj", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -16591,6 +16602,56 @@ impl LanguageProfile {
     /// Dobu (`dob`): Oceanic Austronesian in Latin script.
     pub fn dobu() -> Self {
         Self::medefaidrin()
+    }
+
+    /// Karbi (`mjw`): Sino-Tibetan SOV in Latin script.
+    pub fn karbi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Nyishi (`njz`): Sino-Tibetan SOV in Latin script.
+    pub fn nyishi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Adi (`adi`): Sino-Tibetan SOV in Latin script.
+    pub fn adi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Apatani (`apt`): Sino-Tibetan SOV in Latin script.
+    pub fn apatani() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Eastern Tamang (`taj`): Sino-Tibetan SOV in Latin script.
+    pub fn eastern_tamang() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Western Tamang (`tdg`): Sino-Tibetan SOV in Latin script.
+    pub fn western_tamang() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Sikkimese / Denjongke (`sip`): Sino-Tibetan SOV in Latin script.
+    pub fn sikkimese() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Balti (`bft`): Sino-Tibetan SOV in Latin script.
+    pub fn balti() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Ladakhi (`lbj`): Sino-Tibetan SOV in Latin script.
+    pub fn ladakhi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Tshangla (`tsj`): Sino-Tibetan SOV in Latin script.
+    pub fn tshangla() -> Self {
+        Self::old_hungarian()
     }
 }
 
