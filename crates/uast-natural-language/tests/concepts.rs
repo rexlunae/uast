@@ -638,6 +638,63 @@ fn target_homographs_realize_using_the_resolved_concepts_entry() {
 }
 
 #[test]
+fn shared_polysemy_refuses_when_unrelated_same_pos_homograph_exists() {
+    let en = tag("en");
+    let es = tag("es");
+    let en_profile = LanguageProfile::english();
+    let es_profile = LanguageProfile::spanish();
+
+    let mut en_catalog = Catalog::seed_english();
+    en_catalog.lexicon.push(lexeme(
+        "en",
+        UPos::Noun,
+        "capital",
+        &[("capital", &["Number=Sing"])],
+        &["uast:capital_city", "uast:capital_seat"],
+    ));
+
+    // Masculine `capital` (unrelated financial sense) is listed BEFORE feminine
+    // `capital` (the exact two administrative senses). Because concept-free
+    // target lookup would hit the first same-POS homograph, shared-polysemy
+    // transfer must refuse rather than silently emitting masculine `El capital`.
+    let mut es_catalog = Catalog::seed_spanish();
+    es_catalog.lexicon.push(lexeme(
+        "es",
+        UPos::Noun,
+        "capital",
+        &[("capital", &["Gender=Masc", "Number=Sing"])],
+        &["uast:capital_finance"],
+    ));
+    es_catalog.lexicon.push(lexeme(
+        "es",
+        UPos::Noun,
+        "capital",
+        &[("capital", &["Gender=Fem", "Number=Sing"])],
+        &["uast:capital_city", "uast:capital_seat"],
+    ));
+
+    let en_resources = LanguageResources {
+        language: &en,
+        catalog: &en_catalog,
+        profile: &en_profile,
+    };
+    let es_resources = LanguageResources {
+        language: &es,
+        catalog: &es_catalog,
+        profile: &es_profile,
+    };
+
+    let analysis = SentenceAnalysis::read_with_language_data("The capital is big.", en_resources)
+        .expect("reads English");
+    assert!(
+        analysis
+            .realize_with_language_data(en_resources, es_resources, &[])
+            .is_err(),
+        "shared polysemy must refuse when an unrelated same-POS homograph shares the target lemma"
+    );
+}
+
+#[test]
 fn writable_synonym_outranks_higher_frequency_non_writable_synonym() {
     let es = tag("es");
     let fr = tag("fr");

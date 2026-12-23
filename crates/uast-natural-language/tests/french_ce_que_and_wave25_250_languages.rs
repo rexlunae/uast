@@ -143,19 +143,18 @@ fn french_indirect_ce_que_and_ce_qui_transfer_across_six_languages() {
     );
     let en_direct_what_subj =
         SentenceAnalysis::read("What sees the house?", &en).expect("reads What sees the house?");
-    assert!(
-        en_direct_what_subj.realize(&en, &fr, &[]).is_err(),
-        "French direct subject `what` (`qu'est-ce qui`) must stay honestly refused"
+    assert_eq!(
+        en_direct_what_subj.realize(&en, &fr, &[]).expect("en->fr"),
+        "Qu'est-ce qui voit la maison?"
     );
 }
 
 #[test]
 fn wave25_ten_languages_reach_250_builtins_and_38_world_scripts() {
     let languages = LanguageProfile::languages();
-    assert_eq!(
-        languages.len(),
-        250,
-        "expected 250 built-in languages after Wave 25, got {}",
+    assert!(
+        languages.len() >= 250,
+        "expected at least 250 built-in languages after Wave 25, got {}",
         languages.len()
     );
 

@@ -576,6 +576,17 @@ impl Linearization {
     }
 
     /// Writes the subtree at `at` into `out`, before-dependents first.
+    fn fronts_wh(&self, relation: UniversalRelation) -> bool {
+        self.rules.iter().any(|rule| {
+            rule.side == Side::Before
+                && rule.relation == relation
+                && rule
+                    .when
+                    .iter()
+                    .any(|f| f.has(&FeatureName::PRON_TYPE, &FeatureValue::INT))
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn emit(
         &self,
@@ -649,35 +660,73 @@ impl Linearization {
             .flatten();
         let is_v2_aux_clause =
             (root || is_direct_quote || is_coordinated_main) && finite_aux_kid.is_some();
-        let is_interrogative = word.features.iter().any(|feature| {
-            feature.name == FeatureName::MOOD
-                && feature.values.iter().any(|value| value.as_str() == "Int")
+        let is_interrogative = word
+            .features
+            .iter()
+            .any(|feature| feature.has(&FeatureName::MOOD, &FeatureValue::INT));
+        let has_question_mark = kids.iter().any(|&kid| {
+            analysis.words[kid].upos == UPos::Punct
+                && matches!(analysis.words[kid].form.as_str(), "?" | "？" | "؟")
         });
+        let is_question_clause = is_interrogative || has_question_mark;
         let pre_has_wh_opener = pre_constituents.first().is_some_and(|&kid| {
             subtree_has_feature(analysis, children, kid, &FeatureName::PRON_TYPE, "Int")
         });
         // Long-distance `wh`-extraction out of an infinitival `Xcomp` (`Who does
         // the dog want to help?`, `The child knows who the dog wants to help.`,
         // `Das Kind weiß, wem der Hund helfen will.`, `Ребёнок знает, кому
-        // собака хочет помогать.`): when a `wh`-fronting language places an
-        // interrogative dependent before its `Xcomp` verb, lift it to the front
-        // of the enclosing control clause.
+        // собака хочет помогать.`) or out of a marked finite `Ccomp` inside an
+        // interrogative matrix clause (`Who do you know that the dog sees?`,
+        // `Wen weißt du, dass der Hund sieht?`): when a `wh`-fronting language
+        // places an interrogative dependent before its embedded verb, lift it
+        // to the front of the enclosing clause while leaving genuine indirect
+        // questions (`Do you know who the dog sees?`, `The child knows who the
+        // dog sees.`) inside their complement.
         let extracted_wh = (!has_mark && !pre_has_wh_opener)
             .then(|| {
                 kids.iter().find_map(|&kid| {
-                    if analysis.words[kid].relation.relation != UniversalRelation::Xcomp {
-                        return None;
+                    let kid_rel = analysis.words[kid].relation.relation;
+                    if kid_rel == UniversalRelation::Xcomp {
+                        return children[kid].iter().copied().find(|&xkid| {
+                            keys[xkid].0 == Side::Before
+                                && subtree_has_local_wh(analysis, children, xkid)
+                        });
                     }
-                    children[kid].iter().copied().find(|&xkid| {
-                        keys[xkid].0 == Side::Before
-                            && subtree_has_feature(
-                                analysis,
-                                children,
-                                xkid,
-                                &FeatureName::PRON_TYPE,
-                                "Int",
-                            )
-                    })
+                    if kid_rel == UniversalRelation::Ccomp
+                        && is_question_clause
+                        && children[kid].iter().any(|&ckid| {
+                            analysis.words[ckid].relation.relation == UniversalRelation::Mark
+                        })
+                    {
+                        let has_post_mark = children[kid].iter().any(|&ckid| {
+                            analysis.words[ckid].relation.relation == UniversalRelation::Mark
+                                && keys[ckid].0 == Side::After
+                        });
+                        let mut search_roots = vec![kid];
+                        if let Some(inner_xcomp) = children[kid].iter().copied().find(|&ckid| {
+                            analysis.words[ckid].relation.relation == UniversalRelation::Xcomp
+                        }) {
+                            search_roots.push(inner_xcomp);
+                        }
+                        for search_root in search_roots {
+                            if let Some(wh) = children[search_root].iter().copied().find(|&xkid| {
+                                let enclosed_by_quote = ccomp_quote_encloses_wh(
+                                    analysis,
+                                    children,
+                                    kid,
+                                    xkid,
+                                    has_post_mark,
+                                );
+                                !enclosed_by_quote
+                                    && keys[xkid].0 == Side::Before
+                                    && self.fronts_wh(analysis.words[xkid].relation.relation)
+                                    && subtree_has_local_wh(analysis, children, xkid)
+                            }) {
+                                return Some(wh);
+                            }
+                        }
+                    }
+                    None
                 })
             })
             .flatten();
@@ -1020,6 +1069,29 @@ fn is_opening_punct(word: &SyntacticWord) -> bool {
         })
 }
 
+/// Whether a dependent is a punctuation token carrying a quotation character.
+fn is_quote_punct(word: &SyntacticWord) -> bool {
+    word.relation.relation == UniversalRelation::Punct
+        && matches!(
+            word.form.as_str(),
+            "\"" | "“"
+                | "”"
+                | "„"
+                | "«"
+                | "»"
+                | "「"
+                | "」"
+                | "『"
+                | "』"
+                | "'"
+                | "‘"
+                | "’"
+                | "‚"
+                | "‹"
+                | "›"
+        )
+}
+
 /// Whether a dependent is an opening quotation mark (`PunctSide=Ini` with a
 /// quotation character, distinct from parentheses or brackets).
 fn is_opening_quote(word: &SyntacticWord) -> bool {
@@ -1044,6 +1116,61 @@ fn is_closing_quote(word: &SyntacticWord) -> bool {
         )
 }
 
+/// Whether a quotation attached to a `ccomp` head `kid` encloses the candidate
+/// interrogative `xkid` (making the complement a direct-speech island).
+///
+/// Uses source byte spans when present so results are independent of word
+/// storage order. Falls back to vector indices only when paired quotes bracket
+/// `kid` in linear token order (as in CoNLL-U trees without spans). Whenever
+/// quote evidence is present — including a trailing quotative marker with a
+/// partially annotated delimiter, or unordered storage without spans — returns
+/// `true` rather than guessing and extracting from inside a quote.
+fn ccomp_quote_encloses_wh(
+    analysis: &DependencyAnalysis,
+    children: &[Vec<usize>],
+    kid: usize,
+    xkid: usize,
+    has_post_mark: bool,
+) -> bool {
+    let quote_kids: Vec<usize> = children[kid]
+        .iter()
+        .copied()
+        .filter(|&ckid| is_quote_punct(&analysis.words[ckid]))
+        .collect();
+    if quote_kids.is_empty() {
+        return false;
+    }
+    if has_post_mark {
+        return true;
+    }
+    let open_q = quote_kids
+        .iter()
+        .copied()
+        .find(|&ckid| is_opening_quote(&analysis.words[ckid]));
+    let close_q = quote_kids
+        .iter()
+        .copied()
+        .rfind(|&ckid| Some(ckid) != open_q && is_closing_quote(&analysis.words[ckid]));
+    let (Some(open_q), Some(close_q)) = (open_q, close_q) else {
+        return true;
+    };
+    if let (Some(open_span), Some(close_span), Some(x_span)) = (
+        analysis.words[open_q].span,
+        analysis.words[close_q].span,
+        analysis.words[xkid].span,
+    ) && open_span.start < open_span.end
+        && close_span.start < close_span.end
+        && x_span.start < x_span.end
+        && open_span.end <= close_span.start
+    {
+        return x_span.start >= open_span.start && x_span.end <= close_span.end;
+    }
+    if open_q < kid && kid < close_q {
+        return open_q < xkid && xkid < close_q;
+    }
+    true
+}
+
 /// Whether `at` or any descendant in its subtree carries `name=value`.
 fn subtree_has_feature(
     analysis: &DependencyAnalysis,
@@ -1062,6 +1189,33 @@ fn subtree_has_feature(
     children[at]
         .iter()
         .any(|&kid| subtree_has_feature(analysis, children, kid, name, value))
+}
+
+/// Whether `at` or a non-clausal modifier inside its local phrase carries
+/// `PronType=Int` (`who`, `which book`, `wie schnell`), stopping at embedded
+/// clause boundaries (`acl`, `advcl`, `ccomp`, `csubj`, `xcomp`, `conj`,
+/// `parataxis`) so an indirect question inside a relative clause never marks
+/// the enclosing noun phrase as an extracted interrogative.
+fn subtree_has_local_wh(analysis: &DependencyAnalysis, children: &[Vec<usize>], at: usize) -> bool {
+    if analysis.words[at]
+        .features
+        .iter()
+        .any(|feature| feature.has(&FeatureName::PRON_TYPE, &FeatureValue::INT))
+    {
+        return true;
+    }
+    children[at].iter().any(|&kid| {
+        !matches!(
+            analysis.words[kid].relation.relation,
+            UniversalRelation::Acl
+                | UniversalRelation::Advcl
+                | UniversalRelation::Ccomp
+                | UniversalRelation::Csubj
+                | UniversalRelation::Xcomp
+                | UniversalRelation::Conj
+                | UniversalRelation::Parataxis
+        ) && subtree_has_local_wh(analysis, children, kid)
+    })
 }
 
 /// Whether a word is a finite verb, which is the one a verb-second language
@@ -1364,6 +1518,322 @@ mod tests {
         assert_eq!(
             paren_forms,
             ["Er", "sagt", "(", "dass", "der", "Hund", "liest", ")", "."]
+        );
+    }
+
+    #[test]
+    fn nested_wh_inside_ccomp_subject_relative_clause_is_not_extracted_to_matrix() {
+        let english = Linearization::new(
+            vec![
+                Rule::before(UniversalRelation::Nsubj, 1).only(&["PronType=Int"]),
+                Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
+                Rule::before(UniversalRelation::Aux, 2).when_head(&["Mood=Int"]),
+                Rule::before(UniversalRelation::Nsubj, 4),
+                Rule::before(UniversalRelation::Det, 1),
+                Rule::before(UniversalRelation::Mark, 0),
+                Rule::after(UniversalRelation::Obj, 1),
+                Rule::after(UniversalRelation::Acl, 4),
+                Rule::after(UniversalRelation::Ccomp, 4),
+                Rule::after(UniversalRelation::Punct, 10),
+            ],
+            Side::After,
+        );
+        // "Does she know that the man who knows what the dog sees reads the book?"
+        // `what` belongs to `sees` inside the relative clause modifying `man`;
+        // `man` is an ordinary subject of `reads` and must NOT be fronted before `Does`.
+        let nested = DependencyAnalysis::from_conllu(
+            "1\tDoes\tdo\tAUX\t_\tTense=Pres\t3\taux\t_\t_\n\
+             2\tshe\tshe\tPRON\t_\tCase=Nom\t3\tnsubj\t_\t_\n\
+             3\tknow\tknow\tVERB\t_\tMood=Int\t0\troot\t_\t_\n\
+             4\tthat\tthat\tSCONJ\t_\t_\t13\tmark\t_\t_\n\
+             5\tthe\tthe\tDET\t_\t_\t6\tdet\t_\t_\n\
+             6\tman\tman\tNOUN\t_\t_\t13\tnsubj\t_\t_\n\
+             7\twho\twho\tPRON\t_\tPronType=Rel\t8\tnsubj\t_\t_\n\
+             8\tknows\tknow\tVERB\t_\tTense=Pres\t6\tacl:relcl\t_\t_\n\
+             9\twhat\twhat\tPRON\t_\tPronType=Int\t12\tobj\t_\t_\n\
+             10\tthe\tthe\tDET\t_\t_\t11\tdet\t_\t_\n\
+             11\tdog\tdog\tNOUN\t_\t_\t12\tnsubj\t_\t_\n\
+             12\tsees\tsee\tVERB\t_\tTense=Pres\t8\tccomp\t_\t_\n\
+             13\treads\tread\tVERB\t_\tTense=Pres\t3\tccomp\t_\t_\n\
+             14\tthe\tthe\tDET\t_\t_\t15\tdet\t_\t_\n\
+             15\tbook\tbook\tNOUN\t_\t_\t13\tobj\t_\t_\n\
+             16\t?\t?\tPUNCT\t_\t_\t3\tpunct\t_\t_\n",
+        )
+        .expect("nested wh analysis");
+        let forms: Vec<&str> = english
+            .order(&nested)
+            .expect("orders nested indirect question")
+            .into_iter()
+            .map(|i| nested.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            forms,
+            [
+                "Does", "she", "know", "that", "the", "man", "who", "knows", "what", "the", "dog",
+                "sees", "reads", "the", "book", "?"
+            ]
+        );
+
+        // Interrogative adverbial phrase inside an infinitival `xcomp`
+        // ("Wie schnell versucht das Kind zu laufen?"): `wie` modifies
+        // `schnell` as non-clausal `advmod`, so the whole phrase fronts.
+        let german = Linearization::new(
+            vec![
+                Rule::before(UniversalRelation::Nsubj, 2),
+                Rule::before(UniversalRelation::Det, 1),
+                Rule::before(UniversalRelation::Mark, 0),
+                Rule::before(UniversalRelation::Advmod, 1),
+                Rule::after(UniversalRelation::Xcomp, 4),
+                Rule::after(UniversalRelation::Punct, 10),
+            ],
+            Side::After,
+        )
+        .verb_second();
+        let wie_schnell = DependencyAnalysis::from_conllu(
+            "1\tWie\twie\tADV\t_\tPronType=Int\t2\tadvmod\t_\t_\n\
+             2\tschnell\tschnell\tADV\t_\t_\t7\tadvmod\t_\t_\n\
+             3\tversucht\tversuchen\tVERB\t_\tMood=Int|Tense=Pres\t0\troot\t_\t_\n\
+             4\tdas\tdas\tDET\t_\t_\t5\tdet\t_\t_\n\
+             5\tKind\tKind\tNOUN\t_\t_\t3\tnsubj\t_\t_\n\
+             6\tzu\tzu\tPART\t_\t_\t7\tmark\t_\t_\n\
+             7\tlaufen\tlaufen\tVERB\t_\tVerbForm=Inf\t3\txcomp\t_\t_\n\
+             8\t?\t?\tPUNCT\t_\t_\t3\tpunct\t_\t_\n",
+        )
+        .expect("wie schnell analysis");
+        let de_forms: Vec<&str> = german
+            .order(&wie_schnell)
+            .expect("orders wie schnell")
+            .into_iter()
+            .map(|i| wie_schnell.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            de_forms,
+            [
+                "Wie", "schnell", "versucht", "das", "Kind", "zu", "laufen", "?"
+            ]
+        );
+
+        // Direct quotation with a quotative `mark` (`と`) is an extraction island:
+        // an interrogative adverbial inside `「...」` must stay inside the quote.
+        let japanese = Linearization::new(
+            vec![
+                Rule::before(UniversalRelation::Punct, 0).only(&["PunctSide=Ini"]),
+                Rule::after(UniversalRelation::Punct, 3).only(&["PunctSide=Fin"]),
+                Rule::after(UniversalRelation::Punct, 2),
+                Rule::after(UniversalRelation::Mark, 4),
+                Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
+                Rule::before(UniversalRelation::Nsubj, 3),
+                Rule::before(UniversalRelation::Advmod, 9),
+                Rule::before(UniversalRelation::Ccomp, 9),
+                Rule::after(UniversalRelation::Case, 0),
+                Rule::after(UniversalRelation::Discourse, 0),
+            ],
+            Side::Before,
+        );
+        let ja_quote = DependencyAnalysis::from_conllu(
+            "1\t子供\t子供\tNOUN\t_\t_\t10\tnsubj\t_\t_\n\
+             2\tは\tは\tADP\t_\t_\t1\tcase\t_\t_\n\
+             3\t「\t「\tPUNCT\t_\tPunctSide=Ini\t6\tpunct\t_\t_\n\
+             4\tどれほど\tどれほど\tADV\t_\tPronType=Int\t5\tadvmod\t_\t_\n\
+             5\t速く\t速く\tADV\t_\t_\t6\tadvmod\t_\t_\n\
+             6\t走る\t走る\tVERB\t_\tTense=Pres\t10\tccomp\t_\t_\n\
+             7\t？\t？\tPUNCT\t_\t_\t6\tpunct\t_\t_\n\
+             8\t」\t」\tPUNCT\t_\tPunctSide=Fin\t6\tpunct\t_\t_\n\
+             9\tと\tと\tSCONJ\t_\t_\t6\tmark\t_\t_\n\
+             10\t言った\t言う\tVERB\t_\tMood=Int|Tense=Past\t0\troot\t_\t_\n\
+             11\tの\tの\tPART\t_\t_\t10\tdiscourse\t_\t_\n\
+             12\t？\t？\tPUNCT\t_\t_\t10\tpunct\t_\t_\n",
+        )
+        .expect("ja quote analysis");
+        let ja_forms: Vec<&str> = japanese
+            .order(&ja_quote)
+            .expect("orders Japanese direct quote")
+            .into_iter()
+            .map(|i| ja_quote.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            ja_forms,
+            [
+                "子供",
+                "は",
+                "「",
+                "どれほど",
+                "速く",
+                "走る",
+                "？",
+                "」",
+                "と",
+                "言った",
+                "の",
+                "？"
+            ]
+        );
+
+        // Partially annotated Japanese quotes (missing `PunctSide=Fin` on `」`
+        // OR missing `PunctSide=Ini` on `「`) with a trailing quotative `と`
+        // still keep `どれほど速く` inside the direct quote.
+        for omit_idx in [2usize, 7usize] {
+            let mut partial = ja_quote.clone();
+            partial.words[omit_idx].features.clear();
+            let partial_forms: Vec<&str> = japanese
+                .order(&partial)
+                .expect("orders partially annotated Japanese quote")
+                .into_iter()
+                .map(|i| partial.words[i].form.as_str())
+                .collect();
+            let q_pos = partial_forms
+                .iter()
+                .position(|&f| f == "どれほど")
+                .expect("interrogative present");
+            let subj_pos = partial_forms
+                .iter()
+                .position(|&f| f == "子供")
+                .expect("matrix subject present");
+            let run_pos = partial_forms
+                .iter()
+                .position(|&f| f == "走る")
+                .expect("embedded verb present");
+            assert!(
+                subj_pos < q_pos && q_pos < run_pos,
+                "partially annotated quote (cleared word {omit_idx}) must not extract `どれほど` ahead of matrix subject: {partial_forms:?}"
+            );
+        }
+
+        // Direct quote stored with both delimiters AFTER the complement's words
+        // (matching `chunker`'s quote-attachment storage order) must still keep
+        // the quoted interrogative inside the quote, independent of storage order.
+        let spanish = Linearization::new(
+            vec![
+                Rule::before(UniversalRelation::Punct, 0).only(&["PunctSide=Ini"]),
+                Rule::before(UniversalRelation::Mark, 1),
+                Rule::before(UniversalRelation::Obj, 2).only(&["PronType=Int"]),
+                Rule::before(UniversalRelation::Nsubj, 3),
+                Rule::after(UniversalRelation::Nsubj, 1),
+                Rule::after(UniversalRelation::Ccomp, 5),
+                Rule::after(UniversalRelation::Punct, 8).only(&["PunctSide=Fin"]),
+                Rule::after(UniversalRelation::Punct, 9),
+            ],
+            Side::Before,
+        );
+        // Surface text: `¿Dijo que «qué ve el perro»?`
+        // Storage order intentionally appends `«` and `»` at the end while
+        // preserving source byte spans.
+        let mut es_quote = DependencyAnalysis::from_conllu(
+            "1\t¿\t¿\tPUNCT\t_\tPunctSide=Ini\t2\tpunct\t_\t_\n\
+             2\tDijo\tdecir\tVERB\t_\tMood=Int|Tense=Past\t0\troot\t_\t_\n\
+             3\tque\tque\tSCONJ\t_\t_\t5\tmark\t_\t_\n\
+             4\tqué\tqué\tPRON\t_\tPronType=Int\t5\tobj\t_\t_\n\
+             5\tve\tver\tVERB\t_\tTense=Pres\t2\tccomp\t_\t_\n\
+             6\tel\tel\tDET\t_\t_\t7\tdet\t_\t_\n\
+             7\tperro\tperro\tNOUN\t_\t_\t5\tnsubj\t_\t_\n\
+             8\t?\t?\tPUNCT\t_\tPunctSide=Fin\t2\tpunct\t_\t_\n\
+             9\t«\t«\tPUNCT\t_\tPunctSide=Ini\t5\tpunct\t_\t_\n\
+             10\t»\t»\tPUNCT\t_\tPunctSide=Fin\t5\tpunct\t_\t_\n",
+        )
+        .expect("es quote analysis");
+        let es_spans: [(u64, u64); 10] = [
+            (0, 2),   // ¿
+            (2, 6),   // Dijo
+            (7, 10),  // que
+            (13, 17), // qué (inside «...»)
+            (18, 20), // ve
+            (21, 23), // el
+            (24, 29), // perro
+            (31, 32), // ?
+            (11, 13), // «
+            (29, 31), // »
+        ];
+        for (word, (start, end)) in es_quote.words.iter_mut().zip(es_spans) {
+            word.span = crate::Span::new(start, end);
+        }
+        for with_spans in [true, false] {
+            let mut variant = es_quote.clone();
+            if !with_spans {
+                for word in &mut variant.words {
+                    word.span = None;
+                }
+            }
+            let es_forms: Vec<&str> = spanish
+                .order(&variant)
+                .expect("orders reordered Spanish quote")
+                .into_iter()
+                .map(|i| variant.words[i].form.as_str())
+                .collect();
+            let dijo_pos = es_forms.iter().position(|&f| f == "Dijo").unwrap();
+            let que_wh_pos = es_forms.iter().position(|&f| f == "qué").unwrap();
+            assert!(
+                dijo_pos < que_wh_pos,
+                "quoted `qué` must stay inside complement regardless of storage order (with_spans={with_spans}): {es_forms:?}"
+            );
+        }
+
+        // Scare quotes attached only to an embedded verb (`What did she say that
+        // he 'borrowed'?`) do NOT enclose the extracted matrix wh-word `What`,
+        // both in CoNLL-U token order and when spans are present with quotes
+        // stored at the end.
+        let scare_quoted = DependencyAnalysis::from_conllu(
+            "1\tWhat\twhat\tPRON\t_\tPronType=Int\t8\tobj\t_\t_\n\
+             2\tdid\tdo\tAUX\t_\tTense=Past\t4\taux\t_\t_\n\
+             3\tshe\tshe\tPRON\t_\tCase=Nom\t4\tnsubj\t_\t_\n\
+             4\tsay\tsay\tVERB\t_\tMood=Int\t0\troot\t_\t_\n\
+             5\tthat\tthat\tSCONJ\t_\t_\t8\tmark\t_\t_\n\
+             6\the\the\tPRON\t_\tCase=Nom\t8\tnsubj\t_\t_\n\
+             7\t'\t'\tPUNCT\t_\tPunctSide=Ini\t8\tpunct\t_\t_\n\
+             8\tborrowed\tborrow\tVERB\t_\tTense=Past\t4\tccomp\t_\t_\n\
+             9\t'\t'\tPUNCT\t_\tPunctSide=Fin\t8\tpunct\t_\t_\n\
+             10\t?\t?\tPUNCT\t_\t_\t4\tpunct\t_\t_\n",
+        )
+        .expect("scare-quoted analysis");
+        let en_scare_forms: Vec<&str> = english
+            .order(&scare_quoted)
+            .expect("orders scare-quoted complement")
+            .into_iter()
+            .map(|i| scare_quoted.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            en_scare_forms.first().copied(),
+            Some("What"),
+            "extracted matrix `What` must still front ahead of `did she say`: {en_scare_forms:?}"
+        );
+        // Same scare-quoted sentence with spans and quotes stored after words.
+        let mut scare_reordered = DependencyAnalysis::from_conllu(
+            "1\tWhat\twhat\tPRON\t_\tPronType=Int\t7\tobj\t_\t_\n\
+             2\tdid\tdo\tAUX\t_\tTense=Past\t4\taux\t_\t_\n\
+             3\tshe\tshe\tPRON\t_\tCase=Nom\t4\tnsubj\t_\t_\n\
+             4\tsay\tsay\tVERB\t_\tMood=Int\t0\troot\t_\t_\n\
+             5\tthat\tthat\tSCONJ\t_\t_\t7\tmark\t_\t_\n\
+             6\the\the\tPRON\t_\tCase=Nom\t7\tnsubj\t_\t_\n\
+             7\tborrowed\tborrow\tVERB\t_\tTense=Past\t4\tccomp\t_\t_\n\
+             8\t?\t?\tPUNCT\t_\t_\t4\tpunct\t_\t_\n\
+             9\t'\t'\tPUNCT\t_\tPunctSide=Ini\t7\tpunct\t_\t_\n\
+             10\t'\t'\tPUNCT\t_\tPunctSide=Fin\t7\tpunct\t_\t_\n",
+        )
+        .expect("reordered scare-quoted analysis");
+        let scare_spans: [(u64, u64); 10] = [
+            (0, 4),   // What
+            (5, 8),   // did
+            (9, 12),  // she
+            (13, 16), // say
+            (17, 21), // that
+            (22, 24), // he
+            (26, 34), // borrowed
+            (35, 36), // ?
+            (25, 26), // '
+            (34, 35), // '
+        ];
+        for (word, (start, end)) in scare_reordered.words.iter_mut().zip(scare_spans) {
+            word.span = crate::Span::new(start, end);
+        }
+        let en_scare_reordered: Vec<&str> = english
+            .order(&scare_reordered)
+            .expect("orders reordered scare-quoted complement")
+            .into_iter()
+            .map(|i| scare_reordered.words[i].form.as_str())
+            .collect();
+        assert_eq!(
+            en_scare_reordered.first().copied(),
+            Some("What"),
+            "span-scoped scare quote must still front `What`: {en_scare_reordered:?}"
         );
     }
 }

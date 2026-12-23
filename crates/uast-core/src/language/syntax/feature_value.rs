@@ -16,8 +16,14 @@ pub struct FeatureValue(Cow<'static, str>);
 impl FeatureValue {
     /// `Yes`, the value of a boolean feature such as `Poss` or `Reflex`.
     pub const YES: Self = Self::known("Yes");
+    /// `Polarity=Neg`: negative polarity.
+    pub const NEG: Self = Self::known("Neg");
+    /// `PronType=Int` / `Mood=Int`: interrogative.
+    pub const INT: Self = Self::known("Int");
     /// `PronType=Rel`: a relative pronoun or determiner.
     pub const REL: Self = Self::known("Rel");
+    /// `Voice=Pass`: passive voice.
+    pub const PASS: Self = Self::known("Pass");
     /// `Number=Sing`: singular.
     pub const SING: Self = Self::known("Sing");
     /// `Number=Plur`: plural.
@@ -26,6 +32,8 @@ impl FeatureValue {
     pub const DUAL: Self = Self::known("Dual");
     /// `Case=Nom`: nominative.
     pub const NOM: Self = Self::known("Nom");
+    /// `Case=Acc`: accusative.
+    pub const ACC: Self = Self::known("Acc");
     /// `Case=Ins`: instrumental.
     pub const INS: Self = Self::known("Ins");
     /// `Person=1`: first person.
@@ -38,6 +46,24 @@ impl FeatureValue {
     pub const CARD: Self = Self::known("Card");
     /// `NumType=Ord`: an ordinal numeral.
     pub const ORD: Self = Self::known("Ord");
+    /// `Degree=Cmp`: comparative degree.
+    pub const CMP: Self = Self::known("Cmp");
+    /// `Degree=Equ`: equative degree (`as ... as`).
+    pub const EQU: Self = Self::known("Equ");
+    /// `Mood=Imp`: imperative mood.
+    pub const IMP: Self = Self::known("Imp");
+    /// `Mood=Cnd`: conditional mood.
+    pub const CND: Self = Self::known("Cnd");
+    /// `Mood=Sub`: subjunctive mood.
+    pub const SUB: Self = Self::known("Sub");
+    /// `Tense=Pres`: present tense.
+    pub const PRES: Self = Self::known("Pres");
+    /// `Tense=Past`: past tense.
+    pub const PAST: Self = Self::known("Past");
+    /// `Tense=Fut`: future tense.
+    pub const FUT: Self = Self::known("Fut");
+    /// `Aspect=Perf`: perfective aspect.
+    pub const PERF: Self = Self::known("Perf");
     /// `VerbForm=Fin`: a finite verb.
     pub const FIN: Self = Self::known("Fin");
     /// `VerbForm=Inf`: an infinitive.
@@ -56,17 +82,30 @@ impl FeatureValue {
     /// The constants above, for tests and lookups.
     pub const KNOWN: &'static [Self] = &[
         Self::YES,
+        Self::NEG,
+        Self::INT,
         Self::REL,
+        Self::PASS,
         Self::SING,
         Self::PLUR,
         Self::DUAL,
         Self::NOM,
+        Self::ACC,
         Self::INS,
         Self::FIRST,
         Self::SECOND,
         Self::THIRD,
         Self::CARD,
         Self::ORD,
+        Self::CMP,
+        Self::EQU,
+        Self::IMP,
+        Self::CND,
+        Self::SUB,
+        Self::PRES,
+        Self::PAST,
+        Self::FUT,
+        Self::PERF,
         Self::FIN,
         Self::INF,
         Self::PART,

@@ -235,12 +235,12 @@ fn wh_subject_and_object_questions_cross_translate_across_six_languages() {
             .expect("ru->en What do dogs see?"),
         "What do dogs see?"
     );
-    assert!(
+    assert_eq!(
         SentenceAnalysis::read("What sees the dog?", &en)
             .expect("reads en What sees the dog?")
             .realize(&en, &fr, &[])
-            .is_err(),
-        "French must refuse subject `what` (`qu'est-ce qui`) rather than reversing it to `Que voit le chien?`"
+            .expect("en->fr realizes subject `what` with periphrastic `Qu'est-ce qui`"),
+        "Qu'est-ce qui voit le chien?"
     );
     assert_eq!(
         SentenceAnalysis::read("¿Qué ve el perro?", &es)
