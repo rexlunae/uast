@@ -908,6 +908,16 @@ impl LanguageProfile {
             "bjo" => Self::mid_southern_banda(),
             "krw" => Self::western_krahn(),
             "bta" => Self::bata(),
+            "rel" => Self::rendille(),
+            "dsh" => Self::daasanach(),
+            "bsw" => Self::baiso(),
+            "kxc" => Self::konso(),
+            "gdl" => Self::dirasha(),
+            "ssy" => Self::saho(),
+            "awn" => Self::awngi(),
+            "byn" => Self::bilin(),
+            "gof" => Self::gofa(),
+            "gmv" => Self::gamo(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -984,7 +994,8 @@ impl LanguageProfile {
             "kew", "yss", "kpr", "nco", "kcb", "sck", "hoj", "gbl", "vas", "dub", "bfz", "kfc",
             "kfb", "pci", "pcj", "fub", "ffm", "fuc", "fue", "fuq", "fuh", "knc", "kby", "bwr",
             "bol", "ngi", "anc", "mfi", "moz", "maf", "xsm", "kus", "bim", "bud", "bqc", "djm",
-            "dts", "mdd", "tui", "mua", "krs", "gbg", "bjo", "krw", "bta", "ha", "eo",
+            "dts", "mdd", "tui", "mua", "krs", "gbg", "bjo", "krw", "bta", "rel", "dsh", "bsw",
+            "kxc", "gdl", "ssy", "awn", "byn", "gof", "gmv", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -16956,6 +16967,56 @@ impl LanguageProfile {
     /// Bata (`bta`): Chadic Afro-Asiatic SVO in Latin script.
     pub fn bata() -> Self {
         Self::medefaidrin()
+    }
+
+    /// Rendille (`rel`): Cushitic Afro-Asiatic SOV in Latin script.
+    pub fn rendille() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Daasanach (`dsh`): Cushitic Afro-Asiatic SOV in Latin script.
+    pub fn daasanach() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Baiso (`bsw`): Cushitic Afro-Asiatic SOV in Latin script.
+    pub fn baiso() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Konso (`kxc`): Cushitic Afro-Asiatic SOV in Latin script.
+    pub fn konso() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Dirasha (`gdl`): Cushitic Afro-Asiatic SOV in Latin script.
+    pub fn dirasha() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Saho (`ssy`): Cushitic Afro-Asiatic SOV in Latin script.
+    pub fn saho() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Awngi (`awn`): Cushitic Afro-Asiatic SOV in Latin script.
+    pub fn awngi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Bilin (`byn`): Cushitic Afro-Asiatic SOV in Latin script.
+    pub fn bilin() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Gofa (`gof`): Omotic Afro-Asiatic SOV in Latin script.
+    pub fn gofa() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Gamo (`gmv`): Omotic Afro-Asiatic SOV in Latin script.
+    pub fn gamo() -> Self {
+        Self::old_hungarian()
     }
 }
 

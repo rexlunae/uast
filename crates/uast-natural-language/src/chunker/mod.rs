@@ -3003,6 +3003,25 @@ impl<'a> Chunker<'a> {
                     continue;
                 }
             }
+            // Framing comma immediately after a sentence-initial non-interrogative
+            // adverb in non-V2 languages (`However, the child reads the book.`,
+            // `К сожалению, ребёнок спит.`, `Sin embargo, el niño lee el libro.`).
+            if !self.profile.order.verb_second
+                && *kind != TokenKind::Word
+                && form == ","
+                && words.len() == 1
+                && tok_idx < tokens.len()
+                && words[0].iter().any(|cand| {
+                    cand.upos == UPos::Adv
+                        && !cand.features.iter().any(|f| {
+                            (f.name == FeatureName::PRON_TYPE
+                                && f.values.iter().any(|v| matches!(v.as_str(), "Int" | "Neg")))
+                                || f.has(&FeatureName::DEGREE, &FeatureValue::EQU)
+                        })
+                })
+            {
+                continue;
+            }
             if *kind != TokenKind::Word {
                 return Err(LanguageError::new(format!(
                     "{form:?} is not a word, so it cannot be read as one"
@@ -5687,6 +5706,27 @@ impl<'a> Chunker<'a> {
                 nodes.clone_from_slice(&saved_nodes);
             }
         }
+        // Sentence-initial clause-framing adverb in non-V2 languages
+        // (`However, the child reads the book.`, `Probably the child reads
+        // the book.`, `К сожалению, ребёнок спит.`, `Sin embargo, el niño lee
+        // el libro.`, `Cependant l'enfant lit le livre.`).
+        let mut leading_advs = Vec::new();
+        if ru_poss_root.is_none()
+            && with_subject
+            && !self.profile.order.verb_second
+            && words.get(*at).is_some_and(|w| {
+                w.upos == UPos::Adv
+                    && !w.features.iter().any(|f| {
+                        (f.name == FeatureName::PRON_TYPE
+                            && f.values.iter().any(|v| matches!(v.as_str(), "Int" | "Neg")))
+                            || f.has(&FeatureName::DEGREE, &FeatureValue::EQU)
+                    })
+            })
+            && self.starts_noun_phrase(words, *at + 1)
+        {
+            leading_advs.push(*at);
+            *at += 1;
+        }
         let subject = if ru_poss_root.is_some() {
             None
         } else if with_subject && !starts_clitic_only && self.starts_noun_phrase(words, *at) {
@@ -5814,7 +5854,7 @@ impl<'a> Chunker<'a> {
         };
         // Pre-predicate adverbial or negation modifiers (such as Spanish *no*
         // before *es*, or Russian *не* / *бы* before *большая* / *видела*).
-        let mut pre_modifiers = Vec::new();
+        let mut pre_modifiers = leading_advs;
         let mut pre_cnd: Option<usize> = None;
         let mut pre_clitics: Vec<(usize, Vec<Feature>)> = Vec::new();
         if ru_poss_root.is_none() {
