@@ -2,7 +2,7 @@
 name = "uast-cxx"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "C++ read with its meaning, as a compiler front end reads it: declarations with name lookup, semantics, lowering to uast-semantic, and a libclang-style view"

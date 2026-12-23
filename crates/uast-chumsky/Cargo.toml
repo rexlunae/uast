@@ -2,7 +2,7 @@
 name = "uast-chumsky"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "A textual notation for uast values and spine trees, parsed with chumsky"

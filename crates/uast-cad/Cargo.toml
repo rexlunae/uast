@@ -2,7 +2,7 @@
 name = "uast-cad"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "STEP (ISO 10303-21: AP203, AP214, AP242, IFC) and IGES files read losslessly into a uast tree, with STEP instance references resolved"

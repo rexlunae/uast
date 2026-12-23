@@ -2,7 +2,7 @@
 name = "uast-xml"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "XML 1.0 with namespaces as a lossless UAST tree: every byte in a token, every construct a node with its span, references decoded"

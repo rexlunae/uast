@@ -2,7 +2,7 @@
 name = "uast-machine"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "Machine code decoded into the uast machine dialect: CPUs through Capstone and yaxpeax, WebAssembly, SPIR-V, DXBC, LLVM bitcode, SASS, AMDGPU"

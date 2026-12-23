@@ -2,7 +2,7 @@
 name = "uast-natural-language"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "Lossless paragraph, sentence and word trees for text in any human language, and lexicon-, script-, and statistical language identification"

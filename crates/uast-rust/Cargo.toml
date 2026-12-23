@@ -2,7 +2,7 @@
 name = "uast-rust"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "Rust as a uast language: read into a tree, lowered into uast-semantic's dynamic layer, and run by uast-eval with a native std."

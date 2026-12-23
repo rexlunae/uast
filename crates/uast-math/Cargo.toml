@@ -2,7 +2,7 @@
 name = "uast-math"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "Mathematical notation (LaTeX, AsciiMath, UnicodeMath, MathML) as lossless UAST layout trees, with OpenMath-style meaning, analysis and exact evaluation"

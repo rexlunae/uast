@@ -2,7 +2,7 @@
 name = "uast-text"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "Plain text read into the uast envelope as lines of word, number, whitespace and symbol fragments"

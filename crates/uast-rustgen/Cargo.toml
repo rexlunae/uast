@@ -2,7 +2,7 @@
 name = "uast-rustgen"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "Compile a UAST, C source or a uast-semantic program into Rust source, or fail with the reason it cannot be done"

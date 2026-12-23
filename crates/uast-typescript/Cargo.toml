@@ -2,7 +2,7 @@
 name = "uast-typescript"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 readme = "README.md"
 description = "TypeScript and TSX parsed with swc into swc's module AST, for the uast workspace"
