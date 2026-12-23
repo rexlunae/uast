@@ -868,6 +868,16 @@ impl LanguageProfile {
             "kpr" => Self::korafe(),
             "nco" => Self::sibe(),
             "kcb" => Self::kawacha(),
+            "sck" => Self::sadri(),
+            "hoj" => Self::hadothi(),
+            "gbl" => Self::gamit(),
+            "vas" => Self::vasavi(),
+            "dub" => Self::dubli(),
+            "bfz" => Self::mahasu_pahari(),
+            "kfc" => Self::konda_dora(),
+            "kfb" => Self::northwestern_kolami(),
+            "pci" => Self::duruwa(),
+            "pcj" => Self::parenga(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -941,7 +951,8 @@ impl LanguageProfile {
             "vid", "gay", "kvr", "mkn", "abs", "xmm", "nij", "kxd", "mhy", "tay", "pwn", "trv",
             "pyu", "bnn", "szy", "tao", "bcl", "mrn", "ivb", "kqe", "dob", "mjw", "njz", "adi",
             "apt", "taj", "tdg", "sip", "bft", "lbj", "tsj", "bru", "brv", "pac", "sed", "cma",
-            "kew", "yss", "kpr", "nco", "kcb", "ha", "eo",
+            "kew", "yss", "kpr", "nco", "kcb", "sck", "hoj", "gbl", "vas", "dub", "bfz", "kfc",
+            "kfb", "pci", "pcj", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -16712,6 +16723,56 @@ impl LanguageProfile {
 
     /// Kawacha (`kcb`): Trans-New Guinea SOV in Latin script.
     pub fn kawacha() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Sadri (`sck`): Indo-Aryan SOV in Latin script.
+    pub fn sadri() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Hadothi (`hoj`): Indo-Aryan SOV in Latin script.
+    pub fn hadothi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Gamit (`gbl`): Indo-Aryan SOV in Latin script.
+    pub fn gamit() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Vasavi (`vas`): Indo-Aryan SOV in Latin script.
+    pub fn vasavi() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Dubli (`dub`): Indo-Aryan SOV in Latin script.
+    pub fn dubli() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Mahasu Pahari (`bfz`): Indo-Aryan SOV in Latin script.
+    pub fn mahasu_pahari() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Konda-Dora (`kfc`): Dravidian SOV in Latin script.
+    pub fn konda_dora() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Northwestern Kolami (`kfb`): Dravidian SOV in Latin script.
+    pub fn northwestern_kolami() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Duruwa / Parji (`pci`): Dravidian SOV in Latin script.
+    pub fn duruwa() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Parenga / Gorum (`pcj`): Munda Austroasiatic SOV in Latin script.
+    pub fn parenga() -> Self {
         Self::old_hungarian()
     }
 }
