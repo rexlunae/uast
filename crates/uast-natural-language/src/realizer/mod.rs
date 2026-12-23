@@ -496,10 +496,17 @@ impl<'a> Realizer<'a> {
                         && analysis.words.iter().enumerate().any(|(dep_idx, dep)| {
                             dep.head == Some(v_idx)
                                 && dep.relation.relation == UniversalRelation::Obj
-                                && dep.features.iter().any(|f| {
+                                && (dep.features.iter().any(|f| {
                                     f.name == FeatureName::PRON_TYPE
                                         && f.values.iter().any(|v| v.as_str() == "Int")
-                                })
+                                }) || analysis.words.iter().any(|det| {
+                                    det.head == Some(dep_idx)
+                                        && det.relation.relation == UniversalRelation::Det
+                                        && det.features.iter().any(|f| {
+                                            f.name == FeatureName::PRON_TYPE
+                                                && f.values.iter().any(|v| v.as_str() == "Int")
+                                        })
+                                }))
                                 && !has_quest_ce_expl(dep_idx)
                         });
                     let has_xcomp_wh_obj = is_direct_question

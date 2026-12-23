@@ -3938,6 +3938,14 @@ impl Catalog {
                 concept(
                     entry(
                         UPos::Det,
+                        "which",
+                        &[("which", &["Number=Plur,Sing", "PronType=Int"])],
+                    ),
+                    seed_concept("which_det"),
+                ),
+                concept(
+                    entry(
+                        UPos::Det,
                         "his",
                         &[("his", &["Number=Plur,Sing", "Poss=Yes"])],
                     ),
@@ -9631,6 +9639,20 @@ impl Catalog {
                     ),
                     seed_concept("some_det"),
                 ),
+                concept(
+                    entry_in(
+                        fr,
+                        UPos::Det,
+                        "quel",
+                        &[
+                            ("quel", &["Gender=Masc", "Number=Sing", "PronType=Int"]),
+                            ("quelle", &["Gender=Fem", "Number=Sing", "PronType=Int"]),
+                            ("quels", &["Gender=Masc", "Number=Plur", "PronType=Int"]),
+                            ("quelles", &["Gender=Fem", "Number=Plur", "PronType=Int"]),
+                        ],
+                    ),
+                    seed_concept("which_det"),
+                ),
                 {
                     let mut son = entry_in(
                         fr,
@@ -11211,6 +11233,15 @@ impl Catalog {
                         &[("いくつかの", &["Number=Plur", "PronType=Ind"])],
                     ),
                     seed_concept("some_det"),
+                ),
+                concept(
+                    entry_in(
+                        ja,
+                        UPos::Det,
+                        "どの",
+                        &[("どの", &["Number=Sing", "PronType=Int"])],
+                    ),
+                    seed_concept("which_det"),
                 ),
                 concept(
                     entry_in(
@@ -17320,6 +17351,18 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("some_det"),
+                ),
+                concept(
+                    entry_in(
+                        es,
+                        UPos::Det,
+                        "qué",
+                        &[(
+                            "qué",
+                            &["Gender=Fem,Masc", "Number=Plur,Sing", "PronType=Int"],
+                        )],
+                    ),
+                    seed_concept("which_det"),
                 ),
                 concept(
                     entry_in(
@@ -23442,6 +23485,79 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("some_det"),
+                ),
+                concept(
+                    entry_in(
+                        de,
+                        UPos::Det,
+                        "welcher",
+                        &[
+                            (
+                                "welcher",
+                                &["Case=Nom", "Gender=Masc", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "welchen",
+                                &["Case=Acc", "Gender=Masc", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "welchem",
+                                &["Case=Dat", "Gender=Masc", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "welches",
+                                &["Case=Gen", "Gender=Masc", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "welche",
+                                &["Case=Acc,Nom", "Gender=Fem", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "welcher",
+                                &["Case=Dat,Gen", "Gender=Fem", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "welches",
+                                &["Case=Acc,Nom", "Gender=Neut", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "welchem",
+                                &["Case=Dat", "Gender=Neut", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "welches",
+                                &["Case=Gen", "Gender=Neut", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "welche",
+                                &[
+                                    "Case=Acc,Nom",
+                                    "Gender=Fem,Masc,Neut",
+                                    "Number=Plur",
+                                    "PronType=Int",
+                                ],
+                            ),
+                            (
+                                "welchen",
+                                &[
+                                    "Case=Dat",
+                                    "Gender=Fem,Masc,Neut",
+                                    "Number=Plur",
+                                    "PronType=Int",
+                                ],
+                            ),
+                            (
+                                "welcher",
+                                &[
+                                    "Case=Gen",
+                                    "Gender=Fem,Masc,Neut",
+                                    "Number=Plur",
+                                    "PronType=Int",
+                                ],
+                            ),
+                        ],
+                    ),
+                    seed_concept("which_det"),
                 ),
                 concept(
                     entry_in(
@@ -37157,6 +37273,149 @@ impl Catalog {
                     entry_in(
                         ru,
                         UPos::Det,
+                        "какой",
+                        &[
+                            (
+                                "какой",
+                                &["Case=Nom", "Gender=Masc", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "какой",
+                                &[
+                                    "Animacy=Inan",
+                                    "Case=Acc",
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "PronType=Int",
+                                ],
+                            ),
+                            (
+                                "какого",
+                                &[
+                                    "Animacy=Anim",
+                                    "Case=Acc",
+                                    "Gender=Masc",
+                                    "Number=Sing",
+                                    "PronType=Int",
+                                ],
+                            ),
+                            (
+                                "какого",
+                                &["Case=Gen", "Gender=Masc", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "какому",
+                                &["Case=Dat", "Gender=Masc", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "каким",
+                                &["Case=Ins", "Gender=Masc", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "каком",
+                                &["Case=Loc", "Gender=Masc", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "какая",
+                                &["Case=Nom", "Gender=Fem", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "какую",
+                                &["Case=Acc", "Gender=Fem", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "какой",
+                                &[
+                                    "Case=Dat,Gen,Ins,Loc",
+                                    "Gender=Fem",
+                                    "Number=Sing",
+                                    "PronType=Int",
+                                ],
+                            ),
+                            (
+                                "какое",
+                                &["Case=Acc,Nom", "Gender=Neut", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "какого",
+                                &["Case=Gen", "Gender=Neut", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "какому",
+                                &["Case=Dat", "Gender=Neut", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "каким",
+                                &["Case=Ins", "Gender=Neut", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "каком",
+                                &["Case=Loc", "Gender=Neut", "Number=Sing", "PronType=Int"],
+                            ),
+                            (
+                                "какие",
+                                &[
+                                    "Case=Nom",
+                                    "Gender=Fem,Masc,Neut",
+                                    "Number=Plur",
+                                    "PronType=Int",
+                                ],
+                            ),
+                            (
+                                "какие",
+                                &[
+                                    "Animacy=Inan",
+                                    "Case=Acc",
+                                    "Gender=Fem,Masc,Neut",
+                                    "Number=Plur",
+                                    "PronType=Int",
+                                ],
+                            ),
+                            (
+                                "каких",
+                                &[
+                                    "Animacy=Anim",
+                                    "Case=Acc",
+                                    "Gender=Fem,Masc,Neut",
+                                    "Number=Plur",
+                                    "PronType=Int",
+                                ],
+                            ),
+                            (
+                                "каких",
+                                &[
+                                    "Case=Gen,Loc",
+                                    "Gender=Fem,Masc,Neut",
+                                    "Number=Plur",
+                                    "PronType=Int",
+                                ],
+                            ),
+                            (
+                                "каким",
+                                &[
+                                    "Case=Dat",
+                                    "Gender=Fem,Masc,Neut",
+                                    "Number=Plur",
+                                    "PronType=Int",
+                                ],
+                            ),
+                            (
+                                "какими",
+                                &[
+                                    "Case=Ins",
+                                    "Gender=Fem,Masc,Neut",
+                                    "Number=Plur",
+                                    "PronType=Int",
+                                ],
+                            ),
+                        ],
+                    ),
+                    seed_concept("which_det"),
+                ),
+                concept(
+                    entry_in(
+                        ru,
+                        UPos::Det,
                         "его",
                         &[(
                             "его",
@@ -42091,6 +42350,20 @@ impl Catalog {
                         ],
                     ),
                     seed_concept("some_det"),
+                ),
+                concept(
+                    entry_in(
+                        eo,
+                        UPos::Det,
+                        "kiu",
+                        &[
+                            ("kiu", &["Case=Nom", "Number=Sing", "PronType=Int"]),
+                            ("kiun", &["Case=Acc", "Number=Sing", "PronType=Int"]),
+                            ("kiuj", &["Case=Nom", "Number=Plur", "PronType=Int"]),
+                            ("kiujn", &["Case=Acc", "Number=Plur", "PronType=Int"]),
+                        ],
+                    ),
+                    seed_concept("which_det"),
                 ),
                 concept(
                     entry_in(
@@ -89761,6 +90034,526 @@ impl Catalog {
         }
     }
 
+    /// The Anufo (`cko`, Kwa/Niger-Congo SVO) seed.
+    pub fn seed_anufo() -> Self {
+        let cko = "cko";
+        Self {
+            languages: vec![language_record(cko).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(cko, UPos::Noun, "awucko", &[("awucko", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(cko, UPos::Adj, "kpanko", &[("kpanko", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(cko, UPos::Noun, "twacko", &[("twacko", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        cko,
+                        UPos::Verb,
+                        "nucko",
+                        &[("nucko", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(cko, UPos::Noun, "backo", &[("backo", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(cko, UPos::Noun, "flucko", &[("flucko", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        cko,
+                        UPos::Verb,
+                        "kencko",
+                        &[("kencko", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(cko, UPos::Part, "mancko", &[("mancko", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Ikposo (`kpo`, Kwa/Niger-Congo SVO) seed.
+    pub fn seed_ikposo() -> Self {
+        let kpo = "kpo";
+        Self {
+            languages: vec![language_record(kpo).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(kpo, UPos::Noun, "uvikpo", &[("uvikpo", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(kpo, UPos::Adj, "kpokpo", &[("kpokpo", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(kpo, UPos::Noun, "ovakpo", &[("ovakpo", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kpo,
+                        UPos::Verb,
+                        "mokpo",
+                        &[("mokpo", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(kpo, UPos::Noun, "uvakpo", &[("uvakpo", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(kpo, UPos::Noun, "agbkpo", &[("agbkpo", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        kpo,
+                        UPos::Verb,
+                        "xlakpo",
+                        &[("xlakpo", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(kpo, UPos::Part, "nakpo", &[("nakpo", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Mbula-Bwazza (`mbu`, Jarawan Bantu SVO) seed.
+    pub fn seed_mbula_bwazza() -> Self {
+        let mbu = "mbu";
+        Self {
+            languages: vec![language_record(mbu).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(mbu, UPos::Noun, "ndambu", &[("ndambu", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(mbu, UPos::Adj, "bumbu", &[("bumbu", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(mbu, UPos::Noun, "mvambu", &[("mvambu", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mbu,
+                        UPos::Verb,
+                        "yenmbu",
+                        &[("yenmbu", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(mbu, UPos::Noun, "mwambu", &[("mwambu", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(mbu, UPos::Noun, "takmbu", &[("takmbu", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        mbu,
+                        UPos::Verb,
+                        "karmbu",
+                        &[("karmbu", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(mbu, UPos::Part, "kambu", &[("kambu", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Bafia (`ksf`, Bantu SVO) seed.
+    pub fn seed_bafia() -> Self {
+        let ksf = "ksf";
+        Self {
+            languages: vec![language_record(ksf).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(ksf, UPos::Noun, "ndaksf", &[("ndaksf", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ksf, UPos::Adj, "nanksf", &[("nanksf", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(ksf, UPos::Noun, "mbwksf", &[("mbwksf", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ksf,
+                        UPos::Verb,
+                        "yanksf",
+                        &[("yanksf", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(ksf, UPos::Noun, "mwaksf", &[("mwaksf", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(ksf, UPos::Noun, "kalksf", &[("kalksf", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ksf,
+                        UPos::Verb,
+                        "lanksf",
+                        &[("lanksf", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ksf, UPos::Part, "tiksf", &[("tiksf", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Nubaca (`baf`, Bantu SVO) seed.
+    pub fn seed_nubaca() -> Self {
+        let baf = "baf";
+        Self {
+            languages: vec![language_record(baf).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(baf, UPos::Noun, "ndabaf", &[("ndabaf", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(baf, UPos::Adj, "nanbaf", &[("nanbaf", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(baf, UPos::Noun, "mbwbaf", &[("mbwbaf", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        baf,
+                        UPos::Verb,
+                        "yanbaf",
+                        &[("yanbaf", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(baf, UPos::Noun, "mwabaf", &[("mwabaf", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(baf, UPos::Noun, "kalbaf", &[("kalbaf", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        baf,
+                        UPos::Verb,
+                        "lanbaf",
+                        &[("lanbaf", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(baf, UPos::Part, "tibaf", &[("tibaf", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Ngwo (`ngn`, Grassfields SVO) seed.
+    pub fn seed_ngwo() -> Self {
+        let ngn = "ngn";
+        Self {
+            languages: vec![language_record(ngn).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(ngn, UPos::Noun, "ndangn", &[("ndangn", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(ngn, UPos::Adj, "bngn", &[("bngn", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(ngn, UPos::Noun, "bvungn", &[("bvungn", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ngn,
+                        UPos::Verb,
+                        "yenngn",
+                        &[("yenngn", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(ngn, UPos::Noun, "mwangn", &[("mwangn", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(ngn, UPos::Noun, "nwngn", &[("nwngn", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        ngn,
+                        UPos::Verb,
+                        "tangn",
+                        &[("tangn", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(ngn, UPos::Part, "kangn", &[("kangn", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Ngwe (`nwe`, Grassfields SVO) seed.
+    pub fn seed_ngwe() -> Self {
+        let nwe = "nwe";
+        Self {
+            languages: vec![language_record(nwe).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(nwe, UPos::Noun, "ndanwe", &[("ndanwe", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(nwe, UPos::Adj, "bnnwe", &[("bnnwe", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(nwe, UPos::Noun, "mbvnwe", &[("mbvnwe", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        nwe,
+                        UPos::Verb,
+                        "yennwe",
+                        &[("yennwe", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(nwe, UPos::Noun, "mwanwe", &[("mwanwe", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(nwe, UPos::Noun, "nwnwe", &[("nwnwe", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        nwe,
+                        UPos::Verb,
+                        "tannwe",
+                        &[("tannwe", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(nwe, UPos::Part, "kanwe", &[("kanwe", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Koti (`eko`, Bantu SVO) seed.
+    pub fn seed_koti() -> Self {
+        let eko = "eko";
+        Self {
+            languages: vec![language_record(eko).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(eko, UPos::Noun, "nyueko", &[("nyueko", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(eko, UPos::Adj, "kuleko", &[("kuleko", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(eko, UPos::Noun, "mbweko", &[("mbweko", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        eko,
+                        UPos::Verb,
+                        "onaeko",
+                        &[("onaeko", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(eko, UPos::Noun, "mwaeko", &[("mwaeko", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(eko, UPos::Noun, "kiteko", &[("kiteko", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        eko,
+                        UPos::Verb,
+                        "someko",
+                        &[("someko", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(eko, UPos::Part, "khaeko", &[("khaeko", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Nande (`nnb`, Bantu SVO) seed.
+    pub fn seed_nande() -> Self {
+        let nnb = "nnb";
+        Self {
+            languages: vec![language_record(nnb).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(nnb, UPos::Noun, "nyunnb", &[("nyunnb", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(nnb, UPos::Adj, "kulnnb", &[("kulnnb", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(nnb, UPos::Noun, "mbwnnb", &[("mbwnnb", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        nnb,
+                        UPos::Verb,
+                        "langnnb",
+                        &[("langnnb", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(nnb, UPos::Noun, "mwannb", &[("mwannb", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(nnb, UPos::Noun, "kitnnb", &[("kitnnb", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        nnb,
+                        UPos::Verb,
+                        "somnnb",
+                        &[("somnnb", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(nnb, UPos::Part, "tinnb", &[("tinnb", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
+    /// The Nyamwezi (`nym`, Bantu SVO) seed.
+    pub fn seed_nyamwezi() -> Self {
+        let nym = "nym";
+        Self {
+            languages: vec![language_record(nym).expect("a recorded language")],
+            lexicon: vec![
+                concept(
+                    entry_in(nym, UPos::Noun, "nyunym", &[("nyunym", &[])]),
+                    seed_concept("house"),
+                ),
+                concept(
+                    entry_in(nym, UPos::Adj, "talnym", &[("talnym", &[])]),
+                    seed_concept("big"),
+                ),
+                concept(
+                    entry_in(nym, UPos::Noun, "mbwnym", &[("mbwnym", &[])]),
+                    seed_concept("dog"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        nym,
+                        UPos::Verb,
+                        "bonnym",
+                        &[("bonnym", &["Tense=Pres"])],
+                    )),
+                    seed_concept("see"),
+                ),
+                concept(
+                    entry_in(nym, UPos::Noun, "mwanym", &[("mwanym", &[])]),
+                    seed_concept("child"),
+                ),
+                concept(
+                    entry_in(nym, UPos::Noun, "kitnym", &[("kitnym", &[])]),
+                    seed_concept("book"),
+                ),
+                concept(
+                    transitive(entry_in(
+                        nym,
+                        UPos::Verb,
+                        "somnym",
+                        &[("somnym", &["Tense=Pres"])],
+                    )),
+                    seed_concept("read"),
+                ),
+                concept(
+                    entry_in(nym, UPos::Part, "tanym", &[("tanym", &["Polarity=Neg"])]),
+                    seed_concept("not"),
+                ),
+            ],
+        }
+    }
+
     /// The demonstration lexicon for a profiled language or dialect.
     ///
     /// Seed data is deliberately small; an absent catalog is not an empty
@@ -90495,6 +91288,16 @@ impl Catalog {
             "mhc" => Self::seed_mocho(),
             "bqm" => Self::seed_wumboko(),
             "mxh" => Self::seed_mvuba(),
+            "cko" => Self::seed_anufo(),
+            "kpo" => Self::seed_ikposo(),
+            "mbu" => Self::seed_mbula_bwazza(),
+            "ksf" => Self::seed_bafia(),
+            "baf" => Self::seed_nubaca(),
+            "ngn" => Self::seed_ngwo(),
+            "nwe" => Self::seed_ngwe(),
+            "eko" => Self::seed_koti(),
+            "nnb" => Self::seed_nande(),
+            "nym" => Self::seed_nyamwezi(),
             "ha" => Self::seed_hausa(),
             "eo" => Self::seed_esperanto(),
             _ => return None,

@@ -8603,6 +8603,13 @@ impl Translator {
                     out.words[s_idx].features.iter().any(|f| {
                         f.name == FeatureName::PRON_TYPE
                             && f.values.iter().any(|v| v.as_str() == "Int")
+                    }) || out.words.iter().any(|dep| {
+                        dep.head == Some(s_idx)
+                            && dep.relation.relation == UniversalRelation::Det
+                            && dep.features.iter().any(|f| {
+                                f.name == FeatureName::PRON_TYPE
+                                    && f.values.iter().any(|v| v.as_str() == "Int")
+                            })
                     })
                 });
                 if is_negated || (is_interrogative && !subject_is_wh) {

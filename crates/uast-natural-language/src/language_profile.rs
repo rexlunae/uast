@@ -798,6 +798,16 @@ impl LanguageProfile {
             "mhc" => Self::mocho(),
             "bqm" => Self::wumboko(),
             "mxh" => Self::mvuba(),
+            "cko" => Self::anufo(),
+            "kpo" => Self::ikposo(),
+            "mbu" => Self::mbula_bwazza(),
+            "ksf" => Self::bafia(),
+            "baf" => Self::nubaca(),
+            "ngn" => Self::ngwo(),
+            "nwe" => Self::ngwe(),
+            "eko" => Self::koti(),
+            "nnb" => Self::nande(),
+            "nym" => Self::nyamwezi(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -865,7 +875,8 @@ impl LanguageProfile {
             "sce", "mjg", "dta", "kbd", "rut", "tkr", "vro", "sjd", "sje", "kpv", "itl", "gld",
             "ulc", "taq", "thv", "ttq", "jbn", "yaq", "tar", "ood", "hop", "tzj", "apu", "bba",
             "kbp", "dga", "kss", "gba", "sba", "cpu", "pib", "com", "shh", "kpc", "bwi", "cot",
-            "kaq", "cbr", "guq", "quv", "mhc", "bqm", "mxh", "ha", "eo",
+            "kaq", "cbr", "guq", "quv", "mhc", "bqm", "mxh", "cko", "kpo", "mbu", "ksf", "baf",
+            "ngn", "nwe", "eko", "nnb", "nym", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -934,7 +945,11 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Expl, 1),
             Rule::before(UniversalRelation::Nsubj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Nsubj, 1)
+                .when_dependent(UniversalRelation::Det, &["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1)
+                .when_dependent(UniversalRelation::Det, &["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Cop, 9).only(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Aux, 9).only(&["VerbForm=Inf"]),
@@ -1047,6 +1062,8 @@ impl LanguageProfile {
             Rule::before(UniversalRelation::Expl, 7).only(&["Clitic=Yes"]),
             Rule::before(UniversalRelation::Expl, 0),
             Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1)
+                .when_dependent(UniversalRelation::Det, &["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::after(UniversalRelation::Amod, 1),
             // French bipartite negation: clitic `ne` precedes the finite
@@ -1154,6 +1171,8 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Case, 0),
             Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1)
+                .when_dependent(UniversalRelation::Det, &["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::after(UniversalRelation::Amod, 1),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
@@ -1282,7 +1301,11 @@ impl LanguageProfile {
         let mut rules = vec![
             Rule::before(UniversalRelation::Expl, 1).only(&["Case=Nom"]),
             Rule::before(UniversalRelation::Nsubj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Nsubj, 1)
+                .when_dependent(UniversalRelation::Det, &["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1)
+                .when_dependent(UniversalRelation::Det, &["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Iobj, 4).when_head(&["VerbForm=Inf"]),
             Rule::before(UniversalRelation::Obj, 5).when_head(&["VerbForm=Inf"]),
@@ -1404,7 +1427,11 @@ impl LanguageProfile {
     pub fn russian() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Nsubj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Nsubj, 1)
+                .when_dependent(UniversalRelation::Det, &["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1)
+                .when_dependent(UniversalRelation::Det, &["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Advmod, 1).only(&["PronType=Int"]),
             Rule::before(UniversalRelation::Nsubj, 2),
@@ -3897,6 +3924,8 @@ impl LanguageProfile {
     pub fn esperanto() -> Self {
         let mut rules = vec![
             Rule::before(UniversalRelation::Obj, 1).only(&["PronType=Int"]),
+            Rule::before(UniversalRelation::Obj, 1)
+                .when_dependent(UniversalRelation::Det, &["PronType=Int"]),
             Rule::before(UniversalRelation::Obj, 0).only(&["PronType=Rel"]),
             Rule::before(UniversalRelation::Amod, 3),
             Rule::before(UniversalRelation::Advmod, 5).only(&["Polarity=Neg"]),
@@ -16267,6 +16296,56 @@ impl LanguageProfile {
 
     /// Mvuba (`mxh`): Central Sudanic SVO in Latin script.
     pub fn mvuba() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Anufo (`cko`): Kwa/Niger-Congo SVO in Latin script.
+    pub fn anufo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ikposo (`kpo`): Kwa/Niger-Congo SVO in Latin script.
+    pub fn ikposo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Mbula-Bwazza (`mbu`): Jarawan Bantu/Niger-Congo SVO in Latin script.
+    pub fn mbula_bwazza() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bafia (`ksf`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn bafia() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nubaca (`baf`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn nubaca() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ngwo (`ngn`): Grassfields/Niger-Congo SVO in Latin script.
+    pub fn ngwo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Ngwe (`nwe`): Grassfields/Niger-Congo SVO in Latin script.
+    pub fn ngwe() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Koti (`eko`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn koti() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nande (`nnb`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn nande() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nyamwezi (`nym`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn nyamwezi() -> Self {
         Self::medefaidrin()
     }
 }
