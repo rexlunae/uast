@@ -954,6 +954,7 @@ impl LanguageProfile {
     /// imperative may stand without a subject, and pronouns show case.
     pub fn english() -> Self {
         let mut rules = vec![
+            Rule::before(UniversalRelation::Expl, 3).when_head(&["Mood=Int", "VerbForm=Inf"]),
             Rule::after(UniversalRelation::Expl, 0).when_head(&["Mood=Int"]),
             Rule::before(UniversalRelation::Expl, 1),
             Rule::before(UniversalRelation::Nsubj, 1).only(&["PronType=Int"]),

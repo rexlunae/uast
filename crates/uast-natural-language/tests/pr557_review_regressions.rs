@@ -184,6 +184,10 @@ fn pr532_existential_future_question_inversion_russian_ccomp_and_ja_bare() {
         "There will be a dog in the garden."
     );
     assert_eq!(
+        translate_text("es", "en", "¿Habrá un perro en el jardín?"),
+        "Will there be a dog in the garden?"
+    );
+    assert_eq!(
         translate_text("es", "en", "¿Hay un perro en el jardín?"),
         "Is there a dog in the garden?"
     );
@@ -216,9 +220,18 @@ fn pr531_russian_coordinated_possessors_receive_genitive() {
 
 #[test]
 fn pr530_directional_spatial_analysis_and_russian_color_cases() {
-    let de = lang("de");
-    SentenceAnalysis::read("Der Hund geht hinter das Haus.", &de)
-        .expect("German directional `hinter` + accusative must parse");
+    assert_eq!(
+        translate_text("de", "de", "Der Hund geht hinter das Haus."),
+        "Der Hund geht hinter das Haus."
+    );
+    assert_eq!(
+        translate_text("de", "de", "Der Hund geht hinter dem Haus."),
+        "Der Hund geht hinter dem Haus."
+    );
+    assert_eq!(
+        translate_text("de", "eo", "Der Hund geht hinter das Haus."),
+        "La hundo iras malantaŭ la domon."
+    );
 
     let ru = translate_text("en", "ru", "I see the red book.");
     assert!(

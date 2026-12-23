@@ -10019,17 +10019,36 @@ impl<'a> Chunker<'a> {
                     .as_deref()
                     .unwrap_or(&nodes[idx].form)
                     .to_lowercase();
-                let is_two_way_case = (lang_base == "ru"
+                let is_in_into_two_way = (lang_base == "ru"
                     && matches!(adp_lemma.as_str(), "в" | "во"))
                     || (lang_base == "de" && adp_lemma == "in")
                     || (lang_base == "eo" && adp_lemma == "en");
-                if is_two_way_case {
-                    let static_val = match lang_base {
+                let other_two_way_static: Option<&str> = match lang_base {
+                    "de" if matches!(
+                        adp_lemma.as_str(),
+                        "auf" | "über" | "unter" | "hinter" | "zwischen" | "vor" | "neben" | "an"
+                    ) =>
+                    {
+                        Some("Dat")
+                    }
+                    "ru" if adp_lemma == "на" => Some("Loc"),
+                    "ru" if matches!(adp_lemma.as_str(), "под" | "за") => Some("Ins"),
+                    "eo" if matches!(
+                        adp_lemma.as_str(),
+                        "sur" | "sub" | "malantaŭ" | "inter" | "antaŭ" | "apud" | "super"
+                    ) =>
+                    {
+                        Some("Nom")
+                    }
+                    _ => None,
+                };
+                if is_in_into_two_way || other_two_way_static.is_some() {
+                    let static_val = other_two_way_static.unwrap_or(match lang_base {
                         "ru" => "Loc",
                         "de" => "Dat",
                         "eo" => "Nom",
                         _ => "",
-                    };
+                    });
                     let mut acc_possible = true;
                     let mut static_possible = true;
                     let mut saw_case = false;
@@ -10054,10 +10073,14 @@ impl<'a> Chunker<'a> {
                             }
                         }
                     }
-                    if saw_case && acc_possible && !static_possible {
-                        nodes[idx].concept = Some(into_concept.clone());
-                    } else if saw_case && static_possible && !acc_possible {
-                        nodes[idx].concept = Some(in_concept.clone());
+                    if is_in_into_two_way {
+                        if saw_case && acc_possible && !static_possible {
+                            nodes[idx].concept = Some(into_concept.clone());
+                        } else if saw_case && static_possible && !acc_possible {
+                            nodes[idx].concept = Some(in_concept.clone());
+                        }
+                    } else if saw_case && acc_possible && !static_possible {
+                        nodes[idx].relation.subtype = Some("dir".parse().expect("dir"));
                     }
                 } else if lang_base == "fr" && adp_lemma == "dans" {
                     let on_go = nodes[owner].head.is_some_and(|h| {

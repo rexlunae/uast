@@ -11218,6 +11218,30 @@ impl Translator {
                 word.features.push(feature);
             }
         }
+        // Refuse silent directional-to-stative downgrade when a directional
+        // two-way adposition (`case:dir`) lands on a case-marking target whose
+        // adposition cannot govern accusative (e.g. Russian `между`).
+        if matches!(to_base, "de" | "ru" | "eo") {
+            for word in &out.words {
+                if word.upos == UPos::Adp
+                    && word.relation.relation == UniversalRelation::Case
+                    && word
+                        .relation
+                        .subtype
+                        .as_ref()
+                        .is_some_and(|s| s.as_str() == "dir")
+                {
+                    let adp_lemma = word.lemma.as_deref().unwrap_or(&word.form).to_lowercase();
+                    let allows_acc = crate::realizer::adposition_allowed_cases(to_base, &adp_lemma)
+                        .is_some_and(|f| f.values.iter().any(|v| v.as_str() == "Acc"));
+                    if !allows_acc {
+                        return Err(LanguageError::new(format!(
+                            "target language {to} cannot express directional accusative with adposition {adp_lemma:?}"
+                        )));
+                    }
+                }
+            }
+        }
         out.check()?;
         // The losses belong to the caller that asked for the hop: `translate`
         // returns the tree alone, and `translate_recorded` hands back the tree

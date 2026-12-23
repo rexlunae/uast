@@ -4253,7 +4253,14 @@ pub(crate) fn adposition_governed_case_for_concept(
     lang_base: &str,
     adp_lemma: &str,
     adp_concept: Option<&str>,
+    is_directional: bool,
 ) -> Option<uast_core::Feature> {
+    if is_directional
+        && adposition_allowed_cases(lang_base, adp_lemma)
+            .is_some_and(|f| f.values.iter().any(|v| v.as_str() == "Acc"))
+    {
+        return Some("Case=Acc".parse().expect("Case=Acc"));
+    }
     if adp_concept == Some("uast:into") {
         match lang_base {
             "ru" if matches!(adp_lemma, "в" | "во") => {
@@ -4711,10 +4718,16 @@ fn assign_case(
                     && dep.upos == UPos::Adp
             })?;
             let adp_lemma = adp.lemma.as_deref().unwrap_or(&adp.form).to_lowercase();
+            let is_directional = adp
+                .relation
+                .subtype
+                .as_ref()
+                .is_some_and(|s| s.as_str() == "dir");
             adposition_governed_case_for_concept(
                 lang_base,
                 &adp_lemma,
                 adp.concept.as_ref().map(|c| c.as_str()),
+                is_directional,
             )
         })
         .collect();
