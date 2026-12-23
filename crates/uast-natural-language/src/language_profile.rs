@@ -898,6 +898,16 @@ impl LanguageProfile {
             "bim" => Self::bimoba(),
             "bud" => Self::ntcham(),
             "bqc" => Self::boko(),
+            "djm" => Self::jamsay_dogon(),
+            "dts" => Self::toro_so_dogon(),
+            "mdd" => Self::mbum(),
+            "tui" => Self::tupuri(),
+            "mua" => Self::mundang(),
+            "krs" => Self::gbaya_sudan(),
+            "gbg" => Self::gbanziri(),
+            "bjo" => Self::mid_southern_banda(),
+            "krw" => Self::western_krahn(),
+            "bta" => Self::bata(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -973,8 +983,8 @@ impl LanguageProfile {
             "apt", "taj", "tdg", "sip", "bft", "lbj", "tsj", "bru", "brv", "pac", "sed", "cma",
             "kew", "yss", "kpr", "nco", "kcb", "sck", "hoj", "gbl", "vas", "dub", "bfz", "kfc",
             "kfb", "pci", "pcj", "fub", "ffm", "fuc", "fue", "fuq", "fuh", "knc", "kby", "bwr",
-            "bol", "ngi", "anc", "mfi", "moz", "maf", "xsm", "kus", "bim", "bud", "bqc", "ha",
-            "eo",
+            "bol", "ngi", "anc", "mfi", "moz", "maf", "xsm", "kus", "bim", "bud", "bqc", "djm",
+            "dts", "mdd", "tui", "mua", "krs", "gbg", "bjo", "krw", "bta", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -16896,6 +16906,56 @@ impl LanguageProfile {
     /// Boko (`bqc`): Mande Niger-Congo SOV in Latin script.
     pub fn boko() -> Self {
         Self::old_hungarian()
+    }
+
+    /// Jamsay Dogon (`djm`): Dogon SOV in Latin script.
+    pub fn jamsay_dogon() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Toro So Dogon (`dts`): Dogon SOV in Latin script.
+    pub fn toro_so_dogon() -> Self {
+        Self::old_hungarian()
+    }
+
+    /// Mbum (`mdd`): Adamawa Niger-Congo SVO in Latin script.
+    pub fn mbum() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Tupuri (`tui`): Adamawa Niger-Congo SVO in Latin script.
+    pub fn tupuri() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Mundang (`mua`): Adamawa Niger-Congo SVO in Latin script.
+    pub fn mundang() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Gbaya Sudan (`krs`): Central Sudanic SVO in Latin script.
+    pub fn gbaya_sudan() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Gbanziri (`gbg`): Ubangi Niger-Congo SVO in Latin script.
+    pub fn gbanziri() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Mid-Southern Banda (`bjo`): Ubangi Niger-Congo SVO in Latin script.
+    pub fn mid_southern_banda() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Western Krahn (`krw`): Kru Niger-Congo SVO in Latin script.
+    pub fn western_krahn() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Bata (`bta`): Chadic Afro-Asiatic SVO in Latin script.
+    pub fn bata() -> Self {
+        Self::medefaidrin()
     }
 }
 
