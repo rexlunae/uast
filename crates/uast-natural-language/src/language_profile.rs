@@ -818,6 +818,16 @@ impl LanguageProfile {
             "kiz" => Self::kisi(),
             "sbs" => Self::subiya(),
             "kde" => Self::makonde(),
+            "mwn" => Self::nyamwanga(),
+            "nyy" => Self::nyakyusa(),
+            "cjk" => Self::chokwe(),
+            "kng" => Self::koongo(),
+            "yey" => Self::yeyi(),
+            "rim" => Self::nyaturu(),
+            "gog" => Self::gogo(),
+            "cwe" => Self::kwere(),
+            "kdc" => Self::kutu(),
+            "vid" => Self::vidunda(),
             "ha" => Self::hausa(),
             "eo" => Self::esperanto(),
             _ => return None,
@@ -887,7 +897,8 @@ impl LanguageProfile {
             "kbp", "dga", "kss", "gba", "sba", "cpu", "pib", "com", "shh", "kpc", "bwi", "cot",
             "kaq", "cbr", "guq", "quv", "mhc", "bqm", "mxh", "cko", "kpo", "mbu", "ksf", "baf",
             "ngn", "nwe", "eko", "nnb", "nym", "pbb", "kbc", "xav", "bor", "cax", "suk", "nyk",
-            "kiz", "sbs", "kde", "ha", "eo",
+            "kiz", "sbs", "kde", "mwn", "nyy", "cjk", "kng", "yey", "rim", "gog", "cwe", "kdc",
+            "vid", "ha", "eo",
         ]
         .iter()
         .map(|code| code.parse().expect("a built-in language tag"))
@@ -16407,6 +16418,56 @@ impl LanguageProfile {
 
     /// Makonde (`kde`): Bantu/Niger-Congo SVO in Latin script.
     pub fn makonde() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nyamwanga (`mwn`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn nyamwanga() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nyakyusa-Ngonde (`nyy`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn nyakyusa() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Chokwe (`cjk`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn chokwe() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Koongo (`kng`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn koongo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Yeyi (`yey`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn yeyi() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Nyaturu / Rimi (`rim`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn nyaturu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Gogo (`gog`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn gogo() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kwere (`cwe`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn kwere() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Kutu (`kdc`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn kutu() -> Self {
+        Self::medefaidrin()
+    }
+
+    /// Vidunda (`vid`): Bantu/Niger-Congo SVO in Latin script.
+    pub fn vidunda() -> Self {
         Self::medefaidrin()
     }
 }

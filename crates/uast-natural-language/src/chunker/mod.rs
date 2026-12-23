@@ -5011,7 +5011,13 @@ impl<'a> Chunker<'a> {
             let saved_at = *at;
             let saved_nodes = nodes.to_vec();
             if let Ok(wh_np) = self.noun_phrase(words, nodes, at, language)
-                && self.starts_noun_phrase(words, *at)
+                && match words.get(*at).map(|w| w.upos) {
+                    Some(UPos::Noun | UPos::Propn | UPos::Pron | UPos::Det | UPos::Num) => true,
+                    Some(UPos::Adj) => words
+                        .get(*at + 1)
+                        .is_some_and(|w| matches!(w.upos, UPos::Noun | UPos::Propn)),
+                    _ => false,
+                }
             {
                 leading_int_obj = Some(wh_np);
             } else {
