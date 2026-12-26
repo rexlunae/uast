@@ -4,7 +4,8 @@ use crate::global_renamer_mode::GlobalRenamerMode;
 use crate::names::{each, each_mut, each_statement, expressions, expressions_mut};
 use crate::{
     BinaryOp, Capture, CaptureMode, Declaration, Expression, ExpressionKind, Function, Global,
-    Literal, Parameter, Pattern, Place, Program, Projection, Statement, TypeDefinition, ValueType,
+    Literal, Parameter, Pattern, Place, Program, Projection, Statement, TypeDefinition, TypeId,
+    ValueType,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -985,7 +986,7 @@ fn liftable_target(
     if !already_lifted
         && params
             .iter()
-            .any(|param| !copyable_capture(param.value_type))
+            .any(|param| !copyable_capture(&program.types, param.value_type))
     {
         return false;
     }
@@ -1018,19 +1019,42 @@ fn liftable_target(
 /// Whether a lifted capture of `ty` is copied into the closure wrapper on
 /// every call. A moved owned value such as `String` or `Vec` would make a
 /// reusable (`Fn`/`FnMut`) closure unable to run its wrapper more than once.
-fn copyable_capture(ty: ValueType) -> bool {
-    matches!(
-        ty,
+fn copyable_capture(types: &[TypeDefinition], ty: ValueType) -> bool {
+    copyable_capture_with(types, ty, &mut HashSet::new())
+}
+
+/// The recursive walk behind [`copyable_capture`]: a fixed array is copyable
+/// when its element type is, reading the array definition from `types`.
+fn copyable_capture_with(
+    types: &[TypeDefinition],
+    ty: ValueType,
+    arrays: &mut HashSet<TypeId>,
+) -> bool {
+    match ty {
         ValueType::Fixed { .. }
-            | ValueType::Vector { .. }
-            | ValueType::Boolean
-            | ValueType::Pointer
-            | ValueType::Unit
-            | ValueType::Float
-            | ValueType::Float32
-            | ValueType::Char
-            | ValueType::Never
-    )
+        | ValueType::Vector { .. }
+        | ValueType::Boolean
+        | ValueType::Pointer
+        | ValueType::Unit
+        | ValueType::Float
+        | ValueType::Float32
+        | ValueType::Char
+        | ValueType::Never => true,
+        ValueType::Aggregate(id) => {
+            if !arrays.insert(id) {
+                return false;
+            }
+            let copyable = match types.get(id.0 as usize) {
+                Some(TypeDefinition::Array { element, .. }) => {
+                    copyable_capture_with(types, *element, arrays)
+                }
+                _ => false,
+            };
+            arrays.remove(&id);
+            copyable
+        }
+        _ => false,
+    }
 }
 
 /// Whether `body` writes any variable named in `captures`.
@@ -1136,8 +1160,8 @@ fn collect_pattern_names(pattern: &Pattern, names: &mut HashSet<String>) {
 mod tests {
     use super::*;
     use crate::{
-        BinaryOp, CallingConvention, Capture, CaptureKind, CaptureMode, Global, InterfaceMethod,
-        Literal, Signedness, TypeId, ValueType,
+        BinaryOp, CallingConvention, Capture, CaptureKind, CaptureMode, Global, GlobalInit,
+        GlobalMeta, InterfaceMethod, Literal, Signedness, TypeId, ValueType,
     };
     use uast_core::Span;
 
@@ -1239,6 +1263,16 @@ mod tests {
             ExpressionKind::CallValue {
                 callee: Box::new(name(callee)),
                 arguments: vec![literal_i32(argument)],
+            },
+            Span::EMPTY,
+        )
+    }
+
+    fn index(value: Expression, at: i32) -> Expression {
+        Expression::new(
+            ExpressionKind::Index {
+                value: Box::new(value),
+                index: Box::new(literal_i32(at)),
             },
             Span::EMPTY,
         )
@@ -1783,6 +1817,293 @@ mod tests {
             .expect("compare_text exists");
         assert_eq!(compare.parameters.len(), 1);
         assert_eq!(compare.parameters[0].name, "other");
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
+    fn copyable_capture_accepts_arrays_of_copyable_elements() {
+        let types = vec![
+            TypeDefinition::Array {
+                element: I32,
+                length: 2,
+            },
+            TypeDefinition::Array {
+                element: ValueType::Aggregate(TypeId(0)),
+                length: 2,
+            },
+            TypeDefinition::Array {
+                element: ValueType::String,
+                length: 2,
+            },
+            TypeDefinition::List { element: I32 },
+            TypeDefinition::Array {
+                element: ValueType::Reference(TypeId(3)),
+                length: 2,
+            },
+        ];
+        assert!(copyable_capture(&types, I32));
+        assert!(copyable_capture(&types, ValueType::Aggregate(TypeId(0))));
+        assert!(copyable_capture(&types, ValueType::Aggregate(TypeId(1))));
+        assert!(!copyable_capture(&types, ValueType::Aggregate(TypeId(2))));
+        assert!(!copyable_capture(&types, ValueType::Reference(TypeId(3))));
+        assert!(!copyable_capture(&types, ValueType::Aggregate(TypeId(4))));
+        assert!(!copyable_capture(&types, ValueType::String));
+    }
+
+    #[test]
+    fn rename_global_lifts_copyable_array_capture() {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let array_type = ValueType::Aggregate(TypeId(1));
+        let mut program = Program {
+            types: vec![
+                TypeDefinition::Function {
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    capture: CaptureKind::Immutable,
+                    calling_convention: CallingConvention::Default,
+                    variadic: false,
+                },
+                TypeDefinition::Array {
+                    element: I32,
+                    length: 2,
+                },
+            ],
+            globals: vec![Global {
+                name: "samples".into(),
+                value_type: I32,
+                value: literal_i32(7),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![
+                Function {
+                    name: "first_sample".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![Statement::Return {
+                        value: index(name("samples"), 0),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        bind_as(
+                            "samples",
+                            Some(array_type),
+                            Expression::new(ExpressionKind::Zero(array_type), Span::EMPTY),
+                        ),
+                        bind_as(
+                            "clos",
+                            Some(fn_type),
+                            closure("first_sample", &[("samples", CaptureMode::ByValue)]),
+                        ),
+                        Statement::Return {
+                            value: Expression::new(
+                                ExpressionKind::CallValue {
+                                    callee: Box::new(name("clos")),
+                                    arguments: Vec::new(),
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+
+        assert!(program.rename_global("samples", "samples__0"));
+        assert_eq!(program.globals[0].name, "samples__0");
+        let first_sample = &program.functions[0];
+        assert_eq!(first_sample.parameters.len(), 1);
+        assert_eq!(first_sample.parameters[0].name, "samples");
+        assert_eq!(first_sample.parameters[0].value_type, array_type);
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
+    fn rename_global_lifts_copyable_nested_array_capture() {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let nested_type = ValueType::Aggregate(TypeId(2));
+        let mut program = Program {
+            types: vec![
+                TypeDefinition::Function {
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    capture: CaptureKind::Immutable,
+                    calling_convention: CallingConvention::Default,
+                    variadic: false,
+                },
+                TypeDefinition::Array {
+                    element: I32,
+                    length: 2,
+                },
+                TypeDefinition::Array {
+                    element: ValueType::Aggregate(TypeId(1)),
+                    length: 2,
+                },
+            ],
+            globals: vec![Global {
+                name: "samples".into(),
+                value_type: I32,
+                value: literal_i32(7),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![
+                Function {
+                    name: "sample".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![Statement::Return {
+                        value: index(index(name("samples"), 0), 1),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        bind_as(
+                            "samples",
+                            Some(nested_type),
+                            Expression::new(ExpressionKind::Zero(nested_type), Span::EMPTY),
+                        ),
+                        bind_as(
+                            "clos",
+                            Some(fn_type),
+                            closure("sample", &[("samples", CaptureMode::ByValue)]),
+                        ),
+                        Statement::Return {
+                            value: Expression::new(
+                                ExpressionKind::CallValue {
+                                    callee: Box::new(name("clos")),
+                                    arguments: Vec::new(),
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+
+        assert!(program.rename_global("samples", "samples__0"));
+        assert_eq!(program.globals[0].name, "samples__0");
+        let sample = &program.functions[0];
+        assert_eq!(sample.parameters.len(), 1);
+        assert_eq!(sample.parameters[0].name, "samples");
+        assert_eq!(sample.parameters[0].value_type, nested_type);
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
+    fn rename_global_skips_list_capture() {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let list_type = ValueType::Reference(TypeId(1));
+        let list = |value: i32| {
+            Expression::new(
+                ExpressionKind::Sequence {
+                    value_type: list_type,
+                    elements: vec![literal_i32(value)],
+                },
+                Span::EMPTY,
+            )
+        };
+        let mut program = Program {
+            types: vec![
+                TypeDefinition::Function {
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    capture: CaptureKind::Immutable,
+                    calling_convention: CallingConvention::Default,
+                    variadic: false,
+                },
+                TypeDefinition::List { element: I32 },
+            ],
+            globals: vec![Global {
+                name: "samples".into(),
+                value_type: list_type,
+                value: list(7),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![
+                Function {
+                    name: "sample_count".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![Statement::Return {
+                        value: Expression::new(
+                            ExpressionKind::Length {
+                                value: Box::new(name("samples")),
+                                value_type: I32,
+                            },
+                            Span::EMPTY,
+                        ),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        bind_as("samples", Some(list_type), list(7)),
+                        bind_as(
+                            "clos",
+                            Some(fn_type),
+                            closure("sample_count", &[("samples", CaptureMode::ByValue)]),
+                        ),
+                        Statement::Return {
+                            value: Expression::new(
+                                ExpressionKind::CallValue {
+                                    callee: Box::new(name("clos")),
+                                    arguments: Vec::new(),
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+        program.global_meta.insert(
+            "samples".into(),
+            GlobalMeta {
+                init_order: GlobalInit::Runtime { priority: 0 },
+                ..GlobalMeta::default()
+            },
+        );
+
+        assert!(
+            !program.rename_global("samples", "samples__0"),
+            "a list reference capture must not be lifted by value"
+        );
+        assert_eq!(program.globals[0].name, "samples");
+        let sample_count = &program.functions[0];
+        assert_eq!(sample_count.parameters.len(), 0);
         assert!(
             program.check().is_ok(),
             "program must check: {:?}",

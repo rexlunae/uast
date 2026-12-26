@@ -3922,6 +3922,137 @@ impl u32x4 {
         );
     }
 
+    fn array_capture_program() -> Program {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let array_type = ValueType::Aggregate(TypeId(1));
+        let mut program = Program {
+            types: vec![
+                TypeDefinition::Function {
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    capture: CaptureKind::Immutable,
+                    calling_convention: CallingConvention::Default,
+                    variadic: false,
+                },
+                TypeDefinition::Array {
+                    element: I32,
+                    length: 2,
+                },
+            ],
+            globals: vec![Global {
+                name: "samples".into(),
+                value_type: I32,
+                value: literal("7"),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![
+                Function {
+                    name: "first_sample".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![Statement::Return {
+                        value: Expression::new(
+                            ExpressionKind::Index {
+                                value: Box::new(named("samples")),
+                                index: Box::new(literal("0")),
+                            },
+                            Span::EMPTY,
+                        ),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        Statement::Let {
+                            name: "samples".into(),
+                            value_type: Some(array_type),
+                            value: Expression::new(
+                                ExpressionKind::Array {
+                                    value_type: array_type,
+                                    elements: vec![(0, literal("3")), (1, literal("4"))],
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "clos".into(),
+                            value_type: Some(fn_type),
+                            value: Expression::new(
+                                ExpressionKind::Closure {
+                                    function: "first_sample".into(),
+                                    value_type: fn_type,
+                                    captures: vec![Capture {
+                                        name: "samples".into(),
+                                        mode: CaptureMode::ByValue,
+                                    }],
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Return {
+                            value: Expression::new(
+                                ExpressionKind::CallValue {
+                                    callee: Box::new(named("clos")),
+                                    arguments: Vec::new(),
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+        program.global_meta.insert(
+            "samples".into(),
+            GlobalMeta {
+                linkage: Linkage::Internal,
+                ..GlobalMeta::default()
+            },
+        );
+        program
+    }
+
+    #[test]
+    fn file_local_global_rename_lifts_copyable_array_capture() {
+        let program = array_capture_program();
+        let (merged, _, _) = merge_units(&[unit("arrays.syn", program)]).expect("merge succeeds");
+        assert_ne!(merged.globals[0].name, "samples");
+        let first_sample = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "first_sample")
+            .expect("first_sample merged");
+        assert_eq!(first_sample.parameters.len(), 1);
+        assert_eq!(first_sample.parameters[0].name, "samples");
+        assert_eq!(
+            first_sample.parameters[0].value_type,
+            ValueType::Aggregate(TypeId(1))
+        );
+        assert!(
+            merged.check().is_ok(),
+            "merged program must check: {:?}",
+            merged.check()
+        );
+        let main_rs = rendered_main(&merged, "run", "array_capture");
+        assert!(
+            main_rs.contains("fn first_sample ( mut samples : [ i32 ;"),
+            "the kernel must take an [i32; 2] capture:\n{main_rs}"
+        );
+        assert_eq!(
+            run_rust(&main_rs, "array-capture"),
+            3,
+            "the closure must read its captured [3, 4] rather than global samples = 7\n{main_rs}"
+        );
+    }
+
     fn vector_mask_program() -> Program {
         let fn_type = ValueType::Aggregate(TypeId(0));
         let mut program = Program {
