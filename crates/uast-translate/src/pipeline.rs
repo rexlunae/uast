@@ -2357,8 +2357,8 @@ mod tests {
     use uast_core::Span;
     use uast_semantic::{
         BinaryOp, Capture, CaptureKind, CaptureMode, DeclarationKind, DeclarationMeta, Field,
-        FunctionMeta, Global, GlobalMeta, Linkage, Literal, Module, ModuleId, ModuleImport,
-        Signedness, TypeMeta,
+        FunctionMeta, Global, GlobalMeta, Hold, InterfaceMethod, Linkage, Literal, Module,
+        ModuleId, ModuleImport, Signedness, TypeMeta,
     };
 
     const I32: ValueType = ValueType::Fixed {
@@ -3864,5 +3864,77 @@ mod tests {
             "an existing directory must be refused"
         );
         std::fs::remove_dir_all(&dir).expect("remove temp directory");
+    }
+
+    #[test]
+    fn unit_qualified_function_name_avoids_interface_method_function() {
+        let internal_helper = || Function {
+            name: "helper".into(),
+            parameters: Vec::new(),
+            return_type: I32,
+            body: vec![Statement::Return {
+                value: literal("1"),
+            }],
+            span: Span::EMPTY,
+        };
+        let mut first = Program {
+            types: vec![
+                TypeDefinition::Interface {
+                    name: "Reader".into(),
+                    methods: vec![InterfaceMethod {
+                        name: "read".into(),
+                        function: "helper__0".into(),
+                        parameters: vec![Parameter::new(
+                            "self",
+                            ValueType::Reference(TypeId(1)),
+                            Span::EMPTY,
+                        )],
+                        return_type: I32,
+                    }],
+                    span: Span::EMPTY,
+                },
+                TypeDefinition::Access {
+                    target: ValueType::Aggregate(TypeId(0)),
+                    hold: Hold::Borrowed { mutable: false },
+                    nullable: false,
+                },
+            ],
+            functions: vec![internal_helper()],
+            ..Program::default()
+        };
+        first.function_meta.insert(
+            "helper".into(),
+            FunctionMeta {
+                linkage: Linkage::Internal,
+                ..FunctionMeta::default()
+            },
+        );
+        let mut second = Program {
+            functions: vec![internal_helper()],
+            ..Program::default()
+        };
+        second.function_meta.insert(
+            "helper".into(),
+            FunctionMeta {
+                linkage: Linkage::Internal,
+                ..FunctionMeta::default()
+            },
+        );
+
+        let (program, _, _) = merge_units(&[unit("reader.syn", first), unit("writer.syn", second)])
+            .expect("merge succeeds");
+        assert!(
+            program.check().is_ok(),
+            "merged program must check: {:?}",
+            program.check()
+        );
+        assert_eq!(program.interface_method("helper__0"), Some((TypeId(0), 0)));
+        let mut functions: Vec<&str> = program
+            .functions
+            .iter()
+            .map(|function| function.name.as_str())
+            .collect();
+        functions.sort();
+        assert_eq!(functions, ["helper__0_1", "helper__1"]);
     }
 }

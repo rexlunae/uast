@@ -773,8 +773,8 @@ impl Program {
 
     /// Every name the program binds or defines: its functions and their
     /// parameters, its globals, its declarations and their parameters, its
-    /// interface methods' parameters, and the variables, patterns, handlers
-    /// and select arms of its bodies.
+    /// interface methods' function names and parameters, and the variables,
+    /// patterns, handlers and select arms of its bodies.
     pub fn bound_names(&self) -> HashSet<String> {
         let mut names = HashSet::new();
         for function in &self.functions {
@@ -805,6 +805,7 @@ impl Program {
         for definition in &self.types {
             if let TypeDefinition::Interface { methods, .. } = definition {
                 for method in methods {
+                    names.insert(method.function.clone());
                     names.extend(
                         method
                             .parameters
@@ -980,8 +981,8 @@ fn collect_pattern_names(pattern: &Pattern, names: &mut HashSet<String>) {
 mod tests {
     use super::*;
     use crate::{
-        BinaryOp, CallingConvention, Capture, CaptureKind, CaptureMode, Global, Literal,
-        Signedness, TypeId, ValueType,
+        BinaryOp, CallingConvention, Capture, CaptureKind, CaptureMode, Global, InterfaceMethod,
+        Literal, Signedness, TypeId, ValueType,
     };
     use uast_core::Span;
 
@@ -1579,6 +1580,42 @@ mod tests {
             program.check().is_ok(),
             "program must check: {:?}",
             program.check()
+        );
+    }
+
+    #[test]
+    fn bound_names_includes_interface_method_function_names() {
+        let program = Program {
+            types: vec![TypeDefinition::Interface {
+                name: "Reader".into(),
+                methods: vec![InterfaceMethod {
+                    name: "read".into(),
+                    function: "helper__0".into(),
+                    parameters: vec![Parameter::new("receiver", I32, Span::EMPTY)],
+                    return_type: I32,
+                }],
+                span: Span::EMPTY,
+            }],
+            functions: vec![function("helper", vec![], vec![])],
+            ..Program::default()
+        };
+
+        let names = program.bound_names();
+        assert!(
+            names.contains("helper__0"),
+            "bound_names must include interface method function names: {names:?}"
+        );
+
+        let mut taken = names;
+        let mut candidate = format!("helper__{}", 0);
+        let mut suffix = 0usize;
+        while !taken.insert(candidate.clone()) {
+            suffix += 1;
+            candidate = format!("helper__0_{suffix}");
+        }
+        assert_eq!(
+            candidate, "helper__0_1",
+            "a unit-qualified name must skip the interface method function name"
         );
     }
 }
