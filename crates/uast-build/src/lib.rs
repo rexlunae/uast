@@ -9,22 +9,34 @@
 //! it can compile. Paths are relative to the root of the tree; a path that
 //! leaves the tree is absolute.
 mod action;
+mod build_error;
 mod build_file;
 mod build_graph;
+mod build_loader;
+mod build_selection;
 mod build_system;
 mod discover;
 mod platform;
+mod platform_builds;
+mod platform_gap;
+mod platform_graph;
 mod platform_names;
 mod target;
 mod target_kind;
 mod toolchain;
 
 pub use action::Action;
+pub use build_error::BuildError;
 pub use build_file::BuildFile;
 pub use build_graph::BuildGraph;
+pub use build_loader::BuildLoader;
+pub use build_selection::BuildSelection;
 pub use build_system::BuildSystem;
 pub use discover::{build_systems, discover};
 pub use platform::Platform;
+pub use platform_builds::PlatformBuilds;
+pub use platform_gap::PlatformGap;
+pub use platform_graph::PlatformGraph;
 pub use platform_names::PlatformNames;
 pub use target::Target;
 pub use target_kind::TargetKind;

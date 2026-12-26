@@ -1,7 +1,7 @@
 use std::fmt;
 
 /// The build or packaging language a [`BuildGraph`](crate::BuildGraph) was read from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum BuildSystem {
     Gn,
     /// GYP, GN's predecessor (`.gyp`, `.gypi`).
@@ -30,10 +30,16 @@ pub enum BuildSystem {
     PythonPackaging,
     /// Firefox's: `moz.configure` and the `moz.build` files under it.
     Mozilla,
+    /// A build system no built-in variant names, by the name its loader gives
+    /// it (such as a synthetic build loader registered by a caller).
+    Other(String),
 }
 
 impl BuildSystem {
-    /// Every build system, in declaration order.
+    /// Every built-in build system, in declaration order.
+    ///
+    /// Settled systems are listed here; [`BuildSystem::Other`] names a
+    /// system with no built-in variant and is not one of them.
     pub const ALL: [Self; 19] = [
         Self::Gn,
         Self::Gyp,
@@ -57,7 +63,7 @@ impl BuildSystem {
     ];
 
     /// The build system's usual name.
-    pub const fn name(self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Self::Gn => "GN",
             Self::Gyp => "GYP",
@@ -78,6 +84,7 @@ impl BuildSystem {
             Self::Npm => "npm",
             Self::PythonPackaging => "Python packaging",
             Self::Mozilla => "mach (moz.build)",
+            Self::Other(name) => name,
         }
     }
 
@@ -230,15 +237,29 @@ mod tests {
         }
     }
 
-    /// `ALL` holds every system once, in the order they are declared, so a
-    /// new one cannot be added to the enum and forgotten here.
+    /// `ALL` holds every built-in system once, in the order they are
+    /// declared, so a new one cannot be added to the enum and forgotten here.
     #[test]
     fn all_holds_every_build_system_once() {
-        let mut seen: Vec<&'static str> = vec![];
+        let mut seen: Vec<String> = vec![];
         for system in BuildSystem::ALL {
-            assert!(!seen.contains(&system.name()), "{system:?} twice");
-            seen.push(system.name());
+            let name = system.name().to_string();
+            assert!(!seen.contains(&name), "{system:?} twice");
+            seen.push(name);
         }
         assert_eq!(BuildSystem::ALL.len(), seen.len());
+    }
+
+    #[test]
+    fn other_names_itself_and_orders_after_the_built_in_systems() {
+        let synthetic = BuildSystem::Other("synthetic".into());
+        assert_eq!(synthetic.name(), "synthetic");
+        assert_eq!(synthetic.to_string(), "synthetic");
+        assert_eq!(synthetic, BuildSystem::Other("synthetic".into()));
+        assert_ne!(synthetic, BuildSystem::Other("other".into()));
+        assert_ne!(synthetic, BuildSystem::Gn);
+        assert!(BuildSystem::Mozilla < synthetic);
+        assert!(synthetic < BuildSystem::Other("z".into()));
+        assert!(!BuildSystem::ALL.contains(&synthetic));
     }
 }

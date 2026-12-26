@@ -10,3 +10,4 @@ keywords = ["build-graph", "build-system", "gn", "cmake", "bazel"]
 categories = ["development-tools::build-utils", "data-structures"]
 
 [dependencies]
+uast-core.workspace = true

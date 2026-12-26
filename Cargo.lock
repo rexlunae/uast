@@ -2043,6 +2043,9 @@ dependencies = [
 [[package]]
 name = "uast-build"
 version = "0.1.5"
+dependencies = [
+ "uast-core",
+]
 
 [[package]]
 name = "uast-cad"
