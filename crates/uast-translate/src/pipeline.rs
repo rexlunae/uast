@@ -502,9 +502,15 @@ fn merge_units(
             })
             .map(|global| global.name.clone())
             .collect();
+        let mut protected: HashSet<String> = unit.exported.clone();
+        if entry.is_none()
+            && let Some(entry_name) = &unit.entry
+        {
+            protected.insert(entry_name.clone());
+        }
         for name in internal_globals {
             let qualified = qualified_unit_name(&name, unit_index, &mut taken_names);
-            if !remapped.rename_global(&name, &qualified)
+            if !remapped.rename_global_protecting(&name, &qualified, &protected)
                 && global_owners
                     .get(&name)
                     .is_some_and(|owners| owners.iter().any(|owner| *owner != unit_index))
@@ -4228,6 +4234,366 @@ impl u32x4 {
             run_rust(&main_rs, "array-capture"),
             3,
             "the closure must read its captured [3, 4] rather than global samples = 7\n{main_rs}"
+        );
+    }
+
+    fn global_array_capture_program() -> Program {
+        let array_type = ValueType::Aggregate(TypeId(1));
+        let mut program = array_capture_program();
+        program.globals[0].value_type = array_type;
+        program.globals[0].value = Expression::new(
+            ExpressionKind::Array {
+                value_type: array_type,
+                elements: vec![(0, literal("7")), (1, literal("8"))],
+            },
+            Span::EMPTY,
+        );
+        program
+    }
+
+    #[test]
+    fn exported_closure_target_keeps_declared_signature() {
+        let exported: HashSet<String> = ["first_sample".to_string()].into_iter().collect();
+        let (merged, exports, entry) =
+            merge_units(&[
+                unit("arrays.syn", global_array_capture_program()).with_exported(exported)
+            ])
+            .expect("a protected export must not block merging");
+        assert!(entry.is_none());
+        assert!(exports.contains("first_sample"));
+        let first_sample = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "first_sample")
+            .expect("first_sample merged");
+        assert_eq!(
+            first_sample.parameters.len(),
+            0,
+            "an exported closure target must keep its declared empty parameter list"
+        );
+        assert!(
+            merged.check().is_ok(),
+            "merged program must check: {:?}",
+            merged.check()
+        );
+        let tree = compile_program(&merged, &exports, None, "array_export")
+            .expect("exported program compiles");
+        let files = render_crate(&tree).expect("exported program renders");
+        let lib_rs = files
+            .iter()
+            .find(|(path, _)| path == "src/lib.rs")
+            .map(|(_, contents)| contents)
+            .expect("src/lib.rs emitted");
+        assert!(
+            lib_rs.contains("pub fn first_sample ( ) -> i32"),
+            "the export must keep a zero-argument signature:\n{lib_rs}"
+        );
+    }
+
+    #[test]
+    fn entry_closure_target_keeps_zero_argument_entry_call() {
+        let (merged, _, entry) = merge_units(&[
+            unit("arrays.syn", global_array_capture_program()).with_entry("first_sample")
+        ])
+        .expect("a protected entry must not block merging");
+        assert_eq!(entry.as_deref(), Some("first_sample"));
+        let first_sample = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "first_sample")
+            .expect("first_sample merged");
+        assert_eq!(
+            first_sample.parameters.len(),
+            0,
+            "an entry closure target must keep its declared empty parameter list"
+        );
+        assert!(
+            merged.check().is_ok(),
+            "merged program must check: {:?}",
+            merged.check()
+        );
+        let main_rs = rendered_main(&merged, "first_sample", "array_entry");
+        assert!(
+            main_rs.contains("first_sample ( )"),
+            "the entry call must pass no capture argument:\n{main_rs}"
+        );
+        assert_eq!(
+            run_rust(&main_rs, "array-entry"),
+            7,
+            "the entry must read the global samples = 7 with no capture supplied\n{main_rs}"
+        );
+    }
+
+    fn finalizer_capture_program() -> Program {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let tag = ValueType::Aggregate(TypeId(1));
+        let writing = ValueType::Reference(TypeId(2));
+        let stored = ValueType::Aggregate(TypeId(3));
+        let record = |value_type: ValueType, fields: Vec<(&str, Expression)>| {
+            Expression::new(
+                ExpressionKind::Record {
+                    value_type,
+                    fields: fields
+                        .into_iter()
+                        .map(|(field, value)| (field.to_string(), value))
+                        .collect(),
+                },
+                Span::EMPTY,
+            )
+        };
+        let reached = |root: &str, field: &str| {
+            Expression::new(
+                ExpressionKind::Field {
+                    value: Box::new(Expression::new(
+                        ExpressionKind::Target {
+                            reference: Box::new(named(root)),
+                        },
+                        Span::EMPTY,
+                    )),
+                    field: field.into(),
+                },
+                Span::EMPTY,
+            )
+        };
+        let field = |root: &str, field: &str| {
+            Expression::new(
+                ExpressionKind::Field {
+                    value: Box::new(named(root)),
+                    field: field.into(),
+                },
+                Span::EMPTY,
+            )
+        };
+        let bind = |name: &str, value_type: Option<ValueType>, value: Expression| Statement::Let {
+            name: name.into(),
+            value_type,
+            value,
+            span: Span::EMPTY,
+        };
+        let mut program = Program {
+            types: vec![
+                TypeDefinition::Function {
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    capture: CaptureKind::Once,
+                    calling_convention: CallingConvention::Default,
+                    variadic: false,
+                },
+                TypeDefinition::Record {
+                    name: "tag".into(),
+                    fields: vec![Field {
+                        name: "id".into(),
+                        value_type: I32,
+                    }],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                },
+                TypeDefinition::Access {
+                    target: tag,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: false,
+                },
+                TypeDefinition::Record {
+                    name: "stored".into(),
+                    fields: vec![Field {
+                        name: "id".into(),
+                        value_type: I32,
+                    }],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                },
+            ],
+            globals: vec![
+                Global {
+                    name: "log".into(),
+                    value_type: I32,
+                    value: literal("0"),
+                    span: Span::EMPTY,
+                    constant: false,
+                },
+                Global {
+                    name: "first".into(),
+                    value_type: stored,
+                    value: record(stored, vec![("id", literal("100"))]),
+                    span: Span::EMPTY,
+                    constant: false,
+                },
+                Global {
+                    name: "second".into(),
+                    value_type: stored,
+                    value: record(stored, vec![("id", literal("200"))]),
+                    span: Span::EMPTY,
+                    constant: false,
+                },
+            ],
+            members: vec![uast_semantic::Member {
+                of: TypeId(1),
+                name: "end".into(),
+                function: "tag_end".into(),
+                role: uast_semantic::MemberRole::Finalizer,
+            }],
+            functions: vec![
+                Function {
+                    name: "tag_new".into(),
+                    parameters: vec![Parameter::new("id", I32, Span::EMPTY)],
+                    return_type: tag,
+                    body: vec![Statement::Return {
+                        value: record(tag, vec![("id", named("id"))]),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "tag_end".into(),
+                    parameters: vec![Parameter::new("t", writing, Span::EMPTY)],
+                    return_type: ValueType::Unit,
+                    body: vec![Statement::Assign {
+                        name: "log".into(),
+                        value: Expression::new(
+                            ExpressionKind::Binary {
+                                op: BinaryOp::Add,
+                                left: Box::new(Expression::new(
+                                    ExpressionKind::Binary {
+                                        op: BinaryOp::Multiply,
+                                        left: Box::new(named("log")),
+                                        right: Box::new(literal("10")),
+                                    },
+                                    Span::EMPTY,
+                                )),
+                                right: Box::new(reached("t", "id")),
+                            },
+                            Span::EMPTY,
+                        ),
+                        span: Span::EMPTY,
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "total".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![Statement::Return {
+                        value: Expression::new(
+                            ExpressionKind::Binary {
+                                op: BinaryOp::Add,
+                                left: Box::new(field("first", "id")),
+                                right: Box::new(field("second", "id")),
+                            },
+                            Span::EMPTY,
+                        ),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "body".into(),
+                    parameters: Vec::new(),
+                    return_type: ValueType::Unit,
+                    body: vec![
+                        bind(
+                            "second",
+                            Some(tag),
+                            Expression::new(
+                                ExpressionKind::Call {
+                                    function: "tag_new".into(),
+                                    arguments: vec![literal("2")],
+                                },
+                                Span::EMPTY,
+                            ),
+                        ),
+                        bind(
+                            "first",
+                            Some(tag),
+                            Expression::new(
+                                ExpressionKind::Call {
+                                    function: "tag_new".into(),
+                                    arguments: vec![literal("1")],
+                                },
+                                Span::EMPTY,
+                            ),
+                        ),
+                        bind(
+                            "clos",
+                            Some(fn_type),
+                            Expression::new(
+                                ExpressionKind::Closure {
+                                    function: "total".into(),
+                                    value_type: fn_type,
+                                    captures: vec![
+                                        Capture {
+                                            name: "first".into(),
+                                            mode: CaptureMode::ByValue,
+                                        },
+                                        Capture {
+                                            name: "second".into(),
+                                            mode: CaptureMode::ByValue,
+                                        },
+                                    ],
+                                },
+                                Span::EMPTY,
+                            ),
+                        ),
+                        Statement::Evaluate {
+                            value: Expression::new(
+                                ExpressionKind::CallValue {
+                                    callee: Box::new(named("clos")),
+                                    arguments: Vec::new(),
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        Statement::Evaluate {
+                            value: call_result("body"),
+                        },
+                        Statement::Return {
+                            value: named("log"),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+        program.global_meta.insert(
+            "first".into(),
+            GlobalMeta {
+                linkage: Linkage::Internal,
+                ..GlobalMeta::default()
+            },
+        );
+        program
+    }
+
+    #[test]
+    fn file_local_global_rename_keeps_finalizer_capture_order() {
+        let (merged, _, _) = merge_units(&[unit("finalizers.syn", finalizer_capture_program())])
+            .expect("merge succeeds");
+        let total = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "total")
+            .expect("total merged");
+        assert_eq!(
+            total.parameters.len(),
+            0,
+            "captures whose finalizers record their order must not be lifted"
+        );
+        assert!(
+            merged.check().is_ok(),
+            "merged program must check: {:?}",
+            merged.check()
+        );
+        let main_rs = rendered_main(&merged, "run", "finalizer_capture");
+        assert_eq!(
+            run_rust(&main_rs, "finalizer-capture"),
+            12,
+            "the closure must drop its captured owners in capture-list order\n{main_rs}"
         );
     }
 

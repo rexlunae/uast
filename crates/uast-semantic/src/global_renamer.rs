@@ -733,10 +733,22 @@ impl Program {
     /// rename is declined and the program stays as it is. Returns whether the
     /// global was renamed.
     pub fn rename_global(&mut self, from: &str, to: &str) -> bool {
+        self.rename_global_protecting(from, to, &HashSet::new())
+    }
+
+    /// [`Program::rename_global`], declining to lift a closure target named in
+    /// `protected` so that its declared signature stays as the program states
+    /// it, as an export or an entry point requires.
+    pub fn rename_global_protecting(
+        &mut self,
+        from: &str,
+        to: &str,
+        protected: &HashSet<String>,
+    ) -> bool {
         if from == to {
             return true;
         }
-        if !self.normalize_closure_captures(from) {
+        if !self.normalize_closure_captures(from, protected) {
             return false;
         }
         let capture_locals = self.closure_capture_locals(from);
@@ -766,7 +778,7 @@ impl Program {
     /// Iterated to a fixed point so nested closures see the capture parameters
     /// their enclosing target gained. Returns `false`, leaving the program
     /// unchanged, when any target cannot be lifted safely.
-    fn normalize_closure_captures(&mut self, from: &str) -> bool {
+    fn normalize_closure_captures(&mut self, from: &str, protected: &HashSet<String>) -> bool {
         let no_captures: HashSet<String> = HashSet::new();
         let mut leading: HashMap<String, Vec<Parameter>> = HashMap::new();
         let mut conflicts: HashSet<String> = HashSet::new();
@@ -849,6 +861,7 @@ impl Program {
                 &closure_uses,
                 &other_uses,
                 &candidates,
+                protected,
             ) {
                 return false;
             }
@@ -878,6 +891,7 @@ impl Program {
                 &closure_uses,
                 &other_uses,
                 &candidates,
+                protected,
             ) {
                 return false;
             }
@@ -969,9 +983,11 @@ fn liftable_target(
     closure_uses: &HashMap<String, Vec<ClosureUse>>,
     other_uses: &HashSet<String>,
     candidates: &HashSet<String>,
+    protected: &HashSet<String>,
 ) -> bool {
     let name = function.name.as_str();
     if !candidates.contains(name)
+        || protected.contains(name)
         || other_uses.contains(name)
         || program
             .declarations
@@ -1028,11 +1044,16 @@ fn liftable_target(
             every_use_consumes_once = false;
         }
     }
+    // Lifting moves each capture to a parameter, whose destruction order Rust
+    // fixes by parameter order rather than the order a closure drops the same
+    // captures in. A non-copy capture that holds an owner can observe that
+    // order, so it keeps its lexical capture; a reusable closure cannot move
+    // any non-copy capture it calls more than once.
     if !already_lifted
-        && !every_use_consumes_once
-        && params
-            .iter()
-            .any(|param| !copyable_capture(&program.types, param.value_type))
+        && params.iter().any(|param| {
+            !copyable_capture(&program.types, param.value_type)
+                && (!every_use_consumes_once || program.holds_owner(param.value_type))
+        })
     {
         return false;
     }
@@ -1186,8 +1207,9 @@ fn collect_pattern_names(pattern: &Pattern, names: &mut HashSet<String>) {
 mod tests {
     use super::*;
     use crate::{
-        BinaryOp, CallingConvention, Capture, CaptureKind, CaptureMode, Global, GlobalInit,
-        GlobalMeta, InterfaceMethod, Literal, Signedness, TypeId, ValueType,
+        BinaryOp, CallingConvention, Capture, CaptureKind, CaptureMode, Field, Global, GlobalInit,
+        GlobalMeta, Hold, InterfaceMethod, Literal, Member, MemberRole, Signedness, TypeId,
+        ValueType,
     };
     use uast_core::Span;
 
@@ -1904,6 +1926,152 @@ mod tests {
         assert_eq!(compare.parameters[0].name, "text");
         assert_eq!(compare.parameters[0].value_type, ValueType::String);
         assert_eq!(compare.parameters[1].name, "other");
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
+    fn rename_global_keeps_owned_finalizer_captures_lexical() {
+        let tag = ValueType::Aggregate(TypeId(1));
+        let writing = ValueType::Reference(TypeId(2));
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let closures = |captures: &[(&str, CaptureMode)]| {
+            Expression::new(
+                ExpressionKind::Closure {
+                    function: "total".into(),
+                    value_type: fn_type,
+                    captures: captures
+                        .iter()
+                        .map(|(name, mode)| Capture {
+                            name: (*name).into(),
+                            mode: *mode,
+                        })
+                        .collect(),
+                },
+                Span::EMPTY,
+            )
+        };
+        let mut program = Program {
+            types: vec![
+                TypeDefinition::Function {
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    capture: CaptureKind::Once,
+                    calling_convention: CallingConvention::Default,
+                    variadic: false,
+                },
+                TypeDefinition::Record {
+                    name: "tag".into(),
+                    fields: vec![Field {
+                        name: "id".into(),
+                        value_type: I32,
+                    }],
+                    overlapping: false,
+                    span: Span::EMPTY,
+                },
+                TypeDefinition::Access {
+                    target: tag,
+                    hold: Hold::Borrowed { mutable: true },
+                    nullable: false,
+                },
+            ],
+            globals: vec![
+                Global {
+                    name: "first".into(),
+                    value_type: I32,
+                    value: literal_i32(100),
+                    span: Span::EMPTY,
+                    constant: false,
+                },
+                Global {
+                    name: "second".into(),
+                    value_type: I32,
+                    value: literal_i32(200),
+                    span: Span::EMPTY,
+                    constant: false,
+                },
+            ],
+            members: vec![Member {
+                of: TypeId(1),
+                name: "end".into(),
+                function: "tag_end".into(),
+                role: MemberRole::Finalizer,
+            }],
+            functions: vec![
+                Function {
+                    name: "tag_end".into(),
+                    parameters: vec![Parameter::new("t", writing, Span::EMPTY)],
+                    return_type: ValueType::Unit,
+                    body: Vec::new(),
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "total".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![Statement::Return {
+                        value: literal_i32(0),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        Statement::Let {
+                            name: "first".into(),
+                            value_type: Some(tag),
+                            value: Expression::new(ExpressionKind::Zero(tag), Span::EMPTY),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "second".into(),
+                            value_type: Some(tag),
+                            value: Expression::new(ExpressionKind::Zero(tag), Span::EMPTY),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "clos".into(),
+                            value_type: Some(fn_type),
+                            value: closures(&[
+                                ("first", CaptureMode::ByValue),
+                                ("second", CaptureMode::ByValue),
+                            ]),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Evaluate {
+                            value: Expression::new(
+                                ExpressionKind::CallValue {
+                                    callee: Box::new(name("clos")),
+                                    arguments: Vec::new(),
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                        Statement::Return {
+                            value: literal_i32(0),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+        assert!(
+            !program.rename_global("first", "first__0"),
+            "owned captures whose records have finalizers must stay lexical"
+        );
+        assert_eq!(program.globals[0].name, "first");
+        let total = program
+            .functions
+            .iter()
+            .find(|function| function.name == "total")
+            .expect("total exists");
+        assert_eq!(total.parameters.len(), 0);
         assert!(
             program.check().is_ok(),
             "program must check: {:?}",
