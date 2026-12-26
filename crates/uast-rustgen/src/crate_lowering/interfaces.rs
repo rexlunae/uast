@@ -3,7 +3,7 @@
 //! methods call the functions the program names, and a call of a method
 //! is a method call on the reference.
 use super::*;
-use uast_semantic::{Hold, InterfaceMethod, Place, Projection, TypeDefinition, TypeId};
+use uast_semantic::{Hold, InterfaceMethod, Place, Projection, TypeDefinition, TypeId, Visibility};
 
 /// The name what an `Option` holds is bound by where it is lent as an
 /// interface ([`Lowerer::lent_as`]). No global is spelled so, with any
@@ -54,7 +54,7 @@ impl Lowerer<'_> {
             .context("an interface without a name")?;
         Ok(S::node(
             "dynamic_type",
-            vec![tok("dyn"), S::leaf("type_identifier", name).at("trait")],
+            vec![tok("dyn"), self.type_reference(id, &name).at("trait")],
         ))
     }
 
@@ -90,10 +90,27 @@ impl Lowerer<'_> {
         Ok(children)
     }
 
+    /// The visibility of an interface's trait. An `impl` outside the
+    /// interface's module names the trait by its crate path, so a
+    /// module-private trait implemented elsewhere is widened to `pub(crate)`.
+    fn interface_visibility(&self, interface: TypeId, module: Option<usize>) -> Result<Option<S>> {
+        let narrow = self.program.type_meta.get(&interface).is_some_and(|meta| {
+            matches!(meta.visibility, Visibility::Private | Visibility::Module)
+        });
+        let implemented_outside = self.program.implementations.iter().any(|implementation| {
+            implementation.interface == interface && self.type_module(implementation.of) != module
+        });
+        let payload = self.exception_payload_type(interface);
+        if narrow && module.is_some() && (implemented_outside || payload) {
+            return Ok(Some(crate_visibility()));
+        }
+        self.type_visibility(interface)
+    }
+
     /// `trait I { fn name(&self, ..) -> R; }` for each interface, and
     /// `impl I for T { fn name(&self, ..) -> R { T::f(self, ..) } }` for
     /// each record that implements one.
-    pub(crate) fn interface_items(&self) -> Result<Vec<S>> {
+    pub(crate) fn interface_items(&self) -> Result<Vec<(Option<usize>, S)>> {
         let mut items = vec![];
         // The implementations of each interface, read once for all.
         let mut implemented: HashMap<TypeId, Vec<&uast_semantic::Implementation>> = HashMap::new();
@@ -107,6 +124,8 @@ impl Lowerer<'_> {
             let TypeDefinition::Interface { methods, .. } = definition else {
                 continue;
             };
+            let interface = TypeId(index as u32);
+            let interface_module = self.type_module(interface);
             let name = self.names.types[index]
                 .clone()
                 .context("an interface without a name")?;
@@ -116,19 +135,40 @@ impl Lowerer<'_> {
                 signature.push(tok(";"));
                 body.push(S::node("function_signature_item", signature));
             }
+            if self.uses_runtime_type {
+                let mut signature = vec![
+                    tok("fn"),
+                    S::leaf("identifier", "__uast_any").at("name"),
+                    S::node(
+                        "parameters",
+                        vec![
+                            tok("("),
+                            S::node("self_parameter", vec![tok("&"), S::leaf("self", "self")]),
+                            tok(")"),
+                        ],
+                    )
+                    .at("parameters"),
+                    tok("->"),
+                    any_reference().at("return_type"),
+                ];
+                signature.push(tok(";"));
+                body.push(S::node("function_signature_item", signature));
+            }
             body.push(tok("}"));
-            items.push(S::node(
-                "trait_item",
-                vec![
-                    S::node("visibility_modifier", vec![tok("pub")]),
-                    tok("trait"),
-                    S::leaf("type_identifier", name.clone()).at("name"),
-                    S::node("declaration_list", body).at("body"),
-                ],
-            ));
+            let mut trait_children = vec![];
+            if let Some(visibility) = self.interface_visibility(interface, interface_module)? {
+                trait_children.push(visibility);
+            }
+            trait_children.extend([
+                tok("trait"),
+                S::leaf("type_identifier", name.clone()).at("name"),
+                S::node("declaration_list", body).at("body"),
+            ]);
+            items.push((interface_module, S::node("trait_item", trait_children)));
             let of = implemented.get(&TypeId(index as u32));
             for implementation in of.into_iter().flatten() {
-                let of = self.names.types[implementation.of.0 as usize]
+                let record = implementation.of;
+                let of = self.names.types[record.0 as usize]
                     .clone()
                     .context("a record that implements an interface has a name")?;
                 let mut body = vec![tok("{")];
@@ -154,16 +194,39 @@ impl Lowerer<'_> {
                     item.push(block(vec![run]).at("body"));
                     body.push(S::node("function_item", item));
                 }
+                if self.uses_runtime_type {
+                    let parameters = S::node(
+                        "parameters",
+                        vec![
+                            tok("("),
+                            S::node("self_parameter", vec![tok("&"), S::leaf("self", "self")]),
+                            tok(")"),
+                        ],
+                    )
+                    .at("parameters");
+                    let item = vec![
+                        tok("fn"),
+                        S::leaf("identifier", "__uast_any").at("name"),
+                        parameters,
+                        tok("->"),
+                        any_reference().at("return_type"),
+                        block(vec![S::leaf("self", "self")]).at("body"),
+                    ];
+                    body.push(S::node("function_item", item));
+                }
                 body.push(tok("}"));
-                items.push(S::node(
-                    "impl_item",
-                    vec![
-                        tok("impl"),
-                        S::leaf("type_identifier", name.clone()).at("trait"),
-                        tok("for"),
-                        S::leaf("type_identifier", of).at("type"),
-                        S::node("declaration_list", body).at("body"),
-                    ],
+                items.push((
+                    self.type_module(record),
+                    S::node(
+                        "impl_item",
+                        vec![
+                            tok("impl"),
+                            self.type_reference(interface, &name).at("trait"),
+                            tok("for"),
+                            S::leaf("type_identifier", of).at("type"),
+                            S::node("declaration_list", body).at("body"),
+                        ],
+                    ),
                 ));
             }
         }
@@ -230,7 +293,7 @@ impl Lowerer<'_> {
             let of = self.names.types[interface.0 as usize]
                 .as_deref()
                 .context("an interface without a name")?;
-            let path = scoped(&[of, &name]);
+            let path = self.type_member_path(interface, of, &name);
             if let Some((lets, passed)) = self.lent_last(&called.function, &path, arguments)? {
                 return Ok(block(
                     lets.into_iter().chain([call(path, passed)]).collect(),
@@ -281,4 +344,19 @@ fn called_on(e: S) -> S {
     } else {
         operand(e)
     }
+}
+
+/// `&dyn std::any::Any`.
+fn any_reference() -> S {
+    S::node(
+        "reference_type",
+        vec![
+            tok("&"),
+            S::node(
+                "dynamic_type",
+                vec![tok("dyn"), scoped_type(&["std", "any", "Any"]).at("trait")],
+            )
+            .at("type"),
+        ],
+    )
 }

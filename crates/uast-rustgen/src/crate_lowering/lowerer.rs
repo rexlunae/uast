@@ -1,6 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
-use uast_semantic::TypeDefinition;
+use uast_semantic::{TypeDefinition, TypeId};
 
 pub(crate) struct Lowerer<'a> {
     pub(crate) program: &'a Program,
@@ -31,8 +31,50 @@ pub(crate) struct Lowerer<'a> {
     /// Return type of the function currently being lowered.
     pub(crate) current_return_type: ValueType,
     /// Whether `Statement::Return` currently exits a `TypedTry` closure
-    /// returning `Option<RetTy>` instead of returning directly from the function.
+    /// returning `Result<Option<RetTy>, ErrTy>` instead of returning directly
+    /// from the function.
     pub(crate) in_try_closure: bool,
+    /// Whether the function currently being lowered returns `Result<T, E>`.
+    pub(crate) current_returns_result: bool,
+    /// The declared `FunctionEffects::throws` error type of the current function.
+    pub(crate) current_declared_throws: Option<ValueType>,
+    /// Functions that return `Result`: present means the function is fallible;
+    /// the value is its declared error type (`None` uses `__UastException`).
+    pub(crate) result_functions: HashMap<String, Option<ValueType>>,
+    /// Exception payload types collected for the crate-level `__UastException`.
+    pub(crate) exception_types: std::cell::RefCell<Vec<ValueType>>,
+    /// Where each module lies in the crate's module tree.
+    pub(crate) module_paths: Vec<Vec<String>>,
+    /// Managed access types that cross a spawned-thread or channel boundary.
+    pub(crate) thread_managed: HashSet<TypeId>,
+    /// Managed locals proven unique and non-escaping, promoted to owned `T`.
+    pub(crate) promoted: HashSet<String>,
+    /// Whether the current function body is lowered into a generator state machine.
+    pub(crate) generator_mode: bool,
+    /// Whether the program performs runtime type checks, so interfaces expose
+    /// `__uast_any`.
+    pub(crate) uses_runtime_type: bool,
+    /// Globals stored with `thread_local!`.
+    pub(crate) tls_globals: HashSet<String>,
+    /// Globals with runtime (lazy) initialization.
+    pub(crate) runtime_globals: HashSet<String>,
+    /// Runtime-initialized globals that are written (or have their address taken).
+    pub(crate) mutable_runtime_globals: HashSet<String>,
+    /// The name of the generated ordered-startup function, when the program
+    /// has runtime-initialized globals.
+    pub(crate) startup_function: Option<String>,
+    /// State-machine field each live binding maps to in a generator, per
+    /// lexical scope, so shadowed bindings get distinct fields.
+    pub(crate) generator_bindings: Vec<HashMap<String, String>>,
+    /// State-machine fields collected while lowering a generator body.
+    pub(crate) generator_fields: Vec<(String, ValueType)>,
+    /// Field identifiers already used in the generator's state struct.
+    pub(crate) generator_fields_used: HashSet<String>,
+    /// Generator fields wrapped in `Option` because their type has no
+    /// valid zero value (callable function pointers).
+    pub(crate) generator_optional_fields: HashSet<String>,
+    /// `Option<fn()>` cleanup fields of the generator being lowered.
+    pub(crate) generator_defer_fields: Vec<String>,
     /// The functions whose address the program takes: each is `extern
     /// "C"`, as those the system defines are, so that a call through an
     /// address calls either alike and an address passed to or from the
@@ -272,7 +314,12 @@ impl<'a> Lowerer<'a> {
             return Ok(path);
         }
         Ok(if self.signatures.contains_key(function) {
-            self.names.ident(function)?
+            if self.function_module(function).is_some() {
+                let rust = self.names.identifier(function)?;
+                self.function_reference(function, &rust)
+            } else {
+                self.names.ident(function)?
+            }
         } else {
             // uast's own models of the C++ library keep their storage
             // through these, which no system has: a call left means the
@@ -595,6 +642,9 @@ impl<'a> Lowerer<'a> {
     /// function of the same signature that dispatches on the processor's SIMD
     /// level to the body, generic over that level.
     pub(crate) fn function(&mut self, f: &Function, public: bool, name: &str) -> Result<Vec<S>> {
+        if self.is_generator(f) {
+            return self.generator_items(f, public, name);
+        }
         self.needs_simd_level.set(false);
         let item = self.function_item(f, public, name)?;
         if !self.needs_simd_level.get() {
@@ -613,18 +663,54 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    /// A statement calling the generated ordered-startup function, when the
+    /// program has runtime-initialized globals.
+    pub(crate) fn startup_call(&self) -> Option<S> {
+        self.startup_function
+            .as_deref()
+            .map(|name| statement(call(crate_item(name), vec![])))
+    }
+
+    /// Pushes a lexical scope and its parallel generator binding map.
+    pub(crate) fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+        self.generator_bindings.push(HashMap::new());
+    }
+
+    /// Pops a lexical scope and its parallel generator binding map.
+    pub(crate) fn pop_scope(&mut self) {
+        self.scopes.pop();
+        self.generator_bindings.pop();
+    }
+
     fn function_item(&mut self, f: &Function, public: bool, name: &str) -> Result<S> {
+        let meta = self.program.function_meta.get(&f.name).cloned();
+        let effects = meta
+            .as_ref()
+            .map_or_else(uast_semantic::FunctionEffects::default, |m| m.effects);
+        let type_parameters = meta
+            .as_ref()
+            .map(|m| m.type_parameters.clone())
+            .unwrap_or_default();
         self.scopes = vec![
             f.parameters
                 .iter()
                 .map(|p| (p.name.clone(), p.value_type))
                 .collect(),
         ];
+        self.promoted = promoted_locals(self.program, f, &self.thread_managed);
+        self.current_declared_throws = effects.throws;
+        self.current_returns_result =
+            self.result_functions.contains_key(&f.name) || self.current_declared_throws.is_some();
+        self.generator_mode = false;
         let mut children = vec![];
-        if public {
-            children.push(S::node("visibility_modifier", vec![tok("pub")]));
+        if let Some(visibility) = self.function_visibility(f, public)? {
+            children.push(visibility);
         }
         let mut modifiers = vec![];
+        if effects.is_async {
+            modifiers.push(tok("async"));
+        }
         if self.unsafe_functions.contains(&f.name) {
             modifiers.push(tok("unsafe"));
         }
@@ -636,6 +722,9 @@ impl<'a> Lowerer<'a> {
         }
         children.push(tok("fn"));
         children.push(S::leaf("identifier", name).at("name"));
+        if let Some(params) = self.type_parameters_node(&type_parameters)? {
+            children.push(params);
+        }
         self.receiver = None;
         self.current_return_type = f.return_type;
         self.in_try_closure = false;
@@ -662,7 +751,29 @@ impl<'a> Lowerer<'a> {
         }
         parameters.push(tok(")"));
         children.push(S::node("parameters", parameters).at("parameters"));
-        if f.return_type != ValueType::Unit {
+        if self.current_returns_result {
+            children.push(tok("->"));
+            let returned = if f.return_type == ValueType::Unit {
+                unit_type()
+            } else {
+                let mut returned = self.ty(f.return_type)?;
+                let mut lent = false;
+                for p in &f.parameters {
+                    lent |= self.access(p.value_type)?.is_some();
+                }
+                if !lent
+                    && matches!(
+                        self.access(f.return_type)?,
+                        Some((_, uast_semantic::Hold::Borrowed { .. }, _))
+                    )
+                {
+                    outliving(&mut returned);
+                }
+                returned
+            };
+            let error = self.current_error_type()?;
+            children.push(result_type(returned, error).at("return_type"));
+        } else if f.return_type != ValueType::Unit {
             children.push(tok("->"));
             let mut returned = self.ty(f.return_type)?;
             // A borrow given by a function that is lent nothing reaches
@@ -682,7 +793,13 @@ impl<'a> Lowerer<'a> {
             children.push(returned.at("return_type"));
         }
         let mut body = self.statements(&f.body)?;
-        if f.return_type != ValueType::Unit
+        if let Some(startup) = self.startup_call() {
+            body.insert(0, startup);
+        }
+        if self.current_returns_result && f.return_type == ValueType::Unit {
+            // Falling off the end is normal completion of the fallible function.
+            body.push(call(S::leaf("identifier", "Ok"), vec![unit_expr()]));
+        } else if f.return_type != ValueType::Unit
             && !matches!(f.body.last(), Some(Statement::Return { .. }))
         {
             // Reaching the end of a function that returns a value is
@@ -700,8 +817,17 @@ impl<'a> Lowerer<'a> {
         Ok(S::node("function_item", children))
     }
 
-    fn statements(&mut self, body: &[Statement]) -> Result<Vec<S>> {
-        self.scopes.push(HashMap::new());
+    /// The declared exception type of the current function, or the crate-level
+    /// `__UastException` when it is fallible without a declared type.
+    fn current_error_type(&self) -> Result<S> {
+        Ok(match self.current_declared_throws {
+            Some(ty) => self.ty(ty)?,
+            None => S::leaf("type_identifier", "__UastException"),
+        })
+    }
+
+    pub(crate) fn statements(&mut self, body: &[Statement]) -> Result<Vec<S>> {
+        self.push_scope();
         let mut out = Vec::with_capacity(body.len());
         for (i, s) in body.iter().enumerate() {
             if let Statement::Defer { body: defer_body } = s {
@@ -710,11 +836,11 @@ impl<'a> Lowerer<'a> {
                 out.push(self.statement(s)?);
             }
         }
-        self.scopes.pop();
+        self.pop_scope();
         Ok(out)
     }
 
-    fn statement(&mut self, s: &Statement) -> Result<S> {
+    pub(crate) fn statement(&mut self, s: &Statement) -> Result<S> {
         Ok(match s {
             Statement::Let {
                 name,
@@ -726,11 +852,33 @@ impl<'a> Lowerer<'a> {
                     Some(t) => *t,
                     None => self.type_of(value)?,
                 };
-                let value = self.expression(value)?;
                 self.scopes
                     .last_mut()
                     .context("scope")?
                     .insert(name.clone(), ty);
+                if self.generator_field(name) {
+                    let value = self.expression(value)?;
+                    let target = self.local(name)?;
+                    return Ok(statement(S::node(
+                        "assignment_expression",
+                        vec![target.at("left"), tok("="), value.at("right")],
+                    )));
+                }
+                let (binding_ty, value) = if self.promoted.contains(name)
+                    && matches!(self.access(ty)?, Some((_, uast_semantic::Hold::Managed, _)))
+                {
+                    let Some((target, _, _)) = self.access(ty)? else {
+                        unreachable!("checked above");
+                    };
+                    let value = match &value.kind {
+                        K::Share { value: inner, .. } => self.expression(inner)?,
+                        _ => self.expression(value)?,
+                    };
+                    (target, value)
+                } else {
+                    let value = self.expression(value)?;
+                    (ty, value)
+                };
                 S::node(
                     "let_declaration",
                     vec![
@@ -738,7 +886,7 @@ impl<'a> Lowerer<'a> {
                         S::leaf("mutable_specifier", "mut"),
                         self.names.ident(name)?.at("pattern"),
                         tok(":"),
-                        self.ty(ty)?.at("type"),
+                        self.ty(binding_ty)?.at("type"),
                         tok("="),
                         value.at("value"),
                         tok(";"),
@@ -804,9 +952,21 @@ impl<'a> Lowerer<'a> {
                 statement(S::node(&format!("{keyword}_expression"), children))
             }
             Statement::Return { value } => {
+                let unit = matches!(value.kind, K::Literal(Literal::Unit));
                 if self.in_try_closure {
-                    let ret_val = if matches!(value.kind, K::Literal(Literal::Unit)) {
-                        S::node("unit_expression", vec![tok("("), tok(")")])
+                    let ret_val = if unit {
+                        unit_expr()
+                    } else {
+                        self.expression(value)?
+                    };
+                    let some = call(S::leaf("identifier", "Some"), vec![ret_val]);
+                    statement(S::node(
+                        "return_expression",
+                        vec![tok("return"), call(S::leaf("identifier", "Ok"), vec![some])],
+                    ))
+                } else if self.current_returns_result {
+                    let ret_val = if unit {
+                        unit_expr()
                     } else {
                         self.expression(value)?
                     };
@@ -814,12 +974,12 @@ impl<'a> Lowerer<'a> {
                         "return_expression",
                         vec![
                             tok("return"),
-                            call(S::leaf("identifier", "Some"), vec![ret_val]),
+                            call(S::leaf("identifier", "Ok"), vec![ret_val]),
                         ],
                     ))
                 } else {
                     let mut children = vec![tok("return")];
-                    if !matches!(value.kind, K::Literal(Literal::Unit)) {
+                    if !unit {
                         children.push(self.expression(value)?);
                     }
                     statement(S::node("return_expression", children))
@@ -976,13 +1136,13 @@ impl<'a> Lowerer<'a> {
                     }
                     _ => self.expression(iterable)?,
                 };
-                self.scopes.push(HashMap::new());
+                self.push_scope();
                 self.scopes
                     .last_mut()
                     .context("scope")?
                     .insert(name.clone(), elem_ty);
                 let body_stmts = self.statements(body)?;
-                self.scopes.pop();
+                self.pop_scope();
                 let mut children = vec![];
                 if let Some(l) = loop_label {
                     children.push(label(l));
@@ -1002,7 +1162,7 @@ impl<'a> Lowerer<'a> {
                 let scrutinee_expr = self.expression(scrutinee)?;
                 let mut arm_nodes = vec![tok("{")];
                 for arm in arms {
-                    self.scopes.push(HashMap::new());
+                    self.push_scope();
                     let pat = self.render_pattern(&arm.pattern, sty)?;
                     let mut pat_children = vec![pat];
                     if let Some(guard) = &arm.guard {
@@ -1010,7 +1170,7 @@ impl<'a> Lowerer<'a> {
                         pat_children.push(self.expression(guard)?);
                     }
                     let arm_body = self.statements(&arm.body)?;
-                    self.scopes.pop();
+                    self.pop_scope();
                     arm_nodes.push(S::node(
                         "match_arm",
                         vec![
@@ -1030,23 +1190,20 @@ impl<'a> Lowerer<'a> {
                     ],
                 ))
             }
-            Statement::Defer { body } => self.lower_defer(body, &[])?,
+            Statement::Defer { .. } => {
+                if self.generator_mode {
+                    bail!(
+                        "a defer inside a generator cannot be lowered here: its guard cannot be stored across yields on the state machine"
+                    );
+                }
+                bail!("a defer statement is lowered only within a statement block")
+            }
             Statement::TypedTry {
                 body,
                 handlers,
                 finally_body,
             } => self.lower_typed_try(body, handlers, finally_body)?,
-            Statement::TypedRaise { value } => {
-                let ty = self.type_of(value)?;
-                self.check_unwind_safe_exception_type(ty)?;
-                let tag = string_literal_node(&encode_value_type(ty));
-                let v = self.expression(value)?;
-                let tagged = S::node(
-                    "tuple_expression",
-                    vec![tok("("), tag, tok(","), v, tok(")")],
-                );
-                statement(call(scoped(&["std", "panic", "panic_any"]), vec![tagged]))
-            }
+            Statement::TypedRaise { value } => self.raise_statement(value)?,
             Statement::VolatileStore {
                 address,
                 value,
@@ -1079,8 +1236,8 @@ impl<'a> Lowerer<'a> {
                     vec![tok("&"), self.expression(key)?.at("value")],
                 )],
             )),
-            Statement::Select { .. } => {
-                bail!("concurrent select requires an async/channel runtime in Rust")
+            Statement::Select { arms, default_body } => {
+                self.lower_select(arms, default_body.as_deref())?
             }
             _ => unreachable!("dispatched from statement"),
         })
@@ -1185,14 +1342,34 @@ impl<'a> Lowerer<'a> {
                 ))
             }
             K::Name(n) => match self.global(n) {
-                Some((rust, _)) if self.names.constants.contains(n) => {
-                    S::leaf("identifier", rust.clone())
+                Some((rust, _)) => self.global_read(n, rust.clone())?,
+                // A promoted managed local holds the owned value.
+                None if self.promoted.contains(n) => self.local(n)?,
+                // A generator field wrapped in `Option` holds a callable that
+                // is zeroed as `None`. A plain function pointer is `Copy`, so
+                // reading unwraps it. A boxed callable is not `Clone`: a
+                // direct invocation is lowered from `CallValue` through a
+                // reference, and any other read has no non-cloning Rust form.
+                None if self.generator_field_optional(n) => {
+                    match self.callable_capture(self.type_of(e)?)? {
+                        Some(uast_semantic::CaptureKind::None) => {
+                            method(self.local(n)?, "unwrap", vec![])
+                        }
+                        Some(_) => bail!(
+                            "reading boxed callable generator field `{n}` outside a direct call has no non-cloning Rust lowering"
+                        ),
+                        None => bail!(
+                            "generator field `{n}` is wrapped in `Option` without a callable type"
+                        ),
+                    }
                 }
-                Some((rust, _)) => unsafe_block(S::leaf("identifier", rust.clone())),
                 // Copying a reference copies the `Rc`, not what it reaches.
                 None if matches!(self.type_of(e)?, ValueType::Reference(_))
                     && self.access(self.type_of(e)?)?.is_none() =>
                 {
+                    method(self.local(n)?, "clone", vec![])
+                }
+                None if self.generator_field(n) && !is_copy_type(self.type_of(e)?) => {
                     method(self.local(n)?, "clone", vec![])
                 }
                 None => self.local(n)?,
@@ -1271,6 +1448,12 @@ impl<'a> Lowerer<'a> {
                 } else {
                     c
                 };
+                let c =
+                    if let Some(declared) = self.result_functions.get(function.as_str()).cloned() {
+                        self.propagate_result(c, declared)?
+                    } else {
+                        c
+                    };
                 if lets.is_empty() {
                     c
                 } else {
@@ -1669,9 +1852,9 @@ impl<'a> Lowerer<'a> {
                     .context("enum name")?;
                 let vname = self.names.identifier(variant)?;
                 if fields.is_empty() {
-                    scoped(&[&enum_name, &vname])
+                    self.type_member_path(id, &enum_name, &vname)
                 } else {
-                    let path = scoped_type(&[&enum_name, &vname]);
+                    let path = self.type_member_type_path(id, &enum_name, &vname);
                     let mut body = vec![tok("{")];
                     for (i, (fname, fexpr)) in fields.iter().enumerate() {
                         if i > 0 {
@@ -1851,6 +2034,26 @@ impl<'a> Lowerer<'a> {
                         try_counter: std::cell::Cell::new(self.try_counter.get()),
                         current_return_type: f.return_type,
                         in_try_closure: false,
+                        current_returns_result: false,
+                        current_declared_throws: None,
+                        result_functions: self.result_functions.clone(),
+                        exception_types: std::cell::RefCell::new(
+                            self.exception_types.borrow().clone(),
+                        ),
+                        module_paths: self.module_paths.clone(),
+                        thread_managed: self.thread_managed.clone(),
+                        promoted: self.promoted.clone(),
+                        generator_mode: false,
+                        uses_runtime_type: self.uses_runtime_type,
+                        tls_globals: self.tls_globals.clone(),
+                        runtime_globals: self.runtime_globals.clone(),
+                        mutable_runtime_globals: self.mutable_runtime_globals.clone(),
+                        startup_function: self.startup_function.clone(),
+                        generator_bindings: vec![],
+                        generator_fields: vec![],
+                        generator_fields_used: HashSet::new(),
+                        generator_optional_fields: HashSet::new(),
+                        generator_defer_fields: vec![],
                         addressed: self.addressed.clone(),
                         positions: self.positions,
                         members: self.members.clone(),
@@ -1870,6 +2073,9 @@ impl<'a> Lowerer<'a> {
                     self.uses_defer.set(child.uses_defer.get());
                     self.defer_counter.set(child.defer_counter.get());
                     self.try_counter.set(child.try_counter.get());
+                    self.exception_types
+                        .borrow_mut()
+                        .clone_from(&child.exception_types.borrow());
                     let mut closure_children = vec![
                         tok("move"),
                         S::node("closure_parameters", params).at("parameters"),
@@ -1888,12 +2094,35 @@ impl<'a> Lowerer<'a> {
                 }
             }
             K::CallValue { callee, arguments } => {
-                let target = operand(self.expression(callee)?);
-                let args = arguments
-                    .iter()
-                    .map(|a| self.expression(a))
-                    .collect::<Result<Vec<_>>>()?;
-                call(target, args)
+                if let Some(target) = self.generator_callable_callee(callee)? {
+                    // Read or bind the callee before evaluating the arguments,
+                    // as uast-eval does: an argument may overwrite the callable
+                    // field through a pointer, and the call still uses the
+                    // value the field held before the argument ran.
+                    let id = self.try_counter.get();
+                    self.try_counter.set(id + 1);
+                    let callee_name = format!("__uast_call_callee_{id}");
+                    let mut prelude = vec![let_decl_typed(&callee_name, None, target)];
+                    let mut args = Vec::with_capacity(arguments.len());
+                    for argument in arguments {
+                        let id = self.try_counter.get();
+                        self.try_counter.set(id + 1);
+                        let name = format!("__uast_call_arg_{id}");
+                        let value = self.expression(argument)?;
+                        prelude.push(let_decl_typed(&name, None, value));
+                        args.push(ident(&name));
+                    }
+                    let invocation = call(ident(&callee_name), args);
+                    prelude.push(invocation);
+                    block(prelude)
+                } else {
+                    let target = operand(self.expression(callee)?);
+                    let args = arguments
+                        .iter()
+                        .map(|a| self.expression(a))
+                        .collect::<Result<Vec<_>>>()?;
+                    call(target, args)
+                }
             }
             K::Share { value, value_type } => {
                 let v = self.expression(value)?;
@@ -1904,10 +2133,23 @@ impl<'a> Lowerer<'a> {
                     Some((_, uast_semantic::Hold::Shared { atomic: false }, _)) => {
                         call(scoped(&["std", "rc", "Rc", "new"]), vec![v])
                     }
-                    Some((_, uast_semantic::Hold::Managed, _)) => call(
-                        scoped(&["std", "rc", "Rc", "new"]),
-                        vec![call(scoped(&["std", "cell", "RefCell", "new"]), vec![v])],
-                    ),
+                    Some((_, uast_semantic::Hold::Managed, _)) => {
+                        let id = match *value_type {
+                            ValueType::Reference(id) | ValueType::Aggregate(id) => Some(id),
+                            _ => None,
+                        };
+                        if id.is_some_and(|id| self.thread_managed.contains(&id)) {
+                            call(
+                                scoped(&["std", "sync", "Arc", "new"]),
+                                vec![call(scoped(&["std", "sync", "Mutex", "new"]), vec![v])],
+                            )
+                        } else {
+                            call(
+                                scoped(&["std", "rc", "Rc", "new"]),
+                                vec![call(scoped(&["std", "cell", "RefCell", "new"]), vec![v])],
+                            )
+                        }
+                    }
                     _ => bail!("Share requires a Shared or Managed access type"),
                 }
             }
@@ -2181,21 +2423,485 @@ impl<'a> Lowerer<'a> {
                 method(self.expression(container)?, "len", vec![]),
                 self.ty(*value_type)?,
             ),
-            K::IsInstance { .. }
-            | K::Downcast { .. }
-            | K::Yield { .. }
-            | K::Atomic { .. }
-            | K::Spawn { .. }
-            | K::ChannelNew { .. }
-            | K::Send { .. }
-            | K::Receive { .. } => {
-                bail!(
-                    "expression {:?} requires target runtime support in crate lowering",
-                    e.kind
-                )
+            K::IsInstance { value, target } => self.lower_is_instance(value, *target)?,
+            K::Downcast {
+                value,
+                target,
+                result_type,
+            } => self.lower_downcast(value, *target, *result_type)?,
+            K::Yield { .. } => {
+                bail!("yield is lowered only inside a generator state machine")
             }
+            K::Atomic {
+                op,
+                address,
+                value,
+                expected,
+                ordering,
+                failure_ordering,
+                value_type,
+            } => self.lower_atomic(
+                *op,
+                address,
+                value.as_deref(),
+                expected.as_deref(),
+                *ordering,
+                *failure_ordering,
+                *value_type,
+            )?,
+            K::Spawn {
+                callee, arguments, ..
+            } => self.lower_spawn(callee, arguments)?,
+            K::ChannelNew { value_type } => self.lower_channel_new(*value_type)?,
+            K::Send { channel, value } => self.lower_send(channel, value)?,
+            K::Receive {
+                channel,
+                result_type,
+            } => self.lower_receive(channel, *result_type)?,
             _ => unreachable!("dispatched from expression"),
         })
+    }
+
+    /// Lowers an atomic memory operation on the address of a scalar.
+    #[allow(clippy::too_many_arguments)]
+    fn lower_atomic(
+        &self,
+        op: uast_semantic::AtomicOp,
+        address: &Expression,
+        value: Option<&Expression>,
+        expected: Option<&Expression>,
+        ordering: uast_semantic::MemoryOrdering,
+        failure_ordering: Option<uast_semantic::MemoryOrdering>,
+        value_type: ValueType,
+    ) -> Result<S> {
+        let (atomic_name, pointer_ty) = match value_type {
+            ValueType::Boolean => ("AtomicBool", self.ty(ValueType::Boolean)?),
+            ValueType::Fixed { bits, signedness } => {
+                let width = holder(bits)?;
+                let name = match (width, signedness) {
+                    (8, Signedness::Signed) => "AtomicI8",
+                    (8, Signedness::Unsigned) => "AtomicU8",
+                    (16, Signedness::Signed) => "AtomicI16",
+                    (16, Signedness::Unsigned) => "AtomicU16",
+                    (32, Signedness::Signed) => "AtomicI32",
+                    (32, Signedness::Unsigned) => "AtomicU32",
+                    (64, Signedness::Signed) => "AtomicI64",
+                    (64, Signedness::Unsigned) => "AtomicU64",
+                    _ => bail!("a {bits}-bit atomic says no Rust primitive atomic type"),
+                };
+                (name, self.ty(value_type)?)
+            }
+            other => bail!("atomic operations on {other:?} have no Rust lowering"),
+        };
+        let addr = self.expression(address)?;
+        let pointer = super::aggregates::cast_pointer(addr, pointer_ty);
+        let receiver = call(
+            scoped(&["std", "sync", "atomic", atomic_name, "from_ptr"]),
+            vec![pointer],
+        );
+        let ord = ordering_node(ordering);
+        let result = match op {
+            uast_semantic::AtomicOp::Load => method(receiver, "load", vec![ord]),
+            uast_semantic::AtomicOp::Store => {
+                let Some(value) = value else {
+                    bail!("atomic store requires a value");
+                };
+                let value = self.expression(value)?;
+                method(receiver, "store", vec![value, ord])
+            }
+            uast_semantic::AtomicOp::Exchange => {
+                let Some(value) = value else {
+                    bail!("atomic exchange requires a value");
+                };
+                let value = self.expression(value)?;
+                method(receiver, "swap", vec![value, ord])
+            }
+            uast_semantic::AtomicOp::CompareExchange => {
+                let (Some(value), Some(expected)) = (value, expected) else {
+                    bail!("atomic compare-exchange requires an expected and a new value");
+                };
+                let value = self.expression(value)?;
+                let expected = self.expression(expected)?;
+                let fail = failure_ordering.unwrap_or(match ordering {
+                    uast_semantic::MemoryOrdering::SeqCst => uast_semantic::MemoryOrdering::SeqCst,
+                    uast_semantic::MemoryOrdering::Acquire
+                    | uast_semantic::MemoryOrdering::AcqRel => {
+                        uast_semantic::MemoryOrdering::Acquire
+                    }
+                    uast_semantic::MemoryOrdering::Release
+                    | uast_semantic::MemoryOrdering::Relaxed => {
+                        uast_semantic::MemoryOrdering::Relaxed
+                    }
+                });
+                let compare = method(
+                    receiver,
+                    "compare_exchange",
+                    vec![expected, value, ord, ordering_node(fail)],
+                );
+                let closure = S::node(
+                    "closure_expression",
+                    vec![
+                        S::node(
+                            "closure_parameters",
+                            vec![tok("|"), S::leaf("identifier", "v"), tok("|")],
+                        )
+                        .at("parameters"),
+                        S::leaf("identifier", "v").at("body"),
+                    ],
+                );
+                method(compare, "unwrap_or_else", vec![closure])
+            }
+            fetch => {
+                let Some(value) = value else {
+                    bail!("atomic read-modify-write requires a value");
+                };
+                let value = self.expression(value)?;
+                let name = match fetch {
+                    uast_semantic::AtomicOp::FetchAdd => "fetch_add",
+                    uast_semantic::AtomicOp::FetchSub => "fetch_sub",
+                    uast_semantic::AtomicOp::FetchAnd => "fetch_and",
+                    uast_semantic::AtomicOp::FetchOr => "fetch_or",
+                    uast_semantic::AtomicOp::FetchXor => "fetch_xor",
+                    _ => unreachable!("handled above"),
+                };
+                method(receiver, name, vec![value, ord])
+            }
+        };
+        let result = match op {
+            uast_semantic::AtomicOp::Store => result,
+            _ => self.wrap(result, value_type)?,
+        };
+        Ok(unsafe_block(result))
+    }
+
+    /// The capacity `Option` of a channel value's type.
+    fn channel_capacity(&self, channel: &Expression) -> Result<Option<u64>> {
+        let ty = self.type_of(channel)?;
+        match ty {
+            ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                TypeDefinition::Channel { capacity, .. } => Ok(*capacity),
+                _ => bail!("{ty:?} is not a Channel"),
+            },
+            _ => bail!("{ty:?} is not a Channel"),
+        }
+    }
+
+    /// `std::sync::mpsc::channel::<T>()` (or `sync_channel(n)` with an
+    /// occupancy counter as the tuple's third field).
+    fn lower_channel_new(&self, value_type: ValueType) -> Result<S> {
+        let (element, capacity) = match value_type {
+            ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                TypeDefinition::Channel { element, capacity } => (*element, *capacity),
+                _ => bail!("{value_type:?} is not a Channel"),
+            },
+            _ => bail!("{value_type:?} is not a Channel"),
+        };
+        let (path, args) = match capacity {
+            Some(capacity) => (
+                scoped(&["std", "sync", "mpsc", "sync_channel"]),
+                vec![integer(&capacity.to_string(), "usize")],
+            ),
+            None => (scoped(&["std", "sync", "mpsc", "channel"]), vec![]),
+        };
+        let function = S::node(
+            "generic_function",
+            vec![
+                path.at("function"),
+                tok("::"),
+                S::node(
+                    "type_arguments",
+                    vec![tok("<"), self.ty(element)?, tok(">")],
+                )
+                .at("type_arguments"),
+            ],
+        );
+        let create = S::node(
+            "call_expression",
+            vec![function.at("function"), arguments(args)],
+        );
+        if capacity.is_none() {
+            return Ok(create);
+        }
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let sender_name = format!("__uast_channel_sender_{id}");
+        let receiver_name = format!("__uast_channel_receiver_{id}");
+        let pattern = S::node(
+            "tuple_pattern",
+            vec![
+                tok("("),
+                S::leaf("identifier", sender_name.clone()),
+                tok(","),
+                S::leaf("identifier", receiver_name.clone()),
+                tok(")"),
+            ],
+        );
+        let binding = S::node(
+            "let_declaration",
+            vec![
+                tok("let"),
+                pattern.at("pattern"),
+                tok("="),
+                create.at("value"),
+                tok(";"),
+            ],
+        );
+        let counter = call(
+            scoped(&["std", "sync", "Arc", "new"]),
+            vec![call(
+                scoped(&["std", "sync", "atomic", "AtomicUsize", "new"]),
+                vec![integer("0", "usize")],
+            )],
+        );
+        let tuple = S::node(
+            "tuple_expression",
+            vec![
+                tok("("),
+                ident(&sender_name),
+                tok(","),
+                ident(&receiver_name),
+                tok(","),
+                counter,
+                tok(")"),
+            ],
+        );
+        Ok(block(vec![binding, tuple]))
+    }
+
+    /// `channel.0.send(value).unwrap_or(())`, tracking a bounded channel's
+    /// occupancy after a successful send.
+    fn lower_send(&self, channel: &Expression, value: &Expression) -> Result<S> {
+        let capacity = self.channel_capacity(channel)?;
+        let channel_expr = self.expression(channel)?;
+        let value_expr = self.expression(value)?;
+        if capacity.is_none() {
+            return Ok(method(
+                method(tuple_field(channel_expr, 0), "send", vec![value_expr]),
+                "unwrap_or",
+                vec![unit_expr()],
+            ));
+        }
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let channel_name = format!("__uast_send_channel_{id}");
+        let channel_ident = ident(&channel_name);
+        let sent = method(
+            tuple_field(channel_ident.clone(), 0),
+            "send",
+            vec![value_expr],
+        );
+        let recorded = block(vec![statement(method(
+            tuple_field(channel_ident, 2),
+            "fetch_add",
+            vec![
+                integer("1", "usize"),
+                ordering_node(uast_semantic::MemoryOrdering::SeqCst),
+            ],
+        ))]);
+        let track = statement(if_expr(method(sent, "is_ok", vec![]), recorded, None));
+        Ok(block(vec![
+            let_decl_typed(&channel_name, None, shared_ref(channel_expr)),
+            track,
+        ]))
+    }
+
+    /// `channel.1.recv().unwrap()` or `.ok()` for an optional result.
+    fn lower_receive(&self, channel: &Expression, result_type: ValueType) -> Result<S> {
+        let capacity = self.channel_capacity(channel)?;
+        let channel_expr = self.expression(channel)?;
+        let optional = matches!(
+            result_type,
+            ValueType::Aggregate(id) | ValueType::Reference(id)
+                if matches!(self.definition(id)?, TypeDefinition::Optional { .. })
+        );
+        if capacity.is_none() {
+            let receive = method(tuple_field(channel_expr, 1), "recv", vec![]);
+            return Ok(if optional {
+                method(receive, "ok", vec![])
+            } else {
+                method(receive, "unwrap", vec![])
+            });
+        }
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let channel_name = format!("__uast_receive_channel_{id}");
+        let raw_name = format!("__uast_receive_raw_{id}");
+        let channel_ident = ident(&channel_name);
+        let raw_ident = ident(&raw_name);
+        let receive = method(tuple_field(channel_ident.clone(), 1), "recv", vec![]);
+        let recorded = block(vec![statement(method(
+            tuple_field(channel_ident, 2),
+            "fetch_sub",
+            vec![
+                integer("1", "usize"),
+                ordering_node(uast_semantic::MemoryOrdering::SeqCst),
+            ],
+        ))]);
+        let track = statement(if_expr(
+            method(raw_ident.clone(), "is_ok", vec![]),
+            recorded,
+            None,
+        ));
+        let value = if optional {
+            method(raw_ident, "ok", vec![])
+        } else {
+            method(raw_ident, "unwrap", vec![])
+        };
+        Ok(block(vec![
+            let_decl_typed(&channel_name, None, shared_ref(channel_expr)),
+            let_decl_typed(&raw_name, None, receive),
+            track,
+            value,
+        ]))
+    }
+
+    /// Spawns `callee(arguments)` on an OS thread, copying managed/shared
+    /// handles into the new thread.
+    fn lower_spawn(&self, callee: &Expression, arguments: &[Expression]) -> Result<S> {
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let mut statements = vec![];
+        let callee_name = format!("__uast_spawn_callee_{id}");
+        let callee_expr = self.expression(callee)?;
+        statements.push(let_decl_typed(&callee_name, None, callee_expr));
+        let mut args = vec![];
+        for (index, argument) in arguments.iter().enumerate() {
+            let ty = self.type_of(argument)?;
+            let mut expr = self.expression(argument)?;
+            if matches!(ty, ValueType::Reference(_)) {
+                let shared = match self.access(ty)? {
+                    Some((_, uast_semantic::Hold::Managed, _))
+                    | Some((_, uast_semantic::Hold::Shared { .. }, _))
+                    | Some((_, uast_semantic::Hold::Weak { .. }, _)) => true,
+                    Some(_) => false,
+                    None => true,
+                };
+                if shared {
+                    expr = method(expr, "clone", vec![]);
+                }
+            }
+            let name = format!("__uast_spawn_arg_{id}_{index}");
+            statements.push(let_decl_typed(&name, None, expr));
+            args.push(ident(&name));
+        }
+        let body = call(ident(&callee_name), args);
+        let closure = S::node(
+            "closure_expression",
+            vec![
+                tok("move"),
+                S::node("closure_parameters", vec![tok("|"), tok("|")]).at("parameters"),
+                body.at("body"),
+            ],
+        );
+        statements.push(call(scoped(&["std", "thread", "spawn"]), vec![closure]));
+        Ok(block(statements))
+    }
+
+    fn interface_any_receiver(&self, value: &Expression) -> Result<S> {
+        let ty = self.type_of(value)?;
+        let ValueType::Reference(id) = ty else {
+            bail!("runtime type checks require an interface reference, got {ty:?}");
+        };
+        let TypeDefinition::Access {
+            target: ValueType::Aggregate(interface),
+            ..
+        } = self.definition(id)?
+        else {
+            bail!("runtime type checks require an interface reference, got {ty:?}");
+        };
+        if self
+            .program
+            .interface(ValueType::Aggregate(*interface))
+            .is_none()
+        {
+            bail!("runtime type checks require an interface reference, got {ty:?}");
+        }
+        Ok(method(self.expression(value)?, "__uast_any", vec![]))
+    }
+
+    fn downcast_target_type(&self, target: ValueType) -> Result<S> {
+        match target {
+            ValueType::Aggregate(id) => match self.definition(id)? {
+                TypeDefinition::Record { .. }
+                | TypeDefinition::Enum { .. }
+                | TypeDefinition::Object { .. } => self.ty(target),
+                _ => bail!("downcast target {target:?} is not a concrete type"),
+            },
+            ValueType::Reference(id) => match self.definition(id)? {
+                TypeDefinition::Access { target: inner, .. } => self.downcast_target_type(*inner),
+                _ => bail!("downcast target {target:?} is not a concrete type"),
+            },
+            _ => bail!("downcast target {target:?} is not a concrete type"),
+        }
+    }
+
+    fn lower_is_instance(&self, value: &Expression, target: ValueType) -> Result<S> {
+        let any = self.interface_any_receiver(value)?;
+        let target = self.downcast_target_type(target)?;
+        Ok(generic_method_call(any, "is", target))
+    }
+
+    fn lower_downcast(
+        &self,
+        value: &Expression,
+        target: ValueType,
+        result_type: ValueType,
+    ) -> Result<S> {
+        let any = self.interface_any_receiver(value)?;
+        let target_ty = self.downcast_target_type(target)?;
+        let downcast = generic_method_call(any, "downcast_ref", target_ty);
+        let optional = matches!(
+            result_type,
+            ValueType::Aggregate(id) | ValueType::Reference(id)
+                if matches!(self.definition(id)?, TypeDefinition::Optional { .. })
+        );
+        let nullable_reference = matches!(
+            self.access(result_type)?,
+            Some((_, uast_semantic::Hold::Borrowed { .. }, true))
+        );
+        if !optional && !nullable_reference {
+            bail!("downcast result {result_type:?} is not an optional or nullable reference");
+        }
+        Ok(downcast)
+    }
+
+    /// The `type_parameters` node for a function or type, named `T0`, `T1`, ...
+    pub(crate) fn type_parameters_node(
+        &self,
+        parameters: &[uast_semantic::TypeParameter],
+    ) -> Result<Option<S>> {
+        if parameters.is_empty() {
+            return Ok(None);
+        }
+        let mut children = vec![tok("<")];
+        for (index, parameter) in parameters.iter().enumerate() {
+            if index > 0 {
+                children.push(tok(","));
+            }
+            let mut item = vec![S::leaf("type_identifier", format!("T{index}")).at("name")];
+            if !parameter.bounds.is_empty() {
+                let mut bounds = vec![tok(":")];
+                for (at, bound) in parameter.bounds.iter().enumerate() {
+                    if at > 0 {
+                        bounds.push(tok("+"));
+                    }
+                    bounds.push(self.ty(ValueType::Aggregate(*bound))?);
+                }
+                item.push(S::node("trait_bounds", bounds).at("bounds"));
+            }
+            children.push(S::node("type_parameter", item));
+        }
+        children.push(tok(">"));
+        Ok(Some(
+            S::node("type_parameters", children).at("type_parameters"),
+        ))
+    }
+
+    pub(crate) fn type_parameters_of(&self, tid: TypeId) -> Result<Option<S>> {
+        let Some(meta) = self.program.type_meta.get(&tid) else {
+            return Ok(None);
+        };
+        self.type_parameters_node(&meta.type_parameters)
     }
 
     fn render_pattern(&mut self, pattern: &uast_semantic::Pattern, ty: ValueType) -> Result<S> {
@@ -2237,7 +2943,7 @@ impl<'a> Lowerer<'a> {
                     .clone()
                     .context("enum name")?;
                 let vname = self.names.identifier(variant)?;
-                let path = scoped(&[&enum_name, &vname]);
+                let path = self.type_member_path(id, &enum_name, &vname);
                 let vfields = match self.definition(id)? {
                     TypeDefinition::Enum { variants, .. } => variants
                         .iter()
@@ -2249,7 +2955,7 @@ impl<'a> Lowerer<'a> {
                 if bindings.is_empty() && vfields.is_empty() {
                     path
                 } else {
-                    let path = scoped_type(&[&enum_name, &vname]);
+                    let path = self.type_member_type_path(id, &enum_name, &vname);
                     let mut parts = vec![path.at("type"), tok("{")];
                     for (i, (fname, subpat)) in bindings.iter().enumerate() {
                         if i > 0 {
@@ -2345,6 +3051,11 @@ impl<'a> Lowerer<'a> {
     /// the same block.
     #[inline(never)]
     fn lower_defer(&mut self, defer_body: &[Statement], rest: &[Statement]) -> Result<S> {
+        if self.generator_mode {
+            bail!(
+                "a defer inside a generator cannot be lowered as a block guard: its guard cannot be stored across yields on the state machine"
+            );
+        }
         if has_unenclosed_control_flow(defer_body, true) {
             bail!("defer body with return or non-local break/continue has no sound Rust lowering");
         }
@@ -2441,33 +3152,98 @@ impl<'a> Lowerer<'a> {
         ))
     }
 
-    /// Ensures `ty` can be carried through `std::panic::panic_any` / `Any::downcast`
-    /// (`Send + 'static`).
-    fn check_unwind_safe_exception_type(&self, ty: ValueType) -> Result<()> {
-        if let ValueType::Reference(id) = ty
-            && let Ok(TypeDefinition::Access { hold, .. }) = self.definition(id)
-        {
-            match hold {
-                uast_semantic::Hold::Borrowed { .. } => {
-                    bail!("borrowed exception type {ty:?} is not 'static for Rust unwinding");
-                }
-                uast_semantic::Hold::Shared { atomic: false }
-                | uast_semantic::Hold::Weak { atomic: false } => {
-                    bail!("non-atomic shared exception type {ty:?} is not Send for Rust unwinding");
-                }
-                _ => {}
+    /// The `__UastException` variant name for `ty`, adding the variant when new.
+    fn exception_variant(&self, ty: ValueType) -> String {
+        let mut types = self.exception_types.borrow_mut();
+        let index = match types.iter().position(|t| *t == ty) {
+            Some(index) => index,
+            None => {
+                let index = types.len();
+                types.push(ty);
+                index
             }
-        }
-        Ok(())
+        };
+        format!("E{index}")
     }
 
-    /// Lowers [`Statement::TypedTry`] preserving:
-    /// 1. Ordered typed exception matching (`Any::downcast::<T>`) and payload binding,
-    /// 2. Propagation of unmatched exceptions (`resume_unwind`),
-    /// 3. Non-local `Return` across `catch_unwind` closure boundaries,
-    /// 4. Unconditional `finally_body` execution on normal exit, early return,
-    ///    unmatched exception, and exceptions raised inside handlers, with `finally`
-    ///    able to override the pending outcome.
+    /// `return Err(...)` for a typed raise in the current function.
+    fn raise_statement(&mut self, value: &Expression) -> Result<S> {
+        let ty = self.type_of(value)?;
+        let value = self.expression(value)?;
+        let error = if let Some(declared) = self.current_declared_throws {
+            if ty != declared {
+                bail!(
+                    "raised exception type {ty:?} does not match the function's declared throws type {declared:?}"
+                );
+            }
+            value
+        } else {
+            let variant = self.exception_variant(ty);
+            exception_variant_expr(&variant, value)
+        };
+        Ok(statement(S::node(
+            "return_expression",
+            vec![
+                tok("return"),
+                call(S::leaf("identifier", "Err"), vec![error]),
+            ],
+        )))
+    }
+
+    /// Propagates the `Result` returned by a call, mapping it into the current
+    /// function's error type (`?` when both agree, a `match` when the callee has
+    /// a declared error type and the caller uses `__UastException`).
+    fn propagate_result(&self, callee_call: S, callee_declared: Option<ValueType>) -> Result<S> {
+        let subject = if matches!(callee_call.kind.as_str(), "block" | "unsafe_block") {
+            paren(callee_call)
+        } else {
+            callee_call
+        };
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let ok = format!("__uast_ok_{id}");
+        let err = format!("__uast_err_{id}");
+        let ok_arm = match_arm(
+            tuple_struct_pattern("Ok", bind_pattern(&ok)),
+            block(vec![S::leaf("identifier", ok)]),
+        );
+        if !self.current_returns_result {
+            let abort = call(scoped(&["std", "process", "abort"]), vec![]);
+            let err_arm = match_arm(tuple_struct_pattern("Err", tok("_")), block(vec![abort]));
+            return Ok(match_expression(subject, vec![ok_arm, err_arm]));
+        }
+        match (self.current_declared_throws, callee_declared) {
+            (None, None) => Ok(try_expression(subject)),
+            (Some(a), Some(b)) if a == b => Ok(try_expression(subject)),
+            (None, Some(declared)) => {
+                let variant = self.exception_variant(declared);
+                let mapped = exception_variant_expr(&variant, ident(&err));
+                let err_arm = match_arm(
+                    tuple_struct_pattern("Err", bind_pattern(&err)),
+                    block(vec![statement(S::node(
+                        "return_expression",
+                        vec![
+                            tok("return"),
+                            call(S::leaf("identifier", "Err"), vec![mapped]),
+                        ],
+                    ))]),
+                );
+                Ok(match_expression(subject, vec![ok_arm, err_arm]))
+            }
+            (Some(a), Some(b)) => {
+                bail!("cannot propagate exception type {b:?} into a function throwing {a:?}")
+            }
+            (Some(a), None) => {
+                bail!("cannot propagate a crate exception into a function throwing {a:?}")
+            }
+        }
+    }
+
+    /// Lowers [`Statement::TypedTry`] with `Result<T, E>` propagation:
+    /// 1. The body runs in an immediately-invoked closure returning
+    ///    `Result<Option<Ret>, Err>`, so `Return` and `TypedRaise` unwind to it.
+    /// 2. Handlers dispatch on the error value in order; `finally_body` follows.
+    /// 3. The pending return or unmatched error is resumed after `finally`.
     #[inline(never)]
     fn lower_typed_try(
         &mut self,
@@ -2486,650 +3262,403 @@ impl<'a> Lowerer<'a> {
             bail!("break or continue crossing a try/catch boundary has no sound Rust lowering");
         }
         for h in handlers {
-            if let Some(ex_ty) = h.exception_type {
-                self.check_unwind_safe_exception_type(ex_ty)?;
-            } else if h.name.is_some() {
+            if h.exception_type.is_none() && h.name.is_some() {
                 bail!("named catch-all exception handler has no static Rust type");
             }
         }
-
         let id = self.try_counter.get();
         self.try_counter.set(id + 1);
-        let outcome_name = format!("__uast_try_outcome_{id}");
-        let exc_name = format!("__uast_try_exc_{id}");
-        let box_name = format!("__uast_try_box_{id}");
-        let ret_name = format!("__uast_try_ret_{id}");
-        let ok_name = format!("__uast_try_ok_{id}");
-
+        let body_name = format!("__uast_try_body_{id}");
+        let resume_name = format!("__uast_try_resume_{id}");
         let ret_ty = if self.current_return_type == ValueType::Unit {
-            S::node("unit_type", vec![tok("("), tok(")")])
+            unit_type()
         } else {
             self.ty(self.current_return_type)?
         };
-        let opt_ret_ty = S::node(
-            "generic_type",
-            vec![
-                S::leaf("type_identifier", "Option").at("type"),
-                S::node("type_arguments", vec![tok("<"), ret_ty, tok(">")]).at("type_arguments"),
-            ],
-        );
-        let result_ty = S::node(
-            "generic_type",
-            vec![
-                S::node(
-                    "scoped_type_identifier",
-                    vec![
-                        S::node(
-                            "scoped_identifier",
-                            vec![
-                                S::leaf("identifier", "std").at("path"),
-                                tok("::"),
-                                S::leaf("identifier", "thread").at("name"),
-                            ],
-                        )
-                        .at("path"),
-                        tok("::"),
-                        S::leaf("type_identifier", "Result").at("name"),
-                    ],
-                )
-                .at("type"),
-                S::node(
-                    "type_arguments",
-                    vec![tok("<"), opt_ret_ty.clone(), tok(">")],
-                )
-                .at("type_arguments"),
-            ],
-        );
-
+        let opt_ret = option_type(ret_ty);
+        let err_ty = self.current_error_type()?;
+        let try_result_ty = result_type(opt_ret, err_ty);
         let outer_in_try = self.in_try_closure;
-        let mut stmts = vec![];
 
-        // Step 1: Run `body` inside `catch_unwind`, encoding `Return(v)` as `Some(v)`.
         self.in_try_closure = true;
-        let try_body_res = self.statements(body);
+        let lowered_body = self.statements(body);
         self.in_try_closure = outer_in_try;
-        let mut try_body_stmts = try_body_res?;
-        try_body_stmts.push(S::leaf("identifier", "None"));
-        let try_closure = S::node(
-            "closure_expression",
-            vec![
-                S::node("closure_parameters", vec![tok("|"), tok("|")]).at("parameters"),
-                tok("->"),
-                opt_ret_ty.clone().at("return_type"),
-                block(try_body_stmts).at("body"),
-            ],
-        );
-        let catch_try = call(
-            scoped(&["std", "panic", "catch_unwind"]),
-            vec![call(
-                scoped(&["std", "panic", "AssertUnwindSafe"]),
-                vec![try_closure],
-            )],
-        );
-        stmts.push(S::node(
-            "let_declaration",
-            vec![
-                tok("let"),
-                S::leaf("identifier", outcome_name.clone()).at("pattern"),
-                tok(":"),
-                result_ty.clone().at("type"),
-                tok("="),
-                catch_try.at("value"),
-                tok(";"),
-            ],
-        ));
+        let mut body_stmts = lowered_body?;
+        body_stmts.push(ok_none());
+        let body_closure = closure_returning(try_result_ty.clone(), body_stmts);
+        let body_call = called_closure(body_closure);
+        let mut statements = vec![let_decl_typed(
+            &body_name,
+            Some(try_result_ty.clone()),
+            body_call,
+        )];
 
-        // Step 2: If there are handlers and Step 1 panicked, dispatch handlers in order
-        // inside `catch_unwind` so unmatched exceptions and handler-raised exceptions
-        // both remain in `outcome` until `finally_body` has run.
-        if !handlers.is_empty() {
-            let mut dispatch = block(vec![statement(call(
-                scoped(&["std", "panic", "resume_unwind"]),
-                vec![S::leaf("identifier", exc_name.clone())],
-            ))]);
-            for h in handlers.iter().rev() {
-                self.scopes.push(HashMap::new());
-                if let (Some(name), Some(ex_ty)) = (&h.name, h.exception_type) {
+        let outcome_name = if handlers.is_empty() {
+            body_name
+        } else {
+            let dispatch_call =
+                self.handler_dispatch(&body_name, handlers, &try_result_ty, outer_in_try)?;
+            statements.push(let_decl_typed(
+                &resume_name,
+                Some(try_result_ty),
+                dispatch_call,
+            ));
+            resume_name
+        };
+
+        // Finally always runs, and may override the pending outcome with a return.
+        self.in_try_closure = outer_in_try;
+        if !finally_body.is_empty() {
+            statements.extend(self.statements(finally_body)?);
+        }
+
+        // Resume the pending return or unmatched error.
+        let ret_bind = format!("__uast_ret_{id}");
+        let err_bind = format!("__uast_err_{id}");
+        let returned = if outer_in_try {
+            call(
+                S::leaf("identifier", "Ok"),
+                vec![call(
+                    S::leaf("identifier", "Some"),
+                    vec![S::leaf("identifier", ret_bind.clone())],
+                )],
+            )
+        } else {
+            call(
+                S::leaf("identifier", "Ok"),
+                vec![S::leaf("identifier", ret_bind.clone())],
+            )
+        };
+        let resume = match_expression(
+            S::leaf("identifier", outcome_name),
+            vec![
+                match_arm(
+                    tuple_struct_pattern(
+                        "Ok",
+                        tuple_struct_pattern("Some", bind_pattern(&ret_bind)),
+                    ),
+                    block(vec![statement(S::node(
+                        "return_expression",
+                        vec![tok("return"), returned],
+                    ))]),
+                ),
+                match_arm(
+                    tuple_struct_pattern("Ok", S::leaf("identifier", "None")),
+                    block(vec![]),
+                ),
+                match_arm(
+                    tuple_struct_pattern("Err", bind_pattern(&err_bind)),
+                    block(vec![statement(S::node(
+                        "return_expression",
+                        vec![
+                            tok("return"),
+                            call(
+                                S::leaf("identifier", "Err"),
+                                vec![S::leaf("identifier", err_bind)],
+                            ),
+                        ],
+                    ))]),
+                ),
+            ],
+        );
+        statements.push(statement(resume));
+        Ok(statement(block(statements)))
+    }
+
+    /// The handler-dispatch closure of a `TypedTry`, taking the body's outcome
+    /// and returning the outcome after the first matching handler ran.
+    fn handler_dispatch(
+        &mut self,
+        body_name: &str,
+        handlers: &[uast_semantic::TypedHandler],
+        result_ty: &S,
+        outer_in_try: bool,
+    ) -> Result<S> {
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let ok = format!("__uast_hok_{id}");
+        let err = format!("__uast_herr_{id}");
+        let ok_arm = match_arm(
+            tuple_struct_pattern("Ok", bind_pattern(&ok)),
+            block(vec![ok_ident(ident(&ok))]),
+        );
+        let err_value = match self.current_declared_throws {
+            Some(declared) => {
+                let matching = handlers
+                    .iter()
+                    .find(|h| h.exception_type.is_none() || h.exception_type == Some(declared));
+                let Some(handler) = matching else {
+                    // No handler catches the declared error type: pass it through.
+                    return Ok(called_closure(closure_returning(
+                        result_ty.clone(),
+                        vec![statement(match_expression(
+                            ident(body_name),
+                            vec![
+                                ok_arm,
+                                match_arm(
+                                    tuple_struct_pattern("Err", bind_pattern(&err)),
+                                    block(vec![err_ident(ident(&err))]),
+                                ),
+                            ],
+                        ))],
+                    )));
+                };
+                let mut handler_stmts = vec![];
+                if let Some(name) = &handler.name {
+                    let rust = self.names.identifier(name)?;
+                    handler_stmts.push(let_decl_typed(
+                        &rust,
+                        Some(self.ty(declared)?),
+                        ident(&err),
+                    ));
+                }
+                self.push_scope();
+                if let (Some(name), Some(ex_ty)) = (&handler.name, handler.exception_type) {
                     self.scopes
                         .last_mut()
                         .context("scope")?
                         .insert(name.clone(), ex_ty);
                 }
                 self.in_try_closure = true;
-                let h_stmts_res = self.statements(&h.body);
+                let lowered = self.statements(&handler.body);
                 self.in_try_closure = outer_in_try;
-                self.scopes.pop();
-                let mut h_stmts = h_stmts_res?;
-                if let Some(ex_ty) = h.exception_type {
-                    let ex_ty_node = self.ty(ex_ty)?;
-                    let tag_node = string_literal_node(&encode_value_type(ex_ty));
-                    let tagged_ty = S::node(
-                        "tuple_type",
-                        vec![
-                            tok("("),
-                            S::node(
-                                "reference_type",
-                                vec![
-                                    tok("&"),
-                                    S::node(
-                                        "lifetime",
-                                        vec![tok("'"), S::leaf("identifier", "static")],
-                                    ),
-                                    S::leaf("primitive_type", "str").at("type"),
-                                ],
-                            ),
-                            tok(","),
-                            ex_ty_node.clone(),
-                            tok(")"),
-                        ],
-                    );
-                    let bind_stmt = if let Some(name) = &h.name {
-                        S::node(
-                            "let_declaration",
-                            vec![
-                                tok("let"),
-                                S::leaf("mutable_specifier", "mut"),
-                                self.names.ident(name)?.at("pattern"),
-                                tok(":"),
-                                ex_ty_node.at("type"),
-                                tok("="),
-                                S::node(
-                                    "field_expression",
-                                    vec![
-                                        S::leaf("identifier", box_name.clone()).at("value"),
-                                        tok("."),
-                                        S::leaf("integer_literal", "1").at("field"),
-                                    ],
-                                )
-                                .at("value"),
-                                tok(";"),
-                            ],
-                        )
-                    } else {
-                        S::node(
-                            "let_declaration",
-                            vec![
-                                tok("let"),
-                                tok("_").at("pattern"),
-                                tok("="),
-                                S::leaf("identifier", box_name.clone()).at("value"),
-                                tok(";"),
-                            ],
-                        )
-                    };
-                    h_stmts.insert(0, bind_stmt);
-                    h_stmts.push(S::leaf("identifier", "None"));
-                    let downcast_call = S::node(
-                        "call_expression",
-                        vec![
-                            S::node(
-                                "generic_function",
-                                vec![
-                                    S::node(
-                                        "field_expression",
-                                        vec![
-                                            S::leaf("identifier", exc_name.clone()).at("value"),
-                                            tok("."),
-                                            S::leaf("field_identifier", "downcast").at("field"),
-                                        ],
-                                    )
-                                    .at("function"),
-                                    tok("::"),
-                                    S::node(
-                                        "type_arguments",
-                                        vec![tok("<"), tagged_ty.clone(), tok(">")],
-                                    )
-                                    .at("type_arguments"),
-                                ],
-                            )
-                            .at("function"),
-                            arguments(vec![]),
-                        ],
-                    );
-                    let tag_check = binary_node(
-                        S::node(
-                            "field_expression",
-                            vec![
-                                S::leaf("identifier", box_name.clone()).at("value"),
-                                tok("."),
-                                S::leaf("integer_literal", "0").at("field"),
-                            ],
-                        ),
-                        "==",
-                        tag_node,
-                    );
-                    let check_expr = S::node(
-                        "match_expression",
-                        vec![
-                            tok("match"),
-                            downcast_call.at("value"),
-                            S::node(
-                                "match_block",
-                                vec![
-                                    tok("{"),
-                                    S::node(
-                                        "match_arm",
-                                        vec![
-                                            S::node(
-                                                "match_pattern",
-                                                vec![S::node(
-                                                    "tuple_struct_pattern",
-                                                    vec![
-                                                        S::leaf("identifier", "Ok").at("type"),
-                                                        tok("("),
-                                                        S::leaf("identifier", box_name.clone()),
-                                                        tok(")"),
-                                                    ],
-                                                )],
-                                            )
-                                            .at("pattern"),
-                                            tok("=>"),
-                                            S::node(
-                                                "if_expression",
-                                                vec![
-                                                    tok("if"),
-                                                    tag_check.at("condition"),
-                                                    block(vec![call(
-                                                        S::leaf("identifier", "Ok"),
-                                                        vec![S::leaf(
-                                                            "identifier",
-                                                            box_name.clone(),
-                                                        )],
-                                                    )])
-                                                    .at("consequence"),
-                                                    S::node(
-                                                        "else_clause",
-                                                        vec![
-                                                            tok("else"),
-                                                            block(vec![call(
-                                                                S::leaf("identifier", "Err"),
-                                                                vec![S::leaf(
-                                                                    "identifier",
-                                                                    box_name.clone(),
-                                                                )],
-                                                            )]),
-                                                        ],
-                                                    )
-                                                    .at("alternative"),
-                                                ],
-                                            )
-                                            .at("value"),
-                                        ],
-                                    ),
-                                    S::node(
-                                        "match_arm",
-                                        vec![
-                                            S::node(
-                                                "match_pattern",
-                                                vec![S::node(
-                                                    "tuple_struct_pattern",
-                                                    vec![
-                                                        S::leaf("identifier", "Err").at("type"),
-                                                        tok("("),
-                                                        S::leaf("identifier", exc_name.clone()),
-                                                        tok(")"),
-                                                    ],
-                                                )],
-                                            )
-                                            .at("pattern"),
-                                            tok("=>"),
-                                            call(
-                                                S::leaf("identifier", "Err"),
-                                                vec![S::leaf("identifier", exc_name.clone())],
-                                            )
-                                            .at("value"),
-                                            tok(","),
-                                        ],
-                                    ),
-                                    tok("}"),
-                                ],
-                            )
-                            .at("body"),
-                        ],
-                    );
-                    let check_ty = S::node(
-                        "generic_type",
-                        vec![
-                            S::node(
-                                "scoped_type_identifier",
-                                vec![
-                                    S::node(
-                                        "scoped_identifier",
-                                        vec![
-                                            S::leaf("identifier", "std").at("path"),
-                                            tok("::"),
-                                            S::leaf("identifier", "thread").at("name"),
-                                        ],
-                                    )
-                                    .at("path"),
-                                    tok("::"),
-                                    S::leaf("type_identifier", "Result").at("name"),
-                                ],
-                            )
-                            .at("type"),
-                            S::node(
-                                "type_arguments",
-                                vec![
-                                    tok("<"),
-                                    S::node(
-                                        "generic_type",
-                                        vec![
-                                            S::leaf("type_identifier", "Box").at("type"),
-                                            S::node(
-                                                "type_arguments",
-                                                vec![tok("<"), tagged_ty, tok(">")],
-                                            )
-                                            .at("type_arguments"),
-                                        ],
-                                    ),
-                                    tok(">"),
-                                ],
-                            )
-                            .at("type_arguments"),
-                        ],
-                    );
-                    let check_stmt = S::node(
-                        "let_declaration",
-                        vec![
-                            tok("let"),
-                            S::leaf("identifier", exc_name.clone()).at("pattern"),
-                            tok(":"),
-                            check_ty.at("type"),
-                            tok("="),
-                            check_expr.at("value"),
-                            tok(";"),
-                        ],
-                    );
-                    let dispatch_match = S::node(
-                        "match_expression",
-                        vec![
-                            tok("match"),
-                            S::leaf("identifier", exc_name.clone()).at("value"),
-                            S::node(
-                                "match_block",
-                                vec![
-                                    tok("{"),
-                                    S::node(
-                                        "match_arm",
-                                        vec![
-                                            S::node(
-                                                "match_pattern",
-                                                vec![S::node(
-                                                    "tuple_struct_pattern",
-                                                    vec![
-                                                        S::leaf("identifier", "Ok").at("type"),
-                                                        tok("("),
-                                                        S::leaf("identifier", box_name.clone()),
-                                                        tok(")"),
-                                                    ],
-                                                )],
-                                            )
-                                            .at("pattern"),
-                                            tok("=>"),
-                                            block(h_stmts).at("value"),
-                                        ],
-                                    ),
-                                    S::node(
-                                        "match_arm",
-                                        vec![
-                                            S::node(
-                                                "match_pattern",
-                                                vec![S::node(
-                                                    "tuple_struct_pattern",
-                                                    vec![
-                                                        S::leaf("identifier", "Err").at("type"),
-                                                        tok("("),
-                                                        S::leaf("identifier", exc_name.clone()),
-                                                        tok(")"),
-                                                    ],
-                                                )],
-                                            )
-                                            .at("pattern"),
-                                            tok("=>"),
-                                            dispatch.at("value"),
-                                        ],
-                                    ),
-                                    tok("}"),
-                                ],
-                            )
-                            .at("body"),
-                        ],
-                    );
-                    dispatch = block(vec![check_stmt, statement(dispatch_match)]);
-                } else {
-                    // Catch-all handler (`exception_type: None`).
-                    h_stmts.insert(
-                        0,
-                        S::node(
-                            "let_declaration",
-                            vec![
-                                tok("let"),
-                                tok("_").at("pattern"),
-                                tok("="),
-                                S::leaf("identifier", exc_name.clone()).at("value"),
-                                tok(";"),
-                            ],
-                        ),
-                    );
-                    h_stmts.push(S::leaf("identifier", "None"));
-                    dispatch = block(h_stmts);
-                }
+                self.pop_scope();
+                handler_stmts.extend(lowered?);
+                handler_stmts.push(ok_none());
+                match_arm(
+                    tuple_struct_pattern("Err", bind_pattern(&err)),
+                    block(handler_stmts),
+                )
             }
-            let handler_body = if dispatch.kind == "block" {
-                dispatch
-            } else {
-                block(vec![statement(dispatch)])
+            None => {
+                let mut arms = vec![];
+                let mut seen = HashSet::new();
+                let mut catch_all = None;
+                for handler in handlers {
+                    let mut handler_stmts = vec![];
+                    self.push_scope();
+                    if let (Some(name), Some(ex_ty)) = (&handler.name, handler.exception_type) {
+                        self.scopes
+                            .last_mut()
+                            .context("scope")?
+                            .insert(name.clone(), ex_ty);
+                    }
+                    self.in_try_closure = true;
+                    let lowered = self.statements(&handler.body);
+                    self.in_try_closure = outer_in_try;
+                    self.pop_scope();
+                    handler_stmts.extend(lowered?);
+                    handler_stmts.push(ok_none());
+                    if let Some(ex_ty) = handler.exception_type {
+                        if !seen.insert(ex_ty) {
+                            continue;
+                        }
+                        let variant = self.exception_variant(ex_ty);
+                        let payload = match &handler.name {
+                            Some(name) => bind_pattern(&self.names.identifier(name)?),
+                            None => tok("_"),
+                        };
+                        let pattern = exception_variant_pattern(&variant, payload);
+                        arms.push(match_arm(pattern, block(handler_stmts)));
+                    } else {
+                        catch_all = Some(block(handler_stmts));
+                        break;
+                    }
+                }
+                if let Some(catch_all) = catch_all {
+                    arms.push(match_arm(tok("_"), catch_all));
+                } else {
+                    let other = format!("__uast_other_{id}");
+                    arms.push(match_arm(
+                        bind_pattern(&other),
+                        block(vec![err_ident(ident(&other))]),
+                    ));
+                }
+                let dispatch = statement(match_expression(ident(&err), arms));
+                match_arm(
+                    tuple_struct_pattern("Err", bind_pattern(&err)),
+                    block(vec![dispatch]),
+                )
+            }
+        };
+        let body = statement(match_expression(ident(body_name), vec![ok_arm, err_value]));
+        Ok(called_closure(closure_returning(
+            result_ty.clone(),
+            vec![body],
+        )))
+    }
+
+    /// Lowers [`Statement::Select`] over channel arms: each arm's channel is
+    /// evaluated and bound once, in arm order, only when no earlier arm was
+    /// ready; the first ready arm runs and stops the select. A send arm checks
+    /// a bounded channel's vacancy before evaluating its payload, so a payload
+    /// side effect runs only when the arm is chosen; with no ready arm the
+    /// default runs, and with no default the select does nothing, as uast-eval
+    /// does.
+    fn lower_select(
+        &mut self,
+        arms: &[uast_semantic::SelectArm],
+        default_body: Option<&[Statement]>,
+    ) -> Result<S> {
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let done_name = format!("__uast_select_done_{id}");
+        let mut checks = vec![];
+        for (index, arm) in arms.iter().enumerate() {
+            let cty = self.type_of(&arm.channel)?;
+            let (element, capacity) = match cty {
+                ValueType::Aggregate(tid) | ValueType::Reference(tid) => {
+                    match self.definition(tid)? {
+                        TypeDefinition::Channel { element, capacity } => (*element, *capacity),
+                        _ => bail!("{cty:?} is not a Channel"),
+                    }
+                }
+                _ => bail!("{cty:?} is not a Channel"),
             };
-            let handler_closure = S::node(
-                "closure_expression",
-                vec![
-                    S::node("closure_parameters", vec![tok("|"), tok("|")]).at("parameters"),
-                    tok("->"),
-                    opt_ret_ty.at("return_type"),
-                    handler_body.at("body"),
-                ],
+            let channel_name = format!("__uast_select_channel_{id}_{index}");
+            let channel_decl = let_decl_typed(
+                &channel_name,
+                None,
+                shared_ref(self.expression(&arm.channel)?),
             );
-            let catch_handler = call(
-                scoped(&["std", "panic", "catch_unwind"]),
-                vec![call(
-                    scoped(&["std", "panic", "AssertUnwindSafe"]),
-                    vec![handler_closure],
-                )],
-            );
-            let match_outcome = S::node(
-                "match_expression",
+            let channel = ident(&channel_name);
+            let recv_name = format!("__uast_select_recv_{id}_{index}");
+            self.push_scope();
+            let binding_decl = if arm.send_value.is_none() {
+                if let Some(binding) = &arm.binding {
+                    self.scopes
+                        .last_mut()
+                        .context("scope")?
+                        .insert(binding.clone(), element);
+                    let rust = self.names.identifier(binding)?;
+                    Some(let_decl_typed(
+                        &rust,
+                        Some(self.ty(element)?),
+                        method(ident(&recv_name), "unwrap", vec![]),
+                    ))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let lowered = self.statements(&arm.body)?;
+            self.pop_scope();
+            let done = statement(S::node(
+                "assignment_expression",
                 vec![
-                    tok("match"),
-                    S::leaf("identifier", outcome_name.clone()).at("value"),
-                    S::node(
-                        "match_block",
-                        vec![
-                            tok("{"),
-                            S::node(
-                                "match_arm",
-                                vec![
-                                    S::node(
-                                        "match_pattern",
-                                        vec![S::node(
-                                            "tuple_struct_pattern",
-                                            vec![
-                                                S::leaf("identifier", "Ok").at("type"),
-                                                tok("("),
-                                                S::leaf("identifier", ok_name.clone()),
-                                                tok(")"),
-                                            ],
-                                        )],
-                                    )
-                                    .at("pattern"),
-                                    tok("=>"),
-                                    call(
-                                        S::leaf("identifier", "Ok"),
-                                        vec![S::leaf("identifier", ok_name)],
-                                    )
-                                    .at("value"),
-                                    tok(","),
-                                ],
-                            ),
-                            S::node(
-                                "match_arm",
-                                vec![
-                                    S::node(
-                                        "match_pattern",
-                                        vec![S::node(
-                                            "tuple_struct_pattern",
-                                            vec![
-                                                S::leaf("identifier", "Err").at("type"),
-                                                tok("("),
-                                                S::leaf("identifier", exc_name.clone()),
-                                                tok(")"),
-                                            ],
-                                        )],
-                                    )
-                                    .at("pattern"),
-                                    tok("=>"),
-                                    catch_handler.at("value"),
-                                    tok(","),
-                                ],
-                            ),
-                            tok("}"),
-                        ],
-                    )
-                    .at("body"),
-                ],
-            );
-            stmts.push(S::node(
-                "let_declaration",
-                vec![
-                    tok("let"),
-                    S::leaf("identifier", outcome_name.clone()).at("pattern"),
-                    tok(":"),
-                    result_ty.at("type"),
+                    ident(&done_name).at("left"),
                     tok("="),
-                    match_outcome.at("value"),
-                    tok(";"),
+                    S::node("boolean_literal", vec![tok("true")]).at("right"),
                 ],
             ));
-        }
-
-        // Step 3: Run `finally_body` unconditionally at the enclosing level.
-        if !finally_body.is_empty() {
-            stmts.extend(self.statements(finally_body)?);
-        }
-
-        // Step 4: Resume the pending return or unhandled exception.
-        let resume_return = if outer_in_try {
-            statement(S::node(
-                "return_expression",
+            let not_done = S::node(
+                "unary_expression",
+                vec![tok("!"), operand(ident(&done_name))],
+            );
+            let arm_block = if let Some(send_value) = &arm.send_value {
+                match capacity {
+                    None => {
+                        let send = method(
+                            tuple_field(channel, 0),
+                            "send",
+                            vec![self.expression(send_value)?],
+                        );
+                        let mut block_stmts =
+                            vec![statement(method(send, "unwrap_or", vec![unit_expr()]))];
+                        block_stmts.extend(lowered);
+                        block_stmts.push(done);
+                        block_stmts
+                    }
+                    Some(capacity) => {
+                        let room = if capacity == 0 {
+                            S::node("boolean_literal", vec![tok("true")])
+                        } else {
+                            binary_node(
+                                method(
+                                    tuple_field(channel.clone(), 2),
+                                    "load",
+                                    vec![ordering_node(uast_semantic::MemoryOrdering::SeqCst)],
+                                ),
+                                "<",
+                                integer(&capacity.to_string(), "usize"),
+                            )
+                        };
+                        let sent_name = format!("__uast_select_send_{id}_{index}");
+                        let sent = ident(&sent_name);
+                        let send = method(
+                            tuple_field(channel.clone(), 0),
+                            "try_send",
+                            vec![self.expression(send_value)?],
+                        );
+                        let mut sent_body = vec![statement(method(
+                            tuple_field(channel, 2),
+                            "fetch_add",
+                            vec![
+                                integer("1", "usize"),
+                                ordering_node(uast_semantic::MemoryOrdering::SeqCst),
+                            ],
+                        ))];
+                        sent_body.extend(lowered);
+                        sent_body.push(done);
+                        vec![statement(if_expr(
+                            room,
+                            block(vec![
+                                let_decl_typed(&sent_name, None, send),
+                                statement(if_expr(
+                                    method(sent, "is_ok", vec![]),
+                                    block(sent_body),
+                                    None,
+                                )),
+                            ]),
+                            None,
+                        ))]
+                    }
+                }
+            } else {
+                let received = method(tuple_field(channel.clone(), 1), "try_recv", vec![]);
+                let mut got = Vec::new();
+                if capacity.is_some() {
+                    got.push(statement(method(
+                        tuple_field(channel, 2),
+                        "fetch_sub",
+                        vec![
+                            integer("1", "usize"),
+                            ordering_node(uast_semantic::MemoryOrdering::SeqCst),
+                        ],
+                    )));
+                }
+                got.extend(binding_decl);
+                got.extend(lowered);
+                got.push(done);
                 vec![
-                    tok("return"),
-                    call(
-                        S::leaf("identifier", "Some"),
-                        vec![S::leaf("identifier", ret_name.clone())],
-                    ),
-                ],
-            ))
-        } else if self.current_return_type == ValueType::Unit {
-            statement(S::node("return_expression", vec![tok("return")]))
-        } else {
-            statement(S::node(
-                "return_expression",
-                vec![tok("return"), S::leaf("identifier", ret_name.clone())],
-            ))
-        };
-        let ok_some_pat = if !outer_in_try && self.current_return_type == ValueType::Unit {
-            tok("_")
-        } else {
-            S::leaf("identifier", ret_name)
-        };
-        stmts.push(statement(S::node(
-            "match_expression",
-            vec![
-                tok("match"),
-                S::leaf("identifier", outcome_name).at("value"),
-                S::node(
-                    "match_block",
-                    vec![
-                        tok("{"),
-                        S::node(
-                            "match_arm",
-                            vec![
-                                S::node(
-                                    "match_pattern",
-                                    vec![S::node(
-                                        "tuple_struct_pattern",
-                                        vec![
-                                            S::leaf("identifier", "Ok").at("type"),
-                                            tok("("),
-                                            S::node(
-                                                "tuple_struct_pattern",
-                                                vec![
-                                                    S::leaf("identifier", "Some").at("type"),
-                                                    tok("("),
-                                                    ok_some_pat,
-                                                    tok(")"),
-                                                ],
-                                            ),
-                                            tok(")"),
-                                        ],
-                                    )],
-                                )
-                                .at("pattern"),
-                                tok("=>"),
-                                block(vec![resume_return]).at("value"),
-                            ],
-                        ),
-                        S::node(
-                            "match_arm",
-                            vec![
-                                S::node(
-                                    "match_pattern",
-                                    vec![S::node(
-                                        "tuple_struct_pattern",
-                                        vec![
-                                            S::leaf("identifier", "Ok").at("type"),
-                                            tok("("),
-                                            S::leaf("identifier", "None"),
-                                            tok(")"),
-                                        ],
-                                    )],
-                                )
-                                .at("pattern"),
-                                tok("=>"),
-                                block(vec![]).at("value"),
-                            ],
-                        ),
-                        S::node(
-                            "match_arm",
-                            vec![
-                                S::node(
-                                    "match_pattern",
-                                    vec![S::node(
-                                        "tuple_struct_pattern",
-                                        vec![
-                                            S::leaf("identifier", "Err").at("type"),
-                                            tok("("),
-                                            S::leaf("identifier", exc_name.clone()),
-                                            tok(")"),
-                                        ],
-                                    )],
-                                )
-                                .at("pattern"),
-                                tok("=>"),
-                                block(vec![statement(call(
-                                    scoped(&["std", "panic", "resume_unwind"]),
-                                    vec![S::leaf("identifier", exc_name)],
-                                ))])
-                                .at("value"),
-                            ],
-                        ),
-                        tok("}"),
-                    ],
-                )
-                .at("body"),
-            ],
-        )));
-
-        Ok(statement(block(stmts)))
+                    let_decl_typed(&recv_name, None, received),
+                    statement(if_expr(
+                        method(ident(&recv_name), "is_ok", vec![]),
+                        block(got),
+                        None,
+                    )),
+                ]
+            };
+            let mut guarded = vec![channel_decl];
+            guarded.extend(arm_block);
+            checks.push(statement(if_expr(not_done, block(guarded), None)));
+        }
+        let mut statements = vec![let_decl_typed(
+            &done_name,
+            None,
+            S::node("boolean_literal", vec![tok("false")]),
+        )];
+        statements.extend(checks);
+        if let Some(default) = default_body {
+            let body = self.statements(default)?;
+            let not_done = S::node(
+                "unary_expression",
+                vec![tok("!"), operand(ident(&done_name))],
+            );
+            statements.push(statement(if_expr(not_done, block(body), None)));
+        }
+        Ok(statement(block(statements)))
     }
 
     /// Lowers a volatile store preserving explicit [`ByteOrder`] on multi-byte
@@ -3190,6 +3719,19 @@ impl<'a> Lowerer<'a> {
                 ))))
             }
             _ => {
+                if matches!(ord, ByteOrder::Big) {
+                    match ty {
+                        ValueType::Vector { .. } => {
+                            bail!("a vector stored in big-endian order has no Rust form here")
+                        }
+                        ValueType::Aggregate(_) => {
+                            bail!(
+                                "a record or array stored in big-endian order has no Rust form here"
+                            )
+                        }
+                        _ => {}
+                    }
+                }
                 let target = super::aggregates::cast_pointer(address, self.ty(ty)?);
                 Ok(statement(unsafe_block(call(
                     scoped(&["std", "ptr", "write_volatile"]),
@@ -3252,6 +3794,19 @@ impl<'a> Lowerer<'a> {
                 Ok(call(scoped(&["f64", "from_bits"]), vec![ordered]))
             }
             _ => {
+                if matches!(ord, ByteOrder::Big) {
+                    match ty {
+                        ValueType::Vector { .. } => {
+                            bail!("a vector loaded in big-endian order has no Rust form here")
+                        }
+                        ValueType::Aggregate(_) => {
+                            bail!(
+                                "a record or array loaded in big-endian order has no Rust form here"
+                            )
+                        }
+                        _ => {}
+                    }
+                }
                 let target = super::aggregates::cast_pointer(address, self.ty(ty)?);
                 Ok(unsafe_block(call(
                     scoped(&["std", "ptr", "read_volatile"]),
@@ -3263,7 +3818,7 @@ impl<'a> Lowerer<'a> {
 
     /// Whether executing `stmts` may raise an exception (`TypedRaise`, `Raise`,
     /// an indirect call, or a transitive call to a function that may raise).
-    fn may_raise(&self, stmts: &[Statement]) -> bool {
+    pub(crate) fn may_raise(&self, stmts: &[Statement]) -> bool {
         fn expr_may_raise(e: &Expression, raising_fns: &HashSet<&str>) -> bool {
             match &e.kind {
                 K::Call {
@@ -3460,62 +4015,9 @@ impl<'a> Lowerer<'a> {
     }
 }
 
-fn string_literal_node(s: &str) -> S {
-    S::node(
-        "string_literal",
-        vec![tok("\""), S::leaf("string_content", s), tok("\"")],
-    )
-}
-
-fn encode_value_type(ty: ValueType) -> String {
-    match ty {
-        ValueType::Integer => "int".into(),
-        ValueType::Float => "f64".into(),
-        ValueType::Float32 => "f32".into(),
-        ValueType::Boolean => "bool".into(),
-        ValueType::String => "str".into(),
-        ValueType::Bytes => "bytes".into(),
-        ValueType::Unit => "unit".into(),
-        ValueType::Fixed { bits, signedness } => format!(
-            "fixed:{}:{}",
-            if signedness == Signedness::Signed {
-                's'
-            } else {
-                'u'
-            },
-            bits
-        ),
-        ValueType::Vector {
-            lanes,
-            bits,
-            signedness,
-        } => format!(
-            "vec:{lanes}:{}:{}",
-            if signedness == Signedness::Signed {
-                's'
-            } else {
-                'u'
-            },
-            bits
-        ),
-        ValueType::Pointer => "ptr".into(),
-        ValueType::Aggregate(id) => format!("agg:{}", id.0),
-        ValueType::Reference(id) => format!("ref:{}", id.0),
-        ValueType::Dynamic => "dyn".into(),
-        ValueType::Char => "char".into(),
-        ValueType::Never => "never".into(),
-        ValueType::Float16 => "f16".into(),
-        ValueType::Float128 => "f128".into(),
-        ValueType::Decimal { precision, scale } => format!("dec:{precision}:{scale}"),
-        ValueType::Complex { format } => format!("cplx:{format:?}"),
-        ValueType::FloatVector { lanes, format } => format!("fvec:{lanes}:{format:?}"),
-        ValueType::TypeParam(idx) => format!("tparam:{idx}"),
-    }
-}
-
 /// Whether `stmts` contains a `Break` or `Continue` targeting a loop outside
 /// `stmts` (or a `Return` when `forbid_return` is true).
-fn has_unenclosed_control_flow(stmts: &[Statement], forbid_return: bool) -> bool {
+pub(crate) fn has_unenclosed_control_flow(stmts: &[Statement], forbid_return: bool) -> bool {
     fn walk(
         stmts: &[Statement],
         loop_labels: &mut Vec<Option<String>>,
@@ -3593,7 +4095,7 @@ fn has_unenclosed_control_flow(stmts: &[Statement], forbid_return: bool) -> bool
 
 /// Collects outer variable names read and mutated by `stmts` (excluding bindings
 /// introduced inside `stmts` itself).
-fn collect_block_rw(
+pub(crate) fn collect_block_rw(
     program: &Program,
     stmts: &[Statement],
     locals: &mut HashSet<String>,
@@ -4113,4 +4615,809 @@ fn outliving(ty: &mut S) -> bool {
         return true;
     }
     ty.children.iter_mut().any(outliving)
+}
+
+pub(crate) fn unit_type() -> S {
+    S::node("unit_type", vec![tok("("), tok(")")])
+}
+
+pub(crate) fn unit_expr() -> S {
+    S::node("unit_expression", vec![tok("("), tok(")")])
+}
+
+pub(crate) fn option_type(inner: S) -> S {
+    S::node(
+        "generic_type",
+        vec![
+            S::leaf("type_identifier", "Option").at("type"),
+            S::node("type_arguments", vec![tok("<"), inner, tok(">")]).at("type_arguments"),
+        ],
+    )
+}
+
+pub(crate) fn result_type(returned: S, error: S) -> S {
+    S::node(
+        "generic_type",
+        vec![
+            S::leaf("type_identifier", "Result").at("type"),
+            S::node(
+                "type_arguments",
+                vec![tok("<"), returned, tok(","), error, tok(">")],
+            )
+            .at("type_arguments"),
+        ],
+    )
+}
+
+pub(crate) fn ident(name: &str) -> S {
+    S::leaf("identifier", name.to_string())
+}
+
+pub(crate) fn ok_none() -> S {
+    call(ident("Ok"), vec![ident("None")])
+}
+
+pub(crate) fn ok_ident(value: S) -> S {
+    call(ident("Ok"), vec![value])
+}
+
+pub(crate) fn err_ident(value: S) -> S {
+    call(ident("Err"), vec![value])
+}
+
+pub(crate) fn bind_pattern(name: &str) -> S {
+    S::leaf("identifier", name.to_string())
+}
+
+pub(crate) fn tuple_struct_pattern(name: &str, inner: S) -> S {
+    S::node(
+        "tuple_struct_pattern",
+        vec![
+            S::leaf("identifier", name).at("type"),
+            tok("("),
+            inner,
+            tok(")"),
+        ],
+    )
+}
+
+pub(crate) fn match_arm(pattern: S, value: S) -> S {
+    S::node(
+        "match_arm",
+        vec![
+            S::node("match_pattern", vec![pattern]).at("pattern"),
+            tok("=>"),
+            value.at("value"),
+        ],
+    )
+}
+
+pub(crate) fn match_expression(value: S, arms: Vec<S>) -> S {
+    let mut body = vec![tok("{")];
+    body.extend(arms);
+    body.push(tok("}"));
+    S::node(
+        "match_expression",
+        vec![
+            tok("match"),
+            value.at("value"),
+            S::node("match_block", body).at("body"),
+        ],
+    )
+}
+
+pub(crate) fn let_decl_typed(name: &str, ty: Option<S>, value: S) -> S {
+    let mut children = vec![
+        tok("let"),
+        S::leaf("mutable_specifier", "mut"),
+        S::leaf("identifier", name.to_string()).at("pattern"),
+    ];
+    if let Some(ty) = ty {
+        children.push(tok(":"));
+        children.push(ty.at("type"));
+    }
+    children.push(tok("="));
+    children.push(value.at("value"));
+    children.push(tok(";"));
+    S::node("let_declaration", children)
+}
+
+pub(crate) fn closure_returning(returned: S, body: Vec<S>) -> S {
+    S::node(
+        "closure_expression",
+        vec![
+            S::node("closure_parameters", vec![tok("|"), tok("|")]).at("parameters"),
+            tok("->"),
+            returned.at("return_type"),
+            block(body).at("body"),
+        ],
+    )
+}
+
+pub(crate) fn called_closure(closure: S) -> S {
+    call(paren(closure), vec![])
+}
+
+pub(crate) fn try_expression(value: S) -> S {
+    S::node("try_expression", vec![value, tok("?")])
+}
+
+fn shared_ref(value: S) -> S {
+    S::node(
+        "reference_expression",
+        vec![tok("&"), operand(value).at("value")],
+    )
+}
+
+pub(crate) fn tuple_field(receiver: S, index: usize) -> S {
+    S::node(
+        "field_expression",
+        vec![
+            operand(receiver).at("value"),
+            tok("."),
+            S::leaf("integer_literal", index.to_string()).at("field"),
+        ],
+    )
+}
+
+pub(crate) fn generic_method_call(receiver: S, method_name: &str, ty_arg: S) -> S {
+    S::node(
+        "call_expression",
+        vec![
+            S::node(
+                "generic_function",
+                vec![
+                    S::node(
+                        "field_expression",
+                        vec![
+                            operand(receiver).at("value"),
+                            tok("."),
+                            S::leaf("field_identifier", method_name).at("field"),
+                        ],
+                    )
+                    .at("function"),
+                    tok("::"),
+                    S::node("type_arguments", vec![tok("<"), ty_arg, tok(">")])
+                        .at("type_arguments"),
+                ],
+            )
+            .at("function"),
+            arguments(vec![]),
+        ],
+    )
+}
+
+pub(crate) fn if_expr(condition: S, then_block: S, else_block: Option<S>) -> S {
+    let mut children = vec![
+        tok("if"),
+        condition.at("condition"),
+        then_block.at("consequence"),
+    ];
+    if let Some(else_block) = else_block {
+        children.push(S::node("else_clause", vec![tok("else"), else_block]).at("alternative"));
+    }
+    S::node("if_expression", children)
+}
+
+pub(crate) fn is_copy_type(ty: ValueType) -> bool {
+    matches!(
+        ty,
+        ValueType::Fixed { .. }
+            | ValueType::Boolean
+            | ValueType::Float
+            | ValueType::Float32
+            | ValueType::Char
+            | ValueType::Pointer
+            | ValueType::Unit
+            | ValueType::Never
+    )
+}
+
+pub(crate) fn contains_typed(body: &[Statement]) -> bool {
+    fn walk(stmts: &[Statement]) -> bool {
+        for statement in stmts {
+            let found = match statement {
+                Statement::TypedTry { .. } | Statement::TypedRaise { .. } => true,
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => walk(then_body) || walk(else_body),
+                Statement::While { body, .. }
+                | Statement::ForEach { body, .. }
+                | Statement::Defer { body } => walk(body),
+                Statement::Match { arms, .. } => arms.iter().any(|a| walk(&a.body)),
+                Statement::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    walk(body)
+                        || handlers.iter().any(|h| walk(&h.body))
+                        || walk(else_body)
+                        || walk(finally_body)
+                }
+                Statement::Select { arms, default_body } => {
+                    arms.iter().any(|a| walk(&a.body)) || default_body.as_deref().is_some_and(walk)
+                }
+                _ => false,
+            };
+            if found {
+                return true;
+            }
+        }
+        false
+    }
+    walk(body)
+}
+
+fn promoted_locals(
+    program: &Program,
+    f: &Function,
+    thread_managed: &HashSet<TypeId>,
+) -> HashSet<String> {
+    fn candidates(
+        program: &Program,
+        stmts: &[Statement],
+        thread_managed: &HashSet<TypeId>,
+        out: &mut HashSet<String>,
+    ) {
+        for statement in stmts {
+            match statement {
+                Statement::Let {
+                    name,
+                    value_type: Some(ty),
+                    value,
+                    ..
+                } => {
+                    if let ValueType::Reference(id) = ty
+                        && matches!(
+                            program.definition(*id),
+                            Some(TypeDefinition::Access {
+                                hold: uast_semantic::Hold::Managed,
+                                ..
+                            })
+                        )
+                        && !thread_managed.contains(id)
+                        && matches!(value.kind, K::Share { .. })
+                    {
+                        out.insert(name.clone());
+                    }
+                }
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    candidates(program, then_body, thread_managed, out);
+                    candidates(program, else_body, thread_managed, out);
+                }
+                Statement::While { body, .. }
+                | Statement::ForEach { body, .. }
+                | Statement::Defer { body } => candidates(program, body, thread_managed, out),
+                Statement::Match { arms, .. } => {
+                    for arm in arms {
+                        candidates(program, &arm.body, thread_managed, out);
+                    }
+                }
+                Statement::TypedTry {
+                    body,
+                    handlers,
+                    finally_body,
+                } => {
+                    candidates(program, body, thread_managed, out);
+                    for handler in handlers {
+                        candidates(program, &handler.body, thread_managed, out);
+                    }
+                    candidates(program, finally_body, thread_managed, out);
+                }
+                Statement::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    candidates(program, body, thread_managed, out);
+                    for handler in handlers {
+                        candidates(program, &handler.body, thread_managed, out);
+                    }
+                    candidates(program, else_body, thread_managed, out);
+                    candidates(program, finally_body, thread_managed, out);
+                }
+                Statement::Select { arms, default_body } => {
+                    for arm in arms {
+                        candidates(program, &arm.body, thread_managed, out);
+                    }
+                    if let Some(default) = default_body {
+                        candidates(program, default, thread_managed, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn statement_escapes(
+        stmts: &[Statement],
+        candidates: &HashSet<String>,
+        escaped: &mut HashSet<String>,
+    ) {
+        for statement in stmts {
+            match statement {
+                Statement::Assign { name, .. } => {
+                    if candidates.contains(name) {
+                        escaped.insert(name.clone());
+                    }
+                }
+                Statement::Set { place, .. } => {
+                    if candidates.contains(&place.root)
+                        && !matches!(place.path.first(), Some(uast_semantic::Projection::Target))
+                    {
+                        escaped.insert(place.root.clone());
+                    }
+                }
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    statement_escapes(then_body, candidates, escaped);
+                    statement_escapes(else_body, candidates, escaped);
+                }
+                Statement::While { body, .. }
+                | Statement::ForEach { body, .. }
+                | Statement::Defer { body } => statement_escapes(body, candidates, escaped),
+                Statement::Match { arms, .. } => {
+                    for arm in arms {
+                        statement_escapes(&arm.body, candidates, escaped);
+                    }
+                }
+                Statement::TypedTry {
+                    body,
+                    handlers,
+                    finally_body,
+                } => {
+                    statement_escapes(body, candidates, escaped);
+                    for handler in handlers {
+                        statement_escapes(&handler.body, candidates, escaped);
+                    }
+                    statement_escapes(finally_body, candidates, escaped);
+                }
+                Statement::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    statement_escapes(body, candidates, escaped);
+                    for handler in handlers {
+                        statement_escapes(&handler.body, candidates, escaped);
+                    }
+                    statement_escapes(else_body, candidates, escaped);
+                    statement_escapes(finally_body, candidates, escaped);
+                }
+                Statement::Select { arms, default_body } => {
+                    for arm in arms {
+                        statement_escapes(&arm.body, candidates, escaped);
+                    }
+                    if let Some(default) = default_body {
+                        statement_escapes(default, candidates, escaped);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut candidates_set = HashSet::new();
+    candidates(program, &f.body, thread_managed, &mut candidates_set);
+    if candidates_set.is_empty() {
+        return candidates_set;
+    }
+    let mut allowed = HashSet::new();
+    let mut escaped = HashSet::new();
+    super::addressed::each_expression(&f.body, &mut |e| {
+        if let K::Target { reference } = &e.kind
+            && let K::Name(n) = &reference.kind
+            && candidates_set.contains(n)
+        {
+            allowed.insert(reference.as_ref() as *const Expression as usize);
+        }
+        if let K::Closure { captures, .. } = &e.kind {
+            for capture in captures {
+                if candidates_set.contains(&capture.name) {
+                    escaped.insert(capture.name.clone());
+                }
+            }
+        }
+        match &e.kind {
+            K::Address(place)
+            | K::Borrow { place, .. }
+            | K::Move { place }
+            | K::Measure { place, .. }
+            | K::Count { place, .. }
+            | K::Duplicate { place, .. }
+            | K::Resize { place, .. }
+                if candidates_set.contains(&place.root) =>
+            {
+                escaped.insert(place.root.clone());
+            }
+            _ => {}
+        }
+        if let K::Name(n) = &e.kind
+            && candidates_set.contains(n)
+            && !allowed.contains(&(e as *const Expression as usize))
+        {
+            escaped.insert(n.clone());
+        }
+    });
+    statement_escapes(&f.body, &candidates_set, &mut escaped);
+    candidates_set.difference(&escaped).cloned().collect()
+}
+
+fn for_each_program_expression(program: &Program, visit: &mut dyn FnMut(&Expression)) {
+    super::addressed::each_expression(&program.body, visit);
+    for f in &program.functions {
+        for p in &f.parameters {
+            if let Some(default) = &p.default {
+                super::addressed::each_inside(default, visit);
+            }
+        }
+        super::addressed::each_expression(&f.body, visit);
+    }
+    for g in &program.globals {
+        super::addressed::each_inside(&g.value, visit);
+    }
+}
+
+pub(crate) fn uses_runtime_type(program: &Program) -> bool {
+    let mut used = false;
+    for_each_program_expression(program, &mut |e| {
+        if matches!(e.kind, K::IsInstance { .. } | K::Downcast { .. }) {
+            used = true;
+        }
+    });
+    used
+}
+
+pub(crate) fn global_written(program: &Program, names: &HashSet<String>) -> HashSet<String> {
+    fn statements(stmts: &[Statement], names: &HashSet<String>, out: &mut HashSet<String>) {
+        for statement in stmts {
+            match statement {
+                Statement::Assign { name, .. } => {
+                    if names.contains(name) {
+                        out.insert(name.clone());
+                    }
+                }
+                Statement::Set { place, .. } => {
+                    if names.contains(&place.root) {
+                        out.insert(place.root.clone());
+                    }
+                }
+                Statement::Push { list, .. }
+                | Statement::Remove {
+                    container: list, ..
+                } => {
+                    if let K::Name(name) = &list.kind
+                        && names.contains(name)
+                    {
+                        out.insert(name.clone());
+                    }
+                }
+                Statement::MapInsert { map, .. } | Statement::SetInsert { set: map, .. } => {
+                    if let K::Name(name) = &map.kind
+                        && names.contains(name)
+                    {
+                        out.insert(name.clone());
+                    }
+                }
+                Statement::ContainerRemove { container, .. } => {
+                    if let K::Name(name) = &container.kind
+                        && names.contains(name)
+                    {
+                        out.insert(name.clone());
+                    }
+                }
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    statements(then_body, names, out);
+                    statements(else_body, names, out);
+                }
+                Statement::While { body, .. }
+                | Statement::ForEach { body, .. }
+                | Statement::Defer { body } => statements(body, names, out),
+                Statement::Match { arms, .. } => {
+                    for arm in arms {
+                        statements(&arm.body, names, out);
+                    }
+                }
+                Statement::TypedTry {
+                    body,
+                    handlers,
+                    finally_body,
+                } => {
+                    statements(body, names, out);
+                    for handler in handlers {
+                        statements(&handler.body, names, out);
+                    }
+                    statements(finally_body, names, out);
+                }
+                Statement::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    statements(body, names, out);
+                    for handler in handlers {
+                        statements(&handler.body, names, out);
+                    }
+                    statements(else_body, names, out);
+                    statements(finally_body, names, out);
+                }
+                Statement::Select { arms, default_body } => {
+                    for arm in arms {
+                        statements(&arm.body, names, out);
+                    }
+                    if let Some(default) = default_body {
+                        statements(default, names, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut written = HashSet::new();
+    for_each_program_expression(program, &mut |e| match &e.kind {
+        K::Address(place)
+        | K::Borrow { place, .. }
+        | K::Move { place }
+        | K::Resize { place, .. }
+            if names.contains(&place.root) =>
+        {
+            written.insert(place.root.clone());
+        }
+        _ => {}
+    });
+    statements(&program.body, names, &mut written);
+    for f in &program.functions {
+        statements(&f.body, names, &mut written);
+    }
+    written
+}
+
+fn value_types_in_expression(e: &Expression) -> Vec<ValueType> {
+    let mut out = vec![];
+    match &e.kind {
+        K::Convert { to, .. } => out.push(*to),
+        K::Load { value_type, .. }
+        | K::VolatileLoad { value_type, .. }
+        | K::Variant { value_type, .. }
+        | K::Some { value_type, .. }
+        | K::None { value_type }
+        | K::Closure { value_type, .. }
+        | K::Share { value_type, .. }
+        | K::Downgrade { value_type, .. }
+        | K::Upgrade { value_type, .. }
+        | K::CellNew { value_type, .. }
+        | K::Atomic { value_type, .. }
+        | K::ChannelNew { value_type }
+        | K::TypedTuple { value_type, .. }
+        | K::TypedMap { value_type, .. }
+        | K::SetLiteral { value_type, .. }
+        | K::ContainerLen { value_type, .. }
+        | K::Length { value_type, .. }
+        | K::Record { value_type, .. }
+        | K::Array { value_type, .. }
+        | K::Text { value_type, .. }
+        | K::Measure { value_type, .. }
+        | K::Count { value_type, .. }
+        | K::Duplicate { value_type, .. }
+        | K::Borrow { value_type, .. }
+        | K::Own { value_type, .. }
+        | K::Repeat { value_type, .. }
+        | K::Zero(value_type) => out.push(*value_type),
+        K::Downcast { result_type, .. }
+        | K::Spawn { result_type, .. }
+        | K::Receive { result_type, .. }
+        | K::MapGet { result_type, .. } => out.push(*result_type),
+        K::CheckedBinary { result_type, .. } | K::CheckedUnary { result_type, .. } => {
+            if let Some(ty) = result_type {
+                out.push(*ty);
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn collect_managed_in_type(
+    program: &Program,
+    ty: ValueType,
+    out: &mut HashSet<TypeId>,
+    visited: &mut HashSet<TypeId>,
+) {
+    let id = match ty {
+        ValueType::Aggregate(id) | ValueType::Reference(id) => id,
+        _ => return,
+    };
+    if !visited.insert(id) {
+        return;
+    }
+    let Some(definition) = program.definition(id) else {
+        return;
+    };
+    match definition {
+        TypeDefinition::Access { target, hold, .. } => {
+            if matches!(hold, uast_semantic::Hold::Managed) {
+                out.insert(id);
+            }
+            collect_managed_in_type(program, *target, out, visited);
+        }
+        TypeDefinition::Record { fields, .. } | TypeDefinition::Object { fields, .. } => {
+            for field in fields {
+                collect_managed_in_type(program, field.value_type, out, visited);
+            }
+        }
+        TypeDefinition::Enum { variants, .. } => {
+            for variant in variants {
+                for field in &variant.fields {
+                    collect_managed_in_type(program, field.value_type, out, visited);
+                }
+            }
+        }
+        TypeDefinition::Array { element, .. }
+        | TypeDefinition::List { element }
+        | TypeDefinition::Run { element, .. }
+        | TypeDefinition::Optional { value: element }
+        | TypeDefinition::Set { element, .. }
+        | TypeDefinition::Cell { inner: element, .. }
+        | TypeDefinition::Future { output: element }
+        | TypeDefinition::Channel { element, .. } => {
+            collect_managed_in_type(program, *element, out, visited);
+        }
+        TypeDefinition::Mapping { key, value, .. } => {
+            collect_managed_in_type(program, *key, out, visited);
+            collect_managed_in_type(program, *value, out, visited);
+        }
+        TypeDefinition::Tuple { elements } => {
+            for element in elements {
+                collect_managed_in_type(program, *element, out, visited);
+            }
+        }
+        TypeDefinition::Function {
+            parameters,
+            return_type,
+            ..
+        } => {
+            for parameter in parameters {
+                collect_managed_in_type(program, *parameter, out, visited);
+            }
+            collect_managed_in_type(program, *return_type, out, visited);
+        }
+        TypeDefinition::Generator { yielded, returned } => {
+            collect_managed_in_type(program, *yielded, out, visited);
+            collect_managed_in_type(program, *returned, out, visited);
+        }
+        TypeDefinition::ThreadHandle { result } => {
+            collect_managed_in_type(program, *result, out, visited);
+        }
+        TypeDefinition::GenericInstance { arguments, .. } => {
+            for argument in arguments {
+                collect_managed_in_type(program, *argument, out, visited);
+            }
+        }
+        TypeDefinition::Interface { methods, .. } => {
+            for method in methods {
+                for parameter in &method.parameters {
+                    collect_managed_in_type(program, parameter.value_type, out, visited);
+                }
+                collect_managed_in_type(program, method.return_type, out, visited);
+            }
+        }
+    }
+}
+
+pub(crate) fn thread_managed_types(program: &Program) -> HashSet<TypeId> {
+    let mut types = vec![];
+    for_each_program_expression(program, &mut |e| match &e.kind {
+        K::Spawn {
+            callee,
+            arguments,
+            result_type,
+        } => {
+            types.push(*result_type);
+            super::addressed::each_inside(callee, &mut |inner| {
+                types.extend(value_types_in_expression(inner));
+            });
+            if let K::Closure {
+                function,
+                value_type,
+                ..
+            } = &callee.kind
+            {
+                types.push(*value_type);
+                if let Some(f) = program.functions.iter().find(|f| &f.name == function) {
+                    for parameter in &f.parameters {
+                        types.push(parameter.value_type);
+                    }
+                    types.push(f.return_type);
+                    super::addressed::each_expression(&f.body, &mut |inner| {
+                        types.extend(value_types_in_expression(inner));
+                    });
+                }
+            }
+            for argument in arguments {
+                super::addressed::each_inside(argument, &mut |inner| {
+                    types.extend(value_types_in_expression(inner));
+                });
+            }
+        }
+        K::ChannelNew { value_type } => {
+            types.push(*value_type);
+        }
+        _ => {}
+    });
+    let mut out = HashSet::new();
+    let mut visited = HashSet::new();
+    for ty in types {
+        collect_managed_in_type(program, ty, &mut out, &mut visited);
+    }
+    out
+}
+
+fn exception_variant_expr(variant: &str, value: S) -> S {
+    S::node(
+        "struct_expression",
+        vec![
+            scoped_type(&["__UastException", variant]).at("name"),
+            S::node(
+                "field_initializer_list",
+                vec![
+                    tok("{"),
+                    S::node(
+                        "field_initializer",
+                        vec![
+                            S::leaf("field_identifier", "value").at("field"),
+                            tok(":"),
+                            value.at("value"),
+                        ],
+                    ),
+                    tok("}"),
+                ],
+            )
+            .at("body"),
+        ],
+    )
+}
+
+fn exception_variant_pattern(variant: &str, binding: S) -> S {
+    let children = vec![
+        scoped_type(&["__UastException", variant]).at("type"),
+        tok("{"),
+        S::node(
+            "field_pattern",
+            vec![
+                S::leaf("field_identifier", "value").at("name"),
+                tok(":"),
+                binding.at("pattern"),
+            ],
+        ),
+        tok("}"),
+    ];
+    S::node("struct_pattern", children)
+}
+
+pub(crate) fn calls_any(body: &[Statement], names: &HashSet<String>) -> bool {
+    let mut found = false;
+    super::addressed::each_expression(body, &mut |e| {
+        if let K::Call { function, .. } = &e.kind
+            && names.contains(function)
+        {
+            found = true;
+        }
+    });
+    found
 }
