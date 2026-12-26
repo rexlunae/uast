@@ -729,10 +729,28 @@ impl Lowerer<'_> {
                         .at("type_arguments"),
                     ],
                 );
-                S::node(
-                    "tuple_type",
-                    vec![tok("("), sender, tok(","), receiver, tok(")")],
-                )
+                let mut fields = vec![tok("("), sender, tok(","), receiver];
+                if capacity.is_some() {
+                    let counter = S::node(
+                        "generic_type",
+                        vec![
+                            scoped_type(&["std", "sync", "Arc"]).at("type"),
+                            S::node(
+                                "type_arguments",
+                                vec![
+                                    tok("<"),
+                                    scoped_type(&["std", "sync", "atomic", "AtomicUsize"]),
+                                    tok(">"),
+                                ],
+                            )
+                            .at("type_arguments"),
+                        ],
+                    );
+                    fields.push(tok(","));
+                    fields.push(counter);
+                }
+                fields.push(tok(")"));
+                S::node("tuple_type", fields)
             }
             TypeDefinition::ThreadHandle { result } => S::node(
                 "generic_type",

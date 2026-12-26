@@ -2095,10 +2095,14 @@ impl<'a> Lowerer<'a> {
             }
             K::CallValue { callee, arguments } => {
                 if let Some(target) = self.generator_callable_callee(callee)? {
-                    // Evaluate the arguments before borrowing the callable
-                    // field, so an argument that invokes the same callback
-                    // does not overlap the callable's borrow.
-                    let mut prelude = Vec::with_capacity(arguments.len());
+                    // Read or bind the callee before evaluating the arguments,
+                    // as uast-eval does: an argument may overwrite the callable
+                    // field through a pointer, and the call still uses the
+                    // value the field held before the argument ran.
+                    let id = self.try_counter.get();
+                    self.try_counter.set(id + 1);
+                    let callee_name = format!("__uast_call_callee_{id}");
+                    let mut prelude = vec![let_decl_typed(&callee_name, None, target)];
                     let mut args = Vec::with_capacity(arguments.len());
                     for argument in arguments {
                         let id = self.try_counter.get();
@@ -2108,13 +2112,9 @@ impl<'a> Lowerer<'a> {
                         prelude.push(let_decl_typed(&name, None, value));
                         args.push(ident(&name));
                     }
-                    let invocation = call(target, args);
-                    if prelude.is_empty() {
-                        invocation
-                    } else {
-                        prelude.push(invocation);
-                        block(prelude)
-                    }
+                    let invocation = call(ident(&callee_name), args);
+                    prelude.push(invocation);
+                    block(prelude)
                 } else {
                     let target = operand(self.expression(callee)?);
                     let args = arguments
@@ -2574,7 +2574,20 @@ impl<'a> Lowerer<'a> {
         Ok(unsafe_block(result))
     }
 
-    /// `std::sync::mpsc::channel::<T>()` (or `sync_channel(n)`).
+    /// The capacity `Option` of a channel value's type.
+    fn channel_capacity(&self, channel: &Expression) -> Result<Option<u64>> {
+        let ty = self.type_of(channel)?;
+        match ty {
+            ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                TypeDefinition::Channel { capacity, .. } => Ok(*capacity),
+                _ => bail!("{ty:?} is not a Channel"),
+            },
+            _ => bail!("{ty:?} is not a Channel"),
+        }
+    }
+
+    /// `std::sync::mpsc::channel::<T>()` (or `sync_channel(n)` with an
+    /// occupancy counter as the tuple's third field).
     fn lower_channel_new(&self, value_type: ValueType) -> Result<S> {
         let (element, capacity) = match value_type {
             ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
@@ -2602,37 +2615,144 @@ impl<'a> Lowerer<'a> {
                 .at("type_arguments"),
             ],
         );
-        Ok(S::node(
+        let create = S::node(
             "call_expression",
             vec![function.at("function"), arguments(args)],
-        ))
+        );
+        if capacity.is_none() {
+            return Ok(create);
+        }
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let sender_name = format!("__uast_channel_sender_{id}");
+        let receiver_name = format!("__uast_channel_receiver_{id}");
+        let pattern = S::node(
+            "tuple_pattern",
+            vec![
+                tok("("),
+                S::leaf("identifier", sender_name.clone()),
+                tok(","),
+                S::leaf("identifier", receiver_name.clone()),
+                tok(")"),
+            ],
+        );
+        let binding = S::node(
+            "let_declaration",
+            vec![
+                tok("let"),
+                pattern.at("pattern"),
+                tok("="),
+                create.at("value"),
+                tok(";"),
+            ],
+        );
+        let counter = call(
+            scoped(&["std", "sync", "Arc", "new"]),
+            vec![call(
+                scoped(&["std", "sync", "atomic", "AtomicUsize", "new"]),
+                vec![integer("0", "usize")],
+            )],
+        );
+        let tuple = S::node(
+            "tuple_expression",
+            vec![
+                tok("("),
+                ident(&sender_name),
+                tok(","),
+                ident(&receiver_name),
+                tok(","),
+                counter,
+                tok(")"),
+            ],
+        );
+        Ok(block(vec![binding, tuple]))
     }
 
-    /// `channel.0.send(value).unwrap_or(())`.
+    /// `channel.0.send(value).unwrap_or(())`, tracking a bounded channel's
+    /// occupancy after a successful send.
     fn lower_send(&self, channel: &Expression, value: &Expression) -> Result<S> {
-        let channel = self.expression(channel)?;
-        let value = self.expression(value)?;
-        Ok(method(
-            method(tuple_field(channel, 0), "send", vec![value]),
-            "unwrap_or",
-            vec![unit_expr()],
-        ))
+        let capacity = self.channel_capacity(channel)?;
+        let channel_expr = self.expression(channel)?;
+        let value_expr = self.expression(value)?;
+        if capacity.is_none() {
+            return Ok(method(
+                method(tuple_field(channel_expr, 0), "send", vec![value_expr]),
+                "unwrap_or",
+                vec![unit_expr()],
+            ));
+        }
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let channel_name = format!("__uast_send_channel_{id}");
+        let channel_ident = ident(&channel_name);
+        let sent = method(
+            tuple_field(channel_ident.clone(), 0),
+            "send",
+            vec![value_expr],
+        );
+        let recorded = block(vec![statement(method(
+            tuple_field(channel_ident, 2),
+            "fetch_add",
+            vec![
+                integer("1", "usize"),
+                ordering_node(uast_semantic::MemoryOrdering::SeqCst),
+            ],
+        ))]);
+        let track = statement(if_expr(method(sent, "is_ok", vec![]), recorded, None));
+        Ok(block(vec![
+            let_decl_typed(&channel_name, None, shared_ref(channel_expr)),
+            track,
+        ]))
     }
 
     /// `channel.1.recv().unwrap()` or `.ok()` for an optional result.
     fn lower_receive(&self, channel: &Expression, result_type: ValueType) -> Result<S> {
-        let channel = self.expression(channel)?;
-        let receive = method(tuple_field(channel, 1), "recv", vec![]);
+        let capacity = self.channel_capacity(channel)?;
+        let channel_expr = self.expression(channel)?;
         let optional = matches!(
             result_type,
             ValueType::Aggregate(id) | ValueType::Reference(id)
                 if matches!(self.definition(id)?, TypeDefinition::Optional { .. })
         );
-        Ok(if optional {
-            method(receive, "ok", vec![])
+        if capacity.is_none() {
+            let receive = method(tuple_field(channel_expr, 1), "recv", vec![]);
+            return Ok(if optional {
+                method(receive, "ok", vec![])
+            } else {
+                method(receive, "unwrap", vec![])
+            });
+        }
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let channel_name = format!("__uast_receive_channel_{id}");
+        let raw_name = format!("__uast_receive_raw_{id}");
+        let channel_ident = ident(&channel_name);
+        let raw_ident = ident(&raw_name);
+        let receive = method(tuple_field(channel_ident.clone(), 1), "recv", vec![]);
+        let recorded = block(vec![statement(method(
+            tuple_field(channel_ident, 2),
+            "fetch_sub",
+            vec![
+                integer("1", "usize"),
+                ordering_node(uast_semantic::MemoryOrdering::SeqCst),
+            ],
+        ))]);
+        let track = statement(if_expr(
+            method(raw_ident.clone(), "is_ok", vec![]),
+            recorded,
+            None,
+        ));
+        let value = if optional {
+            method(raw_ident, "ok", vec![])
         } else {
-            method(receive, "unwrap", vec![])
-        })
+            method(raw_ident, "unwrap", vec![])
+        };
+        Ok(block(vec![
+            let_decl_typed(&channel_name, None, shared_ref(channel_expr)),
+            let_decl_typed(&raw_name, None, receive),
+            track,
+            value,
+        ]))
     }
 
     /// Spawns `callee(arguments)` on an OS thread, copying managed/shared
@@ -3368,7 +3488,12 @@ impl<'a> Lowerer<'a> {
         )))
     }
 
-    /// Lowers [`Statement::Select`] over channel arms.
+    /// Lowers [`Statement::Select`] over channel arms: each arm's channel is
+    /// bound once in arm order, then the first ready arm runs and stops the
+    /// select. A send arm checks a bounded channel's vacancy before evaluating
+    /// its payload, so a payload side effect runs only when the arm is chosen;
+    /// with no ready arm the default runs, and with no default the select does
+    /// nothing, as uast-eval does.
     fn lower_select(
         &mut self,
         arms: &[uast_semantic::SelectArm],
@@ -3376,93 +3501,164 @@ impl<'a> Lowerer<'a> {
     ) -> Result<S> {
         let id = self.try_counter.get();
         self.try_counter.set(id + 1);
-        let mut prelude = vec![];
-        let mut loop_stmts = vec![];
+        let done_name = format!("__uast_select_done_{id}");
+        let mut channels = vec![];
+        let mut checks = vec![];
         for (index, arm) in arms.iter().enumerate() {
             let cty = self.type_of(&arm.channel)?;
-            let (element, bounded) = match cty {
+            let (element, capacity) = match cty {
                 ValueType::Aggregate(tid) | ValueType::Reference(tid) => {
                     match self.definition(tid)? {
-                        TypeDefinition::Channel { element, capacity } => {
-                            (*element, capacity.is_some())
-                        }
+                        TypeDefinition::Channel { element, capacity } => (*element, *capacity),
                         _ => bail!("{cty:?} is not a Channel"),
                     }
                 }
                 _ => bail!("{cty:?} is not a Channel"),
             };
-            let channel = self.expression(&arm.channel)?;
-            if let Some(send_value) = &arm.send_value {
-                let value_temp = format!("__uast_select_value_{id}_{index}");
-                prelude.push(let_decl_typed(
-                    &value_temp,
-                    None,
-                    self.expression(send_value)?,
-                ));
-                let value = if is_copy_type(element) {
-                    ident(&value_temp)
-                } else {
-                    method(ident(&value_temp), "clone", vec![])
-                };
-                // A bounded channel's Sender is a SyncSender: `send` blocks
-                // while the buffer is full, which would stop select from
-                // reaching later arms or its default.
-                let send = if bounded { "try_send" } else { "send" };
-                let sent = method(tuple_field(channel, 0), send, vec![value]);
-                let temp = format!("__uast_select_send_{id}_{index}");
-                loop_stmts.push(let_decl_typed(&temp, None, sent));
-                self.push_scope();
-                let lowered = self.statements(&arm.body);
-                self.pop_scope();
-                let mut body = lowered?;
-                body.push(break_stmt());
-                let condition = method(ident(&temp), "is_ok", vec![]);
-                loop_stmts.push(statement(if_expr(condition, block(body), None)));
-            } else {
-                let received = method(tuple_field(channel, 1), "try_recv", vec![]);
-                let temp = format!("__uast_select_recv_{id}_{index}");
-                loop_stmts.push(let_decl_typed(&temp, None, received));
-                let mut body = vec![];
-                self.push_scope();
+            let channel_name = format!("__uast_select_channel_{id}_{index}");
+            let channel_expr = self.expression(&arm.channel)?;
+            channels.push(let_decl_typed(
+                &channel_name,
+                None,
+                shared_ref(channel_expr),
+            ));
+            let channel = ident(&channel_name);
+            let recv_name = format!("__uast_select_recv_{id}_{index}");
+            self.push_scope();
+            let binding_decl = if arm.send_value.is_none() {
                 if let Some(binding) = &arm.binding {
                     self.scopes
                         .last_mut()
                         .context("scope")?
                         .insert(binding.clone(), element);
                     let rust = self.names.identifier(binding)?;
-                    body.push(let_decl_typed(
+                    Some(let_decl_typed(
                         &rust,
                         Some(self.ty(element)?),
-                        method(ident(&temp), "unwrap", vec![]),
-                    ));
+                        method(ident(&recv_name), "unwrap", vec![]),
+                    ))
+                } else {
+                    None
                 }
-                let lowered = self.statements(&arm.body);
-                self.pop_scope();
-                body.extend(lowered?);
-                body.push(break_stmt());
-                let condition = method(ident(&temp), "is_ok", vec![]);
-                loop_stmts.push(statement(if_expr(condition, block(body), None)));
-            }
+            } else {
+                None
+            };
+            let lowered = self.statements(&arm.body)?;
+            self.pop_scope();
+            let done = statement(S::node(
+                "assignment_expression",
+                vec![
+                    ident(&done_name).at("left"),
+                    tok("="),
+                    S::node("boolean_literal", vec![tok("true")]).at("right"),
+                ],
+            ));
+            let not_done = S::node(
+                "unary_expression",
+                vec![tok("!"), operand(ident(&done_name))],
+            );
+            let arm_block = if let Some(send_value) = &arm.send_value {
+                match capacity {
+                    None => {
+                        let send = method(
+                            tuple_field(channel, 0),
+                            "send",
+                            vec![self.expression(send_value)?],
+                        );
+                        let mut block_stmts =
+                            vec![statement(method(send, "unwrap_or", vec![unit_expr()]))];
+                        block_stmts.extend(lowered);
+                        block_stmts.push(done);
+                        block_stmts
+                    }
+                    Some(capacity) => {
+                        let room = if capacity == 0 {
+                            S::node("boolean_literal", vec![tok("true")])
+                        } else {
+                            binary_node(
+                                method(
+                                    tuple_field(channel.clone(), 2),
+                                    "load",
+                                    vec![ordering_node(uast_semantic::MemoryOrdering::SeqCst)],
+                                ),
+                                "<",
+                                integer(&capacity.to_string(), "usize"),
+                            )
+                        };
+                        let sent_name = format!("__uast_select_send_{id}_{index}");
+                        let sent = ident(&sent_name);
+                        let send = method(
+                            tuple_field(channel.clone(), 0),
+                            "try_send",
+                            vec![self.expression(send_value)?],
+                        );
+                        let mut sent_body = vec![statement(method(
+                            tuple_field(channel, 2),
+                            "fetch_add",
+                            vec![
+                                integer("1", "usize"),
+                                ordering_node(uast_semantic::MemoryOrdering::SeqCst),
+                            ],
+                        ))];
+                        sent_body.extend(lowered);
+                        sent_body.push(done);
+                        vec![statement(if_expr(
+                            room,
+                            block(vec![
+                                let_decl_typed(&sent_name, None, send),
+                                statement(if_expr(
+                                    method(sent, "is_ok", vec![]),
+                                    block(sent_body),
+                                    None,
+                                )),
+                            ]),
+                            None,
+                        ))]
+                    }
+                }
+            } else {
+                let received = method(tuple_field(channel.clone(), 1), "try_recv", vec![]);
+                let mut got = Vec::new();
+                if capacity.is_some() {
+                    got.push(statement(method(
+                        tuple_field(channel, 2),
+                        "fetch_sub",
+                        vec![
+                            integer("1", "usize"),
+                            ordering_node(uast_semantic::MemoryOrdering::SeqCst),
+                        ],
+                    )));
+                }
+                got.extend(binding_decl);
+                got.extend(lowered);
+                got.push(done);
+                vec![
+                    let_decl_typed(&recv_name, None, received),
+                    statement(if_expr(
+                        method(ident(&recv_name), "is_ok", vec![]),
+                        block(got),
+                        None,
+                    )),
+                ]
+            };
+            checks.push(statement(if_expr(not_done, block(arm_block), None)));
         }
-        match default_body {
-            Some(default) => {
-                let mut body = self.statements(default)?;
-                body.push(break_stmt());
-                loop_stmts.push(statement(block(body)));
-            }
-            None => {
-                loop_stmts.push(statement(call(
-                    scoped(&["std", "thread", "yield_now"]),
-                    vec![],
-                )));
-            }
+        let mut statements = channels;
+        statements.push(let_decl_typed(
+            &done_name,
+            None,
+            S::node("boolean_literal", vec![tok("false")]),
+        ));
+        statements.extend(checks);
+        if let Some(default) = default_body {
+            let body = self.statements(default)?;
+            let not_done = S::node(
+                "unary_expression",
+                vec![tok("!"), operand(ident(&done_name))],
+            );
+            statements.push(statement(if_expr(not_done, block(body), None)));
         }
-        let loop_expr = S::node(
-            "loop_expression",
-            vec![tok("loop"), block(loop_stmts).at("body")],
-        );
-        prelude.push(statement(loop_expr));
-        Ok(statement(block(prelude)))
+        Ok(statement(block(statements)))
     }
 
     /// Lowers a volatile store preserving explicit [`ByteOrder`] on multi-byte
@@ -4546,6 +4742,13 @@ pub(crate) fn try_expression(value: S) -> S {
     S::node("try_expression", vec![value, tok("?")])
 }
 
+fn shared_ref(value: S) -> S {
+    S::node(
+        "reference_expression",
+        vec![tok("&"), operand(value).at("value")],
+    )
+}
+
 pub(crate) fn tuple_field(receiver: S, index: usize) -> S {
     S::node(
         "field_expression",
@@ -4594,10 +4797,6 @@ pub(crate) fn if_expr(condition: S, then_block: S, else_block: Option<S>) -> S {
         children.push(S::node("else_clause", vec![tok("else"), else_block]).at("alternative"));
     }
     S::node("if_expression", children)
-}
-
-pub(crate) fn break_stmt() -> S {
-    statement(S::node("break_expression", vec![tok("break")]))
 }
 
 pub(crate) fn is_copy_type(ty: ValueType) -> bool {

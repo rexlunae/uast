@@ -2939,15 +2939,153 @@ fn generator_boxed_callable_parameter_is_invoked_without_clone() {
         "assert_eq!(run(), 42);",
     );
     let text = normalized(&lib);
-    assert!(
-        text.contains("cb . as_ref ( ) . unwrap ( ) ( __uast_call_arg_"),
-        "{text}"
-    );
+    let callee = text.find("__uast_call_callee_").unwrap();
+    let argument = text.find("__uast_call_arg_").unwrap();
+    assert!(callee < argument, "{text}");
+    assert!(text.contains("cb . as_ref ( ) . unwrap ( ) ;"), "{text}");
     assert!(!text.contains("cb . unwrap ( ) . clone ( )"), "{text}");
 }
 
 #[test]
-fn select_send_payload_is_evaluated_once_before_the_poll_loop() {
+fn generator_call_evaluates_callee_before_arguments() {
+    let gen_ty = ValueType::Aggregate(TypeId(0));
+    let callable_ty = ValueType::Aggregate(TypeId(1));
+    let mut function_meta = BTreeMap::new();
+    function_meta.insert(
+        "gen".to_string(),
+        FunctionMeta {
+            effects: FunctionEffects {
+                is_generator: true,
+                yield_type: Some(I32),
+                ..FunctionEffects::default()
+            },
+            ..FunctionMeta::default()
+        },
+    );
+    let program = Program {
+        types: vec![
+            TypeDefinition::Generator {
+                yielded: I32,
+                returned: ValueType::Unit,
+            },
+            TypeDefinition::Function {
+                parameters: vec![I32],
+                return_type: I32,
+                capture: CaptureKind::None,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            },
+        ],
+        globals: vec![Global {
+            name: "PTR".into(),
+            value_type: ValueType::Pointer,
+            value: e(ExpressionKind::Zero(ValueType::Pointer)),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        function_meta,
+        functions: vec![
+            Function {
+                name: "old".into(),
+                parameters: vec![Parameter::new("x", I32, Span::EMPTY)],
+                return_type: I32,
+                body: vec![ret(add(name("x"), i32_lit(1)))],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "new".into(),
+                parameters: vec![Parameter::new("x", I32, Span::EMPTY)],
+                return_type: I32,
+                body: vec![ret(add(name("x"), i32_lit(100)))],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "swap".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    Statement::Store {
+                        address: name("PTR"),
+                        value: e(ExpressionKind::Closure {
+                            function: "new".into(),
+                            value_type: callable_ty,
+                            captures: vec![],
+                        }),
+                        order: Some(ByteOrder::Little),
+                    },
+                    ret(i32_lit(0)),
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "gen".into(),
+                parameters: vec![Parameter::new("cb", callable_ty, Span::EMPTY)],
+                return_type: gen_ty,
+                body: vec![
+                    assign(
+                        "PTR",
+                        e(ExpressionKind::Address(Place {
+                            root: "cb".into(),
+                            path: vec![],
+                        })),
+                    ),
+                    bind(
+                        "v",
+                        I32,
+                        e(ExpressionKind::CallValue {
+                            callee: Box::new(name("cb")),
+                            arguments: vec![call("swap", vec![])],
+                        }),
+                    ),
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Yield {
+                            value: Box::new(name("v")),
+                        }),
+                    },
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind("got", I32, i32_lit(0)),
+                    Statement::ForEach {
+                        name: "x".into(),
+                        iterable: call(
+                            "gen",
+                            vec![e(ExpressionKind::Closure {
+                                function: "old".into(),
+                                value_type: callable_ty,
+                                captures: vec![],
+                            })],
+                        ),
+                        body: vec![assign("got", name("x")), Statement::Break { label: None }],
+                        label: None,
+                    },
+                    ret(name("got")),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_generator_callable_order",
+        &exported,
+        "assert_eq!(run(), 1);",
+    );
+    let text = normalized(&lib);
+    let callee = text.find("__uast_call_callee_").unwrap();
+    let argument = text.find("__uast_call_arg_").unwrap();
+    assert!(callee < argument, "{text}");
+}
+
+#[test]
+fn select_send_payload_is_evaluated_only_when_arm_is_ready() {
     let full_ty = ValueType::Aggregate(TypeId(0));
     let sig_ty = ValueType::Aggregate(TypeId(1));
     let rx_ty = ValueType::Aggregate(TypeId(2));
@@ -3057,12 +3195,112 @@ fn select_send_payload_is_evaluated_once_before_the_poll_loop() {
         &program,
         "spec_0007_select_send_payload_once",
         &exported,
-        "assert_eq!(run(), 107);",
+        "assert_eq!(run(), 0);",
     );
     let text = normalized(&lib);
-    assert!(
-        text.find("bump ( )").unwrap() < text.find("loop {").unwrap(),
-        "{text}"
+    let channels = text.find("__uast_select_channel_").unwrap();
+    let load = text.find("load (").unwrap();
+    let bump = text.rfind("bump ( )").unwrap();
+    assert!(channels < load, "{text}");
+    assert!(load < bump, "{text}");
+}
+
+#[test]
+fn select_send_payload_does_not_run_when_other_arm_is_chosen() {
+    let full_ty = ValueType::Aggregate(TypeId(0));
+    let rx_ty = ValueType::Aggregate(TypeId(1));
+    let program = Program {
+        types: vec![
+            TypeDefinition::Channel {
+                element: I32,
+                capacity: Some(1),
+            },
+            TypeDefinition::Channel {
+                element: I32,
+                capacity: None,
+            },
+        ],
+        globals: vec![Global {
+            name: "CALLS".into(),
+            value_type: I32,
+            value: i32_lit(0),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![
+            Function {
+                name: "bump".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    assign("CALLS", add(name("CALLS"), i32_lit(1))),
+                    ret(name("CALLS")),
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind(
+                        "full",
+                        full_ty,
+                        e(ExpressionKind::ChannelNew {
+                            value_type: full_ty,
+                        }),
+                    ),
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Send {
+                            channel: Box::new(name("full")),
+                            value: Box::new(i32_lit(5)),
+                        }),
+                    },
+                    bind(
+                        "rx",
+                        rx_ty,
+                        e(ExpressionKind::ChannelNew { value_type: rx_ty }),
+                    ),
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Send {
+                            channel: Box::new(name("rx")),
+                            value: Box::new(i32_lit(7)),
+                        }),
+                    },
+                    bind("result", I32, i32_lit(0)),
+                    Statement::Select {
+                        arms: vec![
+                            SelectArm {
+                                channel: name("full"),
+                                binding: None,
+                                send_value: Some(call("bump", vec![])),
+                                body: vec![assign("result", i32_lit(1))],
+                            },
+                            SelectArm {
+                                channel: name("rx"),
+                                binding: Some("msg".into()),
+                                send_value: None,
+                                body: vec![assign("result", name("msg"))],
+                            },
+                        ],
+                        default_body: None,
+                    },
+                    ret(add(name("result"), mul(name("CALLS"), i32_lit(100)))),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_select_payload_not_chosen",
+        &exported,
+        "assert_eq!(run(), 7);",
     );
-    assert!(text.contains("__uast_select_value_"), "{text}");
+    let text = normalized(&lib);
+    let load = text.find("load (").unwrap();
+    let bump = text.rfind("bump ( )").unwrap();
+    assert!(load < bump, "{text}");
 }
