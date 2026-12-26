@@ -100,6 +100,7 @@ mod called;
 mod constructed;
 mod ended;
 mod filling;
+mod global_renamer;
 mod implementation;
 mod initializer;
 pub use implementation::Implementation;

@@ -9,8 +9,9 @@ use uast_build::{BuildGraph, BuildSelection, Target, discover};
 use uast_core::{ProgressMark, ProgressPhase, ProgressSink};
 use uast_rustgen::{compile_program, render_crate};
 use uast_semantic::{
-    Argument, Declaration, Expression, ExpressionKind, Function, FunctionEffects, Parameter, Place,
-    Program, Projection, Statement, TargetLayout, TextEncodings, TypeDefinition, TypeId, ValueType,
+    Argument, CallingConvention, Declaration, Expression, ExpressionKind, Function,
+    FunctionEffects, Linkage, Parameter, Place, Program, Projection, Statement, TargetLayout,
+    TextEncodings, TypeDefinition, TypeId, ValueType,
 };
 
 /// Translates the tree named by `request`, dispatching only through the
@@ -426,8 +427,10 @@ fn walk_tree(root: &Path, output: &Path) -> Result<Vec<PathBuf>, TranslateError>
 ///
 /// Each unit's `TypeId`s are remapped into the merged type table and its
 /// `ModuleId`s are shifted so that ids from different files cannot collide.
-/// Functions and declarations are reconciled by name, and conflicting claims
-/// or target layouts are reported rather than silently overwritten.
+/// File-local globals are given unit-qualified names so that equal-looking
+/// definitions stay distinct variables. Functions and declarations are
+/// reconciled by name, and conflicting claims or target layouts are reported
+/// rather than silently overwritten.
 fn merge_units(
     units: &[LoweredUnit],
 ) -> Result<(Program, HashSet<String>, Option<String>), TranslateError> {
@@ -435,8 +438,12 @@ fn merge_units(
     let mut exported = HashSet::new();
     let mut entry = None;
     let mut type_names: HashMap<String, (TypeId, PathBuf)> = HashMap::new();
+    let mut taken_names: HashSet<String> = units
+        .iter()
+        .flat_map(|unit| unit.program.bound_names())
+        .collect();
 
-    for unit in units {
+    for (unit_index, unit) in units.iter().enumerate() {
         let start_types = program.types.len();
         let mut type_map: Vec<u32> = Vec::with_capacity(unit.program.types.len());
         let mut new_type_count = 0usize;
@@ -464,6 +471,22 @@ fn merge_units(
         let module_offset = u32::try_from(program.modules.len())
             .map_err(|_| TranslateError::new("too many modules to merge"))?;
         let mut remapped = unit.program.clone();
+        let internal_globals: Vec<String> = remapped
+            .globals
+            .iter()
+            .filter(|global| {
+                remapped
+                    .global_meta
+                    .get(&global.name)
+                    .map_or_else(Linkage::default, |meta| meta.linkage)
+                    == Linkage::Internal
+            })
+            .map(|global| global.name.clone())
+            .collect();
+        for name in internal_globals {
+            let qualified = qualified_global_name(&name, unit_index, &mut taken_names);
+            remapped.rename_global(&name, &qualified);
+        }
         remap_program(&mut remapped, &type_map, module_offset)?;
 
         for (index, mapped) in type_map.iter().enumerate() {
@@ -489,6 +512,8 @@ fn merge_units(
 
         program.modules.extend(remapped.modules);
         program.body.extend(remapped.body);
+        let incoming_function_meta = remapped.function_meta;
+        let incoming_declaration_meta = remapped.declaration_meta;
 
         let mut function_names: HashSet<String> = program
             .functions
@@ -501,15 +526,43 @@ fn merge_units(
                 .iter()
                 .find(|existing| existing.name == function.name)
             {
-                if existing != &function {
+                let existing_linkage = program
+                    .function_meta
+                    .get(&function.name)
+                    .map_or_else(Linkage::default, |meta| meta.linkage);
+                let incoming_linkage = incoming_function_meta
+                    .get(&function.name)
+                    .map_or_else(Linkage::default, |meta| meta.linkage);
+                let deduplicated = existing == &function
+                    && matches!(existing_linkage, Linkage::Weak | Linkage::LinkOnce)
+                    && matches!(incoming_linkage, Linkage::Weak | Linkage::LinkOnce);
+                if !deduplicated {
                     return Err(TranslateError::new(format!(
-                        "conflicting definitions of function {:?}",
+                        "multiple conflicting definitions of function {:?}",
                         function.name
                     )));
                 }
                 continue;
             }
             let name = function.name.clone();
+            let mismatch = program
+                .declarations
+                .iter()
+                .filter(|declaration| declaration.name == name)
+                .find_map(|declaration| {
+                    declaration_matches_function(
+                        declaration,
+                        program.declaration_meta.get(&name),
+                        &function,
+                        incoming_function_meta.get(&name),
+                    )
+                    .err()
+                });
+            if let Some(reason) = mismatch {
+                return Err(TranslateError::new(format!(
+                    "declaration and definition of function {name:?} are incompatible: {reason}"
+                )));
+            }
             if program
                 .declarations
                 .iter()
@@ -525,7 +578,28 @@ fn merge_units(
         }
 
         for declaration in remapped.declarations {
-            if function_names.contains(&declaration.name) {
+            let name = declaration.name.clone();
+            if function_names.contains(&name) {
+                let Some(function) = program
+                    .functions
+                    .iter()
+                    .find(|function| function.name == name)
+                else {
+                    continue;
+                };
+                let function_meta = incoming_function_meta
+                    .get(&name)
+                    .or_else(|| program.function_meta.get(&name));
+                if let Err(reason) = declaration_matches_function(
+                    &declaration,
+                    incoming_declaration_meta.get(&name),
+                    function,
+                    function_meta,
+                ) {
+                    return Err(TranslateError::new(format!(
+                        "declaration and definition of function {name:?} are incompatible: {reason}"
+                    )));
+                }
                 continue;
             }
             if let Some(existing) = program
@@ -537,6 +611,14 @@ fn merge_units(
                     return Err(TranslateError::new(format!(
                         "conflicting declarations of {:?}",
                         declaration.name
+                    )));
+                }
+                if let Err(reason) = declaration_meta_matches(
+                    program.declaration_meta.get(&name),
+                    incoming_declaration_meta.get(&name),
+                ) {
+                    return Err(TranslateError::new(format!(
+                        "declarations of {name:?} are incompatible: {reason}"
                     )));
                 }
                 continue;
@@ -631,7 +713,7 @@ fn merge_units(
         merge_target_layout(&mut program.target_layout, remapped.target_layout)?;
         merge_map(
             &mut program.function_meta,
-            remapped.function_meta,
+            incoming_function_meta,
             "function metadata",
         )?;
         merge_map(&mut program.type_meta, remapped.type_meta, "type metadata")?;
@@ -640,7 +722,7 @@ fn merge_units(
             remapped.global_meta,
             "global metadata",
         )?;
-        let mut declaration_meta = remapped.declaration_meta;
+        let mut declaration_meta = incoming_declaration_meta;
         declaration_meta.retain(|name, _| !function_names.contains(name));
         merge_map(
             &mut program.declaration_meta,
@@ -654,6 +736,18 @@ fn merge_units(
         }
     }
     Ok((program, exported, entry))
+}
+
+/// A name for the file-local global `base` of the unit at `unit` that no
+/// binding in any merged unit uses.
+fn qualified_global_name(base: &str, unit: usize, taken: &mut HashSet<String>) -> String {
+    let mut candidate = format!("{base}__{unit}");
+    let mut suffix = 0usize;
+    while !taken.insert(candidate.clone()) {
+        suffix += 1;
+        candidate = format!("{base}__{unit}_{suffix}");
+    }
+    candidate
 }
 
 fn type_definition_name(definition: &TypeDefinition) -> Option<&str> {
@@ -676,6 +770,90 @@ fn same_declaration(a: &Declaration, b: &Declaration) -> bool {
                 && left.value_type == right.value_type
                 && left.kind == right.kind
         })
+}
+
+/// Why `declaration` does not name the function `function`, or `Ok(())` when
+/// both agree on what it takes, what it gives, how it is called and how it is
+/// linked.
+fn declaration_matches_function(
+    declaration: &Declaration,
+    declaration_meta: Option<&uast_semantic::DeclarationMeta>,
+    function: &Function,
+    function_meta: Option<&uast_semantic::FunctionMeta>,
+) -> Result<(), String> {
+    if !declaration.kind.is_function() {
+        return Err(format!(
+            "the declaration is a {:?}, not a function",
+            declaration.kind
+        ));
+    }
+    if declaration.return_type != function.return_type {
+        return Err(format!(
+            "the return type is {:?} in the declaration and {:?} in the definition",
+            declaration.return_type, function.return_type
+        ));
+    }
+    if declaration.parameters.len() != function.parameters.len() {
+        return Err(format!(
+            "the declaration has {} parameters and the definition has {}",
+            declaration.parameters.len(),
+            function.parameters.len()
+        ));
+    }
+    for (index, (declared, defined)) in declaration
+        .parameters
+        .iter()
+        .zip(&function.parameters)
+        .enumerate()
+    {
+        if declared.value_type != defined.value_type || declared.kind != defined.kind {
+            return Err(format!(
+                "parameter {index} is ({:?}, {:?}) in the declaration and ({:?}, {:?}) in the definition",
+                declared.value_type, declared.kind, defined.value_type, defined.kind
+            ));
+        }
+    }
+    let declaration_linkage = declaration_meta.map_or_else(Linkage::default, |meta| meta.linkage);
+    let function_linkage = function_meta.map_or_else(Linkage::default, |meta| meta.linkage);
+    if declaration_linkage != function_linkage {
+        return Err(format!(
+            "the declaration has linkage {declaration_linkage:?} and the definition has {function_linkage:?}"
+        ));
+    }
+    let declaration_convention =
+        declaration_meta.map_or_else(CallingConvention::default, |meta| meta.calling_convention);
+    let function_convention =
+        function_meta.map_or_else(CallingConvention::default, |meta| meta.calling_convention);
+    if declaration_convention != function_convention {
+        return Err(format!(
+            "the declaration has calling convention {declaration_convention:?} and the definition has {function_convention:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Why two declarations of one name disagree on linkage or calling convention.
+fn declaration_meta_matches(
+    left: Option<&uast_semantic::DeclarationMeta>,
+    right: Option<&uast_semantic::DeclarationMeta>,
+) -> Result<(), String> {
+    let left_linkage = left.map_or_else(Linkage::default, |meta| meta.linkage);
+    let right_linkage = right.map_or_else(Linkage::default, |meta| meta.linkage);
+    if left_linkage != right_linkage {
+        return Err(format!(
+            "their linkages are {left_linkage:?} and {right_linkage:?}"
+        ));
+    }
+    let left_convention =
+        left.map_or_else(CallingConvention::default, |meta| meta.calling_convention);
+    let right_convention =
+        right.map_or_else(CallingConvention::default, |meta| meta.calling_convention);
+    if left_convention != right_convention {
+        return Err(format!(
+            "their calling conventions are {left_convention:?} and {right_convention:?}"
+        ));
+    }
+    Ok(())
 }
 
 fn merge_map<K, V>(
@@ -1734,8 +1912,8 @@ mod tests {
     use crate::LanguageId;
     use uast_core::Span;
     use uast_semantic::{
-        DeclarationKind, Field, FunctionMeta, Literal, Module, ModuleId, ModuleImport, Signedness,
-        TypeMeta,
+        BinaryOp, DeclarationKind, DeclarationMeta, Field, FunctionMeta, Global, GlobalMeta,
+        Linkage, Literal, Module, ModuleId, ModuleImport, Signedness, TypeMeta,
     };
 
     const I32: ValueType = ValueType::Fixed {
@@ -1976,6 +2154,293 @@ mod tests {
             .map(|declaration| declaration.name.as_str())
             .collect();
         assert_eq!(declarations, ["external"]);
+    }
+
+    #[test]
+    fn rejects_declaration_incompatible_with_definition() {
+        let declaration = |kind: DeclarationKind,
+                           parameters: Vec<Parameter>,
+                           return_type: ValueType| Declaration {
+            name: "helper".into(),
+            parameters,
+            return_type,
+            span: Span::EMPTY,
+            kind,
+        };
+        let function = |parameters: Vec<Parameter>, return_type: ValueType| Function {
+            name: "helper".into(),
+            parameters,
+            return_type,
+            body: Vec::new(),
+            span: Span::EMPTY,
+        };
+        let with_declaration = |declaration: Declaration, meta: DeclarationMeta| -> Program {
+            let mut program = Program {
+                declarations: vec![declaration],
+                ..Program::default()
+            };
+            program.declaration_meta.insert("helper".into(), meta);
+            program
+        };
+        let with_definition = |function: Function, meta: FunctionMeta| -> Program {
+            let mut program = Program {
+                functions: vec![function],
+                ..Program::default()
+            };
+            program.function_meta.insert("helper".into(), meta);
+            program
+        };
+        let expect_error = |declarations: Program, definitions: Program, expected: &str| {
+            for units in [
+                [
+                    unit("decl.syn", declarations.clone()),
+                    unit("def.syn", definitions.clone()),
+                ],
+                [unit("def.syn", definitions), unit("decl.syn", declarations)],
+            ] {
+                let error =
+                    merge_units(&units).expect_err("incompatible declaration must be refused");
+                let text = error.to_string();
+                assert!(
+                    text.contains("incompatible") && text.contains(expected),
+                    "{text}"
+                );
+            }
+        };
+
+        let default_declaration = DeclarationMeta::default();
+        expect_error(
+            with_declaration(
+                declaration(DeclarationKind::Function, Vec::new(), I32),
+                default_declaration.clone(),
+            ),
+            with_definition(
+                function(Vec::new(), ValueType::Unit),
+                FunctionMeta::default(),
+            ),
+            "return type",
+        );
+        expect_error(
+            with_declaration(
+                declaration(
+                    DeclarationKind::Function,
+                    vec![Parameter::new("value", I32, Span::EMPTY)],
+                    I32,
+                ),
+                default_declaration.clone(),
+            ),
+            with_definition(function(Vec::new(), I32), FunctionMeta::default()),
+            "parameters",
+        );
+        expect_error(
+            with_declaration(
+                declaration(DeclarationKind::Constant, Vec::new(), I32),
+                default_declaration,
+            ),
+            with_definition(function(Vec::new(), I32), FunctionMeta::default()),
+            "not a function",
+        );
+        expect_error(
+            with_declaration(
+                declaration(DeclarationKind::Function, Vec::new(), I32),
+                DeclarationMeta {
+                    linkage: Linkage::External,
+                    ..DeclarationMeta::default()
+                },
+            ),
+            with_definition(function(Vec::new(), I32), FunctionMeta::default()),
+            "linkage",
+        );
+        expect_error(
+            with_declaration(
+                declaration(DeclarationKind::Function, Vec::new(), I32),
+                DeclarationMeta {
+                    linkage: Linkage::External,
+                    ..DeclarationMeta::default()
+                },
+            ),
+            with_declaration(
+                declaration(DeclarationKind::Function, Vec::new(), I32),
+                DeclarationMeta::default(),
+            ),
+            "linkage",
+        );
+
+        let definition_with_body = |value: &str| {
+            let mut program = with_definition(function(Vec::new(), I32), FunctionMeta::default());
+            program.functions[0].body = vec![Statement::Return {
+                value: literal(value),
+            }];
+            program
+        };
+        let error = merge_units(&[
+            unit("a.syn", definition_with_body("1")),
+            unit("b.syn", definition_with_body("2")),
+        ])
+        .expect_err("two different definitions must be refused");
+        assert!(error.to_string().contains("conflicting definitions"));
+        let error = merge_units(&[
+            unit("a.syn", definition_with_body("1")),
+            unit("b.syn", definition_with_body("1")),
+        ])
+        .expect_err("two definitions of one function must be refused");
+        assert!(error.to_string().contains("multiple"));
+    }
+
+    #[test]
+    fn write_output_rejects_invalid_copy_destinations_without_writing() {
+        let base =
+            std::env::temp_dir().join(format!("uast-translate-write-{}", std::process::id()));
+        let root = base.join("src");
+        let output = base.join("out");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("asset.txt"), "data\n").unwrap();
+
+        let request = TranslateRequest::new(&root, &output, "write");
+        let copies = [CopyEntry::new(root.join("asset.txt"), "/outside/asset.txt")];
+        let error =
+            write_output(&request, &[], &copies).expect_err("absolute destination must be refused");
+        assert!(error.to_string().contains("absolute"), "{error}");
+        assert!(!output.exists());
+
+        let copies = [CopyEntry::new(root.join("asset.txt"), "asset.txt")];
+        let error = write_output(&TranslateRequest::new(&root, &root, "write"), &[], &copies)
+            .expect_err("copy onto itself must be refused");
+        assert!(error.to_string().contains("onto itself"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("asset.txt")).unwrap(),
+            "data\n"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn counter_program(body: Vec<Statement>) -> Program {
+        let mut program = Program {
+            globals: vec![Global {
+                name: "counter".into(),
+                value_type: I32,
+                value: literal("0"),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![Function {
+                name: "touch".into(),
+                parameters: Vec::new(),
+                return_type: I32,
+                body,
+                span: Span::EMPTY,
+            }],
+            ..Program::default()
+        };
+        program.global_meta.insert(
+            "counter".into(),
+            GlobalMeta {
+                linkage: Linkage::Internal,
+                ..GlobalMeta::default()
+            },
+        );
+        program
+    }
+
+    #[test]
+    fn file_local_globals_of_different_units_stay_distinct() {
+        let mut writer = counter_program(vec![
+            Statement::Assign {
+                name: "counter".into(),
+                value: Expression::new(
+                    ExpressionKind::Binary {
+                        op: BinaryOp::Add,
+                        left: Box::new(Expression::new(
+                            ExpressionKind::Name("counter".into()),
+                            Span::EMPTY,
+                        )),
+                        right: Box::new(literal("1")),
+                    },
+                    Span::EMPTY,
+                ),
+                span: Span::EMPTY,
+            },
+            Statement::Return {
+                value: Expression::new(ExpressionKind::Name("counter".into()), Span::EMPTY),
+            },
+        ]);
+        writer.functions[0].name = "bump".into();
+        let mut reader = counter_program(vec![Statement::Return {
+            value: Expression::new(ExpressionKind::Name("counter".into()), Span::EMPTY),
+        }]);
+        reader.functions[0].name = "read".into();
+
+        let (program, _, _) =
+            merge_units(&[unit("writer.syn", writer), unit("reader.syn", reader)])
+                .expect("file-local globals reconcile as separate variables");
+        assert!(
+            program.check().is_ok(),
+            "merged program must check: {:?}",
+            program.check()
+        );
+
+        let names: Vec<String> = program
+            .globals
+            .iter()
+            .map(|global| global.name.clone())
+            .collect();
+        assert_eq!(names.len(), 2);
+        assert_ne!(names[0], names[1]);
+        assert!(names.iter().all(|name| name != "counter"));
+        assert_eq!(program.global_meta.len(), 2);
+        assert!(
+            names
+                .iter()
+                .all(|name| program.global_meta.contains_key(name))
+        );
+        let tree = compile_program(&program, &HashSet::new(), None, "split")
+            .expect("merged program compiles");
+        let files = render_crate(&tree).expect("merged program renders");
+        let rendered: String = files
+            .iter()
+            .map(|(_, contents)| contents.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for name in &names {
+            assert!(rendered.contains(name), "rendered crate must name {name}");
+        }
+
+        let bump = program
+            .functions
+            .iter()
+            .find(|function| function.name == "bump")
+            .expect("bump merged");
+        let read = program
+            .functions
+            .iter()
+            .find(|function| function.name == "read")
+            .expect("read merged");
+        let bumped = match &bump.body[0] {
+            Statement::Assign { name, .. } => name.clone(),
+            other => panic!("expected assign, got {other:?}"),
+        };
+        let read_name = match &read.body[0] {
+            Statement::Return { value } => match &value.kind {
+                ExpressionKind::Name(name) => name.clone(),
+                other => panic!("expected name, got {other:?}"),
+            },
+            other => panic!("expected return, got {other:?}"),
+        };
+        assert_ne!(
+            bumped, read_name,
+            "each unit must refer to its own private global"
+        );
+        assert!(names.contains(&bumped));
+        assert!(names.contains(&read_name));
+        let bump_return = match &bump.body[1] {
+            Statement::Return { value } => match &value.kind {
+                ExpressionKind::Name(name) => name.clone(),
+                other => panic!("expected name, got {other:?}"),
+            },
+            other => panic!("expected return, got {other:?}"),
+        };
+        assert_eq!(bump_return, bumped);
     }
 
     #[test]

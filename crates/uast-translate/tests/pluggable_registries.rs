@@ -447,6 +447,52 @@ fn selection_restricts_lowering_to_selected_targets() {
 }
 
 #[test]
+fn selection_and_defaults_follow_dependency_closure() {
+    let root = temp_dir("closure-root");
+    let output = temp_dir("closure-out");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+    std::fs::create_dir_all(&root).unwrap();
+    write(&root, "synthetic.build", "");
+    write(&root, "app.syn", "1\n");
+    write(&root, "lib.syn", "2\n");
+    write(&root, "other.syn", "3\n");
+
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(SyntheticFrontend));
+    let mut loaders = BuildLoaderRegistry::empty();
+    loaders.register(Box::new(SyntheticLoader::from_targets(
+        &[
+            ("//:app", &["app.syn"], &["//:lib"]),
+            ("//:lib", &["lib.syn"], &[]),
+            ("//:other", &["other.syn"], &[]),
+        ],
+        &["//:app"],
+    )));
+    let request = TranslateRequest::new(&root, &output, "closure");
+    let capture = Capture::default();
+    let outcome = translate(&request, &frontends, &loaders, &capture)
+        .expect("the default target and its dependency translate");
+
+    let paths: Vec<&Path> = outcome
+        .coverage
+        .entries()
+        .iter()
+        .map(|(path, _)| path.as_path())
+        .collect();
+    assert_eq!(paths, [Path::new("app.syn"), Path::new("lib.syn")]);
+    let main_rs = outcome
+        .contents("src/main.rs")
+        .expect("src/main.rs emitted");
+    assert!(main_rs.contains("fn_app"), "{main_rs}");
+    assert!(main_rs.contains("fn_lib"), "{main_rs}");
+    assert!(!main_rs.contains("fn_other"), "{main_rs}");
+
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
 fn ignored_files_are_recorded_and_an_all_ignored_tree_succeeds() {
     let root = temp_dir("ignored-root");
     let output = temp_dir("ignored-out");
@@ -528,6 +574,8 @@ fn absolute_escaping_and_self_copy_paths_are_rejected() {
     for (name, source, expected) in [
         ("absolute-path", "/absolute/source.syn", "absolute"),
         ("escaping-path", "../escape.syn", "escapes"),
+        ("absolute-asset", "/shared/logo.txt", "absolute"),
+        ("escaping-passthrough", "../outside/lib.rs", "escapes"),
     ] {
         let root = temp_dir(name);
         let output = temp_dir(&format!("{name}-out"));

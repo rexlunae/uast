@@ -29,8 +29,10 @@ writes to a terminal itself.
    `PassthroughRust` and `Asset` files become `CopyEntry` copies.
 4. **Merge.** Per-file programs are merged into one program: `TypeId`s are
    remapped into the merged type table, `ModuleId`s are shifted so they cannot
-   collide, functions and declarations are reconciled by name, and conflicting
-   claims or target layouts are reported as errors instead of overwritten.
+   collide, file-local globals are given unit-qualified names, functions and
+   declarations are reconciled by name (with signature, kind and linkage
+   mismatches reported), and conflicting claims or target layouts are reported
+   as errors instead of overwritten.
 5. **Generate.** The merged program is checked and lowered by
    `uast_rustgen::compile_program`, rendered by `uast_rustgen::render_crate`, and
    written with any copied files under `TranslateRequest::output`. Copy
