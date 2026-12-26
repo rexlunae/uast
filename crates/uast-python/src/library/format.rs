@@ -1067,7 +1067,7 @@ fn float_digits(f: f64, spec: &Spec) -> String {
     };
     let digits = group_float(&digits, spec.grouping);
     match spec.kind {
-        Some('F' | 'E' | 'G') => digits.to_uppercase(),
+        Some('E'..='G') => digits.to_uppercase(),
         _ => digits,
     }
 }
