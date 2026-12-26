@@ -407,6 +407,37 @@ impl Body<'_, '_> {
         self.apply_order_frame(frame, None);
     }
 
+    /// A scalar built-in assignment runs its right operand before its
+    /// left: renumber the cleanups both made so their construction order
+    /// is the order they actually ran in.
+    pub(crate) fn apply_scalar_order_frame(&mut self, frame: usize) {
+        let start = self.order_frames[frame].start_order;
+        let left_end = self.order_frames[frame].left_end_order;
+        let end = self.cleanup_count;
+        let remap = move |order: usize| {
+            if (left_end..end).contains(&order) {
+                start + (order - left_end)
+            } else if (start..left_end).contains(&order) {
+                order + (end - left_end)
+            } else {
+                order
+            }
+        };
+        for cleanup in &mut self.temporaries {
+            cleanup.order = remap(cleanup.order);
+        }
+        for scope in &mut self.scopes {
+            for cleanup in &mut scope.cleanups {
+                cleanup.order = remap(cleanup.order);
+            }
+        }
+        for site in self.deferred_returns.values_mut() {
+            for cleanup in &mut site.pending {
+                cleanup.order = remap(cleanup.order);
+            }
+        }
+    }
+
     /// A return whose enclosing cleanups' ordering waits for the active
     /// assignments to know their execution order.
     pub(crate) fn defer_leave_cleanups(&mut self, out: &mut Vec<Statement>) {

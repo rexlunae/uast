@@ -210,6 +210,7 @@ impl Body<'_, '_> {
             self.assignment(out)?
         };
         self.temporaries.append(&mut left_temporaries);
+        self.apply_scalar_order_frame(frame);
         // The right side's value is read before the left side is found.
         let right = match right {
             Operand::Object(_, of, _) if !left_out.is_empty() && !self.p.is_class(of) => {

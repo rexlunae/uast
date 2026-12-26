@@ -4001,6 +4001,32 @@ fn a_builtin_compound_assignment_left_return_destroys_local_before_right_tempora
     );
 }
 
+/// A scalar built-in assignment constructs its right operand before its
+/// left (C++17 [expr.ass]/1), so a return after it destroys the left
+/// operand's temporary first, then the right's: 1 then 2, giving 12.
+#[test]
+fn a_scalar_assignment_left_temporary_is_destroyed_before_the_right() {
+    let source = "static int seq = 0;\n\
+         struct T {\n\
+           int v;\n\
+           T(int x) : v(x) {}\n\
+           operator int() { return v; }\n\
+           ~T() { seq = seq * 10 + v; }\n\
+         };\n\
+         int idx(T) { return 0; }\n\
+         int f() {\n\
+           int a[2] = {0, 0};\n\
+           a[idx(T(1))] = T(2), ({ return 5; });\n\
+           return 0;\n\
+         }\n\
+         int main() {\n\
+           f();\n\
+           return seq;\n\
+         }\n";
+    assert_eq!(built("scalar_assignment_temporary_order_cc", source), 12);
+    evaluated_both("scalar_assignment_temporary_order", source);
+}
+
 /// A `return` inside a statement expression in a `sizeof` operand is not
 /// evaluated and must not leave a deferred-return cleanup behind; the
 /// `sizeof` is the width of the statement expression's value.
