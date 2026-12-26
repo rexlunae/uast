@@ -16,11 +16,16 @@ mod encoded;
 mod encoding;
 mod fragment;
 mod line;
+mod null_progress;
 mod parse_decimal_error;
 mod parse_rational_error;
+mod progress_mark;
+mod progress_phase;
+mod progress_sink;
 mod rational;
 mod speaker;
 mod stream;
+mod task_guard;
 mod uast;
 mod vocabulary_census;
 
@@ -65,8 +70,12 @@ pub use math::{
     TableKind,
 };
 pub use model::{Causality, Initial, JointKind, ModelNode, ShapeKind, Variability};
+pub use null_progress::NullProgress;
 pub use parse_decimal_error::ParseDecimalError;
 pub use parse_rational_error::ParseRationalError;
+pub use progress_mark::ProgressMark;
+pub use progress_phase::ProgressPhase;
+pub use progress_sink::ProgressSink;
 pub use quantity::{
     BaseDimension, Dimension, Factor, LengthUnit, Prefix, Quantity, Unit, UnitAtom, UnitError,
     UnitNotation, UnitTerm,
@@ -74,6 +83,7 @@ pub use quantity::{
 pub use rational::Rational;
 pub use speaker::{Speaker, Spoken};
 pub use stream::Stream;
+pub use task_guard::TaskGuard;
 pub use tree::{
     Arity, AttributeKey, AttributeName, AttributeValue, BinaryOperator, CadNode, CfbNode,
     CompactError, CompactFieldId, CompactKind, CompactKindId, CompactNode, CompactOptions,

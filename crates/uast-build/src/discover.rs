@@ -59,7 +59,7 @@ pub fn discover(root: &Path) -> io::Result<Vec<BuildFile>> {
 
 /// The build systems `files` belong to, each once.
 pub fn build_systems(files: &[BuildFile]) -> BTreeSet<BuildSystem> {
-    files.iter().map(|file| file.system).collect()
+    files.iter().map(|file| file.system.clone()).collect()
 }
 
 #[cfg(test)]
