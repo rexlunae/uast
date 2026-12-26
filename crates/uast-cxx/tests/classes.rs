@@ -126,6 +126,10 @@ fn compiled(program: &Program, entry: &str, name: &str) -> (i32, String) {
     let output = Command::new(env!("CARGO"))
         .args(["run", "--quiet", "--offline", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
+        .env(
+            "CARGO_TARGET_DIR",
+            dir.parent().expect("a scratch parent").join("target"),
+        )
         .output()
         .unwrap();
     let status = output
@@ -1280,11 +1284,9 @@ fn a_copy_of_an_object_with_a_bool_member_copies_its_byte() {
         include_str!("classes/interface_copied_bool.cc"),
     );
     assert!(
-        fallbacks.contains(
-            &"`this__` in `Flag_area` stays an address: it reaches bytes that are not one \
-              part of its target"
-                .to_string()
-        ),
+        fallbacks.iter().any(|f| f
+            == "`this__` in `Flag_area` stays an address: it reaches bytes that are not one \
+                part of its target"),
         "{fallbacks:?}"
     );
     has(&main, &["unsafe fn virtual_Shape_area ("]);
@@ -2253,7 +2255,7 @@ fn a_renamed_function_is_renamed_where_it_is_stated() {
         program
             .implementations
             .iter()
-            .any(|i| i.functions.contains(&"square_surface".to_string()))
+            .any(|i| i.functions.iter().any(|f| f == "square_surface"))
     );
     assert_eq!(evaluated(&program, &entry), expected);
 
@@ -2270,7 +2272,7 @@ fn a_renamed_function_is_renamed_where_it_is_stated() {
         program
             .implementations
             .iter()
-            .any(|i| i.functions.contains(&"widen".to_string()))
+            .any(|i| i.functions.iter().any(|f| f == "widen"))
     );
     assert_eq!(
         program.interface_method("enlarge").map(|(_, at)| at),
@@ -3625,6 +3627,135 @@ fn other_character_strings_compare_by_their_values() {
     );
 }
 
+/// An operator declared after the expression that uses it is not a
+/// candidate, even through argument-dependent lookup in the operand's
+/// namespace: the built-in operator is used, as the C++ compilers do.
+#[test]
+fn an_operator_declared_later_is_not_called_through_adl() {
+    evaluated_both(
+        "adl_later_global_operator",
+        "struct Arg { operator int() const { return 4; } };\n\
+         int f() { return Arg{} + 1; }\n\
+         char operator+(Arg, int) { return 9; }\n\
+         int main() { return f(); }\n",
+    );
+    evaluated_both(
+        "adl_later_namespace_operator",
+        "namespace N { struct Arg { operator int() const { return 4; } }; }\n\
+         int f() { return N::Arg{} + 1; }\n\
+         namespace N { char operator+(Arg, int) { return 9; } }\n\
+         int main() { return f(); }\n",
+    );
+}
+
+/// A friend operator declared in its class is found by argument-dependent
+/// lookup where it is used and takes the body of the namespace-scope
+/// definition written later, as the C++ compilers accept it.
+#[test]
+fn a_friend_operator_declared_before_its_definition_is_called() {
+    evaluated_as(
+        "adl_friend_declared_before_defined_later",
+        "struct A{int x; friend int operator+(A,int);};\n\
+         int f(){A a{1}; return a+2;}\n\
+         int operator+(A a,int b){return a.x+b;}\n\
+         int main(){return f();}\n",
+        3,
+    );
+}
+
+/// A friend definition written at namespace scope reads names in that
+/// scope, not in the class that declares it.
+#[test]
+fn a_friend_definition_body_is_read_in_namespace_scope() {
+    evaluated_as(
+        "friend_definition_namespace_scope",
+        "int value = 3;\n\
+         struct A {\n\
+           static constexpr int value = 7;\n\
+           int x;\n\
+           friend int operator+(A, int);\n\
+         };\n\
+         int f() { A a{0}; return a + 0; }\n\
+         int operator+(A a, int) { return value; }\n\
+         int main() { return f(); }\n",
+        3,
+    );
+}
+
+/// A friend declaration and its namespace-scope definition are one
+/// function, sharing the static locals of its body.
+#[test]
+fn a_friend_declaration_and_definition_share_one_function() {
+    evaluated_as(
+        "friend_declaration_definition_identity",
+        "struct A { int x; friend int operator+(A, int); };\n\
+         int operator+(A a, int b) { static int n = 0; n++; return n; }\n\
+         int f() { A a{1}; return a + 1; }\n\
+         int g() { A a{1}; return a + 1; }\n\
+         int main() { return f()*10 + g(); }\n",
+        12,
+    );
+}
+
+/// A friend declaration made by a class template specialization is
+/// linked to its namespace-scope definition after substitution.
+#[test]
+fn a_class_template_friend_links_after_substitution() {
+    evaluated_as(
+        "class_template_friend_definition",
+        "template <class T> struct A {\n\
+           T x;\n\
+           friend int operator+(A, int);\n\
+         };\n\
+         int f() { A<int> a{1}; return a + 2; }\n\
+         int operator+(A<int> a, int b) { return a.x + b; }\n\
+         int main() { return f(); }\n",
+        3,
+    );
+}
+
+/// The friend of a class defined after the expression is not a
+/// candidate there.
+#[test]
+fn a_friend_of_a_class_defined_later_is_not_found() {
+    evaluated_as(
+        "friend_of_later_class",
+        "struct A;\n\
+         int operator+(A&, long) { return 1; }\n\
+         int f(A& a) { return a + 2; }\n\
+         struct A { int x; friend char operator+(A&, int) { return 9; } };\n\
+         int main() { A a; return f(a); }\n",
+        1,
+    );
+}
+
+/// Argument-dependent lookup ignores using-directives in an associated
+/// namespace ([basic.lookup.argdep]/4.1): `using namespace U` in `N` does
+/// not make `U::operator+` a candidate for `N::Arg{} + 1`, so the
+/// built-in operator applies through the conversion to `int`.
+#[test]
+fn adl_ignores_using_directives_in_associated_namespaces() {
+    evaluated_as(
+        "adl_ignores_using_directive",
+        "namespace N { struct Arg { operator int() const { return 1; } }; }\n\
+         namespace U { char operator+(N::Arg, int) { return 'x'; } }\n\
+         namespace N { using namespace U; }\n\
+         int f() { return N::Arg{} + 1; }\n\
+         int main() { return f(); }\n",
+        2,
+    );
+    evaluated_as(
+        "adl_ignores_using_directive_type",
+        "namespace N { struct Arg { operator int() const { return 1; } }; }\n\
+         namespace U { char operator+(N::Arg, int) { return 'x'; } }\n\
+         namespace N { using namespace U; }\n\
+         template <class T, class V> struct same { static constexpr bool value = false; };\n\
+         template <class T> struct same<T, T> { static constexpr bool value = true; };\n\
+         int main() { return same<decltype(N::Arg{} + 1), int>::value ? 1 : 0; }\n",
+        1,
+    );
+}
+
 /// A named `std::initializer_list` whose elements are computed with
 /// temporaries keeps only the elements; one of static duration, whose
 /// array a frame would free, is refused by name.
@@ -3666,4 +3797,98 @@ fn a_named_initializer_list_keeps_scalars_and_refuses_static_ones() {
             "{error}"
         );
     }
+}
+
+/// [over.built] has only `bool operator&&(bool, bool)` and `bool
+/// operator||(bool, bool)`: a declared `long operator&&(B, void*)` wins
+/// over the operands converted to `B` and `int*`, and `decltype(A{} &&
+/// p)` is `long`.
+#[test]
+fn logical_operators_have_only_the_builtin_bool_candidate() {
+    for (name, op) in [("logical_builtin_and", "&&"), ("logical_builtin_or", "||")] {
+        let source = format!(
+            "struct B {{}};\n\
+             struct A {{\n\
+               operator B() const {{ return B{{}}; }}\n\
+               operator int*() const {{ return nullptr; }}\n\
+             }};\n\
+             long operator{op}(B, void*) {{ return 9; }}\n\
+             template <class T, class U> struct same {{ static constexpr bool value = false; }};\n\
+             template <class T> struct same<T, T> {{ static constexpr bool value = true; }};\n\
+             int* p;\n\
+             int main() {{\n\
+               long r = A{{}} {op} p;\n\
+               return same<decltype(A{{}} {op} p), long>::value ? (int)r : 0;\n\
+             }}\n"
+        );
+        evaluated_as(name, &source, 9);
+    }
+}
+
+/// A compound assignment whose built-in candidate wins converts the
+/// object by its conversion function and applies the operation through
+/// the reference it gives.
+#[test]
+fn a_builtin_compound_assignment_runs_the_conversion_function() {
+    evaluated_as(
+        "builtin_compound_assignment_conversion",
+        "struct A {\n\
+           int x;\n\
+           operator int&() { return x; }\n\
+         };\n\
+         int main() {\n\
+           A a;\n\
+           a.x = 3;\n\
+           a += 4;\n\
+           return a.x;\n\
+         }\n",
+        7,
+    );
+}
+
+/// A built-in compound assignment through a conversion function evaluates
+/// its right operand before the left side's effects, as C++17 [expr.ass]/1
+/// sequences it: `next() += read()` reads `k` before `next()` sets it.
+#[test]
+fn a_builtin_compound_assignment_evaluates_the_right_operand_first() {
+    evaluated_as(
+        "builtin_compound_assignment_right_first",
+        "struct A {\n\
+           int x;\n\
+           operator int&() { return x; }\n\
+         };\n\
+         int k = 0;\n\
+         int read() { return k; }\n\
+         A a;\n\
+         A& next() { a.x = 5; k = 7; return a; }\n\
+         int main() {\n\
+           a.x = 0;\n\
+           next() += read();\n\
+           return a.x;\n\
+         }\n",
+        5,
+    );
+}
+
+/// A user-declared `operator+=` wins over the built-in candidate and keeps
+/// the left-to-right operand order of the call.
+#[test]
+fn a_user_declared_compound_assignment_keeps_its_operand_order() {
+    evaluated_as(
+        "user_compound_assignment_operand_order",
+        "struct A {\n\
+           int x;\n\
+           A& operator+=(int v) { x = x * 10 + v; return *this; }\n\
+         };\n\
+         int k = 0;\n\
+         int read() { return k; }\n\
+         A a;\n\
+         A& next() { a.x = 5; k = 7; return a; }\n\
+         int main() {\n\
+           a.x = 0;\n\
+           next() += read();\n\
+           return a.x;\n\
+         }\n",
+        57,
+    );
 }

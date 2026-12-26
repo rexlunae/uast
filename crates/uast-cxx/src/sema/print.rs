@@ -251,6 +251,22 @@ impl Sema {
         parts.join("::")
     }
 
+    /// The fully qualified name of a friend function as a member of the
+    /// namespace around its class: `N::operator+`, not
+    /// `N::A::operator+`, where the linker finds it.
+    pub fn friend_spelling(&mut self, e: EntityId) -> String {
+        let Some(namespace) = self.enclosing_namespace(e) else {
+            return self.qualified_spelling(e);
+        };
+        let name = self.entity(e).name.to_string();
+        let namespace = self.qualified_spelling(namespace);
+        if namespace.is_empty() {
+            name
+        } else {
+            format!("{namespace}::{name}")
+        }
+    }
+
     pub fn arguments_spelling(&mut self, args: &[Arg]) -> String {
         let parts: Vec<String> = args
             .iter()

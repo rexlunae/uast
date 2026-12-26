@@ -308,6 +308,26 @@ fn units_of(files: &[(&str, &str)]) -> Vec<uast_cxx::sema::Sema> {
 }
 
 #[test]
+fn a_friend_function_links_to_another_units_definition() {
+    same(
+        "friend_across_units",
+        &[
+            (
+                "main.cc",
+                "struct A { int x; friend int operator+(A&, int); };\n\
+                 int f() { A a{1}; return a + 2; }\n\
+                 int main() { return f(); }\n",
+            ),
+            (
+                "other.cc",
+                "struct A;\n\
+                 int operator+(A& a, int b) { return b + 10; }\n",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn an_undefined_call_names_what_a_unit_must_define() {
     let mut units = units_of(&[("shared.h", SHARED), ("main.cc", MAIN)]);
     let e = uast_cxx::lower::lower_units(&mut units, "main").unwrap_err();

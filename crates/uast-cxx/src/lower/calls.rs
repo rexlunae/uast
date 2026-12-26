@@ -83,7 +83,7 @@ impl Body<'_, '_> {
         if let Some(n) = &unqualified
             && object.is_none()
         {
-            for f in self.p.sema.adl(n, &typed) {
+            for f in self.p.sema.adl(n, &typed, None) {
                 if !candidates.contains(&f) {
                     candidates.push(f);
                 }
@@ -844,41 +844,86 @@ impl Body<'_, '_> {
         }
         // A built-in operator, on a class object converted to the one
         // type its conversion functions give.
-        if let Some(op) = function.binary().filter(|b| b.is_arithmetic())
-            && operands.len() == 2
-        {
-            let mut converted = vec![];
-            for (i, o) in operands.iter().enumerate() {
-                // A scalar operand read before the others' effects is
-                // used as read.
-                let o = match read.get(i) {
-                    Some(Some(r)) => r.clone(),
-                    _ => o.clone(),
-                };
-                let to = match &o {
-                    Operand::Object(_, t, category) if self.p.is_class(*t) => {
-                        match self.p.sema.sole_conversion(*t, *category) {
-                            Some(to) => Some(to),
-                            None => break,
-                        }
-                    }
-                    _ => None,
-                };
-                converted.push(match to {
-                    Some(to) => self.converted_object(o, to, at, out)?,
-                    None => o,
-                });
-            }
-            if converted.len() == 2 {
-                let right = converted.pop().expect("two operands");
-                let left = converted.pop().expect("two operands");
-                return self.arithmetic(op, left, right, at, out);
-            }
+        if let Some(r) = self.builtin_on_classes(function, operands, read, at, out)? {
+            return Ok(r);
         }
         Err(LowerError::at(
             at,
             format!("no `{}` takes these operands", function.function_name()),
         ))
+    }
+
+    /// A built-in operator on class operands converted by their conversion
+    /// functions: a compound assignment stores the result through the
+    /// reference the left operand's conversion gives.
+    fn builtin_on_classes(
+        &mut self,
+        function: Operator,
+        operands: Vec<Operand>,
+        read: &[Option<Operand>],
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Option<Operand>> {
+        let assignment = function.assignment();
+        let Some(op) = function
+            .binary()
+            .filter(|b| b.is_arithmetic())
+            .or_else(|| assignment.and_then(|a| a.binary()))
+        else {
+            return Ok(None);
+        };
+        if operands.len() != 2 {
+            return Ok(None);
+        }
+        let mut converted = vec![];
+        for (i, o) in operands.iter().enumerate() {
+            // A scalar operand read before the others' effects is
+            // used as read.
+            let o = match read.get(i) {
+                Some(Some(r)) => r.clone(),
+                _ => o.clone(),
+            };
+            match self.converted_operand(o, at, out)? {
+                Some(o) => converted.push(o),
+                None => return Ok(None),
+            }
+        }
+        let right = converted.pop().expect("two operands");
+        let left = converted.pop().expect("two operands");
+        if assignment.is_some() {
+            if let Operand::Object(place, ty, Category::LValue) = left {
+                let bare = self.bare(ty);
+                let current = self.load(&place, ty, at)?;
+                let combined =
+                    self.arithmetic(op, Operand::Value(current, bare), right, at, out)?;
+                let value = self.value_as(combined, ty, at, out)?;
+                self.store(&place, ty, value, at, out)?;
+                return Ok(Some(Operand::Object(place, ty, Category::LValue)));
+            }
+            return Ok(None);
+        }
+        self.arithmetic(op, left, right, at, out).map(Some)
+    }
+
+    /// An operand converted to the type its class's sole conversion
+    /// function gives; as it is when it is not a class object. `None` when
+    /// a class object has no one conversion type.
+    pub(crate) fn converted_operand(
+        &mut self,
+        op: Operand,
+        at: usize,
+        out: &mut Vec<Statement>,
+    ) -> Result<Option<Operand>> {
+        let to = match &op {
+            Operand::Object(_, t, category) if self.p.is_class(*t) => {
+                match self.p.sema.sole_conversion(*t, *category) {
+                    Some(to) => to,
+                    None => return Ok(None),
+                }
+            }
+            _ => return Ok(Some(op)),
+        };
+        self.converted_object(op, to, at, out).map(Some)
     }
 
     /// [`overloaded`](Self::overloaded) without its rewrites: nothing when
@@ -911,7 +956,7 @@ impl Body<'_, '_> {
             }
         }
         let scope = self.ctx.scope;
-        for f in self.p.sema.lookup(function, scope) {
+        for f in self.p.sema.lookup_before(function, scope, Some(at)) {
             if is_function(self.p.sema, f) {
                 return Ok(true);
             }
@@ -920,7 +965,8 @@ impl Body<'_, '_> {
         for o in operands {
             typed.push(self.typed(o, at)?);
         }
-        Ok(!self.p.sema.adl(function, &typed).is_empty())
+        let before = (!self.ctx.instantiating()).then_some(at);
+        Ok(!self.p.sema.adl(function, &typed, before).is_empty())
     }
 
     pub(crate) fn try_overloaded(
@@ -956,7 +1002,7 @@ impl Body<'_, '_> {
         }
         let scope = self.ctx.scope;
         let mut candidates = vec![];
-        for f in self.p.sema.lookup(function, scope) {
+        for f in self.p.sema.lookup_before(function, scope, Some(at)) {
             for f in self.p.sema.follow(f) {
                 if matches!(self.p.sema.entity(f).kind, EntityKind::Function(_))
                     && !candidates.contains(&f)
@@ -967,12 +1013,21 @@ impl Body<'_, '_> {
                 }
             }
         }
-        for f in self.p.sema.adl(function, &typed) {
+        let before = (!self.ctx.instantiating()).then_some(at);
+        for f in self.p.sema.adl(function, &typed, before) {
             if !candidates.contains(&f) && !members.contains(&f) {
                 candidates.push(f);
             }
         }
-        if let Ok((f, member, env)) = self.p.sema.choose_operator(&members, &candidates, &typed) {
+        let chosen = self
+            .p
+            .sema
+            .choose_operator(operator, &members, &candidates, &typed);
+        if let Ok((None, _, _)) = chosen {
+            // A built-in candidate won; let the built-in lowering take it.
+            return Ok(None);
+        }
+        if let Ok((Some(f), member, env)) = chosen {
             // An operand read early goes, as read, to a parameter taking
             // it by value (for both member and free operators).
             let mut operands = operands;

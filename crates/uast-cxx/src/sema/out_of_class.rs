@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use super::{Context, EntityId, EntityKind, Sema};
+use super::{Context, EntityId, EntityKind, FunctionKind, Sema};
 use crate::syntax::{Definition, TypeName};
 
 impl Sema {
@@ -15,6 +15,94 @@ impl Sema {
     pub(crate) fn attach_definitions(&mut self) {
         self.attach_to_scopes();
         self.attach_to_specializations();
+        self.link_friend_declarations();
+    }
+
+    /// Links each friend function declared without a body in a class to
+    /// the namespace-scope definition that defines it, so that a call
+    /// argument-dependent lookup finds before the definition runs that
+    /// one function's body, in the scope it was written in.
+    fn link_friend_declarations(&mut self) {
+        let mut declarations = vec![];
+        for i in 0..self.entities.len() {
+            let id = EntityId(i as u32);
+            if let Some(r) = self.record(id) {
+                declarations.extend(r.friend_declarations.iter().copied());
+            }
+        }
+        for f in declarations {
+            self.link_friend(f);
+        }
+    }
+
+    /// Links friend function declaration `f` to its namespace-scope
+    /// definition, if it has one.
+    pub(crate) fn link_friend(&mut self, f: EntityId) {
+        if self.friend_definitions.contains_key(&f) {
+            return;
+        }
+        let EntityKind::Function(func) = &self.entity(f).kind else {
+            return;
+        };
+        // A function template's parameters stay its own: only a plain
+        // function's declaration is its definition.
+        if func.parameters.is_some() || matches!(func.definition, Definition::Body(_)) {
+            return;
+        }
+        if let Some(definition) = self.friend_definition(f) {
+            self.friend_definitions.insert(f, definition);
+        }
+    }
+
+    /// The function a friend declaration `f` names: the namespace-scope
+    /// definition it is linked to, else `f` itself.
+    pub(crate) fn friend_definition_of(&self, f: EntityId) -> EntityId {
+        self.friend_definitions.get(&f).copied().unwrap_or(f)
+    }
+
+    /// The namespace-scope definition of the friend function `decl`: the
+    /// function of the same signature with a body in the namespace that
+    /// encloses `decl`'s class.
+    fn friend_definition(&mut self, decl: EntityId) -> Option<EntityId> {
+        let class = self.entity(decl).parent?;
+        self.record(class)?;
+        let namespace = self.enclosing_namespace(class)?;
+        let name = self.entity(decl).name.clone();
+        let signature = self.signature(decl)?;
+        let found = self.lookup_namespace_adl(namespace, &name, None);
+        for candidate in found {
+            for g in self.follow(candidate) {
+                if g == decl {
+                    continue;
+                }
+                let is_definition = matches!(
+                    &self.entity(g).kind,
+                    EntityKind::Function(func)
+                        if matches!(func.definition, Definition::Body(_))
+                            && func.kind == FunctionKind::Free
+                            && func.parameters.is_none()
+                );
+                if is_definition && self.signature(g).as_ref() == Some(&signature) {
+                    return Some(g);
+                }
+            }
+        }
+        None
+    }
+
+    /// The namespace an entity is in, through `extern "C"` blocks and
+    /// enclosing classes.
+    pub(crate) fn enclosing_namespace(&self, e: EntityId) -> Option<EntityId> {
+        let mut current = self.entity(e).parent;
+        while let Some(c) = current {
+            match &self.entity(c).kind {
+                EntityKind::Namespace { first, .. } => return Some(*first),
+                EntityKind::Unit => return Some(EntityId::UNIT),
+                EntityKind::Linkage(_) | EntityKind::Record(_) => current = self.entity(c).parent,
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// Gives each member defined out of an explicit specialization its
@@ -89,6 +177,13 @@ impl Sema {
     /// parameters' names (the declaration's default arguments kept) and
     /// its template headers.
     fn attach(&mut self, def: EntityId, decl: EntityId) {
+        self.give_definition(def, decl);
+        self.attached.insert(def, decl);
+    }
+
+    /// Gives declaration `decl` what `def` defines, without moving `def`
+    /// to it: the definition is still its own declaration in its scope.
+    fn give_definition(&mut self, def: EntityId, decl: EntityId) {
         let EntityKind::Function(given) = self.entity(def).kind.clone() else {
             return;
         };
@@ -149,7 +244,6 @@ impl Sema {
             self.lexical.insert(decl, written_in);
         }
         self.entity_mut(decl).kind = EntityKind::Function(f);
-        self.attached.insert(def, decl);
     }
 }
 

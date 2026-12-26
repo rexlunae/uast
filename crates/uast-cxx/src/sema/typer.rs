@@ -16,6 +16,10 @@ use crate::syntax::{AssignOperator, BinaryOperator, Operator, TemplateArgument, 
 
 type Result<T> = std::result::Result<T, EvalError>;
 type Typed = (TypeId, Category);
+/// An operator overload resolution's choice: the function (none for a
+/// built-in candidate), its result type, whether it is a member, and its
+/// template arguments.
+type ChosenOperator = (Option<EntityId>, TypeId, bool, Option<Rc<Env>>);
 
 /// Reads one expression's tokens for its type.
 pub(crate) struct Typer<'s> {
@@ -462,35 +466,56 @@ impl Sema {
     }
 
     /// The functions a call `name(args)` may call that argument-dependent
-    /// lookup finds.
-    pub(crate) fn adl(&mut self, name: &str, args: &[Typed]) -> Vec<EntityId> {
+    /// lookup finds, as seen from token `before`: namespace-scope
+    /// declarations and associated-class friends written after it are not
+    /// found.
+    pub(crate) fn adl(
+        &mut self,
+        name: &str,
+        args: &[Typed],
+        before: Option<usize>,
+    ) -> Vec<EntityId> {
         let mut scopes = vec![];
         for (t, _) in args {
             self.associated(*t, &mut scopes);
         }
         let mut out = vec![];
         for s in scopes {
-            // An associated class's friends defined in it.
+            // An associated class's friends declared or defined in it.
             if self.record(s).is_some() {
                 let def = self.definition(s).unwrap_or(s);
                 self.instantiate_members(def);
                 for f in self.entity(def).children.clone() {
                     if self.is_hidden_friend(f)
                         && *self.entity(f).name == *name
-                        && !out.contains(&f)
+                        && self.visible_before(f, before)
                     {
-                        out.push(f);
+                        let f = self.friend_definition_of(f);
+                        if !out.contains(&f) {
+                            out.push(f);
+                        }
+                    }
+                }
+                for f in self
+                    .record(def)
+                    .map(|r| r.friend_declarations.clone())
+                    .unwrap_or_default()
+                {
+                    if *self.entity(f).name == *name && self.visible_before(f, before) {
+                        let f = self.friend_definition_of(f);
+                        if !out.contains(&f) {
+                            out.push(f);
+                        }
                     }
                 }
                 continue;
             }
-            if !matches!(
-                self.entity(s).kind,
-                EntityKind::Namespace { .. } | EntityKind::Unit
-            ) {
-                continue;
-            }
-            for f in self.lookup_in(s, name) {
+            let first = match &self.entity(s).kind {
+                EntityKind::Namespace { first, .. } => *first,
+                EntityKind::Unit => EntityId::UNIT,
+                _ => continue,
+            };
+            for f in self.lookup_namespace_adl(first, name, before) {
                 for f in self.follow(f) {
                     if matches!(self.entity(f).kind, EntityKind::Function(_)) && !out.contains(&f) {
                         out.push(f);
@@ -501,8 +526,17 @@ impl Sema {
         out
     }
 
-    /// Whether a function is a friend defined in its class, or made from
-    /// one.
+    /// Whether declaration `f` is visible to lookup at token `before`:
+    /// one written at or after it is not.
+    fn visible_before(&self, f: EntityId, before: Option<usize>) -> bool {
+        match (before, self.entity(f).at) {
+            (Some(before), Some(at)) => at < before,
+            _ => true,
+        }
+    }
+
+    /// Whether a function is a friend declared or defined in its class,
+    /// or made from one.
     pub(crate) fn is_hidden_friend(&self, f: EntityId) -> bool {
         let mut e = Some(f);
         while let Some(x) = e {
@@ -563,11 +597,11 @@ impl Sema {
                 return Err(EvalError::Dependent);
             }
         }
-        let mut viable: Vec<(EntityId, Vec<u8>, TypeId)> = vec![];
+        let mut viable: Vec<(Option<EntityId>, Vec<u8>, TypeId)> = vec![];
         let mut envs: Vec<Option<Rc<Env>>> = vec![];
         for &f in candidates {
             if let Some((ranks, result, env)) = self.viable_with_nulls(f, explicit, args, nulls) {
-                viable.push((f, ranks, result));
+                viable.push((Some(f), ranks, result));
                 envs.push(env);
             }
         }
@@ -581,49 +615,61 @@ impl Sema {
         }
         let best = best.ok_or(EvalError::Unknown)?;
         let (f, _, result) = viable[best].clone();
+        let f = f.expect("a call candidate is a function");
         Ok((f, result, envs[best].clone()))
     }
 
     /// The best of an operator's member candidates, called on the first
     /// argument, and its non-member ones, taking them all, ranked
-    /// together: whether it is a member, and its template arguments.
+    /// together: the function (none for a built-in candidate), whether
+    /// it is a member, and its template arguments.
     pub(crate) fn choose_operator(
         &mut self,
+        function: Operator,
         members: &[EntityId],
         others: &[EntityId],
         args: &[Typed],
-    ) -> Result<(EntityId, bool, Option<Rc<Env>>)> {
-        self.choose_operator_with_result(members, others, args)
+    ) -> Result<(Option<EntityId>, bool, Option<Rc<Env>>)> {
+        self.choose_operator_with_result(function, members, others, args)
             .map(|(f, _, member, env)| (f, member, env))
     }
 
     pub(crate) fn choose_operator_with_result(
         &mut self,
+        function: Operator,
         members: &[EntityId],
         others: &[EntityId],
         args: &[Typed],
-    ) -> Result<(EntityId, TypeId, bool, Option<Rc<Env>>)> {
+    ) -> Result<ChosenOperator> {
         for (t, _) in args {
             if self.is_dependent(*t) {
                 return Err(EvalError::Dependent);
             }
         }
-        let mut viable: Vec<(EntityId, Vec<u8>, TypeId)> = vec![];
+        let mut viable: Vec<(Option<EntityId>, Vec<u8>, TypeId)> = vec![];
         let mut found: Vec<(bool, Option<Rc<Env>>)> = vec![];
         for &f in members {
             if let Some((mut ranks, result, env)) = self.viable(f, None, &args[1..]) {
                 // The object is the implicit object parameter, taken as
                 // it is.
                 ranks.insert(0, 0);
-                viable.push((f, ranks, result));
+                viable.push((Some(f), ranks, result));
                 found.push((true, env));
             }
         }
         for &f in others {
             if let Some((ranks, result, env)) = self.viable(f, None, args) {
-                viable.push((f, ranks, result));
+                if !self.nonmember_operator_eligible(f, env.clone(), args) {
+                    continue;
+                }
+                viable.push((Some(f), ranks, result));
                 found.push((false, env));
             }
+        }
+        let builtins = self.builtin_operator_candidates(function, args);
+        for (ranks, result) in builtins {
+            viable.push((None, ranks, result));
+            found.push((false, None));
         }
         let mut best: Option<usize> = None;
         for k in 0..viable.len() {
@@ -656,7 +702,11 @@ impl Sema {
     }
 
     /// Whether candidate `a` is a better choice than `b`.
-    fn better(&mut self, a: &(EntityId, Vec<u8>, TypeId), b: &(EntityId, Vec<u8>, TypeId)) -> bool {
+    fn better(
+        &mut self,
+        a: &(Option<EntityId>, Vec<u8>, TypeId),
+        b: &(Option<EntityId>, Vec<u8>, TypeId),
+    ) -> bool {
         let mut some_better = false;
         for (x, y) in a.1.iter().zip(b.1.iter()) {
             match Self::compare_ranks(*x, *y) {
@@ -668,18 +718,27 @@ impl Sema {
         if some_better {
             return true;
         }
-        let ta = self.parameters_of(a.0).is_some();
-        let tb = self.parameters_of(b.0).is_some();
-        match (ta, tb) {
-            (false, true) => true,
-            (true, false) => false,
-            (true, true) => {
-                let ab = self.function_more_specialized(a.0, b.0);
-                let ba = self.function_more_specialized(b.0, a.0);
-                // Of two that are alike, the more constrained one.
-                ab && !ba || ab && ba && self.more_constrained(a.0, b.0)
+        match (a.0, b.0) {
+            (Some(fa), Some(fb)) => {
+                let ta = self.parameters_of(fa).is_some();
+                let tb = self.parameters_of(fb).is_some();
+                match (ta, tb) {
+                    (false, true) => true,
+                    (true, false) => false,
+                    (true, true) => {
+                        let ab = self.function_more_specialized(fa, fb);
+                        let ba = self.function_more_specialized(fb, fa);
+                        // Of two that are alike, the more constrained one.
+                        ab && !ba || ab && ba && self.more_constrained(fa, fb)
+                    }
+                    _ => false,
+                }
             }
-            _ => false,
+            // A built-in candidate is not a template, so a template
+            // specialization loses to it when the conversions tie.
+            (None, Some(fb)) => self.parameters_of(fb).is_some(),
+            (Some(_), None) => false,
+            (None, None) => false,
         }
     }
 
@@ -1816,16 +1875,18 @@ impl Typer<'_> {
 
     pub fn expression(&mut self) -> Result<Typed> {
         let mut v = self.assignment()?;
-        while self.ev.eat(",") {
+        while self.ev.at(",") {
+            let at = self.ev.pos;
+            self.ev.pos += 1;
             let right = self.assignment()?;
-            v = self.comma(v, right)?;
+            v = self.comma(v, right, at)?;
         }
         Ok(v)
     }
 
     /// The type of `a, b`: an overloaded `operator,` when one applies,
     /// otherwise `b`.
-    fn comma(&mut self, a: Typed, b: Typed) -> Result<Typed> {
+    fn comma(&mut self, a: Typed, b: Typed, at: usize) -> Result<Typed> {
         let s = self.sema();
         if s.is_dependent(a.0) || s.is_dependent(b.0) {
             return Err(EvalError::Dependent);
@@ -1836,7 +1897,7 @@ impl Typer<'_> {
         let bu = s.unqualified(bc);
         let user_defined = |s: &Sema, t: TypeId| matches!(s.ty(t), Type::Record(_) | Type::Enum(_));
         if (user_defined(s, au) || user_defined(s, bu))
-            && let Ok(v) = self.overloaded(crate::syntax::Operator::Comma.function_name(), &[a, b])
+            && let Ok(v) = self.overloaded(Operator::Comma, &[a, b], at)
         {
             return Ok(v);
         }
@@ -1846,9 +1907,10 @@ impl Typer<'_> {
     fn assignment(&mut self) -> Result<Typed> {
         let left = self.conditional()?;
         if let Some(op) = AssignOperator::from_token(self.ev.text(0)) {
+            let at = self.ev.pos;
             self.ev.pos += 1;
             let right = self.assignment()?;
-            return self.assigned(op, left, right);
+            return self.assigned(op, left, right, at);
         }
         Ok(left)
     }
@@ -1860,7 +1922,13 @@ impl Typer<'_> {
     /// operator's, the object assigned to; an error when no built-in one
     /// takes the operands, as a class with no operator and nothing to
     /// convert to gives none.
-    fn assigned(&mut self, op: AssignOperator, left: Typed, right: Typed) -> Result<Typed> {
+    fn assigned(
+        &mut self,
+        op: AssignOperator,
+        left: Typed,
+        right: Typed,
+        at: usize,
+    ) -> Result<Typed> {
         let s = self.sema();
         let lc = s.canonical(left.0);
         let lu = s.unqualified(lc);
@@ -1874,7 +1942,7 @@ impl Typer<'_> {
                     None => Err(EvalError::Unknown),
                 }
             } else {
-                self.overloaded(op.function_name(), &[left, right])
+                self.overloaded(op.operator(), &[left, right], at)
             };
             if let Ok(v) = found {
                 return Ok(v);
@@ -1985,15 +2053,16 @@ impl Typer<'_> {
             if p <= min {
                 break;
             }
+            let at = self.ev.pos;
             self.ev.pos += 1;
             let right = self.binary(p)?;
-            left = self.apply(op, left, right)?;
+            left = self.apply(op, left, right, at)?;
         }
         Ok(left)
     }
 
-    /// The type of `a op b`.
-    fn apply(&mut self, op: BinaryOperator, a: Typed, b: Typed) -> Result<Typed> {
+    /// The type of `a op b`, written at token `at`.
+    fn apply(&mut self, op: BinaryOperator, a: Typed, b: Typed, at: usize) -> Result<Typed> {
         use BinaryOperator as B;
         let s = self.sema();
         if s.is_dependent(a.0) || s.is_dependent(b.0) {
@@ -2005,7 +2074,7 @@ impl Typer<'_> {
         let bu = s.unqualified(bc);
         let class = |s: &Sema, t: TypeId| matches!(s.ty(t), Type::Record(_) | Type::Enum(_));
         if class(s, au) || class(s, bu) {
-            if let Ok(v) = self.overloaded(op.function_name(), &[a, b]) {
+            if let Ok(v) = self.overloaded(op.operator(), &[a, b], at) {
                 return Ok(v);
             }
             // No operator a class gives, and nothing it converts to that
@@ -2073,9 +2142,10 @@ impl Typer<'_> {
     }
 
     /// An operator applied to operands of class or enumeration type: the
-    /// overloaded operator a call picks, members and non-members ranked
-    /// together.
-    fn overloaded(&mut self, name: &str, operands: &[Typed]) -> Result<Typed> {
+    /// overloaded operator a call picks, members, non-members and built-in
+    /// candidates ranked together.
+    fn overloaded(&mut self, function: Operator, operands: &[Typed], at: usize) -> Result<Typed> {
+        let name = function.function_name();
         let mut members: Vec<EntityId> = vec![];
         if let Some(object) = operands.first().copied() {
             let s = self.sema();
@@ -2094,9 +2164,12 @@ impl Typer<'_> {
             }
         }
         let scope = self.ev.ctx.scope;
+        // An instantiation's ADL sees declarations made between its
+        // template's definition and its instantiation.
+        let before = (!self.ev.ctx.instantiating()).then_some(at);
         let s = self.sema();
         let mut candidates: Vec<EntityId> = vec![];
-        for f in s.lookup(name, scope) {
+        for f in s.lookup_before(name, scope, Some(at)) {
             for f in s.follow(f) {
                 let is_member = s
                     .entity(f)
@@ -2111,15 +2184,13 @@ impl Typer<'_> {
                 }
             }
         }
-        for f in s.adl(name, operands) {
+        for f in s.adl(name, operands, before) {
             if !candidates.contains(&f) && !members.contains(&f) {
                 candidates.push(f);
             }
         }
-        if members.is_empty() && candidates.is_empty() {
-            return Err(EvalError::Unknown);
-        }
-        let (_, result, _, _) = s.choose_operator_with_result(&members, &candidates, operands)?;
+        let (_, result, _, _) =
+            s.choose_operator_with_result(function, &members, &candidates, operands)?;
         Ok(s.as_value(result))
     }
 
@@ -2473,7 +2544,7 @@ impl Typer<'_> {
                             name,
                         } => {
                             if let Some(name) = name {
-                                for f in self.sema().adl(&name, &args) {
+                                for f in self.sema().adl(&name, &args, None) {
                                     if !candidates.contains(&f) {
                                         candidates.push(f);
                                     }
@@ -3214,6 +3285,7 @@ impl Typer<'_> {
     /// A fold expression's type, when the parenthesized `inner` is one:
     /// `(e op ...)`, `(... op e)` or `(e op ... op init)`.
     fn fold(&mut self, inner: Tokens) -> Result<Option<Typed>> {
+        let at = inner.start;
         let ctx = self.ev.ctx.clone();
         let Some(f) = self.sema().fold_in(inner, &ctx) else {
             return Ok(None);
@@ -3223,7 +3295,7 @@ impl Typer<'_> {
             Some(i) => Some(self.sub(i, &ctx)?),
             None => None,
         };
-        self.combine(f.op, items, init, f.right).map(Some)
+        self.combine(f.op, items, init, f.right, at).map(Some)
     }
 
     fn fold_items(&mut self, pattern: Tokens) -> Result<Vec<Typed>> {
@@ -3243,6 +3315,7 @@ impl Typer<'_> {
         mut items: Vec<Typed>,
         init: Option<Typed>,
         right: bool,
+        at: usize,
     ) -> Result<Typed> {
         if let Some(i) = init {
             if right {
@@ -3264,25 +3337,25 @@ impl Typer<'_> {
         if right {
             let mut acc = items.pop().expect("an item");
             while let Some(x) = items.pop() {
-                acc = self.fold_step(op, x, acc)?;
+                acc = self.fold_step(op, x, acc, at)?;
             }
             Ok(acc)
         } else {
             let mut it = items.into_iter();
             let mut acc = it.next().expect("an item");
             for x in it {
-                acc = self.fold_step(op, acc, x)?;
+                acc = self.fold_step(op, acc, x, at)?;
             }
             Ok(acc)
         }
     }
 
-    /// The type of `a op b` for one step of a fold.
-    fn fold_step(&mut self, op: FoldOperator, a: Typed, b: Typed) -> Result<Typed> {
+    /// The type of `a op b` for one step of a fold, written at token `at`.
+    fn fold_step(&mut self, op: FoldOperator, a: Typed, b: Typed, at: usize) -> Result<Typed> {
         match op {
-            FoldOperator::Comma => self.comma(a, b),
-            FoldOperator::Binary(op) => self.apply(op, a, b),
-            FoldOperator::Assign(op) => self.assigned(op, a, b),
+            FoldOperator::Comma => self.comma(a, b, at),
+            FoldOperator::Binary(op) => self.apply(op, a, b, at),
+            FoldOperator::Assign(op) => self.assigned(op, a, b, at),
         }
     }
 }

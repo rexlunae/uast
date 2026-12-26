@@ -115,9 +115,13 @@ pub struct Sema {
     /// latest last: a requires-expression's parameters, and the locals of
     /// the body being lowered, each tagged with the lexical scope that owns it.
     pub(crate) named_types: Vec<(EntityId, Rc<str>, TypeId)>,
-    /// Friend functions defined in their classes: kept with the class,
-    /// found only by argument-dependent lookup.
+    /// Friend functions declared or defined in their classes: kept with
+    /// the class, found only by argument-dependent lookup.
     pub(crate) hidden_friends: std::collections::HashSet<EntityId>,
+    /// Friend function declarations that a namespace-scope definition
+    /// defines: each is that definition's function, whose body is written
+    /// at namespace scope.
+    pub(crate) friend_definitions: HashMap<EntityId, EntityId>,
     /// Lambdas' closure classes, by the lambda's `[`, the scope it is read
     /// in and its template arguments spelled.
     pub(crate) closures: HashMap<(usize, EntityId, String), EntityId>,
@@ -215,6 +219,7 @@ impl Sema {
             concepts: HashMap::new(),
             named_types: vec![],
             hidden_friends: std::collections::HashSet::new(),
+            friend_definitions: HashMap::new(),
             closures: HashMap::new(),
             block_scopes: HashMap::new(),
             block_tags: HashMap::new(),
