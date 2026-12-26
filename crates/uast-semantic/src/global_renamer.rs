@@ -775,6 +775,8 @@ impl Program {
 
     /// Normalizes lexical captures into explicit leading parameters for closure
     /// targets whose capture of `from` binds a local that shadows the global.
+    /// Mutable callables keep lexical lowering, since moving their captures to
+    /// parameters would give every call a fresh copy and lose mutations.
     /// Iterated to a fixed point so nested closures see the capture parameters
     /// their enclosing target gained. Returns `false`, leaving the program
     /// unchanged, when any target cannot be lifted safely.
@@ -1042,6 +1044,12 @@ fn liftable_target(
         }
         if *capture_kind != Some(CaptureKind::Once) {
             every_use_consumes_once = false;
+        }
+        // A mutable callable keeps its captured values in the closure itself.
+        // Lifting moves each capture to a leading parameter, so every call
+        // would start from a fresh copy and lose the previous call's writes.
+        if !already_lifted && *capture_kind == Some(CaptureKind::Mutable) {
+            return false;
         }
     }
     // Lifting moves each capture to a parameter, whose destruction order Rust
@@ -1638,6 +1646,61 @@ mod tests {
             .map(|parameter| parameter.name.as_str())
             .collect();
         assert_eq!(parameters, ["y"]);
+        let Statement::Let { value, .. } = &program.functions[1].body[1] else {
+            panic!("expected closure binding");
+        };
+        assert_eq!(closure_captures(value)[0].name, "x");
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
+    fn rename_global_keeps_mutable_closure_captures_lexical() {
+        let mut program = Program {
+            types: vec![TypeDefinition::Function {
+                parameters: vec![I32],
+                return_type: I32,
+                capture: CaptureKind::Mutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            }],
+            globals: vec![global_x()],
+            functions: vec![
+                function(
+                    "add_x",
+                    vec![Parameter::new("y", I32, Span::EMPTY)],
+                    vec![Statement::Return {
+                        value: add("x", "y"),
+                    }],
+                ),
+                function(
+                    "run",
+                    vec![],
+                    vec![
+                        bind("x", literal_i32(15)),
+                        bind_as(
+                            "clos",
+                            Some(FN_TYPE),
+                            closure("add_x", &[("x", CaptureMode::ByValue)]),
+                        ),
+                        Statement::Return {
+                            value: call("clos", 5),
+                        },
+                    ],
+                ),
+            ],
+            ..Program::default()
+        };
+
+        assert!(
+            !program.rename_global("x", "x__0"),
+            "a mutable closure must keep its captured state lexical"
+        );
+        assert_eq!(program.globals[0].name, "x");
+        assert_eq!(program.functions[0].parameters.len(), 1);
         let Statement::Let { value, .. } = &program.functions[1].body[1] else {
             panic!("expected closure binding");
         };

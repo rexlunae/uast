@@ -2556,6 +2556,117 @@ mod tests {
     }
 
     #[test]
+    fn merges_units_with_differing_first_record_definitions() {
+        let read_field = |function: &str, parameter: &str, field: &str| Function {
+            name: function.into(),
+            parameters: vec![Parameter::new(
+                parameter,
+                ValueType::Aggregate(TypeId(0)),
+                Span::EMPTY,
+            )],
+            return_type: I32,
+            body: vec![Statement::Return {
+                value: Expression::new(
+                    ExpressionKind::Field {
+                        value: Box::new(Expression::new(
+                            ExpressionKind::Name(parameter.into()),
+                            Span::EMPTY,
+                        )),
+                        field: field.into(),
+                    },
+                    Span::EMPTY,
+                ),
+            }],
+            span: Span::EMPTY,
+        };
+        let mut first = Program {
+            types: vec![record(
+                "Point",
+                vec![Field {
+                    name: "x".into(),
+                    value_type: I32,
+                }],
+            )],
+            functions: vec![read_field("read_point", "point", "x")],
+            ..Program::default()
+        };
+        first
+            .claims
+            .fields
+            .insert(TypeId(0), BTreeMap::from([("x".to_string(), I32)]));
+        let mut second = Program {
+            types: vec![record(
+                "Rectangle",
+                vec![
+                    Field {
+                        name: "width".into(),
+                        value_type: I32,
+                    },
+                    Field {
+                        name: "height".into(),
+                        value_type: I32,
+                    },
+                ],
+            )],
+            functions: vec![read_field("read_rectangle", "rectangle", "width")],
+            ..Program::default()
+        };
+        second.claims.fields.insert(
+            TypeId(0),
+            BTreeMap::from([("width".to_string(), I32), ("height".to_string(), I32)]),
+        );
+
+        let (program, _, _) =
+            merge_units(&[unit("point.syn", first), unit("rectangle.syn", second)])
+                .expect("merge succeeds");
+        assert!(
+            program.check().is_ok(),
+            "merged program must check: {:?}",
+            program.check()
+        );
+        let point = program
+            .functions
+            .iter()
+            .find(|function| function.name == "read_point")
+            .expect("read_point merged");
+        let rectangle = program
+            .functions
+            .iter()
+            .find(|function| function.name == "read_rectangle")
+            .expect("read_rectangle merged");
+        let ValueType::Aggregate(point_id) = point.parameters[0].value_type else {
+            panic!("read_point must take a record");
+        };
+        let ValueType::Aggregate(rectangle_id) = rectangle.parameters[0].value_type else {
+            panic!("read_rectangle must take a record");
+        };
+        assert_ne!(point_id, rectangle_id);
+        assert!(matches!(
+            program.definition(point_id),
+            Some(TypeDefinition::Record { name, .. }) if name == "Point"
+        ));
+        assert!(matches!(
+            program.definition(rectangle_id),
+            Some(TypeDefinition::Record { name, .. }) if name == "Rectangle"
+        ));
+        assert!(program.field_offset(point_id, "x").is_some());
+        assert!(program.field_offset(point_id, "width").is_none());
+        assert!(program.field_offset(rectangle_id, "width").is_some());
+        assert!(program.field_offset(rectangle_id, "x").is_none());
+        assert_eq!(
+            program.claims.fields.get(&point_id),
+            Some(&BTreeMap::from([("x".to_string(), I32)]))
+        );
+        assert_eq!(
+            program.claims.fields.get(&rectangle_id),
+            Some(&BTreeMap::from([
+                ("width".to_string(), I32),
+                ("height".to_string(), I32),
+            ]))
+        );
+    }
+
+    #[test]
     fn reconciles_declarations_and_functions_across_files() {
         let declaration = Declaration {
             name: "helper".into(),
@@ -3650,6 +3761,19 @@ impl u32x4 {
         )
     }
 
+    fn call_no_args(callee: &str) -> Expression {
+        Expression::new(
+            ExpressionKind::CallValue {
+                callee: Box::new(Expression::new(
+                    ExpressionKind::Name(callee.into()),
+                    Span::EMPTY,
+                )),
+                arguments: Vec::new(),
+            },
+            Span::EMPTY,
+        )
+    }
+
     fn written_capture_program() -> Program {
         let fn_type = ValueType::Aggregate(TypeId(0));
         let mut program = Program {
@@ -3746,6 +3870,142 @@ impl u32x4 {
                 ..GlobalMeta::default()
             },
         );
+        program
+    }
+
+    fn mutable_counter_capture_program() -> Program {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let mut program = Program {
+            types: vec![TypeDefinition::Function {
+                parameters: Vec::new(),
+                return_type: I32,
+                capture: CaptureKind::Mutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            }],
+            globals: vec![
+                Global {
+                    name: "x".into(),
+                    value_type: I32,
+                    value: literal("100"),
+                    span: Span::EMPTY,
+                    constant: false,
+                },
+                Global {
+                    name: "count".into(),
+                    value_type: I32,
+                    value: literal("0"),
+                    span: Span::EMPTY,
+                    constant: false,
+                },
+            ],
+            functions: vec![
+                Function {
+                    name: "bump".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        Statement::Assign {
+                            name: "count".into(),
+                            value: Expression::new(
+                                ExpressionKind::Binary {
+                                    op: BinaryOp::Add,
+                                    left: Box::new(named("count")),
+                                    right: Box::new(literal("1")),
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Return {
+                            value: named("count"),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        Statement::Let {
+                            name: "x".into(),
+                            value_type: Some(I32),
+                            value: literal("15"),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "count".into(),
+                            value_type: Some(I32),
+                            value: literal("0"),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "clos".into(),
+                            value_type: Some(fn_type),
+                            value: Expression::new(
+                                ExpressionKind::Closure {
+                                    function: "bump".into(),
+                                    value_type: fn_type,
+                                    captures: vec![
+                                        Capture {
+                                            name: "x".into(),
+                                            mode: CaptureMode::ByValue,
+                                        },
+                                        Capture {
+                                            name: "count".into(),
+                                            mode: CaptureMode::ByValue,
+                                        },
+                                    ],
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "first".into(),
+                            value_type: Some(I32),
+                            value: call_no_args("clos"),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "second".into(),
+                            value_type: Some(I32),
+                            value: call_no_args("clos"),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Return {
+                            value: Expression::new(
+                                ExpressionKind::Binary {
+                                    op: BinaryOp::Add,
+                                    left: Box::new(Expression::new(
+                                        ExpressionKind::Binary {
+                                            op: BinaryOp::Multiply,
+                                            left: Box::new(named("first")),
+                                            right: Box::new(literal("10")),
+                                        },
+                                        Span::EMPTY,
+                                    )),
+                                    right: Box::new(named("second")),
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+        for global in ["x", "count"] {
+            program.global_meta.insert(
+                global.into(),
+                GlobalMeta {
+                    linkage: Linkage::Internal,
+                    ..GlobalMeta::default()
+                },
+            );
+        }
         program
     }
 
@@ -4862,6 +5122,33 @@ impl u32x4 {
             run_rust(&main_rs, "written-capture"),
             8,
             "writes to a captured variable must persist across closure calls\n{main_rs}"
+        );
+    }
+
+    #[test]
+    fn file_local_global_rename_keeps_mutable_closure_counter_state() {
+        let program = mutable_counter_capture_program();
+        let (merged, _, _) = merge_units(&[unit("counter.syn", program)]).expect("merge succeeds");
+        let bump = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "bump")
+            .expect("bump merged");
+        assert_eq!(
+            bump.parameters.len(),
+            0,
+            "a mutable closure must keep its captured state lexical instead of lifting it"
+        );
+        assert!(
+            merged.check().is_ok(),
+            "merged program must check: {:?}",
+            merged.check()
+        );
+        let main_rs = rendered_main(&merged, "run", "mutable_counter");
+        assert_eq!(
+            run_rust(&main_rs, "mutable-counter"),
+            12,
+            "the second call must observe the first call's increment (1 then 2, not 1 then 1)\n{main_rs}"
         );
     }
 
