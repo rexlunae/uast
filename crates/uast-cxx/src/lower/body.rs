@@ -27,6 +27,9 @@ pub(crate) struct Body<'p, 's> {
     /// The temporaries of the full-expression being lowered that must be
     /// destroyed when it ends.
     pub(crate) temporaries: Vec<Cleanup>,
+    /// How many cleanups (temporaries and locals together) have been
+    /// made: each takes the next value as its construction order.
+    pub(crate) cleanup_count: usize,
     /// The assignments whose operands are being lowered, innermost last.
     pub(crate) order_active: Vec<usize>,
     /// Each assignment's operand lowering, by its id.
@@ -118,6 +121,7 @@ impl<'p, 's> Body<'p, 's> {
             ctx,
             scopes: vec![Scope::default()],
             temporaries: vec![],
+            cleanup_count: 0,
             order_active: vec![],
             order_frames: vec![],
             deferred_returns: HashMap::new(),

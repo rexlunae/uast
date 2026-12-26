@@ -3952,3 +3952,49 @@ fn a_builtin_compound_assignment_left_return_destroys_the_right_temporary() {
         34,
     );
 }
+
+/// A built-in class compound assignment whose left statement-expression
+/// returns early: the statement-expression local was constructed after
+/// the right operand's temporary, so it is destroyed first, then the
+/// right temporary (g++/clang: 1 then 3, giving 13).
+#[test]
+fn a_builtin_compound_assignment_left_return_destroys_local_before_right_temporary() {
+    evaluated_as(
+        "builtin_compound_assignment_left_return_local_order",
+        "static int seq = 0;\n\
+         struct T {\n\
+           int v;\n\
+           T(int x) : v(x) {}\n\
+           operator int&() { return v; }\n\
+           ~T() { seq = seq * 10 + v; }\n\
+         };\n\
+         int taker(T t) { return t.v; }\n\
+         T& pick(T&& t) { return t; }\n\
+         int f() {\n\
+           pick(({ T local(1); return 4; 0; })) += taker(T(3));\n\
+           return 0;\n\
+         }\n\
+         int main() {\n\
+           f();\n\
+           return seq;\n\
+         }\n",
+        13,
+    );
+}
+
+/// A `return` inside a statement expression in a `sizeof` operand is not
+/// evaluated and must not leave a deferred-return cleanup behind; the
+/// `sizeof` is the width of the statement expression's value.
+#[test]
+fn an_unevaluated_statement_expression_return_is_not_deferred() {
+    evaluated_as(
+        "sizeof_statement_expression_return",
+        "int f() {\n\
+           int x = 0;\n\
+           x = sizeof(({ return 5; 1; }));\n\
+           return x;\n\
+         }\n\
+         int main() { return f(); }\n",
+        4,
+    );
+}

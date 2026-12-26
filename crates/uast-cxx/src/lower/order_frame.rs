@@ -1,6 +1,6 @@
 use super::OrderSide;
 
-/// One assignment's operand lowering, whose temporaries are moved when a
+/// One assignment's operand lowering, whose cleanups are moved when a
 /// built-in assignment sequences the right operand before the left.
 #[derive(Debug, Clone)]
 pub(crate) struct OrderFrame {
@@ -10,4 +10,8 @@ pub(crate) struct OrderFrame {
     pub(crate) left_len: usize,
     /// Which operand is being lowered now.
     pub(crate) side: OrderSide,
+    /// The first cleanup order made by this assignment's operands.
+    pub(crate) start_order: usize,
+    /// The first cleanup order made after the left operand, once read.
+    pub(crate) left_end_order: usize,
 }

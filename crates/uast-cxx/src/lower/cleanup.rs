@@ -11,4 +11,7 @@ pub(crate) struct Cleanup {
     /// A flag set once the object is made, when it is made in one
     /// branch of `?:` only: it is destroyed only if that flag is set.
     pub(crate) guard: Option<Expression>,
+    /// When it was made, across temporaries and locals together: a
+    /// return destroys them in the reverse of this order.
+    pub(crate) order: usize,
 }
