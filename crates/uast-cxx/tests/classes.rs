@@ -3779,3 +3779,50 @@ fn a_builtin_compound_assignment_runs_the_conversion_function() {
         7,
     );
 }
+
+/// A built-in compound assignment through a conversion function evaluates
+/// its right operand before the left side's effects, as C++17 [expr.ass]/1
+/// sequences it: `next() += read()` reads `k` before `next()` sets it.
+#[test]
+fn a_builtin_compound_assignment_evaluates_the_right_operand_first() {
+    evaluated_as(
+        "builtin_compound_assignment_right_first",
+        "struct A {\n\
+           int x;\n\
+           operator int&() { return x; }\n\
+         };\n\
+         int k = 0;\n\
+         int read() { return k; }\n\
+         A a;\n\
+         A& next() { a.x = 5; k = 7; return a; }\n\
+         int main() {\n\
+           a.x = 0;\n\
+           next() += read();\n\
+           return a.x;\n\
+         }\n",
+        5,
+    );
+}
+
+/// A user-declared `operator+=` wins over the built-in candidate and keeps
+/// the left-to-right operand order of the call.
+#[test]
+fn a_user_declared_compound_assignment_keeps_its_operand_order() {
+    evaluated_as(
+        "user_compound_assignment_operand_order",
+        "struct A {\n\
+           int x;\n\
+           A& operator+=(int v) { x = x * 10 + v; return *this; }\n\
+         };\n\
+         int k = 0;\n\
+         int read() { return k; }\n\
+         A a;\n\
+         A& next() { a.x = 5; k = 7; return a; }\n\
+         int main() {\n\
+           a.x = 0;\n\
+           next() += read();\n\
+           return a.x;\n\
+         }\n",
+        57,
+    );
+}
