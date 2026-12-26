@@ -160,6 +160,8 @@ pub use uast_build as build;
 pub use uast_deps as deps;
 #[cfg(feature = "gn")]
 pub use uast_gn as gn;
+#[cfg(feature = "translate")]
+pub use uast_translate as translate;
 
 #[cfg(feature = "treesitter")]
 pub use uast_treesitter::{

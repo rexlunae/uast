@@ -1279,6 +1279,68 @@ impl<'a> Lowerer<'a> {
         }))
     }
 
+    /// Binds each capture that lives in a generator state field to a local
+    /// of the capture's name before a closure is built, so the `move`
+    /// closure captures that local instead of a bare name that does not
+    /// exist in `next(&mut self)`. A copy-valued capture is copied out; a
+    /// plain function-pointer state field is unwrapped in place because it
+    /// is `Copy`; a boxed callable state field is taken; a shared reference
+    /// handle is cloned as a read of it is. A capture that cannot be moved
+    /// out safely is declined rather than emitted uncompilable.
+    fn scope_generator_captures(&self, captures: &[uast_semantic::Capture], value: S) -> Result<S> {
+        if !self.generator_mode {
+            return Ok(value);
+        }
+        let mut bound = HashSet::new();
+        let mut prelude = Vec::new();
+        for cap in captures {
+            if !bound.insert(cap.name.as_str()) {
+                continue;
+            }
+            let Some(field) = self.generator_field_ident(&cap.name).map(str::to_string) else {
+                continue;
+            };
+            let ty = self
+                .scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(&cap.name).copied())
+                .with_context(|| format!("captured variable `{}` is not in scope", cap.name))?;
+            let place = self.local(&cap.name)?;
+            let extracted = if self.generator_optional_fields.contains(&field) {
+                match self.callable_capture(ty)? {
+                    Some(uast_semantic::CaptureKind::None) => method(place, "unwrap", vec![]),
+                    Some(_) => method(method(place, "take", vec![]), "unwrap", vec![]),
+                    None => bail!(
+                        "generator field `{field}` is wrapped in `Option` without a callable type"
+                    ),
+                }
+            } else if is_copy_type(ty) {
+                place
+            } else if matches!(ty, ValueType::Reference(_)) && self.access(ty)?.is_none() {
+                method(place, "clone", vec![])
+            } else {
+                bail!(
+                    "closure capturing `{}` inside a generator cannot move it out of state field `{field}`",
+                    cap.name
+                );
+            };
+            prelude.push(let_decl_typed(
+                &self.names.identifier(&cap.name)?,
+                Some(self.ty(ty)?),
+                extracted,
+            ));
+        }
+        if prelude.is_empty() {
+            return Ok(value);
+        }
+        let mut children = vec![tok("{")];
+        children.extend(prelude);
+        children.push(value);
+        children.push(tok("}"));
+        Ok(S::node("block", children))
+    }
+
     pub(crate) fn expression(&self, e: &Expression) -> Result<S> {
         Ok(match &e.kind {
             K::Literal(l) => match l {
@@ -1893,7 +1955,16 @@ impl<'a> Lowerer<'a> {
                     .signatures
                     .get(function.as_str())
                     .with_context(|| format!("unknown closure function `{function}`"))?;
-                let fn_ident = self.names.ident(function)?;
+                let target = self.callee(function)?;
+                let unsafe_target = self.unsafe_functions.contains(function.as_str());
+                let call_target = |target: &S, args: Vec<S>| {
+                    let call = call(target.clone(), args);
+                    if unsafe_target {
+                        unsafe_block(call)
+                    } else {
+                        call
+                    }
+                };
                 let (is_plain, fn_param_count) = match *value_type {
                     ValueType::Aggregate(id) | ValueType::Reference(id) => {
                         match self.definition(id)? {
@@ -1910,8 +1981,8 @@ impl<'a> Lowerer<'a> {
                     }
                     _ => (false, f.parameters.len()),
                 };
-                if captures.is_empty() && is_plain {
-                    fn_ident
+                let value = if captures.is_empty() && is_plain {
+                    target
                 } else if captures.is_empty() {
                     let mut params = vec![tok("|")];
                     let mut args = vec![];
@@ -1929,7 +2000,7 @@ impl<'a> Lowerer<'a> {
                         vec![
                             tok("move"),
                             S::node("closure_parameters", params).at("parameters"),
-                            call(fn_ident, args).at("body"),
+                            call_target(&target, args).at("body"),
                         ],
                     );
                     call(scoped(&["Box", "new"]), vec![closure])
@@ -1970,7 +2041,7 @@ impl<'a> Lowerer<'a> {
                         vec![
                             tok("move"),
                             S::node("closure_parameters", params).at("parameters"),
-                            call(fn_ident, args).at("body"),
+                            call_target(&target, args).at("body"),
                         ],
                     );
                     call(scoped(&["Box", "new"]), vec![closure])
@@ -2076,6 +2147,30 @@ impl<'a> Lowerer<'a> {
                     self.exception_types
                         .borrow_mut()
                         .clone_from(&child.exception_types.borrow());
+                    // Every listed capture must be owned by the `move`
+                    // closure from the moment it is created, even when the
+                    // target never reads it: an unread capture is still
+                    // dropped when the closure is dropped, and a finalizer
+                    // runs there. Referencing each capture in listed order
+                    // also fixes the closure's drop order to the capture list.
+                    // Inside a generator, `scope_generator_captures` has
+                    // already copied or moved each state-field capture into
+                    // a local of this name around the closure expression, so
+                    // the name resolves in `next(&mut self)`.
+                    let mut forced_captures = Vec::with_capacity(captures.len());
+                    for cap in captures {
+                        forced_captures.push(S::node(
+                            "let_declaration",
+                            vec![
+                                tok("let"),
+                                tok("_").at("pattern"),
+                                tok("="),
+                                shared_ref(self.names.ident(&cap.name)?).at("value"),
+                                tok(";"),
+                            ],
+                        ));
+                    }
+                    forced_captures.extend(body_stmts);
                     let mut closure_children = vec![
                         tok("move"),
                         S::node("closure_parameters", params).at("parameters"),
@@ -2084,14 +2179,15 @@ impl<'a> Lowerer<'a> {
                         closure_children.push(tok("->"));
                         closure_children.push(self.ty(f.return_type)?.at("return_type"));
                     }
-                    closure_children.push(block(body_stmts).at("body"));
+                    closure_children.push(block(forced_captures).at("body"));
                     let closure = S::node("closure_expression", closure_children);
                     call(scoped(&["Box", "new"]), vec![closure])
                 } else {
                     bail!(
                         "closure function `{function}` parameter count does not match function type or captures"
                     );
-                }
+                };
+                self.scope_generator_captures(captures, value)?
             }
             K::CallValue { callee, arguments } => {
                 if let Some(target) = self.generator_callable_callee(callee)? {
