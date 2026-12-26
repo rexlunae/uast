@@ -2085,6 +2085,26 @@ impl<'a> Lowerer<'a> {
                     self.exception_types
                         .borrow_mut()
                         .clone_from(&child.exception_types.borrow());
+                    // Every listed capture must be owned by the `move`
+                    // closure from the moment it is created, even when the
+                    // target never reads it: an unread capture is still
+                    // dropped when the closure is dropped, and a finalizer
+                    // runs there. Referencing each capture in listed order
+                    // also fixes the closure's drop order to the capture list.
+                    let mut forced_captures = Vec::with_capacity(captures.len());
+                    for cap in captures {
+                        forced_captures.push(S::node(
+                            "let_declaration",
+                            vec![
+                                tok("let"),
+                                tok("_").at("pattern"),
+                                tok("="),
+                                shared_ref(self.names.ident(&cap.name)?).at("value"),
+                                tok(";"),
+                            ],
+                        ));
+                    }
+                    forced_captures.extend(body_stmts);
                     let mut closure_children = vec![
                         tok("move"),
                         S::node("closure_parameters", params).at("parameters"),
@@ -2093,7 +2113,7 @@ impl<'a> Lowerer<'a> {
                         closure_children.push(tok("->"));
                         closure_children.push(self.ty(f.return_type)?.at("return_type"));
                     }
-                    closure_children.push(block(body_stmts).at("body"));
+                    closure_children.push(block(forced_captures).at("body"));
                     let closure = S::node("closure_expression", closure_children);
                     call(scoped(&["Box", "new"]), vec![closure])
                 } else {

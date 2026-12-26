@@ -988,8 +988,13 @@ fn liftable_target(
     protected: &HashSet<String>,
 ) -> bool {
     let name = function.name.as_str();
+    let already_lifted = function.parameters.len() >= params.len()
+        && GlobalRenamer::same_capture_params(&function.parameters[..params.len()], params);
+    // An already-lifted target already carries the capture parameters, so
+    // renaming the global does not change its declared signature. Export and
+    // entry protection then has nothing to preserve.
     if !candidates.contains(name)
-        || protected.contains(name)
+        || (!already_lifted && (protected.contains(name) || program.claims.exported.contains(name)))
         || other_uses.contains(name)
         || program
             .declarations
@@ -1002,14 +1007,11 @@ fn liftable_target(
                 .iter()
                 .any(|function| function == name)
         })
-        || program.claims.exported.contains(name)
         || program.claims.targets.contains_key(name)
         || program.claims.locals.contains_key(name)
     {
         return false;
     }
-    let already_lifted = function.parameters.len() >= params.len()
-        && GlobalRenamer::same_capture_params(&function.parameters[..params.len()], params);
     if !already_lifted
         && params.iter().any(|param| {
             function
@@ -2683,6 +2685,76 @@ mod tests {
             "program must check: {:?}",
             program.check()
         );
+    }
+
+    #[test]
+    fn rename_global_allows_already_lifted_exported_target() {
+        for (protected, exported) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut program = Program {
+                types: vec![function_type()],
+                globals: vec![global_x()],
+                functions: vec![
+                    function(
+                        "add_x",
+                        vec![
+                            Parameter::new("x", I32, Span::EMPTY),
+                            Parameter::new("y", I32, Span::EMPTY),
+                        ],
+                        vec![Statement::Return {
+                            value: add("x", "y"),
+                        }],
+                    ),
+                    function(
+                        "run",
+                        vec![],
+                        vec![
+                            bind("x", literal_i32(15)),
+                            bind_as(
+                                "clos",
+                                Some(FN_TYPE),
+                                closure("add_x", &[("x", CaptureMode::ByValue)]),
+                            ),
+                            Statement::Return {
+                                value: call("clos", 5),
+                            },
+                        ],
+                    ),
+                ],
+                ..Program::default()
+            };
+            if exported {
+                program.claims.exported.insert("add_x".into());
+            }
+            let protected: HashSet<String> = if protected {
+                ["add_x".to_string()].into_iter().collect()
+            } else {
+                HashSet::new()
+            };
+            assert!(
+                program.rename_global_protecting("x", "x__0", &protected),
+                "protected={protected:?} exported={exported} already-lifted target must rename"
+            );
+            assert_eq!(program.globals[0].name, "x__0");
+            let parameters: Vec<&str> = program.functions[0]
+                .parameters
+                .iter()
+                .map(|parameter| parameter.name.as_str())
+                .collect();
+            assert_eq!(
+                parameters,
+                ["x", "y"],
+                "an already-lifted target must keep its signature"
+            );
+            let Statement::Let { value, .. } = &program.functions[1].body[1] else {
+                panic!("expected closure binding");
+            };
+            assert_eq!(closure_captures(value)[0].name, "x");
+            assert!(
+                program.check().is_ok(),
+                "program must check: {:?}",
+                program.check()
+            );
+        }
     }
 
     #[test]

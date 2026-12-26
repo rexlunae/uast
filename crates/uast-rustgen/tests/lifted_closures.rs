@@ -121,6 +121,155 @@ fn build_and_run(program: &Program, name: &str) -> (i32, String) {
     (output.status.code().unwrap_or(-1), main)
 }
 
+fn unread_owned_finalizer_program() -> Program {
+    let tag = ValueType::Aggregate(TypeId(1));
+    let writing = ValueType::Reference(TypeId(2));
+    let record = Expression::new(
+        ExpressionKind::Record {
+            value_type: tag,
+            fields: vec![("id".to_string(), name("id"))],
+        },
+        Span::EMPTY,
+    );
+    let reached = Expression::new(
+        ExpressionKind::Field {
+            value: Box::new(e(ExpressionKind::Target {
+                reference: Box::new(name("t")),
+            })),
+            field: "id".into(),
+        },
+        Span::EMPTY,
+    );
+    let log_and_id = Expression::new(
+        ExpressionKind::Binary {
+            op: BinaryOp::Add,
+            left: Box::new(Expression::new(
+                ExpressionKind::Binary {
+                    op: BinaryOp::Multiply,
+                    left: Box::new(name("log")),
+                    right: Box::new(int(10)),
+                },
+                Span::EMPTY,
+            )),
+            right: Box::new(reached),
+        },
+        Span::EMPTY,
+    );
+    Program {
+        types: vec![
+            TypeDefinition::Function {
+                parameters: Vec::new(),
+                return_type: I32,
+                capture: CaptureKind::Once,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            },
+            TypeDefinition::Record {
+                name: "tag".into(),
+                fields: vec![Field {
+                    name: "id".into(),
+                    value_type: I32,
+                }],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: tag,
+                hold: Hold::Borrowed { mutable: true },
+                nullable: false,
+            },
+        ],
+        globals: vec![Global {
+            name: "log".into(),
+            value_type: I32,
+            value: int(0),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        members: vec![Member {
+            of: TypeId(1),
+            name: "end".into(),
+            function: "tag_end".into(),
+            role: MemberRole::Finalizer,
+        }],
+        functions: vec![
+            Function {
+                name: "tag_new".into(),
+                parameters: vec![Parameter::new("id", I32, Span::EMPTY)],
+                return_type: tag,
+                body: vec![Statement::Return { value: record }],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "tag_end".into(),
+                parameters: vec![Parameter::new("t", writing, Span::EMPTY)],
+                return_type: ValueType::Unit,
+                body: vec![Statement::Assign {
+                    name: "log".into(),
+                    value: log_and_id,
+                    span: Span::EMPTY,
+                }],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "total".into(),
+                parameters: Vec::new(),
+                return_type: I32,
+                body: vec![Statement::Return { value: int(0) }],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: Vec::new(),
+                return_type: I32,
+                body: vec![
+                    Statement::Let {
+                        name: "tag".into(),
+                        value_type: Some(tag),
+                        value: e(ExpressionKind::Call {
+                            function: "tag_new".into(),
+                            arguments: vec![int(1)],
+                        }),
+                        span: Span::EMPTY,
+                    },
+                    Statement::Let {
+                        name: "clos".into(),
+                        value_type: Some(FN_TYPE),
+                        value: e(ExpressionKind::Closure {
+                            function: "total".into(),
+                            value_type: FN_TYPE,
+                            captures: vec![Capture {
+                                name: "tag".into(),
+                                mode: CaptureMode::ByValue,
+                            }],
+                        }),
+                        span: Span::EMPTY,
+                    },
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::CallValue {
+                            callee: Box::new(name("clos")),
+                            arguments: Vec::new(),
+                        }),
+                    },
+                    Statement::Return { value: name("log") },
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    }
+}
+
+#[test]
+fn unread_owned_capture_runs_finalizer_when_the_closure_is_dropped() {
+    let program = unread_owned_finalizer_program();
+    let (status, main) = build_and_run(&program, "unread_finalizer");
+    assert_eq!(
+        status, 1,
+        "the unread owned capture must run its finalizer when the closure drops, before `return log`:\n{main}"
+    );
+}
+
 #[test]
 fn lifted_closure_calls_an_unsafe_target_inside_unsafe() {
     let target = Function {
