@@ -60,6 +60,21 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) runtime_globals: HashSet<String>,
     /// Runtime-initialized globals that are written (or have their address taken).
     pub(crate) mutable_runtime_globals: HashSet<String>,
+    /// The name of the generated ordered-startup function, when the program
+    /// has runtime-initialized globals.
+    pub(crate) startup_function: Option<String>,
+    /// State-machine field each live binding maps to in a generator, per
+    /// lexical scope, so shadowed bindings get distinct fields.
+    pub(crate) generator_bindings: Vec<HashMap<String, String>>,
+    /// State-machine fields collected while lowering a generator body.
+    pub(crate) generator_fields: Vec<(String, ValueType)>,
+    /// Field identifiers already used in the generator's state struct.
+    pub(crate) generator_fields_used: HashSet<String>,
+    /// Generator fields wrapped in `Option` because their type has no
+    /// valid zero value (callable function pointers).
+    pub(crate) generator_optional_fields: HashSet<String>,
+    /// `Option<fn()>` cleanup fields of the generator being lowered.
+    pub(crate) generator_defer_fields: Vec<String>,
     /// The functions whose address the program takes: each is `extern
     /// "C"`, as those the system defines are, so that a call through an
     /// address calls either alike and an address passed to or from the
@@ -648,6 +663,26 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    /// A statement calling the generated ordered-startup function, when the
+    /// program has runtime-initialized globals.
+    pub(crate) fn startup_call(&self) -> Option<S> {
+        self.startup_function
+            .as_deref()
+            .map(|name| statement(call(crate_item(name), vec![])))
+    }
+
+    /// Pushes a lexical scope and its parallel generator binding map.
+    pub(crate) fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+        self.generator_bindings.push(HashMap::new());
+    }
+
+    /// Pops a lexical scope and its parallel generator binding map.
+    pub(crate) fn pop_scope(&mut self) {
+        self.scopes.pop();
+        self.generator_bindings.pop();
+    }
+
     fn function_item(&mut self, f: &Function, public: bool, name: &str) -> Result<S> {
         let meta = self.program.function_meta.get(&f.name).cloned();
         let effects = meta
@@ -758,6 +793,9 @@ impl<'a> Lowerer<'a> {
             children.push(returned.at("return_type"));
         }
         let mut body = self.statements(&f.body)?;
+        if let Some(startup) = self.startup_call() {
+            body.insert(0, startup);
+        }
         if self.current_returns_result && f.return_type == ValueType::Unit {
             // Falling off the end is normal completion of the fallible function.
             body.push(call(S::leaf("identifier", "Ok"), vec![unit_expr()]));
@@ -788,8 +826,8 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    fn statements(&mut self, body: &[Statement]) -> Result<Vec<S>> {
-        self.scopes.push(HashMap::new());
+    pub(crate) fn statements(&mut self, body: &[Statement]) -> Result<Vec<S>> {
+        self.push_scope();
         let mut out = Vec::with_capacity(body.len());
         for (i, s) in body.iter().enumerate() {
             if let Statement::Defer { body: defer_body } = s {
@@ -798,7 +836,7 @@ impl<'a> Lowerer<'a> {
                 out.push(self.statement(s)?);
             }
         }
-        self.scopes.pop();
+        self.pop_scope();
         Ok(out)
     }
 
@@ -1098,13 +1136,13 @@ impl<'a> Lowerer<'a> {
                     }
                     _ => self.expression(iterable)?,
                 };
-                self.scopes.push(HashMap::new());
+                self.push_scope();
                 self.scopes
                     .last_mut()
                     .context("scope")?
                     .insert(name.clone(), elem_ty);
                 let body_stmts = self.statements(body)?;
-                self.scopes.pop();
+                self.pop_scope();
                 let mut children = vec![];
                 if let Some(l) = loop_label {
                     children.push(label(l));
@@ -1124,7 +1162,7 @@ impl<'a> Lowerer<'a> {
                 let scrutinee_expr = self.expression(scrutinee)?;
                 let mut arm_nodes = vec![tok("{")];
                 for arm in arms {
-                    self.scopes.push(HashMap::new());
+                    self.push_scope();
                     let pat = self.render_pattern(&arm.pattern, sty)?;
                     let mut pat_children = vec![pat];
                     if let Some(guard) = &arm.guard {
@@ -1132,7 +1170,7 @@ impl<'a> Lowerer<'a> {
                         pat_children.push(self.expression(guard)?);
                     }
                     let arm_body = self.statements(&arm.body)?;
-                    self.scopes.pop();
+                    self.pop_scope();
                     arm_nodes.push(S::node(
                         "match_arm",
                         vec![
@@ -1152,7 +1190,14 @@ impl<'a> Lowerer<'a> {
                     ],
                 ))
             }
-            Statement::Defer { body } => self.lower_defer(body, &[])?,
+            Statement::Defer { .. } => {
+                if self.generator_mode {
+                    bail!(
+                        "a defer inside a generator cannot be lowered here: its guard cannot be stored across yields on the state machine"
+                    );
+                }
+                bail!("a defer statement is lowered only within a statement block")
+            }
             Statement::TypedTry {
                 body,
                 handlers,
@@ -1300,6 +1345,16 @@ impl<'a> Lowerer<'a> {
                 Some((rust, _)) => self.global_read(n, rust.clone())?,
                 // A promoted managed local holds the owned value.
                 None if self.promoted.contains(n) => self.local(n)?,
+                // A generator field wrapped in `Option` holds a callable that
+                // is zeroed as `None`; reading unwraps it before cloning.
+                None if self.generator_field_optional(n) => {
+                    let read = method(self.local(n)?, "unwrap", vec![]);
+                    if is_copy_type(self.type_of(e)?) {
+                        read
+                    } else {
+                        method(read, "clone", vec![])
+                    }
+                }
                 // Copying a reference copies the `Rc`, not what it reaches.
                 None if matches!(self.type_of(e)?, ValueType::Reference(_))
                     && self.access(self.type_of(e)?)?.is_none() =>
@@ -1985,6 +2040,12 @@ impl<'a> Lowerer<'a> {
                         tls_globals: self.tls_globals.clone(),
                         runtime_globals: self.runtime_globals.clone(),
                         mutable_runtime_globals: self.mutable_runtime_globals.clone(),
+                        startup_function: self.startup_function.clone(),
+                        generator_bindings: vec![],
+                        generator_fields: vec![],
+                        generator_fields_used: HashSet::new(),
+                        generator_optional_fields: HashSet::new(),
+                        generator_defer_fields: vec![],
                         addressed: self.addressed.clone(),
                         positions: self.positions,
                         members: self.members.clone(),
@@ -2839,6 +2900,11 @@ impl<'a> Lowerer<'a> {
     /// the same block.
     #[inline(never)]
     fn lower_defer(&mut self, defer_body: &[Statement], rest: &[Statement]) -> Result<S> {
+        if self.generator_mode {
+            bail!(
+                "a defer inside a generator cannot be lowered as a block guard: its guard cannot be stored across yields on the state machine"
+            );
+        }
         if has_unenclosed_control_flow(defer_body, true) {
             bail!("defer body with return or non-local break/continue has no sound Rust lowering");
         }
@@ -3195,7 +3261,7 @@ impl<'a> Lowerer<'a> {
                         ident(&err),
                     ));
                 }
-                self.scopes.push(HashMap::new());
+                self.push_scope();
                 if let (Some(name), Some(ex_ty)) = (&handler.name, handler.exception_type) {
                     self.scopes
                         .last_mut()
@@ -3205,7 +3271,7 @@ impl<'a> Lowerer<'a> {
                 self.in_try_closure = true;
                 let lowered = self.statements(&handler.body);
                 self.in_try_closure = outer_in_try;
-                self.scopes.pop();
+                self.pop_scope();
                 handler_stmts.extend(lowered?);
                 handler_stmts.push(ok_none());
                 match_arm(
@@ -3219,7 +3285,7 @@ impl<'a> Lowerer<'a> {
                 let mut catch_all = None;
                 for handler in handlers {
                     let mut handler_stmts = vec![];
-                    self.scopes.push(HashMap::new());
+                    self.push_scope();
                     if let (Some(name), Some(ex_ty)) = (&handler.name, handler.exception_type) {
                         self.scopes
                             .last_mut()
@@ -3229,7 +3295,7 @@ impl<'a> Lowerer<'a> {
                     self.in_try_closure = true;
                     let lowered = self.statements(&handler.body);
                     self.in_try_closure = outer_in_try;
-                    self.scopes.pop();
+                    self.pop_scope();
                     handler_stmts.extend(lowered?);
                     handler_stmts.push(ok_none());
                     if let Some(ex_ty) = handler.exception_type {
@@ -3282,10 +3348,12 @@ impl<'a> Lowerer<'a> {
         let mut loop_stmts = vec![];
         for (index, arm) in arms.iter().enumerate() {
             let cty = self.type_of(&arm.channel)?;
-            let element = match cty {
+            let (element, bounded) = match cty {
                 ValueType::Aggregate(tid) | ValueType::Reference(tid) => {
                     match self.definition(tid)? {
-                        TypeDefinition::Channel { element, .. } => *element,
+                        TypeDefinition::Channel { element, capacity } => {
+                            (*element, capacity.is_some())
+                        }
                         _ => bail!("{cty:?} is not a Channel"),
                     }
                 }
@@ -3294,12 +3362,16 @@ impl<'a> Lowerer<'a> {
             let channel = self.expression(&arm.channel)?;
             if let Some(send_value) = &arm.send_value {
                 let value = self.expression(send_value)?;
-                let sent = method(tuple_field(channel, 0), "send", vec![value]);
+                // A bounded channel's Sender is a SyncSender: `send` blocks
+                // while the buffer is full, which would stop select from
+                // reaching later arms or its default.
+                let send = if bounded { "try_send" } else { "send" };
+                let sent = method(tuple_field(channel, 0), send, vec![value]);
                 let temp = format!("__uast_select_send_{id}_{index}");
                 loop_stmts.push(let_decl_typed(&temp, None, sent));
-                self.scopes.push(HashMap::new());
+                self.push_scope();
                 let lowered = self.statements(&arm.body);
-                self.scopes.pop();
+                self.pop_scope();
                 let mut body = lowered?;
                 body.push(break_stmt());
                 let condition = method(ident(&temp), "is_ok", vec![]);
@@ -3309,7 +3381,7 @@ impl<'a> Lowerer<'a> {
                 let temp = format!("__uast_select_recv_{id}_{index}");
                 loop_stmts.push(let_decl_typed(&temp, None, received));
                 let mut body = vec![];
-                self.scopes.push(HashMap::new());
+                self.push_scope();
                 if let Some(binding) = &arm.binding {
                     self.scopes
                         .last_mut()
@@ -3323,7 +3395,7 @@ impl<'a> Lowerer<'a> {
                     ));
                 }
                 let lowered = self.statements(&arm.body);
-                self.scopes.pop();
+                self.pop_scope();
                 body.extend(lowered?);
                 body.push(break_stmt());
                 let condition = method(ident(&temp), "is_ok", vec![]);
@@ -3507,7 +3579,7 @@ impl<'a> Lowerer<'a> {
 
     /// Whether executing `stmts` may raise an exception (`TypedRaise`, `Raise`,
     /// an indirect call, or a transitive call to a function that may raise).
-    fn may_raise(&self, stmts: &[Statement]) -> bool {
+    pub(crate) fn may_raise(&self, stmts: &[Statement]) -> bool {
         fn expr_may_raise(e: &Expression, raising_fns: &HashSet<&str>) -> bool {
             match &e.kind {
                 K::Call {
@@ -3706,7 +3778,7 @@ impl<'a> Lowerer<'a> {
 
 /// Whether `stmts` contains a `Break` or `Continue` targeting a loop outside
 /// `stmts` (or a `Return` when `forbid_return` is true).
-fn has_unenclosed_control_flow(stmts: &[Statement], forbid_return: bool) -> bool {
+pub(crate) fn has_unenclosed_control_flow(stmts: &[Statement], forbid_return: bool) -> bool {
     fn walk(
         stmts: &[Statement],
         loop_labels: &mut Vec<Option<String>>,
@@ -3784,7 +3856,7 @@ fn has_unenclosed_control_flow(stmts: &[Statement], forbid_return: bool) -> bool
 
 /// Collects outer variable names read and mutated by `stmts` (excluding bindings
 /// introduced inside `stmts` itself).
-fn collect_block_rw(
+pub(crate) fn collect_block_rw(
     program: &Program,
     stmts: &[Statement],
     locals: &mut HashSet<String>,

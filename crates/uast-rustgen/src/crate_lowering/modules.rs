@@ -64,7 +64,7 @@ impl Lowerer<'_> {
             .map(|id| id.0 as usize)
     }
 
-    fn module_qualified(&self, module: usize, rust_name: &str) -> S {
+    pub(crate) fn module_qualified(&self, module: usize, rust_name: &str) -> S {
         let Some(path) = self.module_paths.get(module) else {
             return S::leaf("identifier", rust_name.to_string());
         };

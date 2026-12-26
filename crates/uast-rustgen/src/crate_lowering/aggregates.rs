@@ -562,13 +562,13 @@ impl Lowerer<'_> {
                     params.push(self.ty(*p)?);
                 }
                 params.push(tok(")"));
-                let param_list = S::node("parameters", params);
+                let param_list = S::node("parameters", params).at("parameters");
                 match capture {
                     uast_semantic::CaptureKind::None => {
                         let mut children = vec![tok("fn"), param_list];
                         if *return_type != ValueType::Unit {
                             children.push(tok("->"));
-                            children.push(self.ty(*return_type)?);
+                            children.push(self.ty(*return_type)?.at("return_type"));
                         }
                         S::node("function_type", children)
                     }
@@ -580,7 +580,7 @@ impl Lowerer<'_> {
                         };
                         let mut trait_children = vec![
                             S::leaf("type_identifier", trait_name).at("trait"),
-                            param_list.at("parameters"),
+                            param_list,
                         ];
                         if *return_type != ValueType::Unit {
                             trait_children.push(tok("->"));
@@ -1109,6 +1109,40 @@ impl Lowerer<'_> {
         ))
     }
 
+    /// `{ let __uast_guard = guard; read }`: a lock or borrow guard kept in
+    /// its own block so it is dropped before another guard is taken in the
+    /// same expression.
+    fn guard_block(&self, guard: S, read: impl FnOnce(S) -> S) -> S {
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let name = format!("__uast_guard_{id}");
+        let binding = super::lowerer::let_decl_typed(&name, None, guard);
+        let value = read(super::lowerer::ident(&name));
+        block(vec![binding, value])
+    }
+
+    /// The guard locking or borrowing an atomically managed reference, when
+    /// `value` is a read through such a reference.
+    fn managed_base_guard(&self, value: &Expression) -> Result<Option<S>> {
+        let K::Target { reference } = &value.kind else {
+            return Ok(None);
+        };
+        if let K::Name(name) = &reference.kind
+            && self.global(name).is_none()
+            && self.promoted.contains(name)
+        {
+            return Ok(None);
+        }
+        let ty = self.type_of(reference)?;
+        let Some((_, Hold::Managed, nullable)) = self.access(ty)? else {
+            return Ok(None);
+        };
+        let reference = self.expression(reference)?;
+        Ok(Some(
+            self.reached(reference, ty, nullable, false, true, value.span),
+        ))
+    }
+
     /// Reads the global `name`, as `rust` names it.
     pub(crate) fn global_read(&self, name: &str, rust: String) -> Result<S> {
         if self.tls_globals.contains(name) {
@@ -1140,13 +1174,18 @@ impl Lowerer<'_> {
         }
         if self.runtime_globals.contains(name) {
             let path = self.global_reference(name, &rust);
-            let guard = if self.mutable_runtime_globals.contains(name) {
-                method(method(path, "lock", vec![]), "unwrap", vec![])
-            } else {
-                path
-            };
+            if self.mutable_runtime_globals.contains(name) {
+                let guard = method(method(path, "lock", vec![]), "unwrap", vec![]);
+                return Ok(self.guard_block(guard, |guard| {
+                    method(
+                        S::node("unary_expression", vec![tok("*"), operand(guard)]),
+                        "clone",
+                        vec![],
+                    )
+                }));
+            }
             return Ok(method(
-                S::node("unary_expression", vec![tok("*"), operand(guard)]),
+                S::node("unary_expression", vec![tok("*"), operand(path)]),
                 "clone",
                 vec![],
             ));
@@ -1200,15 +1239,27 @@ impl Lowerer<'_> {
             }
             let path = self.global_reference(name, rust);
             let guard = method(method(path, "lock", vec![]), "unwrap", vec![]);
+            let id = self.try_counter.get();
+            self.try_counter.set(id + 1);
+            let value_name = format!("__uast_value_{id}");
+            let guard_name = format!("__uast_guard_{id}");
             let assignment = S::node(
                 "assignment_expression",
                 vec![
-                    S::node("unary_expression", vec![tok("*"), operand(guard)]).at("left"),
+                    S::node(
+                        "unary_expression",
+                        vec![tok("*"), operand(super::lowerer::ident(&guard_name))],
+                    )
+                    .at("left"),
                     tok("="),
-                    value.at("right"),
+                    super::lowerer::ident(&value_name).at("right"),
                 ],
             );
-            return Ok(statement(assignment));
+            return Ok(statement(block(vec![
+                super::lowerer::let_decl_typed(&value_name, None, value),
+                super::lowerer::let_decl_typed(&guard_name, None, guard),
+                statement(assignment),
+            ])));
         }
         let path = self.global_reference(name, rust);
         let assignment = S::node(
@@ -1469,6 +1520,16 @@ impl Lowerer<'_> {
             let value = self.expression(value)?;
             return self.global_write(&place.root, rust, value);
         }
+        if place.path.is_empty() && self.generator_field_optional(&place.root) {
+            let value = self.expression(value)?;
+            let target = self.local(&place.root)?;
+            let wrapped = call(S::leaf("identifier", "Some"), vec![value]);
+            let assignment = S::node(
+                "assignment_expression",
+                vec![target.at("left"), tok("="), wrapped.at("right")],
+            );
+            return Ok(statement(assignment));
+        }
         if self.through_reference(place)? {
             return self.shared_set(place, value);
         }
@@ -1605,11 +1666,13 @@ impl Lowerer<'_> {
             if write {
                 return S::node("unary_expression", vec![tok("*"), operand(guard)]);
             }
-            return method(
-                S::node("unary_expression", vec![tok("*"), guard]),
-                "clone",
-                vec![],
-            );
+            return self.guard_block(guard, |guard| {
+                method(
+                    S::node("unary_expression", vec![tok("*"), operand(guard)]),
+                    "clone",
+                    vec![],
+                )
+            });
         }
         if part {
             return reference;
@@ -2092,6 +2155,11 @@ impl Lowerer<'_> {
             // its fields say: each found before anything is written, so
             // that a zero of anything else is not written out only to be
             // dropped.
+            ValueType::Aggregate(id)
+                if matches!(self.definition(id)?, TypeDefinition::Function { .. }) =>
+            {
+                bail!("a callable value has no zero value here; initialize it before use")
+            }
             ValueType::Aggregate(_) if self.owners.holds_owner(ty) || self.has_members(ty) => {
                 match self.plain_zero(ty)? {
                     Some(zero) => zero,
@@ -2211,12 +2279,30 @@ impl Lowerer<'_> {
             K::Field { value, field } => {
                 let ty = self.type_of(value)?;
                 let (_, overlapping) = self.field_type(ty, field)?;
+                let field_name = self.names.identifier(field)?;
+                if let Some(guard) = self.managed_base_guard(value)? {
+                    return Ok(self.guard_block(guard, |base| {
+                        let access = S::node(
+                            "field_expression",
+                            vec![
+                                operand(base).at("value"),
+                                tok("."),
+                                S::leaf("field_identifier", field_name).at("field"),
+                            ],
+                        );
+                        if overlapping {
+                            unsafe_block(access)
+                        } else {
+                            access
+                        }
+                    }));
+                }
                 let access = S::node(
                     "field_expression",
                     vec![
                         operand(self.whole(value)?).at("value"),
                         tok("."),
-                        S::leaf("field_identifier", self.names.identifier(field)?).at("field"),
+                        S::leaf("field_identifier", field_name).at("field"),
                     ],
                 );
                 if overlapping {
@@ -2227,6 +2313,31 @@ impl Lowerer<'_> {
             }
             K::Index { value, index } => {
                 let of = self.type_of(value)?;
+                if let Some(guard) = self.managed_base_guard(value)? {
+                    let id = self.try_counter.get();
+                    self.try_counter.set(id + 1);
+                    let index_name = format!("__uast_index_{id}");
+                    let guard_name = format!("__uast_guard_{id}");
+                    let index_binding =
+                        super::lowerer::let_decl_typed(&index_name, None, self.index(index)?);
+                    let guard_binding = super::lowerer::let_decl_typed(&guard_name, None, guard);
+                    let guard_ident = super::lowerer::ident(&guard_name);
+                    let index_ident = super::lowerer::ident(&index_name);
+                    let read = if self.utf8(of) {
+                        self.text_element(guard_ident, index_ident)
+                    } else {
+                        S::node(
+                            "index_expression",
+                            vec![operand(guard_ident), tok("["), index_ident, tok("]")],
+                        )
+                    };
+                    let read = if self.terminated(of) {
+                        self.as_element(read, self.element_type(of)?.0)?
+                    } else {
+                        read
+                    };
+                    return Ok(block(vec![index_binding, guard_binding, read]));
+                }
                 let read = if self.utf8(of) {
                     self.text_element(self.whole(value)?, self.index(index)?)
                 } else {

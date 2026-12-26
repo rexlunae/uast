@@ -30,7 +30,7 @@ mod references;
 mod shape;
 mod vectors;
 
-use lowerer::Lowerer;
+use lowerer::{Lowerer, if_expr};
 pub use positions::Positions;
 pub use shape::Shape;
 
@@ -277,6 +277,81 @@ pub(crate) fn call(function: S, args: Vec<S>) -> S {
     S::node(
         "call_expression",
         vec![function.at("function"), arguments(args)],
+    )
+}
+
+/// `crate::name`, a path to an item at the crate root.
+pub(crate) fn crate_item(name: &str) -> S {
+    S::node(
+        "scoped_identifier",
+        vec![
+            S::leaf("crate", "crate").at("path"),
+            tok("::"),
+            S::leaf("identifier", name.to_string()).at("name"),
+        ],
+    )
+}
+
+/// A name no function, global or declaration of the program takes.
+fn unique_internal_name(program: &Program, base: &str) -> String {
+    let taken = |name: &str| {
+        program.functions.iter().any(|f| f.name == name)
+            || program.globals.iter().any(|g| g.name == name)
+            || program.declarations.iter().any(|d| d.name == name)
+    };
+    let mut name = base.to_string();
+    while taken(&name) {
+        name.push('_');
+    }
+    name
+}
+
+/// `static __UAST_STARTUP_STARTED: AtomicBool = AtomicBool::new(false);`.
+fn startup_static_item(name: &str) -> S {
+    S::node(
+        "static_item",
+        vec![
+            tok("static"),
+            S::leaf("identifier", name.to_string()).at("name"),
+            tok(":"),
+            scoped_type(&["std", "sync", "atomic", "AtomicBool"]).at("type"),
+            tok("="),
+            call(
+                scoped(&["std", "sync", "atomic", "AtomicBool", "new"]),
+                vec![S::node("boolean_literal", vec![tok("false")])],
+            )
+            .at("value"),
+            tok(";"),
+        ],
+    )
+}
+
+/// A module-local `pub(crate) fn` forcing a private runtime global's lock.
+fn force_helper_item(name: &str, global_rust: &str) -> S {
+    let guard = S::node(
+        "reference_expression",
+        vec![
+            tok("&"),
+            S::leaf("identifier", global_rust.to_string()).at("value"),
+        ],
+    );
+    let body = block(vec![statement(call(
+        scoped(&["std", "sync", "LazyLock", "force"]),
+        vec![guard],
+    ))]);
+    let visibility = S::node(
+        "visibility_modifier",
+        vec![tok("pub"), tok("("), S::leaf("crate", "crate"), tok(")")],
+    );
+    S::node(
+        "function_item",
+        vec![
+            visibility,
+            tok("fn"),
+            S::leaf("identifier", name.to_string()).at("name"),
+            S::node("parameters", vec![tok("("), tok(")")]).at("parameters"),
+            body.at("body"),
+        ],
     )
 }
 
@@ -612,6 +687,20 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         .map(|g| g.name.clone())
         .collect();
     let mutable_runtime_globals = lowerer::global_written(program, &runtime_globals);
+    let mut runtime_order: Vec<String> = program
+        .globals
+        .iter()
+        .filter(|g| runtime_globals.contains(&g.name))
+        .map(|g| g.name.clone())
+        .collect();
+    runtime_order.sort_by_key(|name| {
+        match program.global_meta.get(name).map(|meta| meta.init_order) {
+            Some(uast_semantic::GlobalInit::Runtime { priority }) => priority,
+            _ => 0,
+        }
+    });
+    let startup_function =
+        (!runtime_order.is_empty()).then(|| unique_internal_name(program, "__uast_startup"));
     let uses_runtime_type = lowerer::uses_runtime_type(program);
     let mut result_functions: HashMap<String, Option<ValueType>> = program
         .functions
@@ -677,6 +766,12 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         tls_globals,
         runtime_globals,
         mutable_runtime_globals,
+        startup_function,
+        generator_bindings: vec![],
+        generator_fields: vec![],
+        generator_fields_used: HashSet::new(),
+        generator_optional_fields: HashSet::new(),
+        generator_defer_fields: vec![],
         addressed: addressed::addressed(program),
         positions: shape.positions,
         members: program
@@ -767,6 +862,54 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
     if lowerer.uses_defer.get() {
         items.extend(lowerer.defer_items());
     }
+    let mut startup_in_main = vec![];
+    if let Some(startup_name) = lowerer.startup_function.clone() {
+        let static_name = unique_internal_name(program, "__UAST_STARTUP_STARTED");
+        items.push(startup_static_item(&static_name));
+        let condition = method(
+            S::leaf("identifier", static_name),
+            "swap",
+            vec![
+                S::node("boolean_literal", vec![tok("true")]),
+                scoped(&["std", "sync", "atomic", "Ordering", "SeqCst"]),
+            ],
+        );
+        let mut body = vec![statement(if_expr(
+            condition,
+            block(vec![statement(S::node(
+                "return_expression",
+                vec![tok("return")],
+            ))]),
+            None,
+        ))];
+        for (index, name) in runtime_order.iter().enumerate() {
+            let (rust, _) = &lowerer.names.globals[name];
+            if let Some(module) = lowerer.global_module(name) {
+                let helper = unique_internal_name(program, &format!("__uast_force_global_{index}"));
+                let helper_item = force_helper_item(&helper, rust);
+                by_module.entry(Some(module)).or_default().push(helper_item);
+                let path = lowerer.module_qualified(module, &helper);
+                body.push(statement(call(path, vec![])));
+            } else {
+                let path = lowerer.global_reference(name, rust);
+                let guard = S::node("reference_expression", vec![tok("&"), path.at("value")]);
+                body.push(statement(call(
+                    scoped(&["std", "sync", "LazyLock", "force"]),
+                    vec![guard],
+                )));
+            }
+        }
+        items.push(S::node(
+            "function_item",
+            vec![
+                tok("fn"),
+                S::leaf("identifier", startup_name.clone()).at("name"),
+                S::node("parameters", vec![tok("("), tok(")")]).at("parameters"),
+                block(body).at("body"),
+            ],
+        ));
+        startup_in_main.push(statement(call(crate_item(&startup_name), vec![])));
+    }
     if let Some(entry) = shape.entry {
         let entry_function = lowerer
             .signatures
@@ -788,10 +931,12 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             run = method(run, "unwrap_or", vec![integer("1", "i32")]);
         }
         // The process exit status is what C's main returned.
-        let body = block(vec![statement(call(
+        let mut main_body = startup_in_main;
+        main_body.push(statement(call(
             scoped(&["std", "process", "exit"]),
             vec![run],
-        ))]);
+        )));
+        let body = block(main_body);
         items.push(S::node(
             "function_item",
             vec![

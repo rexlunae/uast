@@ -522,26 +522,52 @@ impl Lowerer<'_> {
         matches!(ty, ValueType::Aggregate(id) if self.with_members.contains(&id))
     }
 
-    /// Whether `name` is a field of the generator state machine being
-    /// lowered: a parameter or top-level binding whose scope is the
-    /// machine's field map, not one bound inside a construct's own scope.
+    /// The state-machine field `name` currently resolves to in a generator,
+    /// if the innermost scope binding it is a generator field. A binding in
+    /// an inner construct's own scope with no field mapping is an ordinary
+    /// local and shadows any outer field.
+    pub(crate) fn generator_field_ident(&self, name: &str) -> Option<&str> {
+        if !self.generator_mode {
+            return None;
+        }
+        for index in (0..self.scopes.len()).rev() {
+            if self.scopes[index].contains_key(name) {
+                return self
+                    .generator_bindings
+                    .get(index)
+                    .and_then(|bindings| bindings.get(name))
+                    .map(String::as_str);
+            }
+        }
+        None
+    }
+
+    /// Whether `name` is a field of the generator state machine being lowered.
     pub(crate) fn generator_field(&self, name: &str) -> bool {
-        self.generator_mode && self.scopes.iter().rposition(|s| s.contains_key(name)) == Some(0)
+        self.generator_field_ident(name).is_some()
+    }
+
+    /// Whether `name` is a generator field wrapped in `Option`.
+    pub(crate) fn generator_field_optional(&self, name: &str) -> bool {
+        match self.generator_field_ident(name) {
+            Some(field) => self.generator_optional_fields.contains(field),
+            None => false,
+        }
     }
 
     /// A local variable by its name: `self` for the receiver of the
-    /// method being written, and `self.<name>` for a generator's field.
+    /// method being written, and `self.<field>` for a generator's field.
     pub(crate) fn local(&self, name: &str) -> Result<S> {
         if self.receiver.as_deref() == Some(name) {
             return Ok(S::leaf("self", "self"));
         }
-        if self.generator_field(name) {
+        if let Some(field) = self.generator_field_ident(name) {
             return Ok(S::node(
                 "field_expression",
                 vec![
                     S::leaf("self", "self").at("value"),
                     tok("."),
-                    S::leaf("field_identifier", self.names.identifier(name)?).at("field"),
+                    S::leaf("field_identifier", field.to_string()).at("field"),
                 ],
             ));
         }

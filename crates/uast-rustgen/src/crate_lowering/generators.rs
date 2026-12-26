@@ -1,7 +1,48 @@
 //! Generator functions lowered to lazy `Iterator` state machines.
 use super::lowerer::{ident, if_expr, match_arm, match_expression, option_type};
 use super::*;
-use uast_semantic::{Function, TypeDefinition as T};
+use uast_semantic::{CaptureKind, Function, TypeDefinition as T};
+
+/// `self.<field>`.
+fn self_field(field: &str) -> S {
+    S::node(
+        "field_expression",
+        vec![
+            S::leaf("self", "self").at("value"),
+            tok("."),
+            S::leaf("field_identifier", field.to_string()).at("field"),
+        ],
+    )
+}
+
+/// A `fn()` pointer type for stored generator defer guards.
+fn fn_pointer_type() -> S {
+    S::node(
+        "function_type",
+        vec![
+            tok("fn"),
+            S::node("parameters", vec![tok("("), tok(")")]).at("parameters"),
+        ],
+    )
+}
+
+/// The statements of generated cleanup: run stored defer guards in reverse
+/// order, taking each so it runs at most once.
+fn defer_cleanup(fields: &[String]) -> Vec<S> {
+    fields
+        .iter()
+        .rev()
+        .map(|field| {
+            let condition = method(self_field(field), "is_some", vec![]);
+            let taken = method(method(self_field(field), "take", vec![]), "unwrap", vec![]);
+            statement(if_expr(
+                condition,
+                block(vec![statement(call(paren(taken), vec![]))]),
+                None,
+            ))
+        })
+        .collect()
+}
 
 fn boxed_iterator(yielded: S) -> S {
     let iterator = S::node(
@@ -103,69 +144,54 @@ impl Lowerer<'_> {
         )
     }
 
-    fn generator_fields(&mut self, f: &Function) -> Result<Vec<(String, ValueType)>> {
-        let mut fields = vec![];
-        let mut seen = HashMap::new();
-        let mut param_scope = HashMap::new();
-        for p in &f.parameters {
-            seen.insert(p.name.clone(), p.value_type);
-            param_scope.insert(p.name.clone(), p.value_type);
-            fields.push((p.name.clone(), p.value_type));
+    /// Whether `ty` is a callable type, and whether it is a plain function
+    /// pointer (which is `Copy`, so `Option<fn(..)>` can be unwrapped by copy).
+    fn callable_capture(&self, ty: ValueType) -> Result<Option<bool>> {
+        if let ValueType::Aggregate(id) = ty
+            && let T::Function { capture, .. } = self.definition(id)?
+        {
+            return Ok(Some(*capture == CaptureKind::None));
         }
-        self.scopes = vec![param_scope];
-        self.collect_generator_lets(&f.body, &mut fields, &mut seen)?;
-        self.scopes.clear();
-        Ok(fields)
+        Ok(None)
     }
 
-    fn collect_generator_lets(
-        &mut self,
-        stmts: &[Statement],
-        fields: &mut Vec<(String, ValueType)>,
-        seen: &mut HashMap<String, ValueType>,
-    ) -> Result<()> {
-        self.scopes.push(HashMap::new());
-        for stmt in stmts {
-            match stmt {
-                Statement::Let {
-                    name,
-                    value_type,
-                    value,
-                    ..
-                } => {
-                    let ty = match value_type {
-                        Some(ty) => *ty,
-                        None => self.type_of(value)?,
-                    };
-                    if let Some(previous) = seen.get(name) {
-                        if *previous != ty {
-                            bail!("generator local `{name}` is bound with two different types");
-                        }
-                    } else {
-                        seen.insert(name.clone(), ty);
-                        fields.push((name.clone(), ty));
-                    }
-                    self.scopes
-                        .last_mut()
-                        .context("scope")?
-                        .insert(name.clone(), ty);
-                }
-                Statement::If {
-                    then_body,
-                    else_body,
-                    ..
-                } => {
-                    self.collect_generator_lets(then_body, fields, seen)?;
-                    self.collect_generator_lets(else_body, fields, seen)?;
-                }
-                Statement::While { body, .. } => {
-                    self.collect_generator_lets(body, fields, seen)?;
-                }
-                _ => {}
-            }
+    /// A fresh state-machine field identifier for a binding of `source`.
+    fn fresh_generator_field(&mut self, source: &str) -> Result<String> {
+        let mut candidate = self.names.identifier(source)?;
+        let mut suffix = 0usize;
+        while self.generator_fields_used.contains(&candidate) {
+            suffix += 1;
+            candidate = self.names.identifier(&format!("{source}__{suffix}"))?;
         }
-        self.scopes.pop();
-        Ok(())
+        self.generator_fields_used.insert(candidate.clone());
+        Ok(candidate)
+    }
+
+    /// Adds a binding's state-machine field, wrapping callable function
+    /// pointers in `Option` because they have no valid zero value.
+    fn add_generator_field(&mut self, source: &str, ty: ValueType) -> Result<String> {
+        let field = self.fresh_generator_field(source)?;
+        if let Some(plain_fn) = self.callable_capture(ty)? {
+            if !plain_fn {
+                bail!(
+                    "generator local or parameter `{source}` has a boxed callable type, which has no zero state-machine value here"
+                );
+            }
+            self.generator_optional_fields.insert(field.clone());
+        }
+        self.generator_fields.push((field.clone(), ty));
+        Ok(field)
+    }
+
+    /// A fresh `Option<fn()>` cleanup field for a top-level generator defer.
+    fn fresh_defer_field(&mut self, id: usize) -> Result<String> {
+        let mut candidate = format!("__uast_defer_{id}");
+        while self.generator_fields_used.contains(&candidate) {
+            candidate.push('_');
+        }
+        self.generator_fields_used.insert(candidate.clone());
+        self.generator_defer_fields.push(candidate.clone());
+        Ok(candidate)
     }
 }
 
@@ -198,10 +224,98 @@ fn compile_generator_block(
     arms: &mut Vec<Vec<S>>,
     loops: &mut Vec<(Option<String>, usize, usize)>,
 ) -> Result<usize> {
+    lowerer.push_scope();
     let entry = alloc_arm(arms);
     let mut current = entry;
     for stmt in stmts {
         match stmt {
+            Statement::Let {
+                name,
+                value_type,
+                value,
+                ..
+            } => {
+                let ty = match value_type {
+                    Some(ty) => *ty,
+                    None => lowerer.type_of(value)?,
+                };
+                // Evaluate the initializer before the new binding shadows an
+                // outer name it may read.
+                let lowered = lowerer.expression(value)?;
+                let field = lowerer.add_generator_field(name, ty)?;
+                let optional = lowerer.generator_optional_fields.contains(&field);
+                lowerer
+                    .scopes
+                    .last_mut()
+                    .context("scope")?
+                    .insert(name.clone(), ty);
+                lowerer
+                    .generator_bindings
+                    .last_mut()
+                    .context("scope")?
+                    .insert(name.clone(), field.clone());
+                let value = if optional {
+                    call(S::leaf("identifier", "Some"), vec![lowered])
+                } else {
+                    lowered
+                };
+                arms[current].push(statement(S::node(
+                    "assignment_expression",
+                    vec![self_field(&field).at("left"), tok("="), value.at("right")],
+                )));
+            }
+            Statement::Defer { body } => {
+                if lowerer.scopes.len() != 2 {
+                    bail!(
+                        "a defer inside a nested block of a generator cannot be stored on the state machine across yields"
+                    );
+                }
+                let mut locals = HashSet::new();
+                let mut reads = HashSet::new();
+                let mut writes = HashSet::new();
+                super::lowerer::collect_block_rw(
+                    lowerer.program,
+                    body,
+                    &mut locals,
+                    &mut reads,
+                    &mut writes,
+                );
+                let references_local = reads
+                    .iter()
+                    .chain(writes.iter())
+                    .any(|v| lowerer.scopes.iter().any(|s| s.contains_key(v)));
+                if references_local {
+                    bail!(
+                        "a defer inside a generator that reads or writes a local variable or parameter cannot be stored on the state machine"
+                    );
+                }
+                if super::lowerer::has_unenclosed_control_flow(body, true) {
+                    bail!(
+                        "defer body with return or non-local break/continue has no sound Rust lowering"
+                    );
+                }
+                if lowerer.may_raise(body) {
+                    bail!(
+                        "defer body that may raise an exception cannot be stored on a generator state machine"
+                    );
+                }
+                let id = lowerer.defer_counter.get();
+                lowerer.defer_counter.set(id + 1);
+                let field = lowerer.fresh_defer_field(id)?;
+                let lowered = lowerer.statements(body)?;
+                let closure = S::node(
+                    "closure_expression",
+                    vec![
+                        S::node("closure_parameters", vec![tok("|"), tok("|")]).at("parameters"),
+                        block(lowered).at("body"),
+                    ],
+                );
+                let value = call(S::leaf("identifier", "Some"), vec![closure]);
+                arms[current].push(statement(S::node(
+                    "assignment_expression",
+                    vec![self_field(&field).at("left"), tok("="), value.at("right")],
+                )));
+            }
             Statement::Evaluate { value } if matches!(value.kind, K::Yield { .. }) => {
                 let K::Yield { value } = &value.kind else {
                     unreachable!("checked above");
@@ -219,11 +333,9 @@ fn compile_generator_block(
                 current = next;
             }
             Statement::Return { .. } => {
+                // Go through state 0 so stored defer guards run before None.
                 arms[current].push(state_assign(0));
-                arms[current].push(statement(S::node(
-                    "return_expression",
-                    vec![tok("return"), S::leaf("identifier", "None")],
-                )));
+                arms[current].push(continue_stmt());
                 current = alloc_arm(arms);
             }
             Statement::If {
@@ -284,6 +396,7 @@ fn compile_generator_block(
     }
     arms[current].push(state_assign(cont));
     arms[current].push(continue_stmt());
+    lowerer.pop_scope();
     Ok(entry)
 }
 
@@ -306,25 +419,45 @@ impl Lowerer<'_> {
         }
         let yielded = self.generator_yielded(f)?;
         let yielded_ty = self.ty(yielded)?;
-        let fields = self.generator_fields(f)?;
-        let mut field_map = HashMap::new();
-        for (field, ty) in &fields {
-            field_map.insert(field.clone(), *ty);
+        self.generator_fields.clear();
+        self.generator_fields_used.clear();
+        self.generator_fields_used.insert("state".to_string());
+        self.generator_optional_fields.clear();
+        self.generator_defer_fields.clear();
+        self.generator_bindings.clear();
+        let mut param_scope = HashMap::new();
+        let mut param_bindings = HashMap::new();
+        let mut param_fields: HashMap<String, (String, bool)> = HashMap::new();
+        for p in &f.parameters {
+            let field = self.add_generator_field(&p.name, p.value_type)?;
+            let optional = self.generator_optional_fields.contains(&field);
+            param_scope.insert(p.name.clone(), p.value_type);
+            param_bindings.insert(p.name.clone(), field.clone());
+            param_fields.insert(field, (p.name.clone(), optional));
         }
-        self.scopes = vec![field_map];
+        self.scopes = vec![param_scope];
+        self.generator_bindings = vec![param_bindings];
         self.generator_mode = true;
         self.current_declared_throws = None;
         self.current_returns_result = false;
         self.promoted.clear();
         self.receiver = None;
+        let mut arms: Vec<Vec<S>> = vec![vec![]];
+        let mut loops = vec![];
+        let entry_state = compile_generator_block(self, &f.body, 0, &mut arms, &mut loops)?;
+        self.generator_mode = false;
+        let fields = std::mem::take(&mut self.generator_fields);
+        let defer_fields = std::mem::take(&mut self.generator_defer_fields);
+        let optional_fields = std::mem::take(&mut self.generator_optional_fields);
+        self.generator_bindings.clear();
+        self.scopes.clear();
         let done = statement(S::node(
             "return_expression",
             vec![tok("return"), S::leaf("identifier", "None")],
         ));
-        let mut arms: Vec<Vec<S>> = vec![vec![done]];
-        let mut loops = vec![];
-        let entry_state = compile_generator_block(self, &f.body, 0, &mut arms, &mut loops)?;
-        self.generator_mode = false;
+        let mut done_arm = defer_cleanup(&defer_fields);
+        done_arm.push(done);
+        arms[0] = done_arm;
 
         let iterator_name = format!("{name}Iter");
         let state_ty = S::leaf("primitive_type", "u32");
@@ -337,12 +470,27 @@ impl Lowerer<'_> {
             ],
         )];
         for (field, ty) in &fields {
+            let ty_node = if optional_fields.contains(field) {
+                option_type(self.ty(*ty)?)
+            } else {
+                self.ty(*ty)?
+            };
             field_nodes.push(S::node(
                 "field_declaration",
                 vec![
-                    S::leaf("field_identifier", self.names.identifier(field)?).at("name"),
+                    S::leaf("field_identifier", field.clone()).at("name"),
                     tok(":"),
-                    self.ty(*ty)?.at("type"),
+                    ty_node.at("type"),
+                ],
+            ));
+        }
+        for field in &defer_fields {
+            field_nodes.push(S::node(
+                "field_declaration",
+                vec![
+                    S::leaf("field_identifier", field.clone()).at("name"),
+                    tok(":"),
+                    option_type(fn_pointer_type()).at("type"),
                 ],
             ));
         }
@@ -443,12 +591,10 @@ impl Lowerer<'_> {
         constructor_children.push(tok("fn"));
         constructor_children.push(S::leaf("identifier", name).at("name"));
         let mut parameters = vec![tok("(")];
-        let mut param_names = HashSet::new();
         for (index, p) in f.parameters.iter().enumerate() {
             if index > 0 {
                 parameters.push(tok(","));
             }
-            param_names.insert(p.name.clone());
             parameters.push(S::node(
                 "parameter",
                 vec![
@@ -472,17 +618,34 @@ impl Lowerer<'_> {
             ],
         )];
         for (field, ty) in &fields {
-            let value = if param_names.contains(field) {
-                ident(&self.names.identifier(field)?)
+            let value = if let Some((source, optional)) = param_fields.get(field) {
+                let value = ident(&self.names.identifier(source)?);
+                if *optional {
+                    call(S::leaf("identifier", "Some"), vec![value])
+                } else {
+                    value
+                }
+            } else if optional_fields.contains(field) {
+                S::leaf("identifier", "None")
             } else {
                 self.zero(*ty)?
             };
             initializers.push(S::node(
                 "field_initializer",
                 vec![
-                    S::leaf("field_identifier", self.names.identifier(field)?).at("field"),
+                    S::leaf("field_identifier", field.clone()).at("field"),
                     tok(":"),
                     value.at("value"),
+                ],
+            ));
+        }
+        for field in &defer_fields {
+            initializers.push(S::node(
+                "field_initializer",
+                vec![
+                    S::leaf("field_identifier", field.clone()).at("field"),
+                    tok(":"),
+                    S::leaf("identifier", "None").at("value"),
                 ],
             ));
         }
@@ -497,13 +660,58 @@ impl Lowerer<'_> {
         let structure = S::node(
             "struct_expression",
             vec![
-                S::leaf("type_identifier", iterator_name).at("name"),
+                S::leaf("type_identifier", iterator_name.clone()).at("name"),
                 S::node("field_initializer_list", init_list).at("body"),
             ],
         );
         let initial = call(scoped(&["Box", "new"]), vec![structure]);
-        constructor_children.push(block(vec![initial]).at("body"));
+        let mut constructor_body = vec![];
+        if let Some(startup) = self.startup_call() {
+            constructor_body.push(startup);
+        }
+        constructor_body.push(initial);
+        constructor_children.push(block(constructor_body).at("body"));
         let constructor = S::node("function_item", constructor_children);
-        Ok(vec![struct_item, impl_item, constructor])
+        let mut items = vec![struct_item, impl_item];
+        if !defer_fields.is_empty() {
+            let cleanup = defer_cleanup(&defer_fields);
+            let drop_fn = S::node(
+                "function_item",
+                vec![
+                    tok("fn"),
+                    S::leaf("identifier", "drop").at("name"),
+                    S::node(
+                        "parameters",
+                        vec![
+                            tok("("),
+                            S::node(
+                                "self_parameter",
+                                vec![
+                                    tok("&"),
+                                    S::leaf("mutable_specifier", "mut"),
+                                    S::leaf("self", "self"),
+                                ],
+                            ),
+                            tok(")"),
+                        ],
+                    )
+                    .at("parameters"),
+                    block(cleanup).at("body"),
+                ],
+            );
+            let drop_impl = S::node(
+                "impl_item",
+                vec![
+                    tok("impl"),
+                    S::leaf("type_identifier", "Drop").at("trait"),
+                    tok("for"),
+                    S::leaf("type_identifier", iterator_name).at("type"),
+                    S::node("declaration_list", vec![tok("{"), drop_fn, tok("}")]).at("body"),
+                ],
+            );
+            items.push(drop_impl);
+        }
+        items.push(constructor);
+        Ok(items)
     }
 }

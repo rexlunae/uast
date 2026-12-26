@@ -57,6 +57,26 @@ fn add(a: Expression, b: Expression) -> Expression {
     })
 }
 
+fn mul(a: Expression, b: Expression) -> Expression {
+    e(ExpressionKind::Binary {
+        op: BinaryOp::Multiply,
+        left: Box::new(a),
+        right: Box::new(b),
+    })
+}
+
+fn equal(a: Expression, b: Expression) -> Expression {
+    e(ExpressionKind::Binary {
+        op: BinaryOp::Equal,
+        left: Box::new(a),
+        right: Box::new(b),
+    })
+}
+
+fn boolean(value: bool) -> Expression {
+    e(ExpressionKind::Literal(Literal::Boolean(value)))
+}
+
 fn call(function: &str, arguments: Vec<Expression>) -> Expression {
     e(ExpressionKind::Call {
         function: function.into(),
@@ -1813,4 +1833,558 @@ fn type_meta_module_and_visibility_are_honored() {
     assert!(interface > module, "{text}");
     assert!(!text.contains("pub struct Thing"), "{text}");
     assert!(text.contains("crate :: m :: Thing"), "{text}");
+}
+
+#[test]
+fn runtime_globals_startup_runs_in_priority_order_and_initializes_unread() {
+    let mut global_meta = BTreeMap::new();
+    for (name, priority) in [("A", 2), ("B", 1), ("C", 3)] {
+        let module = (name == "C").then_some(ModuleId(0));
+        global_meta.insert(
+            name.to_string(),
+            GlobalMeta {
+                module,
+                init_order: GlobalInit::Runtime { priority },
+                ..GlobalMeta::default()
+            },
+        );
+    }
+    let program = Program {
+        modules: vec![Module {
+            name: "m".into(),
+            parent: None,
+            visibility: Visibility::Public,
+            imports: vec![],
+        }],
+        globals: vec![
+            Global {
+                name: "log".into(),
+                value_type: I32,
+                value: i32_lit(0),
+                span: Span::EMPTY,
+                constant: false,
+            },
+            Global {
+                name: "seen".into(),
+                value_type: I32,
+                value: i32_lit(0),
+                span: Span::EMPTY,
+                constant: false,
+            },
+            Global {
+                name: "A".into(),
+                value_type: I32,
+                value: call("record", vec![i32_lit(2)]),
+                span: Span::EMPTY,
+                constant: false,
+            },
+            Global {
+                name: "B".into(),
+                value_type: I32,
+                value: call("record", vec![i32_lit(1)]),
+                span: Span::EMPTY,
+                constant: false,
+            },
+            Global {
+                name: "C".into(),
+                value_type: I32,
+                value: call("mark", vec![]),
+                span: Span::EMPTY,
+                constant: false,
+            },
+        ],
+        global_meta,
+        functions: vec![
+            Function {
+                name: "record".into(),
+                parameters: vec![Parameter::new("digit", I32, Span::EMPTY)],
+                return_type: I32,
+                body: vec![
+                    assign("log", add(mul(name("log"), i32_lit(10)), name("digit"))),
+                    ret(name("log")),
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "mark".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![assign("seen", i32_lit(1)), ret(i32_lit(0))],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind("a", I32, name("A")),
+                    bind("b", I32, name("B")),
+                    bind("v", I32, call("record", vec![i32_lit(3)])),
+                    Statement::If {
+                        condition: equal(name("seen"), i32_lit(0)),
+                        then_body: vec![ret(i32_lit(0))],
+                        else_body: vec![],
+                    },
+                    ret(name("v")),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_runtime_order",
+        &exported,
+        "assert_eq!(run(), 123);",
+    );
+    let text = normalized(&lib);
+    assert!(text.contains("LazyLock :: force"), "{text}");
+    assert!(
+        text.find("& B").unwrap() < text.find("& A").unwrap(),
+        "{text}"
+    );
+    assert!(
+        text.contains("crate :: m :: __uast_force_global_2 ( )"),
+        "{text}"
+    );
+    assert!(text.contains("LazyLock :: force ( & C )"), "{text}");
+}
+
+#[test]
+fn repeated_managed_arc_mutex_read_does_not_double_lock() {
+    let managed_ref = ValueType::Reference(TypeId(0));
+    let channel_ty = ValueType::Aggregate(TypeId(1));
+    let program = Program {
+        types: vec![
+            TypeDefinition::Access {
+                target: I32,
+                hold: Hold::Managed,
+                nullable: false,
+            },
+            TypeDefinition::Channel {
+                element: managed_ref,
+                capacity: None,
+            },
+        ],
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                bind(
+                    "unused",
+                    channel_ty,
+                    e(ExpressionKind::ChannelNew {
+                        value_type: channel_ty,
+                    }),
+                ),
+                bind(
+                    "m",
+                    managed_ref,
+                    e(ExpressionKind::Share {
+                        value: Box::new(i32_lit(20)),
+                        value_type: managed_ref,
+                    }),
+                ),
+                ret(add(
+                    e(ExpressionKind::Target {
+                        reference: Box::new(name("m")),
+                    }),
+                    e(ExpressionKind::Target {
+                        reference: Box::new(name("m")),
+                    }),
+                )),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_managed_double_read",
+        &exported,
+        "assert_eq!(run(), 40);",
+    );
+    let text = normalized(&lib);
+    assert!(
+        text.contains("Arc < std :: sync :: Mutex < i32 > >"),
+        "{text}"
+    );
+    assert!(text.contains(". lock ( ) . unwrap ( )"), "{text}");
+}
+
+#[test]
+fn repeated_mutable_runtime_global_read_does_not_double_lock() {
+    let mut global_meta = BTreeMap::new();
+    global_meta.insert(
+        "G".to_string(),
+        GlobalMeta {
+            init_order: GlobalInit::Runtime { priority: 0 },
+            ..GlobalMeta::default()
+        },
+    );
+    let program = Program {
+        globals: vec![Global {
+            name: "G".into(),
+            value_type: I32,
+            value: i32_lit(21),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        global_meta,
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                Statement::Set {
+                    place: Place {
+                        root: "G".into(),
+                        path: vec![],
+                    },
+                    value: i32_lit(21),
+                    span: Span::EMPTY,
+                },
+                ret(add(name("G"), name("G"))),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_runtime_global_double_read",
+        &exported,
+        "assert_eq!(run(), 42);",
+    );
+    let text = normalized(&lib);
+    assert!(text.contains("Mutex < i32 >"), "{text}");
+    assert!(text.contains(". lock ( ) . unwrap ( )"), "{text}");
+}
+
+#[test]
+fn generator_shadowed_same_type_local_uses_distinct_field() {
+    let generator_ty = ValueType::Aggregate(TypeId(0));
+    let mut function_meta = BTreeMap::new();
+    function_meta.insert(
+        "gen".to_string(),
+        FunctionMeta {
+            effects: FunctionEffects {
+                is_generator: true,
+                yield_type: Some(I32),
+                ..FunctionEffects::default()
+            },
+            ..FunctionMeta::default()
+        },
+    );
+    let program = Program {
+        types: vec![TypeDefinition::Generator {
+            yielded: I32,
+            returned: ValueType::Unit,
+        }],
+        function_meta,
+        functions: vec![
+            Function {
+                name: "gen".into(),
+                parameters: vec![],
+                return_type: generator_ty,
+                body: vec![
+                    bind("x", I32, i32_lit(1)),
+                    Statement::If {
+                        condition: boolean(true),
+                        then_body: vec![bind("x", I32, i32_lit(2))],
+                        else_body: vec![],
+                    },
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Yield {
+                            value: Box::new(name("x")),
+                        }),
+                    },
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind("got", I32, i32_lit(0)),
+                    Statement::ForEach {
+                        name: "v".into(),
+                        iterable: call("gen", vec![]),
+                        body: vec![assign("got", name("v")), Statement::Break { label: None }],
+                        label: None,
+                    },
+                    ret(name("got")),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_generator_shadow",
+        &exported,
+        "assert_eq!(run(), 1);",
+    );
+    let text = normalized(&lib);
+    assert!(text.contains("self . x__1 = 2i32"), "{text}");
+}
+
+#[test]
+fn generator_callable_local_compiles_without_zeroed_fn_pointer() {
+    let generator_ty = ValueType::Aggregate(TypeId(0));
+    let callable_ty = ValueType::Aggregate(TypeId(1));
+    let mut function_meta = BTreeMap::new();
+    function_meta.insert(
+        "gen_callable".to_string(),
+        FunctionMeta {
+            effects: FunctionEffects {
+                is_generator: true,
+                yield_type: Some(I32),
+                ..FunctionEffects::default()
+            },
+            ..FunctionMeta::default()
+        },
+    );
+    let program = Program {
+        types: vec![
+            TypeDefinition::Generator {
+                yielded: I32,
+                returned: ValueType::Unit,
+            },
+            TypeDefinition::Function {
+                parameters: vec![I32],
+                return_type: I32,
+                capture: CaptureKind::None,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            },
+        ],
+        function_meta,
+        functions: vec![
+            Function {
+                name: "inc".into(),
+                parameters: vec![Parameter::new("x", I32, Span::EMPTY)],
+                return_type: I32,
+                body: vec![ret(add(name("x"), i32_lit(1)))],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "gen_callable".into(),
+                parameters: vec![],
+                return_type: generator_ty,
+                body: vec![
+                    bind(
+                        "f",
+                        callable_ty,
+                        e(ExpressionKind::Closure {
+                            function: "inc".into(),
+                            value_type: callable_ty,
+                            captures: vec![],
+                        }),
+                    ),
+                    bind(
+                        "v",
+                        I32,
+                        e(ExpressionKind::CallValue {
+                            callee: Box::new(name("f")),
+                            arguments: vec![i32_lit(41)],
+                        }),
+                    ),
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Yield {
+                            value: Box::new(name("v")),
+                        }),
+                    },
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind("got", I32, i32_lit(0)),
+                    Statement::ForEach {
+                        name: "x".into(),
+                        iterable: call("gen_callable", vec![]),
+                        body: vec![assign("got", name("x")), Statement::Break { label: None }],
+                        label: None,
+                    },
+                    ret(name("got")),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_generator_callable",
+        &exported,
+        "assert_eq!(run(), 42);",
+    );
+    let text = normalized(&lib);
+    assert!(!text.contains("zeroed"), "{text}");
+    assert!(text.contains("Option < fn ( i32 ) -> i32 >"), "{text}");
+}
+
+#[test]
+fn generator_defer_runs_when_generator_completes_not_at_yield() {
+    let generator_ty = ValueType::Aggregate(TypeId(0));
+    let mut function_meta = BTreeMap::new();
+    function_meta.insert(
+        "gen_defer".to_string(),
+        FunctionMeta {
+            effects: FunctionEffects {
+                is_generator: true,
+                yield_type: Some(I32),
+                ..FunctionEffects::default()
+            },
+            ..FunctionMeta::default()
+        },
+    );
+    let program = Program {
+        types: vec![TypeDefinition::Generator {
+            yielded: I32,
+            returned: ValueType::Unit,
+        }],
+        globals: vec![Global {
+            name: "log".into(),
+            value_type: I32,
+            value: i32_lit(0),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        function_meta,
+        functions: vec![
+            Function {
+                name: "gen_defer".into(),
+                parameters: vec![],
+                return_type: generator_ty,
+                body: vec![
+                    Statement::Defer {
+                        body: vec![assign("log", i32_lit(10))],
+                    },
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Yield {
+                            value: Box::new(i32_lit(1)),
+                        }),
+                    },
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind("seen", I32, i32_lit(-1)),
+                    Statement::ForEach {
+                        name: "v".into(),
+                        iterable: call("gen_defer", vec![]),
+                        body: vec![assign("seen", name("log"))],
+                        label: None,
+                    },
+                    ret(add(mul(name("seen"), i32_lit(10)), name("log"))),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_generator_defer",
+        &exported,
+        "assert_eq!(run(), 10);",
+    );
+    let text = normalized(&lib);
+    assert!(text.contains("Option < fn ( ) >"), "{text}");
+    assert!(text.contains("impl Drop for gen_deferIter"), "{text}");
+}
+
+#[test]
+fn select_send_on_full_bounded_channel_uses_try_send() {
+    let channel_ty = ValueType::Aggregate(TypeId(0));
+    let program = Program {
+        types: vec![TypeDefinition::Channel {
+            element: I32,
+            capacity: Some(1),
+        }],
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                bind(
+                    "ch",
+                    channel_ty,
+                    e(ExpressionKind::ChannelNew {
+                        value_type: channel_ty,
+                    }),
+                ),
+                bind(
+                    "other",
+                    channel_ty,
+                    e(ExpressionKind::ChannelNew {
+                        value_type: channel_ty,
+                    }),
+                ),
+                Statement::Evaluate {
+                    value: e(ExpressionKind::Send {
+                        channel: Box::new(name("ch")),
+                        value: Box::new(i32_lit(10)),
+                    }),
+                },
+                Statement::Evaluate {
+                    value: e(ExpressionKind::Send {
+                        channel: Box::new(name("other")),
+                        value: Box::new(i32_lit(7)),
+                    }),
+                },
+                bind("result", I32, i32_lit(0)),
+                Statement::Select {
+                    arms: vec![
+                        SelectArm {
+                            channel: name("ch"),
+                            binding: None,
+                            send_value: Some(i32_lit(99)),
+                            body: vec![assign("result", i32_lit(1))],
+                        },
+                        SelectArm {
+                            channel: name("other"),
+                            binding: Some("msg".into()),
+                            send_value: None,
+                            body: vec![assign("result", name("msg"))],
+                        },
+                    ],
+                    default_body: None,
+                },
+                ret(name("result")),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_select_try_send",
+        &exported,
+        "assert_eq!(run(), 7);",
+    );
+    let text = normalized(&lib);
+    assert!(text.contains("sync_channel"), "{text}");
+    assert!(text.contains("try_send"), "{text}");
+    assert!(text.contains("try_recv"), "{text}");
 }
