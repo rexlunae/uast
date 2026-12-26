@@ -3419,33 +3419,56 @@ mod tests {
         program
     }
 
+    fn create_private_dir(path: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(path)
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::create_dir(path)
+        }
+    }
+
     fn run_rust(main_rs: &str, name: &str) -> i32 {
         let dir = std::env::temp_dir().join(format!(
             "uast-translate-closure-{name}-{}",
             std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        create_private_dir(&dir).expect("create private temp directory");
         let source = dir.join("main.rs");
         let binary = dir.join("prog");
         std::fs::write(&source, main_rs).unwrap();
-        let output = std::process::Command::new("rustc")
+        let output = match std::process::Command::new("rustc")
             .arg("--edition=2024")
             .arg(&source)
             .arg("-o")
             .arg(&binary)
             .output()
-            .expect("invoke rustc");
-        assert!(
-            output.status.success(),
-            "rustc failed:\n{}\n--- generated Rust ---\n{}",
-            String::from_utf8_lossy(&output.stderr),
-            main_rs
-        );
-        let status = std::process::Command::new(&binary)
-            .status()
-            .expect("run compiled binary");
-        let _ = std::fs::remove_dir_all(&dir);
+        {
+            Ok(output) => output,
+            Err(error) => {
+                std::fs::remove_dir_all(&dir).expect("remove temp directory");
+                panic!("invoke rustc: {error}");
+            }
+        };
+        if !output.status.success() {
+            std::fs::remove_dir_all(&dir).expect("remove temp directory");
+            panic!(
+                "rustc failed:\n{}\n--- generated Rust ---\n{}",
+                String::from_utf8_lossy(&output.stderr),
+                main_rs
+            );
+        }
+        let status = match std::process::Command::new(&binary).status() {
+            Ok(status) => status,
+            Err(error) => {
+                std::fs::remove_dir_all(&dir).expect("remove temp directory");
+                panic!("run compiled binary: {error}");
+            }
+        };
+        std::fs::remove_dir_all(&dir).expect("remove temp directory");
         status.code().unwrap_or(-1)
     }
 
@@ -3499,6 +3522,227 @@ mod tests {
         );
     }
 
+    fn call_value(callee: &str, argument: Expression) -> Expression {
+        Expression::new(
+            ExpressionKind::CallValue {
+                callee: Box::new(Expression::new(
+                    ExpressionKind::Name(callee.into()),
+                    Span::EMPTY,
+                )),
+                arguments: vec![argument],
+            },
+            Span::EMPTY,
+        )
+    }
+
+    fn written_capture_program() -> Program {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let mut program = Program {
+            types: vec![TypeDefinition::Function {
+                parameters: vec![I32],
+                return_type: I32,
+                capture: CaptureKind::Mutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            }],
+            globals: vec![Global {
+                name: "x".into(),
+                value_type: I32,
+                value: literal("100"),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![
+                Function {
+                    name: "bump_x".into(),
+                    parameters: vec![Parameter::new("y", I32, Span::EMPTY)],
+                    return_type: I32,
+                    body: vec![
+                        Statement::Assign {
+                            name: "x".into(),
+                            value: Expression::new(
+                                ExpressionKind::Binary {
+                                    op: BinaryOp::Add,
+                                    left: Box::new(Expression::new(
+                                        ExpressionKind::Name("x".into()),
+                                        Span::EMPTY,
+                                    )),
+                                    right: Box::new(Expression::new(
+                                        ExpressionKind::Name("y".into()),
+                                        Span::EMPTY,
+                                    )),
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Return {
+                            value: Expression::new(ExpressionKind::Name("x".into()), Span::EMPTY),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        Statement::Let {
+                            name: "x".into(),
+                            value_type: Some(I32),
+                            value: literal("0"),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "clos".into(),
+                            value_type: Some(fn_type),
+                            value: Expression::new(
+                                ExpressionKind::Closure {
+                                    function: "bump_x".into(),
+                                    value_type: fn_type,
+                                    captures: vec![Capture {
+                                        name: "x".into(),
+                                        mode: CaptureMode::ByValue,
+                                    }],
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "first".into(),
+                            value_type: Some(I32),
+                            value: call_value("clos", literal("5")),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Return {
+                            value: call_value("clos", literal("3")),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+        program.global_meta.insert(
+            "x".into(),
+            GlobalMeta {
+                linkage: Linkage::Internal,
+                ..GlobalMeta::default()
+            },
+        );
+        program
+    }
+
+    fn rendered_main(program: &Program, entry: &str, name: &str) -> String {
+        let tree = compile_program(program, &HashSet::new(), Some(entry), name)
+            .expect("merged program compiles");
+        let files = render_crate(&tree).expect("merged program renders");
+        files
+            .iter()
+            .find(|(path, _)| path == "src/main.rs")
+            .map(|(_, contents)| contents.clone())
+            .expect("src/main.rs emitted")
+    }
+
+    fn direct_call_closure_program() -> Program {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let mut program = Program {
+            types: vec![TypeDefinition::Function {
+                parameters: vec![I32],
+                return_type: I32,
+                capture: CaptureKind::Immutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            }],
+            globals: vec![Global {
+                name: "x".into(),
+                value_type: I32,
+                value: literal("100"),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![
+                Function {
+                    name: "add_x".into(),
+                    parameters: vec![Parameter::new("y", I32, Span::EMPTY)],
+                    return_type: I32,
+                    body: vec![Statement::Return {
+                        value: Expression::new(
+                            ExpressionKind::Binary {
+                                op: BinaryOp::Add,
+                                left: Box::new(Expression::new(
+                                    ExpressionKind::Name("x".into()),
+                                    Span::EMPTY,
+                                )),
+                                right: Box::new(Expression::new(
+                                    ExpressionKind::Name("y".into()),
+                                    Span::EMPTY,
+                                )),
+                            },
+                            Span::EMPTY,
+                        ),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        Statement::Let {
+                            name: "x".into(),
+                            value_type: Some(I32),
+                            value: literal("15"),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "clos".into(),
+                            value_type: Some(fn_type),
+                            value: Expression::new(
+                                ExpressionKind::Closure {
+                                    function: "add_x".into(),
+                                    value_type: fn_type,
+                                    captures: vec![Capture {
+                                        name: "x".into(),
+                                        mode: CaptureMode::ByValue,
+                                    }],
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "direct".into(),
+                            value_type: Some(I32),
+                            value: Expression::new(
+                                ExpressionKind::Call {
+                                    function: "add_x".into(),
+                                    arguments: vec![literal("5")],
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Return {
+                            value: call_value("clos", literal("5")),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+        program.global_meta.insert(
+            "x".into(),
+            GlobalMeta {
+                linkage: Linkage::Internal,
+                ..GlobalMeta::default()
+            },
+        );
+        program
+    }
+
     #[test]
     fn file_local_global_rename_keeps_nested_closure_capture_shadowing() {
         let program = nested_closure_shadow_program();
@@ -3528,5 +3772,97 @@ mod tests {
             20,
             "nested closures must compute captured x = 15 plus 5\n{main_rs}"
         );
+    }
+
+    #[test]
+    fn file_local_global_rename_keeps_written_closure_capture_state() {
+        let program = written_capture_program();
+        let (merged, _, _) = merge_units(&[unit("state.syn", program)]).expect("merge succeeds");
+        let bump_x = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "bump_x")
+            .expect("bump_x merged");
+        assert_eq!(
+            bump_x.parameters.len(),
+            1,
+            "a written capture must not be lifted into a fresh copy"
+        );
+        assert!(
+            merged.check().is_ok(),
+            "merged program must check: {:?}",
+            merged.check()
+        );
+        let main_rs = rendered_main(&merged, "run", "written_capture");
+        assert_eq!(
+            run_rust(&main_rs, "written-capture"),
+            8,
+            "writes to a captured variable must persist across closure calls\n{main_rs}"
+        );
+    }
+
+    #[test]
+    fn file_local_global_rename_skips_target_with_direct_call() {
+        let program = direct_call_closure_program();
+        let (merged, _, _) = merge_units(&[unit("direct.syn", program)]).expect("merge succeeds");
+        let add_x = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "add_x")
+            .expect("add_x merged");
+        assert_eq!(
+            add_x.parameters.len(),
+            1,
+            "a direct caller fixes the target signature"
+        );
+        assert!(
+            merged.check().is_ok(),
+            "merged program must check: {:?}",
+            merged.check()
+        );
+        let main_rs = rendered_main(&merged, "run", "direct_closure");
+        assert_eq!(
+            run_rust(&main_rs, "direct-closure"),
+            20,
+            "the closure must use its captured x = 15 while direct calls keep their arguments\n{main_rs}"
+        );
+    }
+
+    #[test]
+    fn run_rust_refuses_existing_temp_directory() {
+        let dir = std::env::temp_dir().join(format!(
+            "uast-translate-closure-existing-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let result = std::panic::catch_unwind(|| run_rust("fn main() {}", "existing"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            result.is_err(),
+            "run_rust must not reuse an existing temp directory"
+        );
+    }
+
+    #[test]
+    fn private_temp_dir_is_owner_only_and_refuses_existing() {
+        let dir = std::env::temp_dir().join(format!(
+            "uast-translate-private-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        create_private_dir(&dir).expect("create private temp directory");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+        assert!(
+            create_private_dir(&dir).is_err(),
+            "an existing directory must be refused"
+        );
+        std::fs::remove_dir_all(&dir).expect("remove temp directory");
     }
 }

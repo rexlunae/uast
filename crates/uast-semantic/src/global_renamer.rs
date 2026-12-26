@@ -1,12 +1,18 @@
 //! Renaming a global and the references that reach it.
 
 use crate::global_renamer_mode::GlobalRenamerMode;
-use crate::names::{each_mut, each_statement, expressions_mut};
+use crate::names::{each, each_mut, each_statement, expressions, expressions_mut};
 use crate::{
-    Declaration, Expression, ExpressionKind, Function, Global, Literal, Parameter, Pattern, Place,
-    Program, Projection, Statement, TypeDefinition, ValueType,
+    BinaryOp, Capture, CaptureMode, Declaration, Expression, ExpressionKind, Function, Global,
+    Literal, Parameter, Pattern, Place, Program, Projection, Statement, TypeDefinition, ValueType,
 };
 use std::collections::{HashMap, HashSet};
+
+/// One closure use of a function in [`GlobalRenamerMode::Probe`]: the callable
+/// type's parameter count, the capture parameters it supplies when every
+/// capture's type is known, and whether every capture mode can be lifted by
+/// value.
+type ClosureUse = (Option<usize>, Option<Vec<Parameter>>, bool);
 
 /// Renames the free references to one global, leaving a local binding of the
 /// same name and every reference it shadows alone.
@@ -38,6 +44,13 @@ struct GlobalRenamer<'a> {
     /// In [`GlobalRenamerMode::Probe`], closure targets proposed with conflicting
     /// capture shapes.
     conflicts: HashSet<String>,
+    /// In [`GlobalRenamerMode::Probe`], every closure use of each function.
+    closure_uses: HashMap<String, Vec<ClosureUse>>,
+    /// In [`GlobalRenamerMode::Probe`], functions used other than as closures.
+    other_uses: HashSet<String>,
+    /// In [`GlobalRenamerMode::Probe`], closure targets whose capture of `from`
+    /// binds a local that shadows the global and so needs lifting.
+    candidates: HashSet<String>,
 }
 
 impl<'a> GlobalRenamer<'a> {
@@ -55,6 +68,9 @@ impl<'a> GlobalRenamer<'a> {
             collected: HashSet::new(),
             proposed: HashMap::new(),
             conflicts: HashSet::new(),
+            closure_uses: HashMap::new(),
+            other_uses: HashSet::new(),
+            candidates: HashSet::new(),
         }
     }
 
@@ -72,6 +88,9 @@ impl<'a> GlobalRenamer<'a> {
             collected: HashSet::new(),
             proposed: HashMap::new(),
             conflicts: HashSet::new(),
+            closure_uses: HashMap::new(),
+            other_uses: HashSet::new(),
+            candidates: HashSet::new(),
         }
     }
 
@@ -95,6 +114,9 @@ impl<'a> GlobalRenamer<'a> {
             collected: HashSet::new(),
             proposed: HashMap::new(),
             conflicts: HashSet::new(),
+            closure_uses: HashMap::new(),
+            other_uses: HashSet::new(),
+            candidates: HashSet::new(),
         }
     }
 
@@ -172,7 +194,29 @@ impl<'a> GlobalRenamer<'a> {
             ExpressionKind::Name(name) => self.lookup_type(name),
             ExpressionKind::Convert { to, .. } => Some(*to),
             ExpressionKind::Unary { operand, .. } => self.expression_type(operand),
-            ExpressionKind::Binary { left, right, .. } => {
+            ExpressionKind::Binary { op, left, right } => {
+                if matches!(
+                    op,
+                    BinaryOp::Equal
+                        | BinaryOp::NotEqual
+                        | BinaryOp::Less
+                        | BinaryOp::LessEqual
+                        | BinaryOp::Greater
+                        | BinaryOp::GreaterEqual
+                        | BinaryOp::And
+                        | BinaryOp::Or
+                        | BinaryOp::In
+                        | BinaryOp::NotIn
+                        | BinaryOp::Is
+                        | BinaryOp::IsNot
+                ) {
+                    if let Some(ty) = self.expression_type(left)
+                        && matches!(ty, ValueType::Vector { .. } | ValueType::FloatVector { .. })
+                    {
+                        return Some(ty);
+                    }
+                    return Some(ValueType::Boolean);
+                }
                 let left = self.expression_type(left)?;
                 let right = self.expression_type(right)?;
                 (left == right).then_some(left)
@@ -213,7 +257,7 @@ impl<'a> GlobalRenamer<'a> {
         &mut self,
         function: &str,
         value_type: ValueType,
-        captures: &[crate::Capture],
+        captures: &[Capture],
         span: uast_core::Span,
     ) {
         let Some(fn_params) = self.closure_param_count(value_type) else {
@@ -245,6 +289,26 @@ impl<'a> GlobalRenamer<'a> {
                 self.conflicts.insert(function.to_string());
             }
         }
+    }
+
+    fn closure_use(
+        &self,
+        value_type: ValueType,
+        captures: &[Capture],
+        span: uast_core::Span,
+    ) -> ClosureUse {
+        let param_count = self.closure_param_count(value_type);
+        let params = captures
+            .iter()
+            .map(|capture| {
+                self.lookup_type(&capture.name)
+                    .map(|ty| Parameter::new(capture.name.clone(), ty, span))
+            })
+            .collect::<Option<Vec<_>>>();
+        let liftable_modes = captures
+            .iter()
+            .all(|capture| matches!(capture.mode, CaptureMode::ByValue | CaptureMode::ByShared));
+        (param_count, params, liftable_modes)
     }
 
     fn rename_name(&self, name: &mut String) {
@@ -299,7 +363,13 @@ impl<'a> GlobalRenamer<'a> {
                         }
                     }
                     GlobalRenamerMode::Probe => {
+                        let use_info = self.closure_use(*value_type, captures, span);
+                        self.closure_uses
+                            .entry(function.clone())
+                            .or_default()
+                            .push(use_info);
                         if shadowed && captures.iter().any(|capture| capture.name == from) {
+                            self.candidates.insert(function.clone());
                             self.propose_captures(function, *value_type, captures, span);
                         }
                     }
@@ -311,6 +381,21 @@ impl<'a> GlobalRenamer<'a> {
                         }
                     }
                 },
+                ExpressionKind::Call { function, .. } => {
+                    if mode == GlobalRenamerMode::Probe {
+                        self.other_uses.insert(function.clone());
+                    }
+                }
+                ExpressionKind::FunctionAddress { name } => {
+                    if mode == GlobalRenamerMode::Probe {
+                        self.other_uses.insert(name.clone());
+                    }
+                }
+                ExpressionKind::Function { name } => {
+                    if mode == GlobalRenamerMode::Probe {
+                        self.other_uses.insert(name.clone());
+                    }
+                }
                 ExpressionKind::Namespace { body } => self.scope(body),
                 _ => {}
             }
@@ -556,12 +641,17 @@ impl Program {
     /// Gives the global `from` the name `to`, and every free reference to it
     /// the same name. A local binding of `from`, and each reference it hides,
     /// keeps its spelling. The global's metadata key and its entry in
-    /// [`Claims::constants`](crate::Claims::constants) move with it.
+    /// [`Claims::constants`](crate::Claims::constants) move with it. When a
+    /// closure target cannot be lifted without changing another use of it or
+    /// losing a write to a captured variable, the rename is declined and the
+    /// program stays as it is.
     pub fn rename_global(&mut self, from: &str, to: &str) {
         if from == to {
             return;
         }
-        self.normalize_closure_captures(from);
+        if !self.normalize_closure_captures(from) {
+            return;
+        }
         let capture_locals = self.closure_capture_locals(from);
         let mut renamer = GlobalRenamer::new(from, to, &capture_locals);
         renamer.program(self);
@@ -581,10 +671,15 @@ impl Program {
     /// Normalizes lexical captures into explicit leading parameters for closure
     /// targets whose capture of `from` binds a local that shadows the global.
     /// Iterated to a fixed point so nested closures see the capture parameters
-    /// their enclosing target gained.
-    fn normalize_closure_captures(&mut self, from: &str) {
+    /// their enclosing target gained. Returns `false`, leaving the program
+    /// unchanged, when any target cannot be lifted safely.
+    fn normalize_closure_captures(&mut self, from: &str) -> bool {
         let no_captures: HashSet<String> = HashSet::new();
         let mut leading: HashMap<String, Vec<Parameter>> = HashMap::new();
+        let mut conflicts: HashSet<String> = HashSet::new();
+        let mut closure_uses: HashMap<String, Vec<ClosureUse>>;
+        let mut other_uses: HashSet<String>;
+        let mut candidates: HashSet<String>;
         loop {
             let counts: HashMap<String, usize> = self
                 .functions
@@ -602,7 +697,21 @@ impl Program {
                 &mut self.globals,
                 &mut self.declarations,
             );
-            let (proposed, conflicts) = renamer.probe_results();
+            for definition in &self.types {
+                if let TypeDefinition::Interface { methods, .. } = definition {
+                    for method in methods {
+                        let mut parameters = method.parameters.clone();
+                        renamer.push(false);
+                        renamer.parameters(&mut parameters);
+                        renamer.pop();
+                    }
+                }
+            }
+            closure_uses = std::mem::take(&mut renamer.closure_uses);
+            other_uses = std::mem::take(&mut renamer.other_uses);
+            candidates = std::mem::take(&mut renamer.candidates);
+            let (proposed, found_conflicts) = renamer.probe_results();
+            conflicts.extend(found_conflicts);
             let mut next = leading.clone();
             for (name, params) in proposed {
                 if conflicts.contains(&name) {
@@ -615,12 +724,35 @@ impl Program {
             }
             leading = next;
         }
+        if !conflicts.is_empty() || candidates.iter().any(|name| !leading.contains_key(name)) {
+            return false;
+        }
+        for (name, params) in &leading {
+            let Some(function) = self
+                .functions
+                .iter()
+                .find(|function| &function.name == name)
+            else {
+                return false;
+            };
+            if !liftable_target(
+                self,
+                function,
+                params,
+                &closure_uses,
+                &other_uses,
+                &candidates,
+            ) {
+                return false;
+            }
+        }
         for function in &mut self.functions {
             if let Some(mut params) = leading.remove(&function.name) {
                 params.append(&mut function.parameters);
                 function.parameters = params;
             }
         }
+        true
     }
 
     /// Closure target functions whose capture of `from` binds a local that
@@ -684,6 +816,104 @@ impl Program {
         }
         names
     }
+}
+
+/// Whether `function` can gain `params` as leading capture parameters without
+/// changing what any use of it does.
+fn liftable_target(
+    program: &Program,
+    function: &Function,
+    params: &[Parameter],
+    closure_uses: &HashMap<String, Vec<ClosureUse>>,
+    other_uses: &HashSet<String>,
+    candidates: &HashSet<String>,
+) -> bool {
+    let name = function.name.as_str();
+    if !candidates.contains(name)
+        || other_uses.contains(name)
+        || program
+            .declarations
+            .iter()
+            .any(|declaration| declaration.name == name)
+        || program.members.iter().any(|member| member.function == name)
+        || program.implementations.iter().any(|implementation| {
+            implementation
+                .functions
+                .iter()
+                .any(|function| function == name)
+        })
+        || program.claims.exported.contains(name)
+        || program.claims.targets.contains_key(name)
+        || program.claims.locals.contains_key(name)
+    {
+        return false;
+    }
+    if params.iter().any(|param| {
+        function
+            .parameters
+            .iter()
+            .any(|existing| existing.name == param.name)
+    }) {
+        return false;
+    }
+    let Some(uses) = closure_uses.get(name) else {
+        return false;
+    };
+    if uses.is_empty() {
+        return false;
+    }
+    for (param_count, capture_params, liftable_modes) in uses {
+        if !*liftable_modes || *param_count != Some(function.parameters.len()) {
+            return false;
+        }
+        let Some(capture_params) = capture_params else {
+            return false;
+        };
+        if !GlobalRenamer::same_capture_params(capture_params, params) {
+            return false;
+        }
+    }
+    let captures: HashSet<&str> = params.iter().map(|param| param.name.as_str()).collect();
+    !writes_capture(&function.body, &captures)
+}
+
+/// Whether `body` writes any variable named in `captures`.
+fn writes_capture(body: &[Statement], captures: &HashSet<&str>) -> bool {
+    let mut written = false;
+    each_statement(body, &mut |statement| {
+        if written {
+            return;
+        }
+        written = match statement {
+            Statement::Assign { name, .. }
+            | Statement::Unbind { name }
+            | Statement::Let { name, .. } => captures.contains(name.as_str()),
+            Statement::Set { place, .. } => captures.contains(place.root.as_str()),
+            _ => false,
+        };
+        if written {
+            return;
+        }
+        for expression in expressions(statement) {
+            each(expression, &mut |part| {
+                if written {
+                    return;
+                }
+                written = match &part.kind {
+                    ExpressionKind::Assign { name, .. } | ExpressionKind::Bound { name } => {
+                        captures.contains(name.as_str())
+                    }
+                    ExpressionKind::Resize { place, .. }
+                    | ExpressionKind::Address(place)
+                    | ExpressionKind::Borrow { place, .. }
+                    | ExpressionKind::Move { place } => captures.contains(place.root.as_str()),
+                    ExpressionKind::Namespace { .. } | ExpressionKind::Class { .. } => true,
+                    _ => false,
+                };
+            });
+        }
+    });
+    written
 }
 
 fn collect_bound_names(statement: &Statement, names: &mut HashSet<String>) {
@@ -1090,5 +1320,265 @@ mod tests {
             panic!("expected closure binding");
         };
         assert_eq!(closure_captures(value)[0].name, "x__0");
+    }
+
+    fn bind_as(name: &str, value_type: Option<ValueType>, value: Expression) -> Statement {
+        Statement::Let {
+            name: name.into(),
+            value_type,
+            value,
+            span: Span::EMPTY,
+        }
+    }
+
+    fn boolean(value: bool) -> Expression {
+        Expression::new(
+            ExpressionKind::Literal(Literal::Boolean(value)),
+            Span::EMPTY,
+        )
+    }
+
+    fn less(left: &str, right: &str) -> Expression {
+        Expression::new(
+            ExpressionKind::Binary {
+                op: BinaryOp::Less,
+                left: Box::new(name(left)),
+                right: Box::new(name(right)),
+            },
+            Span::EMPTY,
+        )
+    }
+
+    #[test]
+    fn rename_global_skips_lifting_written_capture() {
+        let mut program = Program {
+            types: vec![function_type()],
+            globals: vec![global_x()],
+            functions: vec![
+                function(
+                    "bump_x",
+                    vec![Parameter::new("y", I32, Span::EMPTY)],
+                    vec![
+                        Statement::Assign {
+                            name: "x".into(),
+                            value: add("x", "y"),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Return { value: name("x") },
+                    ],
+                ),
+                function(
+                    "run",
+                    vec![],
+                    vec![
+                        bind_as("x", Some(I32), literal_i32(15)),
+                        bind_as(
+                            "clos",
+                            Some(FN_TYPE),
+                            closure("bump_x", &[("x", CaptureMode::ByValue)]),
+                        ),
+                        Statement::Return {
+                            value: call("clos", 5),
+                        },
+                    ],
+                ),
+            ],
+            ..Program::default()
+        };
+
+        program.rename_global("x", "x__0");
+
+        assert_eq!(program.globals[0].name, "x");
+        let parameters: Vec<&str> = program.functions[0]
+            .parameters
+            .iter()
+            .map(|parameter| parameter.name.as_str())
+            .collect();
+        assert_eq!(parameters, ["y"]);
+        let Statement::Let { value, .. } = &program.functions[1].body[1] else {
+            panic!("expected closure binding");
+        };
+        assert_eq!(closure_captures(value)[0].name, "x");
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
+    fn rename_global_skips_lifting_target_used_by_direct_call() {
+        let mut program = Program {
+            types: vec![function_type()],
+            globals: vec![global_x()],
+            functions: vec![
+                function(
+                    "add_x",
+                    vec![Parameter::new("y", I32, Span::EMPTY)],
+                    vec![Statement::Return {
+                        value: add("x", "y"),
+                    }],
+                ),
+                function(
+                    "direct",
+                    vec![],
+                    vec![Statement::Return {
+                        value: Expression::new(
+                            ExpressionKind::Call {
+                                function: "add_x".into(),
+                                arguments: vec![literal_i32(5)],
+                            },
+                            Span::EMPTY,
+                        ),
+                    }],
+                ),
+                function(
+                    "run",
+                    vec![],
+                    vec![
+                        bind_as("x", Some(I32), literal_i32(15)),
+                        bind_as(
+                            "clos",
+                            Some(FN_TYPE),
+                            closure("add_x", &[("x", CaptureMode::ByValue)]),
+                        ),
+                        Statement::Return {
+                            value: call("clos", 5),
+                        },
+                    ],
+                ),
+            ],
+            ..Program::default()
+        };
+
+        program.rename_global("x", "x__0");
+
+        assert_eq!(program.globals[0].name, "x");
+        assert_eq!(program.functions[0].parameters.len(), 1);
+        let Statement::Return { value } = &program.functions[1].body[0] else {
+            panic!("expected return");
+        };
+        let ExpressionKind::Call { arguments, .. } = &value.kind else {
+            panic!("expected call");
+        };
+        assert_eq!(arguments.len(), 1);
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
+    fn rename_global_skips_lifting_target_with_incompatible_closure() {
+        let mut program = Program {
+            types: vec![function_type()],
+            globals: vec![global_x()],
+            functions: vec![
+                function(
+                    "add_x",
+                    vec![Parameter::new("y", I32, Span::EMPTY)],
+                    vec![Statement::Return {
+                        value: add("x", "y"),
+                    }],
+                ),
+                function(
+                    "run",
+                    vec![],
+                    vec![
+                        bind_as("x", Some(I32), literal_i32(15)),
+                        bind_as(
+                            "clos",
+                            Some(FN_TYPE),
+                            closure("add_x", &[("x", CaptureMode::ByValue)]),
+                        ),
+                        Statement::Return {
+                            value: call("clos", 5),
+                        },
+                    ],
+                ),
+                function(
+                    "other",
+                    vec![],
+                    vec![
+                        bind_as("clos", Some(FN_TYPE), closure("add_x", &[])),
+                        Statement::Return {
+                            value: call("clos", 5),
+                        },
+                    ],
+                ),
+            ],
+            ..Program::default()
+        };
+
+        program.rename_global("x", "x__0");
+
+        assert_eq!(program.globals[0].name, "x");
+        assert_eq!(program.functions[0].parameters.len(), 1);
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
+    fn rename_global_types_comparison_capture_as_boolean() {
+        let mut program = Program {
+            types: vec![function_type()],
+            globals: vec![Global {
+                name: "flag".into(),
+                value_type: ValueType::Boolean,
+                value: boolean(false),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![
+                function(
+                    "use_flag",
+                    vec![Parameter::new("y", I32, Span::EMPTY)],
+                    vec![Statement::If {
+                        condition: name("flag"),
+                        then_body: vec![Statement::Return { value: name("y") }],
+                        else_body: vec![Statement::Return {
+                            value: literal_i32(0),
+                        }],
+                    }],
+                ),
+                function(
+                    "run",
+                    vec![],
+                    vec![
+                        bind_as("a", Some(I32), literal_i32(3)),
+                        bind_as("b", Some(I32), literal_i32(5)),
+                        bind_as("flag", None, less("a", "b")),
+                        bind_as(
+                            "clos",
+                            Some(FN_TYPE),
+                            closure("use_flag", &[("flag", CaptureMode::ByValue)]),
+                        ),
+                        Statement::Return {
+                            value: call("clos", 1),
+                        },
+                    ],
+                ),
+            ],
+            ..Program::default()
+        };
+
+        program.rename_global("flag", "flag__0");
+
+        assert_eq!(program.globals[0].name, "flag__0");
+        assert_eq!(program.functions[0].parameters.len(), 2);
+        assert_eq!(program.functions[0].parameters[0].name, "flag");
+        assert_eq!(
+            program.functions[0].parameters[0].value_type,
+            ValueType::Boolean
+        );
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
     }
 }
