@@ -3,17 +3,23 @@
 use crate::global_renamer_mode::GlobalRenamerMode;
 use crate::names::{each, each_mut, each_statement, expressions, expressions_mut};
 use crate::{
-    BinaryOp, Capture, CaptureMode, Declaration, Expression, ExpressionKind, Function, Global,
-    Literal, Parameter, Pattern, Place, Program, Projection, Statement, TypeDefinition, TypeId,
-    ValueType,
+    BinaryOp, Capture, CaptureKind, CaptureMode, Declaration, Expression, ExpressionKind, Function,
+    Global, Literal, Parameter, Pattern, Place, Program, Projection, Statement, TypeDefinition,
+    TypeId, ValueType,
 };
 use std::collections::{HashMap, HashSet};
 
 /// One closure use of a function in [`GlobalRenamerMode::Probe`]: the callable
 /// type's parameter count, the capture parameters it supplies when every
-/// capture's type is known, and whether every capture mode can be lifted by
-/// value.
-type ClosureUse = (Option<usize>, Option<Vec<Parameter>>, bool);
+/// capture's type is known, whether every capture mode can be lifted by value,
+/// and the callable's capture kind so a single-use closure may move an owned
+/// capture while a reusable one keeps it copyable.
+type ClosureUse = (
+    Option<usize>,
+    Option<Vec<Parameter>>,
+    bool,
+    Option<CaptureKind>,
+);
 
 /// Renames the free references to one global, leaving a local binding of the
 /// same name and every reference it shadows alone.
@@ -304,6 +310,18 @@ impl<'a> GlobalRenamer<'a> {
         }
     }
 
+    fn closure_capture_kind(&self, value_type: ValueType) -> Option<CaptureKind> {
+        match value_type {
+            ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                match self.types.get(id.0 as usize) {
+                    Some(TypeDefinition::Function { capture, .. }) => Some(*capture),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     fn propose_captures(
         &mut self,
         function: &str,
@@ -364,6 +382,7 @@ impl<'a> GlobalRenamer<'a> {
         span: uast_core::Span,
     ) -> ClosureUse {
         let param_count = self.closure_param_count(value_type);
+        let capture_kind = self.closure_capture_kind(value_type);
         let params = captures
             .iter()
             .map(|capture| {
@@ -374,7 +393,7 @@ impl<'a> GlobalRenamer<'a> {
         let liftable_modes = captures
             .iter()
             .all(|capture| matches!(capture.mode, CaptureMode::ByValue | CaptureMode::ByShared));
-        (param_count, params, liftable_modes)
+        (param_count, params, liftable_modes, capture_kind)
     }
 
     fn rename_name(&self, name: &mut String) {
@@ -848,7 +867,7 @@ impl Program {
             let Some(params) = closure_uses
                 .get(name)
                 .and_then(|uses| uses.first())
-                .and_then(|(_, params, _)| params.clone())
+                .and_then(|(_, params, _, _)| params.clone())
             else {
                 return false;
             };
@@ -983,13 +1002,6 @@ fn liftable_target(
     {
         return false;
     }
-    if !already_lifted
-        && params
-            .iter()
-            .any(|param| !copyable_capture(&program.types, param.value_type))
-    {
-        return false;
-    }
     let explicit_len = if already_lifted {
         function.parameters.len() - params.len()
     } else {
@@ -1001,7 +1013,8 @@ fn liftable_target(
     if uses.is_empty() {
         return false;
     }
-    for (param_count, capture_params, liftable_modes) in uses {
+    let mut every_use_consumes_once = true;
+    for (param_count, capture_params, liftable_modes, capture_kind) in uses {
         if !*liftable_modes || *param_count != Some(explicit_len) {
             return false;
         }
@@ -1011,6 +1024,17 @@ fn liftable_target(
         if !GlobalRenamer::same_capture_params(capture_params, params) {
             return false;
         }
+        if *capture_kind != Some(CaptureKind::Once) {
+            every_use_consumes_once = false;
+        }
+    }
+    if !already_lifted
+        && !every_use_consumes_once
+        && params
+            .iter()
+            .any(|param| !copyable_capture(&program.types, param.value_type))
+    {
+        return false;
     }
     let captures: HashSet<&str> = params.iter().map(|param| param.name.as_str()).collect();
     !writes_capture(&function.body, &captures)
@@ -1018,7 +1042,9 @@ fn liftable_target(
 
 /// Whether a lifted capture of `ty` is copied into the closure wrapper on
 /// every call. A moved owned value such as `String` or `Vec` would make a
-/// reusable (`Fn`/`FnMut`) closure unable to run its wrapper more than once.
+/// reusable (`Fn`/`FnMut`) closure unable to run its wrapper more than once; a
+/// single-use (`FnOnce`) closure may still move such a capture because its
+/// wrapper runs only once.
 fn copyable_capture(types: &[TypeDefinition], ty: ValueType) -> bool {
     copyable_capture_with(types, ty, &mut HashSet::new())
 }
@@ -1717,19 +1743,55 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rename_global_skips_lifting_owned_string_capture() {
+    fn owned_string_capture_program(capture: CaptureKind, calls: usize) -> Program {
         let string_literal = |text: &str| {
             Expression::new(
                 ExpressionKind::Literal(Literal::String(text.into())),
                 Span::EMPTY,
             )
         };
-        let mut program = Program {
+        let mut run_body = vec![
+            Statement::Let {
+                name: "text".into(),
+                value_type: None,
+                value: Expression::new(
+                    ExpressionKind::Call {
+                        function: "make_text".into(),
+                        arguments: Vec::new(),
+                    },
+                    Span::EMPTY,
+                ),
+                span: Span::EMPTY,
+            },
+            Statement::Let {
+                name: "clos".into(),
+                value_type: Some(FN_TYPE),
+                value: closure("compare_text", &[("text", CaptureMode::ByValue)]),
+                span: Span::EMPTY,
+            },
+        ];
+        for index in 0..calls {
+            run_body.push(Statement::Let {
+                name: format!("same_{index}"),
+                value_type: Some(ValueType::Boolean),
+                value: Expression::new(
+                    ExpressionKind::CallValue {
+                        callee: Box::new(name("clos")),
+                        arguments: vec![string_literal("local")],
+                    },
+                    Span::EMPTY,
+                ),
+                span: Span::EMPTY,
+            });
+        }
+        run_body.push(Statement::Return {
+            value: name("same_0"),
+        });
+        Program {
             types: vec![TypeDefinition::Function {
                 parameters: vec![ValueType::String],
                 return_type: ValueType::Boolean,
-                capture: CaptureKind::Immutable,
+                capture,
                 calling_convention: CallingConvention::Default,
                 variadic: false,
             }],
@@ -1770,40 +1832,17 @@ mod tests {
                     name: "run".into(),
                     parameters: Vec::new(),
                     return_type: ValueType::Boolean,
-                    body: vec![
-                        Statement::Let {
-                            name: "text".into(),
-                            value_type: None,
-                            value: Expression::new(
-                                ExpressionKind::Call {
-                                    function: "make_text".into(),
-                                    arguments: Vec::new(),
-                                },
-                                Span::EMPTY,
-                            ),
-                            span: Span::EMPTY,
-                        },
-                        Statement::Let {
-                            name: "clos".into(),
-                            value_type: Some(FN_TYPE),
-                            value: closure("compare_text", &[("text", CaptureMode::ByValue)]),
-                            span: Span::EMPTY,
-                        },
-                        Statement::Return {
-                            value: Expression::new(
-                                ExpressionKind::CallValue {
-                                    callee: Box::new(name("clos")),
-                                    arguments: vec![string_literal("local")],
-                                },
-                                Span::EMPTY,
-                            ),
-                        },
-                    ],
+                    body: run_body,
                     span: Span::EMPTY,
                 },
             ],
             ..Program::default()
-        };
+        }
+    }
+
+    #[test]
+    fn rename_global_skips_lifting_owned_string_capture() {
+        let mut program = owned_string_capture_program(CaptureKind::Immutable, 1);
 
         assert!(
             !program.rename_global("text", "text__0"),
@@ -1817,6 +1856,54 @@ mod tests {
             .expect("compare_text exists");
         assert_eq!(compare.parameters.len(), 1);
         assert_eq!(compare.parameters[0].name, "other");
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
+    fn rename_global_skips_lifting_reusable_string_capture_called_twice() {
+        let mut program = owned_string_capture_program(CaptureKind::Immutable, 2);
+
+        assert!(
+            !program.rename_global("text", "text__0"),
+            "a reusable closure called more than once must not move its owned String capture"
+        );
+        assert_eq!(program.globals[0].name, "text");
+        let compare = program
+            .functions
+            .iter()
+            .find(|function| function.name == "compare_text")
+            .expect("compare_text exists");
+        assert_eq!(compare.parameters.len(), 1);
+        assert_eq!(compare.parameters[0].name, "other");
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
+    fn rename_global_lifts_single_use_string_capture() {
+        let mut program = owned_string_capture_program(CaptureKind::Once, 1);
+
+        assert!(
+            program.rename_global("text", "text__0"),
+            "a single-use closure may move its owned String capture into the target"
+        );
+        assert_eq!(program.globals[0].name, "text__0");
+        let compare = program
+            .functions
+            .iter()
+            .find(|function| function.name == "compare_text")
+            .expect("compare_text exists");
+        assert_eq!(compare.parameters.len(), 2);
+        assert_eq!(compare.parameters[0].name, "text");
+        assert_eq!(compare.parameters[0].value_type, ValueType::String);
+        assert_eq!(compare.parameters[1].name, "other");
         assert!(
             program.check().is_ok(),
             "program must check: {:?}",

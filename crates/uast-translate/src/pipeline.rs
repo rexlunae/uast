@@ -3922,6 +3922,184 @@ impl u32x4 {
         );
     }
 
+    fn single_use_string_capture_program() -> Program {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let string_literal = |text: &str| {
+            Expression::new(
+                ExpressionKind::Literal(Literal::String(text.into())),
+                Span::EMPTY,
+            )
+        };
+        let mut program = Program {
+            types: vec![TypeDefinition::Function {
+                parameters: vec![ValueType::String],
+                return_type: ValueType::Boolean,
+                capture: CaptureKind::Once,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            }],
+            globals: vec![Global {
+                name: "text".into(),
+                value_type: ValueType::String,
+                value: string_literal("global"),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![
+                Function {
+                    name: "make_text".into(),
+                    parameters: Vec::new(),
+                    return_type: ValueType::String,
+                    body: vec![Statement::Return {
+                        value: string_literal("local"),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "compare_text".into(),
+                    parameters: vec![Parameter::new("other", ValueType::String, Span::EMPTY)],
+                    return_type: ValueType::Boolean,
+                    body: vec![Statement::Return {
+                        value: Expression::new(
+                            ExpressionKind::Binary {
+                                op: BinaryOp::Equal,
+                                left: Box::new(named("text")),
+                                right: Box::new(named("other")),
+                            },
+                            Span::EMPTY,
+                        ),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        Statement::Let {
+                            name: "text".into(),
+                            value_type: None,
+                            value: call_result("make_text"),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "clos".into(),
+                            value_type: Some(fn_type),
+                            value: Expression::new(
+                                ExpressionKind::Closure {
+                                    function: "compare_text".into(),
+                                    value_type: fn_type,
+                                    captures: vec![Capture {
+                                        name: "text".into(),
+                                        mode: CaptureMode::ByValue,
+                                    }],
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::If {
+                            condition: call_value("clos", string_literal("local")),
+                            then_body: vec![Statement::Return {
+                                value: literal("0"),
+                            }],
+                            else_body: vec![Statement::Return {
+                                value: literal("1"),
+                            }],
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+        program.global_meta.insert(
+            "text".into(),
+            GlobalMeta {
+                linkage: Linkage::Internal,
+                init_order: GlobalInit::Runtime { priority: 0 },
+                ..GlobalMeta::default()
+            },
+        );
+        program
+    }
+
+    fn other_text_unit_program() -> Program {
+        let string_literal = |text: &str| {
+            Expression::new(
+                ExpressionKind::Literal(Literal::String(text.into())),
+                Span::EMPTY,
+            )
+        };
+        let mut program = Program {
+            globals: vec![Global {
+                name: "text".into(),
+                value_type: ValueType::String,
+                value: string_literal("other"),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![Function {
+                name: "other_text".into(),
+                parameters: Vec::new(),
+                return_type: ValueType::String,
+                body: vec![Statement::Return {
+                    value: named("text"),
+                }],
+                span: Span::EMPTY,
+            }],
+            ..Program::default()
+        };
+        program.global_meta.insert(
+            "text".into(),
+            GlobalMeta {
+                linkage: Linkage::Internal,
+                init_order: GlobalInit::Runtime { priority: 0 },
+                ..GlobalMeta::default()
+            },
+        );
+        program
+    }
+
+    #[test]
+    fn file_local_global_rename_lifts_single_use_string_capture_across_units() {
+        let (merged, _, _) = merge_units(&[
+            unit("first.syn", single_use_string_capture_program()),
+            unit("second.syn", other_text_unit_program()),
+        ])
+        .expect("a single-use closure may move its owned String capture");
+        assert!(
+            merged.globals.iter().all(|global| global.name != "text"),
+            "both file-local text globals must be unit-qualified"
+        );
+        let compare = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "compare_text")
+            .expect("compare_text merged");
+        assert_eq!(
+            compare
+                .parameters
+                .iter()
+                .map(|parameter| parameter.name.as_str())
+                .collect::<Vec<_>>(),
+            ["text", "other"],
+            "the single-use closure must take its captured String as a leading parameter"
+        );
+        assert_eq!(compare.parameters[0].value_type, ValueType::String);
+        assert!(
+            merged.check().is_ok(),
+            "merged program must check: {:?}",
+            merged.check()
+        );
+        let main_rs = rendered_main(&merged, "run", "single_use_string_capture");
+        assert_eq!(
+            run_rust(&main_rs, "single-use-string-capture"),
+            0,
+            "the single-use closure must read its captured local String\n{main_rs}"
+        );
+    }
+
     fn array_capture_program() -> Program {
         let fn_type = ValueType::Aggregate(TypeId(0));
         let array_type = ValueType::Aggregate(TypeId(1));
