@@ -707,9 +707,11 @@ impl Program {
     /// the same name. A local binding of `from`, and each reference it hides,
     /// keeps its spelling. The global's metadata key and its entry in
     /// [`Claims::constants`](crate::Claims::constants) move with it. When a
-    /// closure target cannot be lifted without changing another use of it or
-    /// losing a write to a captured variable, the rename is declined and the
-    /// program stays as it is. Returns whether the global was renamed.
+    /// closure target cannot be lifted without changing another use of it,
+    /// losing a write to a captured variable, or moving an owned capture that
+    /// a reusable closure must be able to use on more than one call, the
+    /// rename is declined and the program stays as it is. Returns whether the
+    /// global was renamed.
     pub fn rename_global(&mut self, from: &str, to: &str) -> bool {
         if from == to {
             return true;
@@ -980,6 +982,13 @@ fn liftable_target(
     {
         return false;
     }
+    if !already_lifted
+        && params
+            .iter()
+            .any(|param| !copyable_capture(param.value_type))
+    {
+        return false;
+    }
     let explicit_len = if already_lifted {
         function.parameters.len() - params.len()
     } else {
@@ -1004,6 +1013,24 @@ fn liftable_target(
     }
     let captures: HashSet<&str> = params.iter().map(|param| param.name.as_str()).collect();
     !writes_capture(&function.body, &captures)
+}
+
+/// Whether a lifted capture of `ty` is copied into the closure wrapper on
+/// every call. A moved owned value such as `String` or `Vec` would make a
+/// reusable (`Fn`/`FnMut`) closure unable to run its wrapper more than once.
+fn copyable_capture(ty: ValueType) -> bool {
+    matches!(
+        ty,
+        ValueType::Fixed { .. }
+            | ValueType::Vector { .. }
+            | ValueType::Boolean
+            | ValueType::Pointer
+            | ValueType::Unit
+            | ValueType::Float
+            | ValueType::Float32
+            | ValueType::Char
+            | ValueType::Never
+    )
 }
 
 /// Whether `body` writes any variable named in `captures`.
@@ -1649,6 +1676,113 @@ mod tests {
 
         assert_eq!(program.globals[0].name, "x");
         assert_eq!(program.functions[0].parameters.len(), 1);
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
+    fn rename_global_skips_lifting_owned_string_capture() {
+        let string_literal = |text: &str| {
+            Expression::new(
+                ExpressionKind::Literal(Literal::String(text.into())),
+                Span::EMPTY,
+            )
+        };
+        let mut program = Program {
+            types: vec![TypeDefinition::Function {
+                parameters: vec![ValueType::String],
+                return_type: ValueType::Boolean,
+                capture: CaptureKind::Immutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            }],
+            globals: vec![Global {
+                name: "text".into(),
+                value_type: ValueType::String,
+                value: string_literal("global"),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![
+                Function {
+                    name: "make_text".into(),
+                    parameters: Vec::new(),
+                    return_type: ValueType::String,
+                    body: vec![Statement::Return {
+                        value: string_literal("local"),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "compare_text".into(),
+                    parameters: vec![Parameter::new("other", ValueType::String, Span::EMPTY)],
+                    return_type: ValueType::Boolean,
+                    body: vec![Statement::Return {
+                        value: Expression::new(
+                            ExpressionKind::Binary {
+                                op: BinaryOp::Equal,
+                                left: Box::new(name("text")),
+                                right: Box::new(name("other")),
+                            },
+                            Span::EMPTY,
+                        ),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: ValueType::Boolean,
+                    body: vec![
+                        Statement::Let {
+                            name: "text".into(),
+                            value_type: None,
+                            value: Expression::new(
+                                ExpressionKind::Call {
+                                    function: "make_text".into(),
+                                    arguments: Vec::new(),
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "clos".into(),
+                            value_type: Some(FN_TYPE),
+                            value: closure("compare_text", &[("text", CaptureMode::ByValue)]),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Return {
+                            value: Expression::new(
+                                ExpressionKind::CallValue {
+                                    callee: Box::new(name("clos")),
+                                    arguments: vec![string_literal("local")],
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+
+        assert!(
+            !program.rename_global("text", "text__0"),
+            "an owned String capture must not be lifted into a reusable closure wrapper"
+        );
+        assert_eq!(program.globals[0].name, "text");
+        let compare = program
+            .functions
+            .iter()
+            .find(|function| function.name == "compare_text")
+            .expect("compare_text exists");
+        assert_eq!(compare.parameters.len(), 1);
+        assert_eq!(compare.parameters[0].name, "other");
         assert!(
             program.check().is_ok(),
             "program must check: {:?}",
