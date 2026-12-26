@@ -1725,6 +1725,144 @@ mod tests {
     }
 
     #[test]
+    fn rename_global_skips_lifting_capture_written_through_resize_index() {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let inner_run = ValueType::Aggregate(TypeId(1));
+        let inner_owner = ValueType::Reference(TypeId(2));
+        let vs = ValueType::Reference(TypeId(3));
+        let touch_index = Expression::new(
+            ExpressionKind::Call {
+                function: "touch".into(),
+                arguments: vec![Expression::new(
+                    ExpressionKind::Address(Place {
+                        root: "x".into(),
+                        path: Vec::new(),
+                    }),
+                    Span::EMPTY,
+                )],
+            },
+            Span::EMPTY,
+        );
+        let mut program = Program {
+            types: vec![
+                TypeDefinition::Function {
+                    parameters: vec![vs, I32],
+                    return_type: I32,
+                    capture: CaptureKind::Mutable,
+                    calling_convention: CallingConvention::Default,
+                    variadic: false,
+                },
+                TypeDefinition::Run {
+                    element: I32,
+                    terminated: false,
+                    utf8: false,
+                },
+                TypeDefinition::Access {
+                    target: inner_run,
+                    hold: Hold::Owned,
+                    nullable: false,
+                },
+                TypeDefinition::List {
+                    element: inner_owner,
+                },
+            ],
+            globals: vec![global_x()],
+            functions: vec![
+                function(
+                    "touch",
+                    vec![Parameter::new("p", ValueType::Pointer, Span::EMPTY)],
+                    vec![
+                        Statement::Store {
+                            address: name("p"),
+                            value: literal_i32(42),
+                            order: Some(uast_core::ByteOrder::Little),
+                        },
+                        Statement::Return {
+                            value: literal_i32(0),
+                        },
+                    ],
+                ),
+                function(
+                    "add_x",
+                    vec![
+                        Parameter::new("vs", vs, Span::EMPTY),
+                        Parameter::new("y", I32, Span::EMPTY),
+                    ],
+                    vec![
+                        Statement::Evaluate {
+                            value: Expression::new(
+                                ExpressionKind::Resize {
+                                    place: Place {
+                                        root: "vs".into(),
+                                        path: vec![Projection::Index(touch_index)],
+                                    },
+                                    count: Box::new(literal_i32(1)),
+                                    value: Box::new(literal_i32(0)),
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                        Statement::Return {
+                            value: add("x", "y"),
+                        },
+                    ],
+                ),
+                function(
+                    "run",
+                    vec![Parameter::new("vs", vs, Span::EMPTY)],
+                    vec![
+                        bind("x", literal_i32(15)),
+                        bind_as(
+                            "clos",
+                            Some(fn_type),
+                            closure("add_x", &[("x", CaptureMode::ByValue)]),
+                        ),
+                        Statement::Evaluate {
+                            value: Expression::new(
+                                ExpressionKind::CallValue {
+                                    callee: Box::new(name("clos")),
+                                    arguments: vec![name("vs"), literal_i32(5)],
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                        Statement::Return {
+                            value: literal_i32(0),
+                        },
+                    ],
+                ),
+            ],
+            ..Program::default()
+        };
+
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+        assert!(
+            !program.rename_global("x", "x__0"),
+            "a capture written through a Resize place index must not be lifted"
+        );
+        assert_eq!(program.globals[0].name, "x");
+        let parameters: Vec<&str> = program.functions[1]
+            .parameters
+            .iter()
+            .map(|parameter| parameter.name.as_str())
+            .collect();
+        assert_eq!(parameters, ["vs", "y"]);
+        let Statement::Let { value, .. } = &program.functions[2].body[1] else {
+            panic!("expected closure binding");
+        };
+        assert_eq!(closure_captures(value)[0].name, "x");
+        assert!(
+            program.check().is_ok(),
+            "program must check: {:?}",
+            program.check()
+        );
+    }
+
+    #[test]
     fn rename_global_skips_lifting_target_used_by_direct_call() {
         let mut program = Program {
             types: vec![function_type()],

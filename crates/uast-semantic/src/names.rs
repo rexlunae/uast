@@ -31,8 +31,18 @@ pub(crate) fn each<'e>(expression: &'e Expression, visit: &mut impl FnMut(&'e Ex
         ExpressionKind::Convert { value, .. } => each(value, visit),
         ExpressionKind::Target { reference } => each(reference, visit),
         ExpressionKind::Own { value, .. } => each(value, visit),
-        ExpressionKind::Repeat { value, count, .. }
-        | ExpressionKind::Resize { value, count, .. } => {
+        ExpressionKind::Repeat { value, count, .. } => {
+            each(value, visit);
+            each(count, visit);
+        }
+        ExpressionKind::Resize {
+            place,
+            value,
+            count,
+        } => {
+            for index in indices(place) {
+                each(index, visit);
+            }
             each(value, visit);
             each(count, visit);
         }
