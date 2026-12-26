@@ -428,9 +428,10 @@ fn walk_tree(root: &Path, output: &Path) -> Result<Vec<PathBuf>, TranslateError>
 /// Each unit's `TypeId`s are remapped into the merged type table and its
 /// `ModuleId`s are shifted so that ids from different files cannot collide.
 /// File-local globals are given unit-qualified names so that equal-looking
-/// definitions stay distinct variables. Functions and declarations are
-/// reconciled by name, and conflicting claims or target layouts are reported
-/// rather than silently overwritten.
+/// definitions stay distinct variables, and file-local functions whose names
+/// another unit also defines are likewise made distinct. Functions and
+/// declarations are reconciled by name, and conflicting claims or target
+/// layouts are reported rather than silently overwritten.
 fn merge_units(
     units: &[LoweredUnit],
 ) -> Result<(Program, HashSet<String>, Option<String>), TranslateError> {
@@ -442,6 +443,15 @@ fn merge_units(
         .iter()
         .flat_map(|unit| unit.program.bound_names())
         .collect();
+    let mut function_owners: HashMap<String, HashSet<usize>> = HashMap::new();
+    for (unit_index, unit) in units.iter().enumerate() {
+        for function in &unit.program.functions {
+            function_owners
+                .entry(function.name.clone())
+                .or_default()
+                .insert(unit_index);
+        }
+    }
 
     for (unit_index, unit) in units.iter().enumerate() {
         let start_types = program.types.len();
@@ -484,8 +494,29 @@ fn merge_units(
             .map(|global| global.name.clone())
             .collect();
         for name in internal_globals {
-            let qualified = qualified_global_name(&name, unit_index, &mut taken_names);
+            let qualified = qualified_unit_name(&name, unit_index, &mut taken_names);
             remapped.rename_global(&name, &qualified);
+        }
+        let internal_functions: Vec<String> = remapped
+            .functions
+            .iter()
+            .filter(|function| {
+                remapped
+                    .function_meta
+                    .get(&function.name)
+                    .map_or_else(Linkage::default, |meta| meta.linkage)
+                    == Linkage::Internal
+                    && function_owners
+                        .get(&function.name)
+                        .is_some_and(|owners| owners.len() > 1)
+            })
+            .map(|function| function.name.clone())
+            .collect();
+        let mut renamed_functions: HashMap<String, String> = HashMap::new();
+        for name in internal_functions {
+            let qualified = qualified_unit_name(&name, unit_index, &mut taken_names);
+            rename_unit_function(&mut remapped, &name, &qualified);
+            renamed_functions.insert(name, qualified);
         }
         remap_program(&mut remapped, &type_map, module_offset)?;
 
@@ -730,17 +761,27 @@ fn merge_units(
             "declaration metadata",
         )?;
 
-        exported.extend(unit.exported.iter().cloned());
+        exported.extend(unit.exported.iter().map(|name| {
+            renamed_functions
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| name.clone())
+        }));
         if entry.is_none() {
-            entry = unit.entry.clone();
+            entry = unit.entry.as_ref().map(|name| {
+                renamed_functions
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| name.clone())
+            });
         }
     }
     Ok((program, exported, entry))
 }
 
-/// A name for the file-local global `base` of the unit at `unit` that no
-/// binding in any merged unit uses.
-fn qualified_global_name(base: &str, unit: usize, taken: &mut HashSet<String>) -> String {
+/// A name for the file-local item `base` of the unit at `unit` that no binding
+/// in any merged unit uses.
+fn qualified_unit_name(base: &str, unit: usize, taken: &mut HashSet<String>) -> String {
     let mut candidate = format!("{base}__{unit}");
     let mut suffix = 0usize;
     while !taken.insert(candidate.clone()) {
@@ -748,6 +789,406 @@ fn qualified_global_name(base: &str, unit: usize, taken: &mut HashSet<String>) -
         candidate = format!("{base}__{unit}_{suffix}");
     }
     candidate
+}
+
+/// Gives the file-local function `from` the name `to`, moving every
+/// intra-unit reference to it, its metadata, and any declaration beside it.
+fn rename_unit_function(program: &mut Program, from: &str, to: &str) {
+    program.rename_function(from, to);
+    rename_closure_references(program, from, to);
+    if let Some(meta) = program.function_meta.remove(from) {
+        program.function_meta.insert(to.to_string(), meta);
+    }
+    if let Some(role) = program.claims.roles.remove(from) {
+        program.claims.roles.insert(to.to_string(), role);
+    }
+    if program.claims.referring.remove(from) {
+        program.claims.referring.insert(to.to_string());
+    }
+    for declaration in &mut program.declarations {
+        if declaration.name == from {
+            declaration.name = to.to_string();
+        }
+    }
+    if let Some(meta) = program.declaration_meta.remove(from) {
+        program.declaration_meta.insert(to.to_string(), meta);
+    }
+}
+
+/// [`Program::rename_function`] leaves closure targets alone; name them `to`
+/// where they name `from`.
+fn rename_closure_references(program: &mut Program, from: &str, to: &str) {
+    for function in &mut program.functions {
+        for parameter in &mut function.parameters {
+            if let Some(default) = &mut parameter.default {
+                rename_closure_in_expression(default, from, to);
+            }
+        }
+        rename_closure_in_statements(&mut function.body, from, to);
+    }
+    for global in &mut program.globals {
+        rename_closure_in_expression(&mut global.value, from, to);
+    }
+    rename_closure_in_statements(&mut program.body, from, to);
+    for definition in &mut program.types {
+        if let TypeDefinition::Interface { methods, .. } = definition {
+            for method in methods {
+                for parameter in &mut method.parameters {
+                    if let Some(default) = &mut parameter.default {
+                        rename_closure_in_expression(default, from, to);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn rename_closure_in_statements(statements: &mut [Statement], from: &str, to: &str) {
+    for statement in statements {
+        rename_closure_in_statement(statement, from, to);
+    }
+}
+
+fn rename_closure_in_statement(statement: &mut Statement, from: &str, to: &str) {
+    match statement {
+        Statement::Let { value, .. } | Statement::Assign { value, .. } => {
+            rename_closure_in_expression(value, from, to);
+        }
+        Statement::Set { place, value, .. } => {
+            rename_closure_in_place(place, from, to);
+            rename_closure_in_expression(value, from, to);
+        }
+        Statement::Push { list, value } => {
+            rename_closure_in_expression(list, from, to);
+            rename_closure_in_expression(value, from, to);
+        }
+        Statement::If {
+            condition,
+            then_body,
+            else_body,
+        } => {
+            rename_closure_in_expression(condition, from, to);
+            rename_closure_in_statements(then_body, from, to);
+            rename_closure_in_statements(else_body, from, to);
+        }
+        Statement::While {
+            condition, body, ..
+        } => {
+            rename_closure_in_expression(condition, from, to);
+            rename_closure_in_statements(body, from, to);
+        }
+        Statement::Return { value }
+        | Statement::Assert { condition: value }
+        | Statement::Evaluate { value }
+        | Statement::TypedRaise { value } => rename_closure_in_expression(value, from, to),
+        Statement::Print { values } => rename_closure_in_expressions(values, from, to),
+        Statement::Store { address, value, .. }
+        | Statement::VolatileStore { address, value, .. } => {
+            rename_closure_in_expression(address, from, to);
+            rename_closure_in_expression(value, from, to);
+        }
+        Statement::Break { .. }
+        | Statement::Continue { .. }
+        | Statement::Goto { .. }
+        | Statement::Label { .. }
+        | Statement::Unbind { .. }
+        | Statement::Fence { .. } => {}
+        Statement::ForEach { iterable, body, .. } => {
+            rename_closure_in_expression(iterable, from, to);
+            rename_closure_in_statements(body, from, to);
+        }
+        Statement::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            rename_closure_in_statements(body, from, to);
+            for handler in handlers {
+                if let Some(matches) = &mut handler.matches {
+                    rename_closure_in_expression(matches, from, to);
+                }
+                rename_closure_in_statements(&mut handler.body, from, to);
+            }
+            rename_closure_in_statements(else_body, from, to);
+            rename_closure_in_statements(finally_body, from, to);
+        }
+        Statement::Raise { value } => {
+            if let Some(value) = value {
+                rename_closure_in_expression(value, from, to);
+            }
+        }
+        Statement::Remove { container, key } | Statement::ContainerRemove { container, key } => {
+            rename_closure_in_expression(container, from, to);
+            rename_closure_in_expression(key, from, to);
+        }
+        Statement::Spread { from: source, .. } => rename_closure_in_expression(source, from, to),
+        Statement::Match { scrutinee, arms } => {
+            rename_closure_in_expression(scrutinee, from, to);
+            for arm in arms {
+                if let Some(guard) = &mut arm.guard {
+                    rename_closure_in_expression(guard, from, to);
+                }
+                rename_closure_in_statements(&mut arm.body, from, to);
+            }
+        }
+        Statement::Defer { body } => rename_closure_in_statements(body, from, to),
+        Statement::TypedTry {
+            body,
+            handlers,
+            finally_body,
+        } => {
+            rename_closure_in_statements(body, from, to);
+            for handler in handlers {
+                rename_closure_in_statements(&mut handler.body, from, to);
+            }
+            rename_closure_in_statements(finally_body, from, to);
+        }
+        Statement::MapInsert { map, key, value } => {
+            rename_closure_in_expression(map, from, to);
+            rename_closure_in_expression(key, from, to);
+            rename_closure_in_expression(value, from, to);
+        }
+        Statement::SetInsert { set, value } => {
+            rename_closure_in_expression(set, from, to);
+            rename_closure_in_expression(value, from, to);
+        }
+        Statement::Select { arms, default_body } => {
+            for arm in arms {
+                rename_closure_in_expression(&mut arm.channel, from, to);
+                if let Some(send_value) = &mut arm.send_value {
+                    rename_closure_in_expression(send_value, from, to);
+                }
+                rename_closure_in_statements(&mut arm.body, from, to);
+            }
+            if let Some(default_body) = default_body {
+                rename_closure_in_statements(default_body, from, to);
+            }
+        }
+    }
+}
+
+fn rename_closure_in_place(place: &mut Place, from: &str, to: &str) {
+    for projection in &mut place.path {
+        if let Projection::Index(index) = projection {
+            rename_closure_in_expression(index, from, to);
+        }
+    }
+}
+
+fn rename_closure_in_expressions(expressions: &mut [Expression], from: &str, to: &str) {
+    for expression in expressions {
+        rename_closure_in_expression(expression, from, to);
+    }
+}
+
+fn rename_closure_in_expression(expression: &mut Expression, from: &str, to: &str) {
+    match &mut expression.kind {
+        ExpressionKind::Literal(_)
+        | ExpressionKind::Name(_)
+        | ExpressionKind::Zero(_)
+        | ExpressionKind::Function { .. }
+        | ExpressionKind::Import { .. }
+        | ExpressionKind::Bound { .. }
+        | ExpressionKind::FunctionAddress { .. }
+        | ExpressionKind::Text { .. }
+        | ExpressionKind::None { .. }
+        | ExpressionKind::ChannelNew { .. } => {}
+        ExpressionKind::Closure { function, .. } => {
+            if function == from {
+                *function = to.to_string();
+            }
+        }
+        ExpressionKind::Binary { left, right, .. } => {
+            rename_closure_in_expression(left, from, to);
+            rename_closure_in_expression(right, from, to);
+        }
+        ExpressionKind::Unary { operand, .. } => rename_closure_in_expression(operand, from, to),
+        ExpressionKind::Call { arguments, .. } => {
+            rename_closure_in_expressions(arguments, from, to);
+        }
+        ExpressionKind::Convert { value, .. } => rename_closure_in_expression(value, from, to),
+        ExpressionKind::Load { address, .. } => rename_closure_in_expression(address, from, to),
+        ExpressionKind::Field { value, .. } => rename_closure_in_expression(value, from, to),
+        ExpressionKind::Index { value, index } => {
+            rename_closure_in_expression(value, from, to);
+            rename_closure_in_expression(index, from, to);
+        }
+        ExpressionKind::Record { fields, .. } | ExpressionKind::Variant { fields, .. } => {
+            for (_, field) in fields {
+                rename_closure_in_expression(field, from, to);
+            }
+        }
+        ExpressionKind::Array { elements, .. } => {
+            for (_, element) in elements {
+                rename_closure_in_expression(element, from, to);
+            }
+        }
+        ExpressionKind::Address(place)
+        | ExpressionKind::Measure { place, .. }
+        | ExpressionKind::Count { place, .. }
+        | ExpressionKind::Duplicate { place, .. }
+        | ExpressionKind::Move { place }
+        | ExpressionKind::Borrow { place, .. } => rename_closure_in_place(place, from, to),
+        ExpressionKind::New { fields, .. } => {
+            for (_, field) in fields {
+                rename_closure_in_expression(field, from, to);
+            }
+        }
+        ExpressionKind::Sequence { elements, .. } => {
+            rename_closure_in_expressions(elements, from, to);
+        }
+        ExpressionKind::Length { value, .. }
+        | ExpressionKind::Own { value, .. }
+        | ExpressionKind::Share { value, .. }
+        | ExpressionKind::Some { value, .. }
+        | ExpressionKind::CellNew { value, .. }
+        | ExpressionKind::IsInstance { value, .. }
+        | ExpressionKind::Await { future: value }
+        | ExpressionKind::Yield { value } => rename_closure_in_expression(value, from, to),
+        ExpressionKind::Map { entries } => {
+            for (key, value) in entries {
+                rename_closure_in_expression(key, from, to);
+                rename_closure_in_expression(value, from, to);
+            }
+        }
+        ExpressionKind::Tuple { elements } => {
+            rename_closure_in_expressions(elements, from, to);
+        }
+        ExpressionKind::Invoke { callee, arguments } => {
+            rename_closure_in_expression(callee, from, to);
+            for argument in arguments {
+                match argument {
+                    Argument::Positional(expression)
+                    | Argument::Keyword(_, expression)
+                    | Argument::Spread(expression)
+                    | Argument::SpreadKeywords(expression) => {
+                        rename_closure_in_expression(expression, from, to);
+                    }
+                }
+            }
+        }
+        ExpressionKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            rename_closure_in_expression(condition, from, to);
+            rename_closure_in_expression(then_value, from, to);
+            rename_closure_in_expression(else_value, from, to);
+        }
+        ExpressionKind::Slice {
+            value,
+            start,
+            stop,
+            step,
+        } => {
+            rename_closure_in_expression(value, from, to);
+            for bound in [start, stop, step].into_iter().flatten() {
+                rename_closure_in_expression(bound, from, to);
+            }
+        }
+        ExpressionKind::Namespace { body } => rename_closure_in_statements(body, from, to),
+        ExpressionKind::Class { bases, members, .. } => {
+            rename_closure_in_expressions(bases, from, to);
+            rename_closure_in_expression(members, from, to);
+        }
+        ExpressionKind::Assign { value, .. } => rename_closure_in_expression(value, from, to),
+        ExpressionKind::CallAddress {
+            address, arguments, ..
+        } => {
+            rename_closure_in_expression(address, from, to);
+            rename_closure_in_expressions(arguments, from, to);
+        }
+        ExpressionKind::Target { reference }
+        | ExpressionKind::CloneRef { reference }
+        | ExpressionKind::Downgrade { reference, .. }
+        | ExpressionKind::Upgrade { reference, .. } => {
+            rename_closure_in_expression(reference, from, to);
+        }
+        ExpressionKind::Repeat { value, count, .. } => {
+            rename_closure_in_expression(value, from, to);
+            rename_closure_in_expression(count, from, to);
+        }
+        ExpressionKind::Resize {
+            place,
+            count,
+            value,
+        } => {
+            rename_closure_in_place(place, from, to);
+            rename_closure_in_expression(count, from, to);
+            rename_closure_in_expression(value, from, to);
+        }
+        ExpressionKind::CheckedBinary { left, right, .. } => {
+            rename_closure_in_expression(left, from, to);
+            rename_closure_in_expression(right, from, to);
+        }
+        ExpressionKind::CheckedUnary { operand, .. } => {
+            rename_closure_in_expression(operand, from, to);
+        }
+        ExpressionKind::CallValue { callee, arguments } => {
+            rename_closure_in_expression(callee, from, to);
+            rename_closure_in_expressions(arguments, from, to);
+        }
+        ExpressionKind::CellGet { cell } => rename_closure_in_expression(cell, from, to),
+        ExpressionKind::CellSet { cell, value } => {
+            rename_closure_in_expression(cell, from, to);
+            rename_closure_in_expression(value, from, to);
+        }
+        ExpressionKind::Downcast { value, .. } => rename_closure_in_expression(value, from, to),
+        ExpressionKind::Atomic {
+            address,
+            value,
+            expected,
+            ..
+        } => {
+            rename_closure_in_expression(address, from, to);
+            if let Some(value) = value {
+                rename_closure_in_expression(value, from, to);
+            }
+            if let Some(expected) = expected {
+                rename_closure_in_expression(expected, from, to);
+            }
+        }
+        ExpressionKind::VolatileLoad { address, .. } => {
+            rename_closure_in_expression(address, from, to);
+        }
+        ExpressionKind::Spawn {
+            callee, arguments, ..
+        } => {
+            rename_closure_in_expression(callee, from, to);
+            rename_closure_in_expressions(arguments, from, to);
+        }
+        ExpressionKind::Join { handle } => rename_closure_in_expression(handle, from, to),
+        ExpressionKind::Send { channel, value } => {
+            rename_closure_in_expression(channel, from, to);
+            rename_closure_in_expression(value, from, to);
+        }
+        ExpressionKind::Receive { channel, .. } => {
+            rename_closure_in_expression(channel, from, to);
+        }
+        ExpressionKind::TypedTuple { elements, .. }
+        | ExpressionKind::SetLiteral { elements, .. } => {
+            rename_closure_in_expressions(elements, from, to);
+        }
+        ExpressionKind::TypedMap { entries, .. } => {
+            for (key, value) in entries {
+                rename_closure_in_expression(key, from, to);
+                rename_closure_in_expression(value, from, to);
+            }
+        }
+        ExpressionKind::MapGet { map, key, .. } => {
+            rename_closure_in_expression(map, from, to);
+            rename_closure_in_expression(key, from, to);
+        }
+        ExpressionKind::MapContains { container, key } => {
+            rename_closure_in_expression(container, from, to);
+            rename_closure_in_expression(key, from, to);
+        }
+        ExpressionKind::ContainerLen { container, .. } => {
+            rename_closure_in_expression(container, from, to);
+        }
+    }
 }
 
 fn type_definition_name(definition: &TypeDefinition) -> Option<&str> {
@@ -815,7 +1256,10 @@ fn declaration_matches_function(
     }
     let declaration_linkage = declaration_meta.map_or_else(Linkage::default, |meta| meta.linkage);
     let function_linkage = function_meta.map_or_else(Linkage::default, |meta| meta.linkage);
-    if declaration_linkage != function_linkage {
+    let linkage_matches = declaration_linkage == function_linkage
+        || (declaration_linkage == Linkage::External
+            && matches!(function_linkage, Linkage::Weak | Linkage::LinkOnce));
+    if !linkage_matches {
         return Err(format!(
             "the declaration has linkage {declaration_linkage:?} and the definition has {function_linkage:?}"
         ));
@@ -2267,25 +2711,142 @@ mod tests {
             "linkage",
         );
 
-        let definition_with_body = |value: &str| {
-            let mut program = with_definition(function(Vec::new(), I32), FunctionMeta::default());
+        let definition_with_body = |value: &str, linkage: Linkage| {
+            let mut program = with_definition(
+                function(Vec::new(), I32),
+                FunctionMeta {
+                    linkage,
+                    ..FunctionMeta::default()
+                },
+            );
             program.functions[0].body = vec![Statement::Return {
                 value: literal(value),
             }];
             program
         };
         let error = merge_units(&[
-            unit("a.syn", definition_with_body("1")),
-            unit("b.syn", definition_with_body("2")),
+            unit("a.syn", definition_with_body("1", Linkage::External)),
+            unit("b.syn", definition_with_body("2", Linkage::External)),
         ])
         .expect_err("two different definitions must be refused");
         assert!(error.to_string().contains("conflicting definitions"));
         let error = merge_units(&[
-            unit("a.syn", definition_with_body("1")),
-            unit("b.syn", definition_with_body("1")),
+            unit("a.syn", definition_with_body("1", Linkage::External)),
+            unit("b.syn", definition_with_body("1", Linkage::External)),
         ])
-        .expect_err("two definitions of one function must be refused");
+        .expect_err("two definitions of one shared function must be refused");
         assert!(error.to_string().contains("multiple"));
+
+        let (merged, _, _) = merge_units(&[
+            unit("a.syn", definition_with_body("1", Linkage::Internal)),
+            unit("b.syn", definition_with_body("2", Linkage::Internal)),
+        ])
+        .expect("two file-local definitions of one name must both be kept");
+        let mut names: Vec<&str> = merged
+            .functions
+            .iter()
+            .map(|function| function.name.as_str())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 2);
+        assert_ne!(names[0], names[1]);
+        assert!(names.iter().all(|name| *name != "helper"), "{names:?}");
+        assert_eq!(merged.function_meta.len(), 2);
+        assert!(
+            names
+                .iter()
+                .all(|name| merged.function_meta.contains_key(*name))
+        );
+    }
+
+    #[test]
+    fn external_declaration_accepts_weak_and_link_once_definitions() {
+        let declaration = || Declaration {
+            name: "helper".into(),
+            parameters: vec![Parameter::new("value", I32, Span::EMPTY)],
+            return_type: I32,
+            span: Span::EMPTY,
+            kind: DeclarationKind::Function,
+        };
+        let with_declaration = || {
+            let mut program = Program {
+                declarations: vec![declaration()],
+                ..Program::default()
+            };
+            program.declaration_meta.insert(
+                "helper".into(),
+                DeclarationMeta {
+                    linkage: Linkage::External,
+                    ..DeclarationMeta::default()
+                },
+            );
+            program
+        };
+        let with_definition = |linkage: Linkage| {
+            let mut program = Program {
+                functions: vec![Function {
+                    name: "helper".into(),
+                    parameters: vec![Parameter::new("value", I32, Span::EMPTY)],
+                    return_type: I32,
+                    body: vec![Statement::Return {
+                        value: Expression::new(ExpressionKind::Name("value".into()), Span::EMPTY),
+                    }],
+                    span: Span::EMPTY,
+                }],
+                ..Program::default()
+            };
+            program.function_meta.insert(
+                "helper".into(),
+                FunctionMeta {
+                    linkage,
+                    ..FunctionMeta::default()
+                },
+            );
+            program
+        };
+        for linkage in [Linkage::Weak, Linkage::LinkOnce] {
+            for units in [
+                [
+                    unit("decl.syn", with_declaration()),
+                    unit("def.syn", with_definition(linkage)),
+                ],
+                [
+                    unit("def.syn", with_definition(linkage)),
+                    unit("decl.syn", with_declaration()),
+                ],
+            ] {
+                let (merged, _, _) = merge_units(&units).unwrap_or_else(|error| {
+                    panic!("{linkage:?} definition must satisfy declaration: {error}")
+                });
+                assert!(
+                    merged.check().is_ok(),
+                    "merged program must check: {:?}",
+                    merged.check()
+                );
+                assert_eq!(merged.functions.len(), 1);
+                assert_eq!(merged.functions[0].name, "helper");
+                assert!(merged.declarations.is_empty());
+                assert_eq!(merged.function_meta["helper"].linkage, linkage);
+            }
+        }
+        for units in [
+            [
+                unit("decl.syn", with_declaration()),
+                unit("def.syn", with_definition(Linkage::Internal)),
+            ],
+            [
+                unit("def.syn", with_definition(Linkage::Internal)),
+                unit("decl.syn", with_declaration()),
+            ],
+        ] {
+            let error = merge_units(&units)
+                .expect_err("an internal definition cannot satisfy an external declaration");
+            let text = error.to_string();
+            assert!(
+                text.contains("incompatible") && text.contains("linkage"),
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -2442,6 +3003,255 @@ mod tests {
             other => panic!("expected return, got {other:?}"),
         };
         assert_eq!(bump_return, bumped);
+    }
+
+    #[test]
+    fn file_local_functions_of_different_units_stay_distinct() {
+        let helper_unit = |value: &str, caller_name: &str| {
+            let mut program = Program {
+                functions: vec![
+                    Function {
+                        name: "helper".into(),
+                        parameters: Vec::new(),
+                        return_type: I32,
+                        body: vec![Statement::Return {
+                            value: literal(value),
+                        }],
+                        span: Span::EMPTY,
+                    },
+                    Function {
+                        name: caller_name.into(),
+                        parameters: Vec::new(),
+                        return_type: I32,
+                        body: vec![Statement::Return {
+                            value: Expression::new(
+                                ExpressionKind::Call {
+                                    function: "helper".into(),
+                                    arguments: Vec::new(),
+                                },
+                                Span::EMPTY,
+                            ),
+                        }],
+                        span: Span::EMPTY,
+                    },
+                ],
+                ..Program::default()
+            };
+            program.function_meta.insert(
+                "helper".into(),
+                FunctionMeta {
+                    linkage: Linkage::Internal,
+                    ..FunctionMeta::default()
+                },
+            );
+            program
+        };
+        let (program, _, _) = merge_units(&[
+            unit("first.syn", helper_unit("1", "from_first")),
+            unit("second.syn", helper_unit("2", "from_second")),
+        ])
+        .expect("file-local functions of different units stay distinct");
+        assert!(
+            program.check().is_ok(),
+            "merged program must check: {:?}",
+            program.check()
+        );
+        let call_target = |caller_name: &str| -> String {
+            let caller = program
+                .functions
+                .iter()
+                .find(|function| function.name == caller_name)
+                .unwrap_or_else(|| panic!("{caller_name} merged"));
+            let Statement::Return { value } = &caller.body[0] else {
+                panic!("expected return in {caller_name}");
+            };
+            match &value.kind {
+                ExpressionKind::Call { function, .. } => function.clone(),
+                other => panic!("expected call in {caller_name}, got {other:?}"),
+            }
+        };
+        let helper_value = |name: &str| -> String {
+            let helper = program
+                .functions
+                .iter()
+                .find(|function| function.name == name)
+                .unwrap_or_else(|| panic!("helper {name} merged"));
+            match &helper.body[0] {
+                Statement::Return { value } => match &value.kind {
+                    ExpressionKind::Literal(Literal::Fixed { value, .. }) => value.clone(),
+                    other => panic!("expected literal in helper {name}, got {other:?}"),
+                },
+                other => panic!("expected return in helper {name}, got {other:?}"),
+            }
+        };
+        let first_target = call_target("from_first");
+        let second_target = call_target("from_second");
+        assert_ne!(first_target, second_target);
+        assert_ne!(first_target, "helper");
+        assert_ne!(second_target, "helper");
+        assert!(first_target.starts_with("helper__"), "{first_target}");
+        assert!(second_target.starts_with("helper__"), "{second_target}");
+        assert_eq!(helper_value(&first_target), "1");
+        assert_eq!(helper_value(&second_target), "2");
+        assert_eq!(
+            program.function_meta[&first_target].linkage,
+            Linkage::Internal
+        );
+        assert_eq!(
+            program.function_meta[&second_target].linkage,
+            Linkage::Internal
+        );
+        compile_program(&program, &HashSet::new(), None, "split_functions")
+            .expect("merged program compiles");
+    }
+
+    #[test]
+    fn file_local_function_renames_update_addresses_and_closures() {
+        let address_unit = |value: &str| {
+            let mut program = Program {
+                functions: vec![
+                    Function {
+                        name: "helper".into(),
+                        parameters: Vec::new(),
+                        return_type: I32,
+                        body: vec![Statement::Return {
+                            value: literal(value),
+                        }],
+                        span: Span::EMPTY,
+                    },
+                    Function {
+                        name: "address_caller".into(),
+                        parameters: Vec::new(),
+                        return_type: ValueType::Pointer,
+                        body: vec![Statement::Return {
+                            value: Expression::new(
+                                ExpressionKind::FunctionAddress {
+                                    name: "helper".into(),
+                                },
+                                Span::EMPTY,
+                            ),
+                        }],
+                        span: Span::EMPTY,
+                    },
+                ],
+                ..Program::default()
+            };
+            program.function_meta.insert(
+                "helper".into(),
+                FunctionMeta {
+                    linkage: Linkage::Internal,
+                    ..FunctionMeta::default()
+                },
+            );
+            program
+        };
+        let closure_unit = |value: &str| {
+            let fn_type = ValueType::Aggregate(TypeId(0));
+            let mut program = Program {
+                types: vec![TypeDefinition::Function {
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    capture: CaptureKind::Immutable,
+                    calling_convention: CallingConvention::Default,
+                    variadic: false,
+                }],
+                functions: vec![
+                    Function {
+                        name: "helper".into(),
+                        parameters: Vec::new(),
+                        return_type: I32,
+                        body: vec![Statement::Return {
+                            value: literal(value),
+                        }],
+                        span: Span::EMPTY,
+                    },
+                    Function {
+                        name: "closure_caller".into(),
+                        parameters: Vec::new(),
+                        return_type: I32,
+                        body: vec![
+                            Statement::Let {
+                                name: "clos".into(),
+                                value_type: Some(fn_type),
+                                value: Expression::new(
+                                    ExpressionKind::Closure {
+                                        function: "helper".into(),
+                                        value_type: fn_type,
+                                        captures: Vec::new(),
+                                    },
+                                    Span::EMPTY,
+                                ),
+                                span: Span::EMPTY,
+                            },
+                            Statement::Return {
+                                value: Expression::new(
+                                    ExpressionKind::CallValue {
+                                        callee: Box::new(Expression::new(
+                                            ExpressionKind::Name("clos".into()),
+                                            Span::EMPTY,
+                                        )),
+                                        arguments: Vec::new(),
+                                    },
+                                    Span::EMPTY,
+                                ),
+                            },
+                        ],
+                        span: Span::EMPTY,
+                    },
+                ],
+                ..Program::default()
+            };
+            program.function_meta.insert(
+                "helper".into(),
+                FunctionMeta {
+                    linkage: Linkage::Internal,
+                    ..FunctionMeta::default()
+                },
+            );
+            program
+        };
+        let (program, _, _) = merge_units(&[
+            unit("address.syn", address_unit("1")),
+            unit("closure.syn", closure_unit("2")),
+        ])
+        .expect("file-local functions of different units stay distinct");
+        assert!(
+            program.check().is_ok(),
+            "merged program must check: {:?}",
+            program.check()
+        );
+        let address_caller = program
+            .functions
+            .iter()
+            .find(|function| function.name == "address_caller")
+            .expect("address_caller merged");
+        let Statement::Return { value } = &address_caller.body[0] else {
+            panic!("expected return in address_caller");
+        };
+        let ExpressionKind::FunctionAddress {
+            name: address_target,
+        } = &value.kind
+        else {
+            panic!("expected function address, got {:?}", value.kind);
+        };
+        let closure_caller = program
+            .functions
+            .iter()
+            .find(|function| function.name == "closure_caller")
+            .expect("closure_caller merged");
+        let Statement::Let { value, .. } = &closure_caller.body[0] else {
+            panic!("expected closure binding");
+        };
+        let ExpressionKind::Closure { function, .. } = &value.kind else {
+            panic!("expected closure, got {:?}", value.kind);
+        };
+        assert_ne!(address_target, "helper");
+        assert_ne!(function, "helper");
+        assert_ne!(address_target, function);
+        assert!(address_target.starts_with("helper__"), "{address_target}");
+        assert!(function.starts_with("helper__"), "{function}");
+        assert!(program.functions.iter().any(|f| f.name == *address_target));
+        assert!(program.functions.iter().any(|f| f.name == *function));
     }
 
     #[test]
