@@ -467,8 +467,8 @@ impl Sema {
 
     /// The functions a call `name(args)` may call that argument-dependent
     /// lookup finds, as seen from token `before`: namespace-scope
-    /// declarations written after it are not found, while friends declared
-    /// or defined in associated classes are.
+    /// declarations and associated-class friends written after it are not
+    /// found.
     pub(crate) fn adl(
         &mut self,
         name: &str,
@@ -488,9 +488,12 @@ impl Sema {
                 for f in self.entity(def).children.clone() {
                     if self.is_hidden_friend(f)
                         && *self.entity(f).name == *name
-                        && !out.contains(&f)
+                        && self.visible_before(f, before)
                     {
-                        out.push(f);
+                        let f = self.friend_definition_of(f);
+                        if !out.contains(&f) {
+                            out.push(f);
+                        }
                     }
                 }
                 for f in self
@@ -498,8 +501,11 @@ impl Sema {
                     .map(|r| r.friend_declarations.clone())
                     .unwrap_or_default()
                 {
-                    if *self.entity(f).name == *name && !out.contains(&f) {
-                        out.push(f);
+                    if *self.entity(f).name == *name && self.visible_before(f, before) {
+                        let f = self.friend_definition_of(f);
+                        if !out.contains(&f) {
+                            out.push(f);
+                        }
                     }
                 }
                 continue;
@@ -518,6 +524,15 @@ impl Sema {
             }
         }
         out
+    }
+
+    /// Whether declaration `f` is visible to lookup at token `before`:
+    /// one written at or after it is not.
+    fn visible_before(&self, f: EntityId, before: Option<usize>) -> bool {
+        match (before, self.entity(f).at) {
+            (Some(before), Some(at)) => at < before,
+            _ => true,
+        }
     }
 
     /// Whether a function is a friend declared or defined in its class,

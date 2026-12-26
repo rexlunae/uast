@@ -18,10 +18,10 @@ impl Sema {
         self.link_friend_declarations();
     }
 
-    /// Gives each friend function declared without a body in a class the
-    /// body of the matching namespace-scope definition, so that a call
-    /// argument-dependent lookup finds before the definition still runs
-    /// it.
+    /// Links each friend function declared without a body in a class to
+    /// the namespace-scope definition that defines it, so that a call
+    /// argument-dependent lookup finds before the definition runs that
+    /// one function's body, in the scope it was written in.
     fn link_friend_declarations(&mut self) {
         let mut declarations = vec![];
         for i in 0..self.entities.len() {
@@ -31,19 +31,33 @@ impl Sema {
             }
         }
         for f in declarations {
-            let EntityKind::Function(func) = &self.entity(f).kind else {
-                continue;
-            };
-            // A function template's parameters stay its own: only a plain
-            // function's declaration takes the body of its definition.
-            if func.parameters.is_some() || matches!(func.definition, Definition::Body(_)) {
-                continue;
-            }
-            let Some(definition) = self.friend_definition(f) else {
-                continue;
-            };
-            self.give_definition(definition, f);
+            self.link_friend(f);
         }
+    }
+
+    /// Links friend function declaration `f` to its namespace-scope
+    /// definition, if it has one.
+    pub(crate) fn link_friend(&mut self, f: EntityId) {
+        if self.friend_definitions.contains_key(&f) {
+            return;
+        }
+        let EntityKind::Function(func) = &self.entity(f).kind else {
+            return;
+        };
+        // A function template's parameters stay its own: only a plain
+        // function's declaration is its definition.
+        if func.parameters.is_some() || matches!(func.definition, Definition::Body(_)) {
+            return;
+        }
+        if let Some(definition) = self.friend_definition(f) {
+            self.friend_definitions.insert(f, definition);
+        }
+    }
+
+    /// The function a friend declaration `f` names: the namespace-scope
+    /// definition it is linked to, else `f` itself.
+    pub(crate) fn friend_definition_of(&self, f: EntityId) -> EntityId {
+        self.friend_definitions.get(&f).copied().unwrap_or(f)
     }
 
     /// The namespace-scope definition of the friend function `decl`: the
@@ -78,7 +92,7 @@ impl Sema {
 
     /// The namespace an entity is in, through `extern "C"` blocks and
     /// enclosing classes.
-    fn enclosing_namespace(&self, e: EntityId) -> Option<EntityId> {
+    pub(crate) fn enclosing_namespace(&self, e: EntityId) -> Option<EntityId> {
         let mut current = self.entity(e).parent;
         while let Some(c) = current {
             match &self.entity(c).kind {

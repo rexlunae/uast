@@ -915,12 +915,17 @@ impl Sema {
             .record(pattern)
             .map(|r| r.friend_declarations.clone())
             .unwrap_or_default();
-        let friends = friends
+        let friends: Vec<EntityId> = friends
             .into_iter()
             .filter_map(|f| made.get(&f).copied())
             .collect();
         if let Some(r) = self.record_mut(record) {
-            r.friend_declarations = friends;
+            r.friend_declarations = friends.clone();
+        }
+        // The substituted friend declarations are its own: link each to
+        // the namespace-scope definition that defines it.
+        for f in friends {
+            self.link_friend(f);
         }
     }
 

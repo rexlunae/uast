@@ -3663,6 +3663,72 @@ fn a_friend_operator_declared_before_its_definition_is_called() {
     );
 }
 
+/// A friend definition written at namespace scope reads names in that
+/// scope, not in the class that declares it.
+#[test]
+fn a_friend_definition_body_is_read_in_namespace_scope() {
+    evaluated_as(
+        "friend_definition_namespace_scope",
+        "int value = 3;\n\
+         struct A {\n\
+           static constexpr int value = 7;\n\
+           int x;\n\
+           friend int operator+(A, int);\n\
+         };\n\
+         int f() { A a{0}; return a + 0; }\n\
+         int operator+(A a, int) { return value; }\n\
+         int main() { return f(); }\n",
+        3,
+    );
+}
+
+/// A friend declaration and its namespace-scope definition are one
+/// function, sharing the static locals of its body.
+#[test]
+fn a_friend_declaration_and_definition_share_one_function() {
+    evaluated_as(
+        "friend_declaration_definition_identity",
+        "struct A { int x; friend int operator+(A, int); };\n\
+         int operator+(A a, int b) { static int n = 0; n++; return n; }\n\
+         int f() { A a{1}; return a + 1; }\n\
+         int g() { A a{1}; return a + 1; }\n\
+         int main() { return f()*10 + g(); }\n",
+        12,
+    );
+}
+
+/// A friend declaration made by a class template specialization is
+/// linked to its namespace-scope definition after substitution.
+#[test]
+fn a_class_template_friend_links_after_substitution() {
+    evaluated_as(
+        "class_template_friend_definition",
+        "template <class T> struct A {\n\
+           T x;\n\
+           friend int operator+(A, int);\n\
+         };\n\
+         int f() { A<int> a{1}; return a + 2; }\n\
+         int operator+(A<int> a, int b) { return a.x + b; }\n\
+         int main() { return f(); }\n",
+        3,
+    );
+}
+
+/// The friend of a class defined after the expression is not a
+/// candidate there.
+#[test]
+fn a_friend_of_a_class_defined_later_is_not_found() {
+    evaluated_as(
+        "friend_of_later_class",
+        "struct A;\n\
+         int operator+(A&, long) { return 1; }\n\
+         int f(A& a) { return a + 2; }\n\
+         struct A { int x; friend char operator+(A&, int) { return 9; } };\n\
+         int main() { A a; return f(a); }\n",
+        1,
+    );
+}
+
 /// Argument-dependent lookup ignores using-directives in an associated
 /// namespace ([basic.lookup.argdep]/4.1): `using namespace U` in `N` does
 /// not make `U::operator+` a candidate for `N::Arg{} + 1`, so the
