@@ -3,12 +3,15 @@ use crate::{
     FrontendInput, FrontendRegistry, LoweredUnit, TranslateError, TranslateRequest,
     TranslationOutcome,
 };
-use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
-use uast_build::{BuildGraph, Target, discover};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+use uast_build::{BuildGraph, BuildSelection, Target, discover};
 use uast_core::{ProgressMark, ProgressPhase, ProgressSink};
 use uast_rustgen::{compile_program, render_crate};
-use uast_semantic::Program;
+use uast_semantic::{
+    Argument, Declaration, Expression, ExpressionKind, Function, FunctionEffects, Parameter, Place,
+    Program, Projection, Statement, TargetLayout, TextEncodings, TypeDefinition, TypeId, ValueType,
+};
 
 /// Translates the tree named by `request`, dispatching only through the
 /// registries `frontends` and `loaders`.
@@ -23,7 +26,12 @@ pub fn translate(
     sink: &dyn ProgressSink,
 ) -> Result<TranslationOutcome, TranslateError> {
     let graph = read_build(request, loaders, sink)?;
-    let files = collect_files(&request.root, graph.as_ref(), &request.output)?;
+    let files = collect_files(
+        &request.root,
+        graph.as_ref(),
+        &request.output,
+        &request.selection,
+    )?;
 
     sink.phase_start(
         ProgressPhase::Translate,
@@ -107,15 +115,37 @@ pub fn translate(
     if !unsupported.is_empty() || !messages.is_empty() {
         return Err(TranslateError::from_parts(messages, unsupported));
     }
+
+    let package = package_name(request);
     if units.is_empty() {
-        return Err(TranslateError::new(
-            "no source file was lowered into a Rust crate",
-        ));
+        if !copies.is_empty() {
+            write_output(request, &[], &copies)?;
+        }
+        let outcome = TranslationOutcome {
+            package: package.clone(),
+            emitted: Vec::new(),
+            copies,
+            coverage,
+            notes,
+        };
+        sink.outcome(
+            ProgressMark::Skipped,
+            &package,
+            None,
+            "no source files to lower",
+        );
+        return Ok(outcome);
     }
 
     sink.phase_start(ProgressPhase::Merge, "combine lowered units");
-    let (program, exported, entry) = merge_units(&units);
-    let package = package_name(request);
+    let (program, exported, entry) = match merge_units(&units) {
+        Ok(merged) => merged,
+        Err(error) => {
+            let message = error.to_string();
+            sink.outcome(ProgressMark::Failed, "merge", None, &message);
+            return Err(error);
+        }
+    };
     sink.phase_start(
         ProgressPhase::Generate,
         &format!("emit Cargo crate {package}"),
@@ -140,10 +170,16 @@ pub fn translate(
             return Err(TranslateError::new(message));
         }
     };
-    let emitted: Vec<EmittedFile> = rendered
+    let mut emitted: Vec<EmittedFile> = rendered
         .into_iter()
         .map(|(path, contents)| EmittedFile::new(path, contents))
         .collect();
+    if let Err(error) = normalize_emitted(&mut emitted) {
+        let message = error.to_string();
+        sink.outcome(ProgressMark::Failed, &package, None, &message);
+        task.finish();
+        return Err(error);
+    }
 
     if let Err(error) = write_output(request, &emitted, &copies) {
         let message = error.to_string();
@@ -201,6 +237,14 @@ fn read_build(
             request.root.display()
         ))
     })?;
+    let excluded_output = output_relative_to_root(&request.root, &request.output);
+    let discovered: Vec<_> = discovered
+        .into_iter()
+        .filter(|file| match &excluded_output {
+            Some(prefix) => !file.path.starts_with(prefix),
+            None => true,
+        })
+        .collect();
     if !discovered.is_empty() {
         let systems: Vec<String> = {
             let mut names: Vec<String> = discovered
@@ -244,17 +288,24 @@ fn collect_files<'a>(
     root: &Path,
     graph: Option<&'a BuildGraph>,
     output: &Path,
+    selection: &BuildSelection,
 ) -> Result<Vec<(PathBuf, Option<&'a Target>)>, TranslateError> {
     if let Some(graph) = graph {
         let mut found: BTreeMap<PathBuf, Option<&'a Target>> = BTreeMap::new();
-        for target in graph.targets.values() {
+        for target in selected_targets(graph, selection)? {
             for source in target.sources.iter().chain(&target.public) {
-                found.entry(PathBuf::from(source)).or_insert(Some(target));
+                let normalized = normalize_relative(Path::new(source)).map_err(|reason| {
+                    TranslateError::new(format!(
+                        "the {} build graph names an invalid source path {source:?}: {reason}",
+                        graph.system
+                    ))
+                })?;
+                found.entry(normalized).or_insert(Some(target));
             }
         }
         if found.is_empty() {
             return Err(TranslateError::new(format!(
-                "the {} build graph names no source files",
+                "the {} build graph names no source files in the selected targets",
                 graph.system
             )));
         }
@@ -264,9 +315,76 @@ fn collect_files<'a>(
     Ok(files.into_iter().map(|path| (path, None)).collect())
 }
 
+/// The selected targets of `graph` (or its default targets when none are
+/// selected) and their dependency closure, in sorted target-label order.
+fn selected_targets<'a>(
+    graph: &'a BuildGraph,
+    selection: &BuildSelection,
+) -> Result<Vec<&'a Target>, TranslateError> {
+    let roots: Vec<&str> = if selection.targets.is_empty() {
+        graph.default_targets.iter().map(String::as_str).collect()
+    } else {
+        selection.targets.iter().map(String::as_str).collect()
+    };
+    if roots.is_empty() {
+        return Err(TranslateError::new(format!(
+            "the {} build graph names no targets to translate",
+            graph.system
+        )));
+    }
+    let mut pending: Vec<String> = Vec::new();
+    for root in roots {
+        if !graph.targets.contains_key(root) {
+            return Err(TranslateError::new(format!(
+                "the {} build graph has no target named {root:?}",
+                graph.system
+            )));
+        }
+        pending.push(root.to_string());
+    }
+    let mut closure: BTreeSet<String> = BTreeSet::new();
+    while let Some(label) = pending.pop() {
+        if !closure.insert(label.clone()) {
+            continue;
+        }
+        let target = graph.targets.get(&label).ok_or_else(|| {
+            TranslateError::new(format!(
+                "the {} build graph has no target named {label:?}",
+                graph.system
+            ))
+        })?;
+        for dependency in target
+            .public_deps
+            .iter()
+            .chain(&target.deps)
+            .chain(&target.gen_deps)
+            .chain(&target.data_deps)
+            .chain(&target.validations)
+        {
+            if !graph.targets.contains_key(dependency) {
+                return Err(TranslateError::new(format!(
+                    "the {} target {label:?} depends on unknown target {dependency:?}",
+                    graph.system
+                )));
+            }
+            if !closure.contains(dependency) {
+                pending.push(dependency.clone());
+            }
+        }
+    }
+    let mut selected = Vec::with_capacity(closure.len());
+    for label in closure {
+        if let Some(target) = graph.targets.get(&label) {
+            selected.push(target);
+        }
+    }
+    Ok(selected)
+}
+
 /// Every regular file under `root`, relative to it, skipping version
 /// control directories and the output directory.
 fn walk_tree(root: &Path, output: &Path) -> Result<Vec<PathBuf>, TranslateError> {
+    let output = lexical_absolute(output);
     let mut files = Vec::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
@@ -281,7 +399,7 @@ fn walk_tree(root: &Path, output: &Path) -> Result<Vec<PathBuf>, TranslateError>
             let name = entry.file_name();
             let path = relative.join(&name);
             let full = root.join(&path);
-            if full == output {
+            if lexical_absolute(&full) == output {
                 continue;
             }
             let file_type = entry.file_type().map_err(|error| {
@@ -305,110 +423,1119 @@ fn walk_tree(root: &Path, output: &Path) -> Result<Vec<PathBuf>, TranslateError>
 
 /// Combines the lowered units into one semantic program, its exported
 /// functions and its entry point.
-fn merge_units(units: &[LoweredUnit]) -> (Program, HashSet<String>, Option<String>) {
+///
+/// Each unit's `TypeId`s are remapped into the merged type table and its
+/// `ModuleId`s are shifted so that ids from different files cannot collide.
+/// Functions and declarations are reconciled by name, and conflicting claims
+/// or target layouts are reported rather than silently overwritten.
+fn merge_units(
+    units: &[LoweredUnit],
+) -> Result<(Program, HashSet<String>, Option<String>), TranslateError> {
     let mut program = Program::default();
     let mut exported = HashSet::new();
     let mut entry = None;
+    let mut type_names: HashMap<String, (TypeId, PathBuf)> = HashMap::new();
+
     for unit in units {
-        let source = &unit.program;
-        program.functions.extend(source.functions.iter().cloned());
-        program.body.extend(source.body.iter().cloned());
-        program
-            .declarations
-            .extend(source.declarations.iter().cloned());
-        program.types.extend(source.types.iter().cloned());
-        program.globals.extend(source.globals.iter().cloned());
-        program
-            .claims
-            .exported
-            .extend(source.claims.exported.iter().cloned());
-        program.claims.targets.extend(
-            source
-                .claims
-                .targets
+        let start_types = program.types.len();
+        let mut type_map: Vec<u32> = Vec::with_capacity(unit.program.types.len());
+        let mut new_type_count = 0usize;
+
+        for definition in &unit.program.types {
+            let id = u32::try_from(start_types + new_type_count)
+                .map_err(|_| TranslateError::new("too many lowered types to merge"))?;
+            if let Some(name) = type_definition_name(definition) {
+                if let Some((existing, owner)) = type_names.get(name) {
+                    if owner == &unit.path {
+                        return Err(TranslateError::new(format!(
+                            "type name {name:?} is defined twice in {}",
+                            unit.path.display()
+                        )));
+                    }
+                    type_map.push(existing.0);
+                    continue;
+                }
+                type_names.insert(name.to_string(), (TypeId(id), unit.path.clone()));
+            }
+            type_map.push(id);
+            new_type_count += 1;
+        }
+
+        let module_offset = u32::try_from(program.modules.len())
+            .map_err(|_| TranslateError::new("too many modules to merge"))?;
+        let mut remapped = unit.program.clone();
+        remap_program(&mut remapped, &type_map, module_offset)?;
+
+        for (index, mapped) in type_map.iter().enumerate() {
+            let mapped = *mapped as usize;
+            if mapped >= start_types {
+                if program.types.len() != mapped {
+                    return Err(TranslateError::new(format!(
+                        "internal error: merged type index {mapped} does not match {}",
+                        program.types.len()
+                    )));
+                }
+                program.types.push(remapped.types[index].clone());
+            } else if program.types.get(mapped) != Some(&remapped.types[index]) {
+                let name = type_definition_name(&remapped.types[index])
+                    .unwrap_or("<anonymous>")
+                    .to_string();
+                return Err(TranslateError::new(format!(
+                    "conflicting definitions of type {name:?} in {}",
+                    unit.path.display()
+                )));
+            }
+        }
+
+        program.modules.extend(remapped.modules);
+        program.body.extend(remapped.body);
+
+        let mut function_names: HashSet<String> = program
+            .functions
+            .iter()
+            .map(|function| function.name.clone())
+            .collect();
+        for function in remapped.functions {
+            if let Some(existing) = program
+                .functions
                 .iter()
-                .map(|(name, targets)| (name.clone(), targets.clone())),
-        );
-        program.claims.locals.extend(
-            source
-                .claims
-                .locals
+                .find(|existing| existing.name == function.name)
+            {
+                if existing != &function {
+                    return Err(TranslateError::new(format!(
+                        "conflicting definitions of function {:?}",
+                        function.name
+                    )));
+                }
+                continue;
+            }
+            let name = function.name.clone();
+            if program
+                .declarations
                 .iter()
-                .map(|(name, locals)| (name.clone(), locals.clone())),
-        );
-        program.claims.fields.extend(
-            source
-                .claims
-                .fields
+                .any(|declaration| declaration.name == name)
+            {
+                program
+                    .declarations
+                    .retain(|declaration| declaration.name != name);
+                program.declaration_meta.remove(&name);
+            }
+            function_names.insert(name);
+            program.functions.push(function);
+        }
+
+        for declaration in remapped.declarations {
+            if function_names.contains(&declaration.name) {
+                continue;
+            }
+            if let Some(existing) = program
+                .declarations
                 .iter()
-                .map(|(id, fields)| (*id, fields.clone())),
-        );
-        program.claims.roles.extend(
-            source
-                .claims
-                .roles
+                .find(|existing| existing.name == declaration.name)
+            {
+                if !same_declaration(existing, &declaration) {
+                    return Err(TranslateError::new(format!(
+                        "conflicting declarations of {:?}",
+                        declaration.name
+                    )));
+                }
+                continue;
+            }
+            program.declarations.push(declaration);
+        }
+
+        for global in remapped.globals {
+            if let Some(existing) = program
+                .globals
                 .iter()
-                .map(|(name, role)| (name.clone(), *role)),
-        );
-        program
-            .claims
-            .constants
-            .extend(source.claims.constants.iter().cloned());
-        program.claims.text = source.claims.text.clone();
-        program.claims.dispatchers.extend(
-            source
-                .claims
-                .dispatchers
+                .find(|existing| existing.name == global.name)
+            {
+                if existing != &global {
+                    return Err(TranslateError::new(format!(
+                        "conflicting definitions of global {:?}",
+                        global.name
+                    )));
+                }
+                continue;
+            }
+            program.globals.push(global);
+        }
+
+        for member in remapped.members {
+            if program.members.contains(&member) {
+                continue;
+            }
+            if program
+                .members
                 .iter()
-                .map(|(name, dispatcher)| (name.clone(), dispatcher.clone())),
-        );
-        program.claims.tagged.extend(
-            source
-                .claims
-                .tagged
-                .iter()
-                .map(|(id, tagged)| (*id, tagged.clone())),
-        );
-        program
-            .claims
-            .referring
-            .extend(source.claims.referring.iter().cloned());
-        program.members.extend(source.members.iter().cloned());
-        program
-            .implementations
-            .extend(source.implementations.iter().cloned());
-        program.target_layout = source.target_layout;
-        program.modules.extend(source.modules.iter().cloned());
-        program.function_meta.extend(
-            source
-                .function_meta
-                .iter()
-                .map(|(name, meta)| (name.clone(), meta.clone())),
-        );
-        program.type_meta.extend(
-            source
-                .type_meta
-                .iter()
-                .map(|(id, meta)| (*id, meta.clone())),
-        );
-        program.global_meta.extend(
-            source
-                .global_meta
-                .iter()
-                .map(|(name, meta)| (name.clone(), meta.clone())),
-        );
-        program.declaration_meta.extend(
-            source
-                .declaration_meta
-                .iter()
-                .map(|(name, meta)| (name.clone(), meta.clone())),
-        );
+                .any(|existing| existing.of == member.of && existing.name == member.name)
+            {
+                return Err(TranslateError::new(format!(
+                    "conflicting members named {:?} on type {}",
+                    member.name, member.of.0
+                )));
+            }
+            program.members.push(member);
+        }
+
+        for implementation in remapped.implementations {
+            if program.implementations.contains(&implementation) {
+                continue;
+            }
+            if program.implementations.iter().any(|existing| {
+                existing.interface == implementation.interface && existing.of == implementation.of
+            }) {
+                return Err(TranslateError::new(format!(
+                    "conflicting implementations of interface {} for type {}",
+                    implementation.interface.0, implementation.of.0
+                )));
+            }
+            program.implementations.push(implementation);
+        }
+
+        program.claims.exported.extend(remapped.claims.exported);
+        program.claims.constants.extend(remapped.claims.constants);
+        program.claims.referring.extend(remapped.claims.referring);
+        merge_map(
+            &mut program.claims.targets,
+            remapped.claims.targets,
+            "claims.targets",
+        )?;
+        merge_map(
+            &mut program.claims.locals,
+            remapped.claims.locals,
+            "claims.locals",
+        )?;
+        merge_map(
+            &mut program.claims.fields,
+            remapped.claims.fields,
+            "claims.fields",
+        )?;
+        merge_map(
+            &mut program.claims.roles,
+            remapped.claims.roles,
+            "claims.roles",
+        )?;
+        merge_map(
+            &mut program.claims.dispatchers,
+            remapped.claims.dispatchers,
+            "claims.dispatchers",
+        )?;
+        merge_map(
+            &mut program.claims.tagged,
+            remapped.claims.tagged,
+            "claims.tagged",
+        )?;
+        merge_text_encodings(&mut program.claims.text, remapped.claims.text)?;
+
+        merge_target_layout(&mut program.target_layout, remapped.target_layout)?;
+        merge_map(
+            &mut program.function_meta,
+            remapped.function_meta,
+            "function metadata",
+        )?;
+        merge_map(&mut program.type_meta, remapped.type_meta, "type metadata")?;
+        merge_map(
+            &mut program.global_meta,
+            remapped.global_meta,
+            "global metadata",
+        )?;
+        let mut declaration_meta = remapped.declaration_meta;
+        declaration_meta.retain(|name, _| !function_names.contains(name));
+        merge_map(
+            &mut program.declaration_meta,
+            declaration_meta,
+            "declaration metadata",
+        )?;
+
         exported.extend(unit.exported.iter().cloned());
         if entry.is_none() {
             entry = unit.entry.clone();
         }
     }
-    (program, exported, entry)
+    Ok((program, exported, entry))
+}
+
+fn type_definition_name(definition: &TypeDefinition) -> Option<&str> {
+    match definition {
+        TypeDefinition::Record { name, .. }
+        | TypeDefinition::Object { name, .. }
+        | TypeDefinition::Interface { name, .. }
+        | TypeDefinition::Enum { name, .. } => Some(name),
+        _ => None,
+    }
+}
+
+fn same_declaration(a: &Declaration, b: &Declaration) -> bool {
+    a.name == b.name
+        && a.kind == b.kind
+        && a.return_type == b.return_type
+        && a.parameters.len() == b.parameters.len()
+        && a.parameters.iter().zip(&b.parameters).all(|(left, right)| {
+            left.name == right.name
+                && left.value_type == right.value_type
+                && left.kind == right.kind
+        })
+}
+
+fn merge_map<K, V>(
+    into: &mut BTreeMap<K, V>,
+    incoming: BTreeMap<K, V>,
+    what: &str,
+) -> Result<(), TranslateError>
+where
+    K: Ord + std::fmt::Debug,
+    V: PartialEq,
+{
+    for (key, value) in incoming {
+        match into.get(&key) {
+            Some(existing) if existing != &value => {
+                return Err(TranslateError::new(format!(
+                    "conflicting {what} values for {key:?}"
+                )));
+            }
+            Some(_) => {}
+            None => {
+                into.insert(key, value);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn merge_target_layout(
+    into: &mut TargetLayout,
+    incoming: TargetLayout,
+) -> Result<(), TranslateError> {
+    if *into == incoming {
+        return Ok(());
+    }
+    let default = TargetLayout::default();
+    if *into == default {
+        *into = incoming;
+        Ok(())
+    } else if incoming == default {
+        Ok(())
+    } else {
+        Err(TranslateError::new(
+            "conflicting target layouts while merging lowered units",
+        ))
+    }
+}
+
+fn merge_text_encodings(
+    into: &mut TextEncodings,
+    incoming: TextEncodings,
+) -> Result<(), TranslateError> {
+    let default = TextEncodings::default();
+    if incoming.program != into.program {
+        if into.program == default.program {
+            into.program = incoming.program;
+        } else if incoming.program != default.program {
+            return Err(TranslateError::new(
+                "conflicting program text encodings while merging lowered units",
+            ));
+        }
+    }
+    for (function, encoding) in incoming.functions {
+        match into.functions.get(&function) {
+            Some(existing) if existing != &encoding => {
+                return Err(TranslateError::new(format!(
+                    "conflicting text encodings for function {function:?}"
+                )));
+            }
+            Some(_) => {}
+            None => {
+                into.functions.insert(function, encoding);
+            }
+        }
+    }
+    for (function, parameters) in incoming.parameters {
+        let target = into.parameters.entry(function.clone()).or_default();
+        for (parameter, encoding) in parameters {
+            match target.get(&parameter) {
+                Some(existing) if existing != &encoding => {
+                    return Err(TranslateError::new(format!(
+                        "conflicting text encodings for parameter {parameter:?} of {function:?}"
+                    )));
+                }
+                Some(_) => {}
+                None => {
+                    target.insert(parameter, encoding);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remap_program(
+    program: &mut Program,
+    type_map: &[u32],
+    module_offset: u32,
+) -> Result<(), TranslateError> {
+    for function in &mut program.functions {
+        remap_function(function, type_map)?;
+    }
+    remap_statements(&mut program.body, type_map)?;
+    for declaration in &mut program.declarations {
+        for parameter in &mut declaration.parameters {
+            remap_parameter(parameter, type_map)?;
+        }
+        remap_value_type(&mut declaration.return_type, type_map)?;
+    }
+    for definition in &mut program.types {
+        remap_type_definition(definition, type_map)?;
+    }
+    for global in &mut program.globals {
+        remap_value_type(&mut global.value_type, type_map)?;
+        remap_expression(&mut global.value, type_map)?;
+    }
+    for member in &mut program.members {
+        remap_type_id(&mut member.of, type_map)?;
+    }
+    for implementation in &mut program.implementations {
+        remap_type_id(&mut implementation.interface, type_map)?;
+        remap_type_id(&mut implementation.of, type_map)?;
+    }
+    for module in &mut program.modules {
+        if let Some(parent) = &mut module.parent {
+            offset_id(&mut parent.0, module_offset)?;
+        }
+        for import in &mut module.imports {
+            if let Some(source) = &mut import.source_module {
+                offset_id(&mut source.0, module_offset)?;
+            }
+        }
+    }
+
+    let fields = std::mem::take(&mut program.claims.fields);
+    for (id, mut by_name) in fields {
+        for value_type in by_name.values_mut() {
+            remap_value_type(value_type, type_map)?;
+        }
+        let id = remapped_type_id(id, type_map)?;
+        if program.claims.fields.insert(id, by_name).is_some() {
+            return Err(TranslateError::new(format!(
+                "conflicting field claims for type {}",
+                id.0
+            )));
+        }
+    }
+    let tagged = std::mem::take(&mut program.claims.tagged);
+    for (id, mut tagged_type) in tagged {
+        remap_type_id(&mut tagged_type.interface, type_map)?;
+        let id = remapped_type_id(id, type_map)?;
+        if program.claims.tagged.insert(id, tagged_type).is_some() {
+            return Err(TranslateError::new(format!(
+                "conflicting tagged claims for type {}",
+                id.0
+            )));
+        }
+    }
+    for dispatcher in program.claims.dispatchers.values_mut() {
+        remap_type_id(&mut dispatcher.of, type_map)?;
+    }
+    for targets in program.claims.targets.values_mut() {
+        for value_type in targets.iter_mut().flatten() {
+            remap_value_type(value_type, type_map)?;
+        }
+    }
+    for locals in program.claims.locals.values_mut() {
+        for value_type in locals.values_mut() {
+            remap_value_type(value_type, type_map)?;
+        }
+    }
+
+    let type_meta = std::mem::take(&mut program.type_meta);
+    for (id, mut meta) in type_meta {
+        if let Some(module) = &mut meta.module {
+            offset_id(&mut module.0, module_offset)?;
+        }
+        for super_type in &mut meta.super_types {
+            remap_type_id(super_type, type_map)?;
+        }
+        remap_type_parameters(&mut meta.type_parameters, type_map)?;
+        let id = remapped_type_id(id, type_map)?;
+        if program.type_meta.insert(id, meta).is_some() {
+            return Err(TranslateError::new(format!(
+                "conflicting type metadata for type {}",
+                id.0
+            )));
+        }
+    }
+    for meta in program.function_meta.values_mut() {
+        if let Some(module) = &mut meta.module {
+            offset_id(&mut module.0, module_offset)?;
+        }
+        remap_type_parameters(&mut meta.type_parameters, type_map)?;
+        remap_effects(&mut meta.effects, type_map)?;
+    }
+    for meta in program.global_meta.values_mut() {
+        if let Some(module) = &mut meta.module {
+            offset_id(&mut module.0, module_offset)?;
+        }
+    }
+    for meta in program.declaration_meta.values_mut() {
+        if let Some(module) = &mut meta.module {
+            offset_id(&mut module.0, module_offset)?;
+        }
+        remap_effects(&mut meta.effects, type_map)?;
+    }
+    Ok(())
+}
+
+fn offset_id(id: &mut u32, offset: u32) -> Result<(), TranslateError> {
+    *id = id
+        .checked_add(offset)
+        .ok_or_else(|| TranslateError::new("module id overflow while merging"))?;
+    Ok(())
+}
+
+fn remapped_type_id(id: TypeId, type_map: &[u32]) -> Result<TypeId, TranslateError> {
+    type_map
+        .get(id.0 as usize)
+        .copied()
+        .map(TypeId)
+        .ok_or_else(|| TranslateError::new(format!("type id {} is out of range", id.0)))
+}
+
+fn remap_type_id(id: &mut TypeId, type_map: &[u32]) -> Result<(), TranslateError> {
+    *id = remapped_type_id(*id, type_map)?;
+    Ok(())
+}
+
+fn remap_value_type(value_type: &mut ValueType, type_map: &[u32]) -> Result<(), TranslateError> {
+    match value_type {
+        ValueType::Aggregate(id) | ValueType::Reference(id) => remap_type_id(id, type_map),
+        _ => Ok(()),
+    }
+}
+
+fn remap_type_parameters(
+    parameters: &mut [uast_semantic::TypeParameter],
+    type_map: &[u32],
+) -> Result<(), TranslateError> {
+    for parameter in parameters {
+        for bound in &mut parameter.bounds {
+            remap_type_id(bound, type_map)?;
+        }
+    }
+    Ok(())
+}
+
+fn remap_effects(effects: &mut FunctionEffects, type_map: &[u32]) -> Result<(), TranslateError> {
+    if let Some(yield_type) = &mut effects.yield_type {
+        remap_value_type(yield_type, type_map)?;
+    }
+    if let Some(throws) = &mut effects.throws {
+        remap_value_type(throws, type_map)?;
+    }
+    Ok(())
+}
+
+fn remap_parameter(parameter: &mut Parameter, type_map: &[u32]) -> Result<(), TranslateError> {
+    remap_value_type(&mut parameter.value_type, type_map)?;
+    if let Some(default) = &mut parameter.default {
+        remap_expression(default, type_map)?;
+    }
+    Ok(())
+}
+
+fn remap_function(function: &mut Function, type_map: &[u32]) -> Result<(), TranslateError> {
+    for parameter in &mut function.parameters {
+        remap_parameter(parameter, type_map)?;
+    }
+    remap_value_type(&mut function.return_type, type_map)?;
+    remap_statements(&mut function.body, type_map)
+}
+
+fn remap_type_definition(
+    definition: &mut TypeDefinition,
+    type_map: &[u32],
+) -> Result<(), TranslateError> {
+    match definition {
+        TypeDefinition::Record { fields, .. } | TypeDefinition::Object { fields, .. } => {
+            for field in fields {
+                remap_value_type(&mut field.value_type, type_map)?;
+            }
+        }
+        TypeDefinition::Array { element, .. }
+        | TypeDefinition::List { element }
+        | TypeDefinition::Run { element, .. }
+        | TypeDefinition::Set { element, .. }
+        | TypeDefinition::Channel { element, .. } => {
+            remap_value_type(element, type_map)?;
+        }
+        TypeDefinition::Access { target, .. } => {
+            remap_value_type(target, type_map)?;
+        }
+        TypeDefinition::Interface { methods, .. } => {
+            for method in methods {
+                for parameter in &mut method.parameters {
+                    remap_parameter(parameter, type_map)?;
+                }
+                remap_value_type(&mut method.return_type, type_map)?;
+            }
+        }
+        TypeDefinition::Enum {
+            variants,
+            discriminant,
+            ..
+        } => {
+            for variant in variants {
+                for field in &mut variant.fields {
+                    remap_value_type(&mut field.value_type, type_map)?;
+                }
+            }
+            if let Some(discriminant) = discriminant {
+                remap_value_type(discriminant, type_map)?;
+            }
+        }
+        TypeDefinition::Optional { value } | TypeDefinition::Future { output: value } => {
+            remap_value_type(value, type_map)?;
+        }
+        TypeDefinition::Tuple { elements } => {
+            for element in elements {
+                remap_value_type(element, type_map)?;
+            }
+        }
+        TypeDefinition::Mapping { key, value, .. } => {
+            remap_value_type(key, type_map)?;
+            remap_value_type(value, type_map)?;
+        }
+        TypeDefinition::Function {
+            parameters,
+            return_type,
+            ..
+        } => {
+            for parameter in parameters {
+                remap_value_type(parameter, type_map)?;
+            }
+            remap_value_type(return_type, type_map)?;
+        }
+        TypeDefinition::Cell { inner, .. } => {
+            remap_value_type(inner, type_map)?;
+        }
+        TypeDefinition::Generator { yielded, returned } => {
+            remap_value_type(yielded, type_map)?;
+            remap_value_type(returned, type_map)?;
+        }
+        TypeDefinition::ThreadHandle { result } => {
+            remap_value_type(result, type_map)?;
+        }
+        TypeDefinition::GenericInstance { base, arguments } => {
+            remap_type_id(base, type_map)?;
+            for argument in arguments {
+                remap_value_type(argument, type_map)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remap_expressions(
+    expressions: &mut [Expression],
+    type_map: &[u32],
+) -> Result<(), TranslateError> {
+    for expression in expressions {
+        remap_expression(expression, type_map)?;
+    }
+    Ok(())
+}
+
+fn remap_expression(expression: &mut Expression, type_map: &[u32]) -> Result<(), TranslateError> {
+    match &mut expression.kind {
+        ExpressionKind::Literal(_)
+        | ExpressionKind::Name(_)
+        | ExpressionKind::Function { .. }
+        | ExpressionKind::Import { .. }
+        | ExpressionKind::Bound { .. }
+        | ExpressionKind::FunctionAddress { .. } => Ok(()),
+        ExpressionKind::Binary { left, right, .. } => {
+            remap_expression(left, type_map)?;
+            remap_expression(right, type_map)
+        }
+        ExpressionKind::Unary { operand, .. } => remap_expression(operand, type_map),
+        ExpressionKind::Call { arguments, .. } => remap_expressions(arguments, type_map),
+        ExpressionKind::Convert { to, value } => {
+            remap_value_type(to, type_map)?;
+            remap_expression(value, type_map)
+        }
+        ExpressionKind::Load {
+            value_type,
+            address,
+            ..
+        } => {
+            remap_value_type(value_type, type_map)?;
+            remap_expression(address, type_map)
+        }
+        ExpressionKind::Field { value, .. } => remap_expression(value, type_map),
+        ExpressionKind::Index { value, index } => {
+            remap_expression(value, type_map)?;
+            remap_expression(index, type_map)
+        }
+        ExpressionKind::Record {
+            value_type, fields, ..
+        } => {
+            remap_value_type(value_type, type_map)?;
+            for (_, field) in fields {
+                remap_expression(field, type_map)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::Array {
+            value_type,
+            elements,
+            ..
+        } => {
+            remap_value_type(value_type, type_map)?;
+            for (_, element) in elements {
+                remap_expression(element, type_map)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::Zero(value_type) => remap_value_type(value_type, type_map),
+        ExpressionKind::Address(place) => remap_place(place, type_map),
+        ExpressionKind::New {
+            value_type, fields, ..
+        } => {
+            remap_value_type(value_type, type_map)?;
+            for (_, field) in fields {
+                remap_expression(field, type_map)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::Sequence {
+            value_type,
+            elements,
+            ..
+        } => {
+            remap_value_type(value_type, type_map)?;
+            remap_expressions(elements, type_map)
+        }
+        ExpressionKind::Length { value, value_type } => {
+            remap_expression(value, type_map)?;
+            remap_value_type(value_type, type_map)
+        }
+        ExpressionKind::Map { entries } => {
+            for (key, value) in entries {
+                remap_expression(key, type_map)?;
+                remap_expression(value, type_map)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::Tuple { elements } => remap_expressions(elements, type_map),
+        ExpressionKind::Invoke { callee, arguments } => {
+            remap_expression(callee, type_map)?;
+            for argument in arguments {
+                remap_argument(argument, type_map)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            remap_expression(condition, type_map)?;
+            remap_expression(then_value, type_map)?;
+            remap_expression(else_value, type_map)
+        }
+        ExpressionKind::Slice {
+            value,
+            start,
+            stop,
+            step,
+        } => {
+            remap_expression(value, type_map)?;
+            for bound in [start, stop, step].into_iter().flatten() {
+                remap_expression(bound, type_map)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::Namespace { body } => remap_statements(body, type_map),
+        ExpressionKind::Class { bases, members, .. } => {
+            remap_expressions(bases, type_map)?;
+            remap_expression(members, type_map)
+        }
+        ExpressionKind::Assign { value, .. } => remap_expression(value, type_map),
+        ExpressionKind::CallAddress {
+            address,
+            arguments,
+            return_type,
+        } => {
+            remap_expression(address, type_map)?;
+            remap_expressions(arguments, type_map)?;
+            remap_value_type(return_type, type_map)
+        }
+        ExpressionKind::Target { reference } => remap_expression(reference, type_map),
+        ExpressionKind::Own { value, value_type } => {
+            remap_expression(value, type_map)?;
+            remap_value_type(value_type, type_map)
+        }
+        ExpressionKind::Repeat {
+            value,
+            count,
+            value_type,
+        } => {
+            remap_expression(value, type_map)?;
+            remap_expression(count, type_map)?;
+            remap_value_type(value_type, type_map)
+        }
+        ExpressionKind::Resize {
+            place,
+            count,
+            value,
+        } => {
+            remap_place(place, type_map)?;
+            remap_expression(count, type_map)?;
+            remap_expression(value, type_map)
+        }
+        ExpressionKind::Text { value_type, .. } => remap_value_type(value_type, type_map),
+        ExpressionKind::Measure { place, value_type }
+        | ExpressionKind::Count { place, value_type }
+        | ExpressionKind::Duplicate { place, value_type } => {
+            remap_place(place, type_map)?;
+            remap_value_type(value_type, type_map)
+        }
+        ExpressionKind::Move { place } => remap_place(place, type_map),
+        ExpressionKind::Borrow { place, value_type } => {
+            remap_place(place, type_map)?;
+            remap_value_type(value_type, type_map)
+        }
+        ExpressionKind::CheckedBinary {
+            left,
+            right,
+            result_type,
+            ..
+        } => {
+            remap_expression(left, type_map)?;
+            remap_expression(right, type_map)?;
+            if let Some(result_type) = result_type {
+                remap_value_type(result_type, type_map)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::CheckedUnary {
+            operand,
+            result_type,
+            ..
+        } => {
+            remap_expression(operand, type_map)?;
+            if let Some(result_type) = result_type {
+                remap_value_type(result_type, type_map)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::Variant {
+            value_type, fields, ..
+        } => {
+            remap_value_type(value_type, type_map)?;
+            for (_, field) in fields {
+                remap_expression(field, type_map)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::Some { value_type, value } => {
+            remap_value_type(value_type, type_map)?;
+            remap_expression(value, type_map)
+        }
+        ExpressionKind::None { value_type } => remap_value_type(value_type, type_map),
+        ExpressionKind::Closure { value_type, .. } => remap_value_type(value_type, type_map),
+        ExpressionKind::CallValue { callee, arguments } => {
+            remap_expression(callee, type_map)?;
+            remap_expressions(arguments, type_map)
+        }
+        ExpressionKind::Share { value, value_type } => {
+            remap_expression(value, type_map)?;
+            remap_value_type(value_type, type_map)
+        }
+        ExpressionKind::CloneRef { reference } => remap_expression(reference, type_map),
+        ExpressionKind::Downgrade {
+            reference,
+            value_type,
+        }
+        | ExpressionKind::Upgrade {
+            reference,
+            value_type,
+        } => {
+            remap_expression(reference, type_map)?;
+            remap_value_type(value_type, type_map)
+        }
+        ExpressionKind::CellNew { value, value_type } => {
+            remap_expression(value, type_map)?;
+            remap_value_type(value_type, type_map)
+        }
+        ExpressionKind::CellGet { cell } => remap_expression(cell, type_map),
+        ExpressionKind::CellSet { cell, value } => {
+            remap_expression(cell, type_map)?;
+            remap_expression(value, type_map)
+        }
+        ExpressionKind::IsInstance { value, target } => {
+            remap_expression(value, type_map)?;
+            remap_value_type(target, type_map)
+        }
+        ExpressionKind::Downcast {
+            value,
+            target,
+            result_type,
+        } => {
+            remap_expression(value, type_map)?;
+            remap_value_type(target, type_map)?;
+            remap_value_type(result_type, type_map)
+        }
+        ExpressionKind::Await { future } => remap_expression(future, type_map),
+        ExpressionKind::Yield { value } => remap_expression(value, type_map),
+        ExpressionKind::Atomic {
+            address,
+            value,
+            expected,
+            value_type,
+            ..
+        } => {
+            remap_expression(address, type_map)?;
+            if let Some(value) = value {
+                remap_expression(value, type_map)?;
+            }
+            if let Some(expected) = expected {
+                remap_expression(expected, type_map)?;
+            }
+            remap_value_type(value_type, type_map)
+        }
+        ExpressionKind::VolatileLoad {
+            value_type,
+            address,
+            ..
+        } => {
+            remap_value_type(value_type, type_map)?;
+            remap_expression(address, type_map)
+        }
+        ExpressionKind::Spawn {
+            callee,
+            arguments,
+            result_type,
+        } => {
+            remap_expression(callee, type_map)?;
+            remap_expressions(arguments, type_map)?;
+            remap_value_type(result_type, type_map)
+        }
+        ExpressionKind::Join { handle } => remap_expression(handle, type_map),
+        ExpressionKind::ChannelNew { value_type } => remap_value_type(value_type, type_map),
+        ExpressionKind::Send { channel, value } => {
+            remap_expression(channel, type_map)?;
+            remap_expression(value, type_map)
+        }
+        ExpressionKind::Receive {
+            channel,
+            result_type,
+        } => {
+            remap_expression(channel, type_map)?;
+            remap_value_type(result_type, type_map)
+        }
+        ExpressionKind::TypedTuple {
+            value_type,
+            elements,
+        } => {
+            remap_value_type(value_type, type_map)?;
+            remap_expressions(elements, type_map)
+        }
+        ExpressionKind::TypedMap {
+            value_type,
+            entries,
+        } => {
+            remap_value_type(value_type, type_map)?;
+            for (key, value) in entries {
+                remap_expression(key, type_map)?;
+                remap_expression(value, type_map)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::SetLiteral {
+            value_type,
+            elements,
+        } => {
+            remap_value_type(value_type, type_map)?;
+            remap_expressions(elements, type_map)
+        }
+        ExpressionKind::MapGet {
+            map,
+            key,
+            result_type,
+        } => {
+            remap_expression(map, type_map)?;
+            remap_expression(key, type_map)?;
+            remap_value_type(result_type, type_map)
+        }
+        ExpressionKind::MapContains { container, key } => {
+            remap_expression(container, type_map)?;
+            remap_expression(key, type_map)
+        }
+        ExpressionKind::ContainerLen {
+            container,
+            value_type,
+        } => {
+            remap_expression(container, type_map)?;
+            remap_value_type(value_type, type_map)
+        }
+    }
+}
+
+fn remap_argument(argument: &mut Argument, type_map: &[u32]) -> Result<(), TranslateError> {
+    match argument {
+        Argument::Positional(expression)
+        | Argument::Keyword(_, expression)
+        | Argument::Spread(expression)
+        | Argument::SpreadKeywords(expression) => remap_expression(expression, type_map),
+    }
+}
+
+fn remap_place(place: &mut Place, type_map: &[u32]) -> Result<(), TranslateError> {
+    for projection in &mut place.path {
+        if let Projection::Index(index) = projection {
+            remap_expression(index, type_map)?;
+        }
+    }
+    Ok(())
+}
+
+fn remap_statements(statements: &mut [Statement], type_map: &[u32]) -> Result<(), TranslateError> {
+    for statement in statements {
+        remap_statement(statement, type_map)?;
+    }
+    Ok(())
+}
+
+fn remap_statement(statement: &mut Statement, type_map: &[u32]) -> Result<(), TranslateError> {
+    match statement {
+        Statement::Let {
+            value_type, value, ..
+        } => {
+            if let Some(value_type) = value_type {
+                remap_value_type(value_type, type_map)?;
+            }
+            remap_expression(value, type_map)
+        }
+        Statement::Assign { value, .. } => remap_expression(value, type_map),
+        Statement::Set { place, value, .. } => {
+            remap_place(place, type_map)?;
+            remap_expression(value, type_map)
+        }
+        Statement::Push { list, value } => {
+            remap_expression(list, type_map)?;
+            remap_expression(value, type_map)
+        }
+        Statement::If {
+            condition,
+            then_body,
+            else_body,
+        } => {
+            remap_expression(condition, type_map)?;
+            remap_statements(then_body, type_map)?;
+            remap_statements(else_body, type_map)
+        }
+        Statement::While {
+            condition, body, ..
+        } => {
+            remap_expression(condition, type_map)?;
+            remap_statements(body, type_map)
+        }
+        Statement::Return { value }
+        | Statement::Assert { condition: value }
+        | Statement::Evaluate { value }
+        | Statement::TypedRaise { value } => remap_expression(value, type_map),
+        Statement::Print { values } => remap_expressions(values, type_map),
+        Statement::Store { address, value, .. }
+        | Statement::VolatileStore { address, value, .. } => {
+            remap_expression(address, type_map)?;
+            remap_expression(value, type_map)
+        }
+        Statement::Break { .. }
+        | Statement::Continue { .. }
+        | Statement::Goto { .. }
+        | Statement::Label { .. }
+        | Statement::Unbind { .. }
+        | Statement::Fence { .. } => Ok(()),
+        Statement::ForEach { iterable, body, .. } => {
+            remap_expression(iterable, type_map)?;
+            remap_statements(body, type_map)
+        }
+        Statement::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            remap_statements(body, type_map)?;
+            for handler in handlers {
+                if let Some(matches) = &mut handler.matches {
+                    remap_expression(matches, type_map)?;
+                }
+                remap_statements(&mut handler.body, type_map)?;
+            }
+            remap_statements(else_body, type_map)?;
+            remap_statements(finally_body, type_map)
+        }
+        Statement::Raise { value } => {
+            if let Some(value) = value {
+                remap_expression(value, type_map)?;
+            }
+            Ok(())
+        }
+        Statement::Remove { container, key } | Statement::ContainerRemove { container, key } => {
+            remap_expression(container, type_map)?;
+            remap_expression(key, type_map)
+        }
+        Statement::Spread { from, .. } => remap_expression(from, type_map),
+        Statement::Match { scrutinee, arms } => {
+            remap_expression(scrutinee, type_map)?;
+            for arm in arms {
+                if let Some(guard) = &mut arm.guard {
+                    remap_expression(guard, type_map)?;
+                }
+                remap_statements(&mut arm.body, type_map)?;
+            }
+            Ok(())
+        }
+        Statement::Defer { body } => remap_statements(body, type_map),
+        Statement::TypedTry {
+            body,
+            handlers,
+            finally_body,
+        } => {
+            remap_statements(body, type_map)?;
+            for handler in handlers {
+                if let Some(exception_type) = &mut handler.exception_type {
+                    remap_value_type(exception_type, type_map)?;
+                }
+                remap_statements(&mut handler.body, type_map)?;
+            }
+            remap_statements(finally_body, type_map)?;
+            Ok(())
+        }
+        Statement::MapInsert { map, key, value } => {
+            remap_expression(map, type_map)?;
+            remap_expression(key, type_map)?;
+            remap_expression(value, type_map)
+        }
+        Statement::SetInsert { set, value } => {
+            remap_expression(set, type_map)?;
+            remap_expression(value, type_map)
+        }
+        Statement::Select { arms, default_body } => {
+            for arm in arms {
+                remap_expression(&mut arm.channel, type_map)?;
+                if let Some(send_value) = &mut arm.send_value {
+                    remap_expression(send_value, type_map)?;
+                }
+                remap_statements(&mut arm.body, type_map)?;
+            }
+            if let Some(default_body) = default_body {
+                remap_statements(default_body, type_map)?;
+            }
+            Ok(())
+        }
+    }
 }
 
 /// The Cargo package name the emitted crate takes.
@@ -444,14 +1571,60 @@ fn write_output(
     emitted: &[EmittedFile],
     copies: &[CopyEntry],
 ) -> Result<(), TranslateError> {
+    let mut emitted_files: Vec<(PathBuf, &EmittedFile)> = Vec::with_capacity(emitted.len());
+    let mut emitted_paths: HashSet<PathBuf> = HashSet::new();
+    for file in emitted {
+        let relative = normalize_relative(Path::new(&file.path)).map_err(|reason| {
+            TranslateError::new(format!("invalid emitted path {:?}: {reason}", file.path))
+        })?;
+        if !emitted_paths.insert(relative.clone()) {
+            return Err(TranslateError::new(format!(
+                "duplicate emitted path {}",
+                relative.display()
+            )));
+        }
+        emitted_files.push((relative, file));
+    }
+
+    let mut copy_plan: Vec<(&Path, PathBuf)> = Vec::with_capacity(copies.len());
+    let mut destinations: HashSet<PathBuf> = HashSet::new();
+    for copy in copies {
+        let relative = normalize_relative(Path::new(&copy.destination)).map_err(|reason| {
+            TranslateError::new(format!(
+                "invalid copy destination {:?}: {reason}",
+                copy.destination
+            ))
+        })?;
+        if emitted_paths.contains(&relative) {
+            return Err(TranslateError::new(format!(
+                "copy destination {} collides with an emitted file",
+                relative.display()
+            )));
+        }
+        if !destinations.insert(relative.clone()) {
+            return Err(TranslateError::new(format!(
+                "duplicate copy destination {}",
+                relative.display()
+            )));
+        }
+        let destination = request.output.join(&relative);
+        if lexical_absolute(&copy.source) == lexical_absolute(&destination) {
+            return Err(TranslateError::new(format!(
+                "refusing to copy {} onto itself",
+                copy.source.display()
+            )));
+        }
+        copy_plan.push((&copy.source, destination));
+    }
+
     std::fs::create_dir_all(&request.output).map_err(|error| {
         TranslateError::new(format!(
             "cannot create output directory {}: {error}",
             request.output.display()
         ))
     })?;
-    for file in emitted {
-        let path = request.output.join(&file.path);
+    for (relative, file) in emitted_files {
+        let path = request.output.join(&relative);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| {
                 TranslateError::new(format!(
@@ -464,8 +1637,7 @@ fn write_output(
             TranslateError::new(format!("cannot write {}: {error}", path.display()))
         })?;
     }
-    for copy in copies {
-        let destination = request.output.join(&copy.destination);
+    for (source, destination) in copy_plan {
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent).map_err(|error| {
                 TranslateError::new(format!(
@@ -474,13 +1646,353 @@ fn write_output(
                 ))
             })?;
         }
-        std::fs::copy(&copy.source, &destination).map_err(|error| {
+        std::fs::copy(source, &destination).map_err(|error| {
             TranslateError::new(format!(
                 "cannot copy {} to {}: {error}",
-                copy.source.display(),
+                source.display(),
                 destination.display()
             ))
         })?;
     }
     Ok(())
+}
+
+fn normalize_emitted(emitted: &mut [EmittedFile]) -> Result<(), TranslateError> {
+    for file in emitted {
+        let relative = normalize_relative(Path::new(&file.path)).map_err(|reason| {
+            TranslateError::new(format!("invalid emitted path {:?}: {reason}", file.path))
+        })?;
+        file.path = relative.to_string_lossy().into_owned();
+    }
+    Ok(())
+}
+
+/// A relative path with `.` components removed and `..` resolved lexically.
+///
+/// Absolute paths and paths that climb above the root are rejected.
+fn normalize_relative(path: &Path) -> Result<PathBuf, String> {
+    if path.as_os_str().is_empty() {
+        return Err("path is empty".to_string());
+    }
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => {
+                return Err(format!("path {} is absolute", path.display()));
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return Err(format!("path {} escapes the root", path.display()));
+                }
+            }
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        return Err(format!("path {} names no file", path.display()));
+    }
+    Ok(normalized)
+}
+
+fn lexical_absolute(path: &Path) -> PathBuf {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    };
+    let mut normalized = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::RootDir => normalized.push(Path::new("/")),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+    normalized
+}
+
+fn output_relative_to_root(root: &Path, output: &Path) -> Option<PathBuf> {
+    let root = lexical_absolute(root);
+    let output = lexical_absolute(output);
+    output
+        .strip_prefix(&root)
+        .ok()
+        .filter(|relative| !relative.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::LanguageId;
+    use uast_core::Span;
+    use uast_semantic::{
+        DeclarationKind, Field, FunctionMeta, Literal, Module, ModuleId, ModuleImport, Signedness,
+        TypeMeta,
+    };
+
+    const I32: ValueType = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+
+    fn unit(path: &str, program: Program) -> LoweredUnit {
+        LoweredUnit::new(LanguageId::Other("synthetic".into()), path, program)
+    }
+
+    fn literal(value: &str) -> Expression {
+        Expression::new(
+            ExpressionKind::Literal(Literal::Fixed {
+                value: value.into(),
+                bits: 32,
+                signedness: Signedness::Signed,
+            }),
+            Span::EMPTY,
+        )
+    }
+
+    fn module(name: &str, parent: Option<ModuleId>, imports: Vec<ModuleImport>) -> Module {
+        Module {
+            name: name.into(),
+            parent,
+            visibility: Default::default(),
+            imports,
+        }
+    }
+
+    fn record(name: &str, fields: Vec<Field>) -> TypeDefinition {
+        TypeDefinition::Record {
+            name: name.into(),
+            fields,
+            overlapping: false,
+            span: Span::EMPTY,
+        }
+    }
+
+    #[test]
+    fn merges_cross_file_types_modules_and_type_id_keyed_claims() {
+        let mut first = Program {
+            types: vec![record(
+                "Point",
+                vec![Field {
+                    name: "x".into(),
+                    value_type: I32,
+                }],
+            )],
+            modules: vec![module("alpha", None, Vec::new())],
+            functions: vec![Function {
+                name: "make".into(),
+                parameters: Vec::new(),
+                return_type: ValueType::Aggregate(TypeId(0)),
+                body: vec![Statement::Return {
+                    value: Expression::new(
+                        ExpressionKind::Zero(ValueType::Aggregate(TypeId(0))),
+                        Span::EMPTY,
+                    ),
+                }],
+                span: Span::EMPTY,
+            }],
+            ..Program::default()
+        };
+        first
+            .claims
+            .fields
+            .insert(TypeId(0), BTreeMap::from([("x".to_string(), I32)]));
+        first.type_meta.insert(
+            TypeId(0),
+            TypeMeta {
+                module: Some(ModuleId(0)),
+                ..TypeMeta::default()
+            },
+        );
+        first.function_meta.insert(
+            "make".to_string(),
+            FunctionMeta {
+                module: Some(ModuleId(0)),
+                ..FunctionMeta::default()
+            },
+        );
+
+        let mut second = Program {
+            types: vec![record(
+                "Pair",
+                vec![Field {
+                    name: "y".into(),
+                    value_type: I32,
+                }],
+            )],
+            modules: vec![
+                module("beta_root", None, Vec::new()),
+                module(
+                    "beta_child",
+                    Some(ModuleId(0)),
+                    vec![ModuleImport {
+                        source_module: Some(ModuleId(0)),
+                        external_path: None,
+                        symbol: None,
+                        alias: None,
+                    }],
+                ),
+            ],
+            functions: vec![Function {
+                name: "consume".into(),
+                parameters: vec![Parameter::new(
+                    "pair",
+                    ValueType::Aggregate(TypeId(0)),
+                    Span::EMPTY,
+                )],
+                return_type: I32,
+                body: vec![Statement::Return {
+                    value: literal("0"),
+                }],
+                span: Span::EMPTY,
+            }],
+            ..Program::default()
+        };
+        second
+            .claims
+            .fields
+            .insert(TypeId(0), BTreeMap::from([("y".to_string(), I32)]));
+        second.type_meta.insert(
+            TypeId(0),
+            TypeMeta {
+                module: Some(ModuleId(1)),
+                ..TypeMeta::default()
+            },
+        );
+        second.function_meta.insert(
+            "consume".to_string(),
+            FunctionMeta {
+                module: Some(ModuleId(1)),
+                ..FunctionMeta::default()
+            },
+        );
+
+        let (program, _, _) = merge_units(&[unit("a.syn", first), unit("b.syn", second)])
+            .expect("cross-file merge succeeds");
+        assert!(
+            program.check().is_ok(),
+            "merged program must check: {:?}",
+            program.check()
+        );
+        assert_eq!(program.types.len(), 2);
+        assert_eq!(
+            program.functions[0].return_type,
+            ValueType::Aggregate(TypeId(0))
+        );
+        assert_eq!(
+            program.functions[1].parameters[0].value_type,
+            ValueType::Aggregate(TypeId(1))
+        );
+        assert_eq!(program.claims.fields.len(), 2);
+        assert!(program.claims.fields.contains_key(&TypeId(0)));
+        assert!(program.claims.fields.contains_key(&TypeId(1)));
+        assert_eq!(program.type_meta[&TypeId(0)].module, Some(ModuleId(0)));
+        assert_eq!(program.type_meta[&TypeId(1)].module, Some(ModuleId(2)));
+        assert_eq!(program.function_meta["make"].module, Some(ModuleId(0)));
+        assert_eq!(program.function_meta["consume"].module, Some(ModuleId(2)));
+        assert_eq!(program.modules.len(), 3);
+        assert_eq!(program.modules[2].parent, Some(ModuleId(1)));
+        assert_eq!(
+            program.modules[2].imports[0].source_module,
+            Some(ModuleId(1))
+        );
+    }
+
+    #[test]
+    fn reconciles_declarations_and_functions_across_files() {
+        let declaration = Declaration {
+            name: "helper".into(),
+            parameters: vec![Parameter::new("value", I32, Span::EMPTY)],
+            return_type: I32,
+            span: Span::EMPTY,
+            kind: DeclarationKind::Function,
+        };
+        let external = Declaration {
+            name: "external".into(),
+            parameters: vec![Parameter::new("value", I32, Span::EMPTY)],
+            return_type: I32,
+            span: Span::EMPTY,
+            kind: DeclarationKind::Function,
+        };
+        let caller = Function {
+            name: "caller".into(),
+            parameters: Vec::new(),
+            return_type: I32,
+            body: vec![Statement::Return {
+                value: Expression::new(
+                    ExpressionKind::Call {
+                        function: "helper".into(),
+                        arguments: vec![literal("1")],
+                    },
+                    Span::EMPTY,
+                ),
+            }],
+            span: Span::EMPTY,
+        };
+        let first = Program {
+            declarations: vec![declaration, external.clone()],
+            functions: vec![caller],
+            ..Program::default()
+        };
+        let second = Program {
+            functions: vec![Function {
+                name: "helper".into(),
+                parameters: vec![Parameter::new("value", I32, Span::EMPTY)],
+                return_type: I32,
+                body: vec![Statement::Return {
+                    value: Expression::new(ExpressionKind::Name("value".into()), Span::EMPTY),
+                }],
+                span: Span::EMPTY,
+            }],
+            declarations: vec![external],
+            ..Program::default()
+        };
+
+        let (program, _, _) = merge_units(&[unit("decl.syn", first), unit("def.syn", second)])
+            .expect("declaration and definition reconcile");
+        assert!(
+            program.check().is_ok(),
+            "merged program must check: {:?}",
+            program.check()
+        );
+        let mut functions: Vec<&str> = program
+            .functions
+            .iter()
+            .map(|function| function.name.as_str())
+            .collect();
+        functions.sort();
+        assert_eq!(functions, ["caller", "helper"]);
+        let declarations: Vec<&str> = program
+            .declarations
+            .iter()
+            .map(|declaration| declaration.name.as_str())
+            .collect();
+        assert_eq!(declarations, ["external"]);
+    }
+
+    #[test]
+    fn normalize_relative_rejects_absolute_and_escaping_paths() {
+        assert_eq!(
+            normalize_relative(Path::new("./src/../src/main.syn")).unwrap(),
+            PathBuf::from("src/main.syn")
+        );
+        assert!(
+            normalize_relative(Path::new("/src/main.syn"))
+                .unwrap_err()
+                .contains("absolute")
+        );
+        assert!(
+            normalize_relative(Path::new("../escape.syn"))
+                .unwrap_err()
+                .contains("escapes")
+        );
+    }
 }

@@ -11,8 +11,9 @@ use uast_semantic::{
     Expression, ExpressionKind, Function, Literal, Program, Signedness, Statement, ValueType,
 };
 use uast_translate::{
-    BuildLoaderRegistry, FileContext, FileRole, Frontend, FrontendError, FrontendInput,
-    FrontendRegistry, LanguageId, LoweredUnit, TranslateOptions, TranslateRequest, translate,
+    BuildLoaderRegistry, Disposition, FileContext, FileRole, Frontend, FrontendError,
+    FrontendInput, FrontendRegistry, LanguageId, LoweredUnit, TranslateOptions, TranslateRequest,
+    translate,
 };
 
 const I32: ValueType = ValueType::Fixed {
@@ -37,13 +38,33 @@ fn synthetic_system() -> BuildSystem {
 }
 
 struct SyntheticLoader {
-    sources: Vec<String>,
+    targets: BTreeMap<String, Target>,
+    default_targets: Vec<String>,
 }
 
 impl SyntheticLoader {
     fn new(sources: &[&str]) -> Self {
+        let mut target = Target::new(TargetKind::Executable, "//build/toolchain:host");
+        target.sources = sources.iter().map(|source| (*source).to_string()).collect();
+        let mut targets = BTreeMap::new();
+        targets.insert("//:app".to_string(), target);
         Self {
-            sources: sources.iter().map(|source| (*source).to_string()).collect(),
+            targets,
+            default_targets: vec!["//:app".to_string()],
+        }
+    }
+
+    fn from_targets(targets: &[(&str, &[&str], &[&str])], defaults: &[&str]) -> Self {
+        let mut map = BTreeMap::new();
+        for (label, sources, deps) in targets {
+            let mut target = Target::new(TargetKind::Executable, "//build/toolchain:host");
+            target.sources = sources.iter().map(|source| (*source).to_string()).collect();
+            target.deps = deps.iter().map(|dep| (*dep).to_string()).collect();
+            map.insert((*label).to_string(), target);
+        }
+        Self {
+            targets: map,
+            default_targets: defaults.iter().map(|label| (*label).to_string()).collect(),
         }
     }
 }
@@ -64,15 +85,11 @@ impl BuildLoader for SyntheticLoader {
         sink: &dyn ProgressSink,
     ) -> Result<BuildGraph, BuildError> {
         sink.phase_start(ProgressPhase::Build, "read the synthetic build");
-        let mut target = Target::new(TargetKind::Executable, "//build/toolchain:host");
-        target.sources = self.sources.clone();
-        let mut targets = BTreeMap::new();
-        targets.insert("//:app".to_string(), target);
         Ok(BuildGraph {
             system: self.system(),
             build_dir: selection.build_dir.clone().unwrap_or_default(),
-            targets,
-            default_targets: vec!["//:app".to_string()],
+            targets: self.targets.clone(),
+            default_targets: self.default_targets.clone(),
             toolchains: BTreeMap::new(),
             platforms: PlatformNames::default(),
             configured: Some(Platform {
@@ -91,11 +108,13 @@ impl Frontend for SyntheticFrontend {
         LanguageId::Other("synthetic".into())
     }
 
-    fn handles_file(&self, path: &Path, _context: &FileContext<'_>) -> FileRole {
-        if path.extension().is_some_and(|extension| extension == "syn") {
-            FileRole::CompiledUnit
-        } else {
-            FileRole::Ignored
+    fn handles_file(&self, path: &Path, _context: &FileContext<'_>) -> Option<FileRole> {
+        match path.extension().and_then(|extension| extension.to_str()) {
+            Some("syn") => Some(FileRole::CompiledUnit),
+            Some("rs") => Some(FileRole::PassthroughRust),
+            Some("txt") => Some(FileRole::Asset),
+            Some("md") => Some(FileRole::Ignored),
+            _ => None,
         }
     }
 
@@ -109,9 +128,28 @@ impl Frontend for SyntheticFrontend {
             return Err(FrontendError::new("broken synthetic source"));
         }
         let exit: i32 = trimmed.parse().unwrap_or(0);
+        let stem = input
+            .path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("run");
+        let function_name = if stem == "main" {
+            "run".to_string()
+        } else {
+            format!(
+                "fn_{}",
+                stem.chars()
+                    .map(|character| if character.is_ascii_alphanumeric() {
+                        character
+                    } else {
+                        '_'
+                    })
+                    .collect::<String>()
+            )
+        };
         let program = Program {
             functions: vec![Function {
-                name: "run".into(),
+                name: function_name.clone(),
                 parameters: vec![],
                 return_type: I32,
                 body: vec![Statement::Return {
@@ -129,7 +167,7 @@ impl Frontend for SyntheticFrontend {
             ..Program::default()
         };
         Ok(LoweredUnit::new(self.language(), input.path, program)
-            .with_entry("run")
+            .with_entry(function_name)
             .with_mode(input.mode()))
     }
 }
@@ -361,4 +399,201 @@ fn unloaded_build_system_and_buildless_directory_refusals() {
     );
     std::fs::remove_dir_all(&buildless_root).unwrap();
     std::fs::remove_dir_all(&buildless_output).unwrap();
+}
+
+#[test]
+fn selection_restricts_lowering_to_selected_targets() {
+    let root = temp_dir("selection-root");
+    let output = temp_dir("selection-out");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+    std::fs::create_dir_all(&root).unwrap();
+    write(&root, "synthetic.build", "");
+    write(&root, "one.syn", "1\n");
+    write(&root, "two.syn", "2\n");
+
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(SyntheticFrontend));
+    let mut loaders = BuildLoaderRegistry::empty();
+    loaders.register(Box::new(SyntheticLoader::from_targets(
+        &[("//:one", &["one.syn"], &[]), ("//:two", &["two.syn"], &[])],
+        &["//:one", "//:two"],
+    )));
+    let selection = BuildSelection {
+        targets: vec!["//:one".into()],
+        ..BuildSelection::default()
+    };
+    let request = TranslateRequest::new(&root, &output, "selected").with_selection(selection);
+    let capture = Capture::default();
+    let outcome = translate(&request, &frontends, &loaders, &capture)
+        .expect("the selected target translates");
+
+    let paths: Vec<&Path> = outcome
+        .coverage
+        .entries()
+        .iter()
+        .map(|(path, _)| path.as_path())
+        .collect();
+    assert_eq!(paths, [Path::new("one.syn")]);
+    assert_eq!(outcome.coverage.translated(), 1);
+    let main_rs = outcome
+        .contents("src/main.rs")
+        .expect("src/main.rs emitted");
+    assert!(main_rs.contains("fn_one"), "{main_rs}");
+    assert!(!main_rs.contains("fn_two"), "{main_rs}");
+
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn ignored_files_are_recorded_and_an_all_ignored_tree_succeeds() {
+    let root = temp_dir("ignored-root");
+    let output = temp_dir("ignored-out");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+    std::fs::create_dir_all(&root).unwrap();
+    write(&root, "README.md", "# readme\n");
+    write(&root, "main.syn", "1\n");
+
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(SyntheticFrontend));
+    let loaders = BuildLoaderRegistry::empty();
+    let capture = Capture::default();
+    let request = TranslateRequest::new(&root, &output, "ignored")
+        .with_options(TranslateOptions::default().with_whole_tree(true));
+    let outcome = translate(&request, &frontends, &loaders, &capture)
+        .expect("a mixed tree with an ignored file translates");
+    assert_eq!(outcome.coverage.translated(), 1);
+    assert_eq!(outcome.coverage.ignored(), 1);
+    assert_eq!(outcome.coverage.percent(), 100.0);
+    assert!(
+        outcome
+            .coverage
+            .entries()
+            .iter()
+            .any(|(path, disposition)| {
+                path == Path::new("README.md") && *disposition == Disposition::Ignored
+            })
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+
+    let only_root = temp_dir("all-ignored-root");
+    let only_output = temp_dir("all-ignored-out");
+    let _ = std::fs::remove_dir_all(&only_root);
+    let _ = std::fs::remove_dir_all(&only_output);
+    std::fs::create_dir_all(&only_root).unwrap();
+    write(&only_root, "README.md", "# readme\n");
+    let request = TranslateRequest::new(&only_root, &only_output, "all-ignored")
+        .with_options(TranslateOptions::default().with_whole_tree(true));
+    let outcome = translate(&request, &frontends, &loaders, &capture)
+        .expect("an all-ignored tree does not refuse");
+    assert_eq!(outcome.coverage.total(), 1);
+    assert_eq!(outcome.coverage.ignored(), 1);
+    assert!(outcome.emitted.is_empty());
+    assert!(outcome.copies.is_empty());
+    assert!(!only_output.exists());
+    std::fs::remove_dir_all(&only_root).unwrap();
+}
+
+#[test]
+fn copy_colliding_with_an_emitted_path_is_rejected() {
+    let root = temp_dir("collision-root");
+    let output = temp_dir("collision-out");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+    std::fs::create_dir_all(&root).unwrap();
+    write(&root, "synthetic.build", "");
+    write(&root, "main.syn", "1\n");
+    write(&root, "src/main.rs", "// passthrough\n");
+
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(SyntheticFrontend));
+    let mut loaders = BuildLoaderRegistry::empty();
+    loaders.register(Box::new(SyntheticLoader::new(&["main.syn", "src/main.rs"])));
+    let request = TranslateRequest::new(&root, &output, "collision");
+    let capture = Capture::default();
+    let error = translate(&request, &frontends, &loaders, &capture)
+        .expect_err("a copy over an emitted file must be refused");
+    let text = error.to_string();
+    assert!(text.contains("collides"), "{text}");
+    assert!(text.contains("src/main.rs"), "{text}");
+    assert!(!output.exists());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn absolute_escaping_and_self_copy_paths_are_rejected() {
+    for (name, source, expected) in [
+        ("absolute-path", "/absolute/source.syn", "absolute"),
+        ("escaping-path", "../escape.syn", "escapes"),
+    ] {
+        let root = temp_dir(name);
+        let output = temp_dir(&format!("{name}-out"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&output);
+        std::fs::create_dir_all(&root).unwrap();
+        write(&root, "synthetic.build", "");
+        let mut frontends = FrontendRegistry::empty();
+        frontends.register(Box::new(SyntheticFrontend));
+        let mut loaders = BuildLoaderRegistry::empty();
+        loaders.register(Box::new(SyntheticLoader::new(&[source])));
+        let request = TranslateRequest::new(&root, &output, "bad-path");
+        let capture = Capture::default();
+        let error = translate(&request, &frontends, &loaders, &capture)
+            .expect_err("invalid loader source paths must be refused");
+        let text = error.to_string();
+        assert!(text.contains(expected), "{text}");
+        assert!(!output.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    let self_root = temp_dir("self-copy-root");
+    let _ = std::fs::remove_dir_all(&self_root);
+    std::fs::create_dir_all(&self_root).unwrap();
+    write(&self_root, "synthetic.build", "");
+    write(&self_root, "asset.txt", "data\n");
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(SyntheticFrontend));
+    let mut loaders = BuildLoaderRegistry::empty();
+    loaders.register(Box::new(SyntheticLoader::new(&["asset.txt"])));
+    let request = TranslateRequest::new(&self_root, &self_root, "self-copy");
+    let capture = Capture::default();
+    let error = translate(&request, &frontends, &loaders, &capture)
+        .expect_err("copying a file onto itself must be refused");
+    let text = error.to_string();
+    assert!(text.contains("onto itself"), "{text}");
+    assert_eq!(
+        std::fs::read_to_string(self_root.join("asset.txt")).unwrap(),
+        "data\n"
+    );
+    std::fs::remove_dir_all(&self_root).unwrap();
+}
+
+#[test]
+fn whole_tree_rerun_with_output_inside_root_succeeds() {
+    let root = temp_dir("rerun-root");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    write(&root, "main.syn", "1\n");
+    let output = root.join(".").join("out");
+
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(SyntheticFrontend));
+    let loaders = BuildLoaderRegistry::empty();
+    let capture = Capture::default();
+    let request = TranslateRequest::new(&root, &output, "rerun")
+        .with_options(TranslateOptions::default().with_whole_tree(true));
+    let first = translate(&request, &frontends, &loaders, &capture)
+        .expect("the first whole_tree run translates");
+    assert!(root.join("out").join("Cargo.toml").is_file());
+
+    let second_capture = Capture::default();
+    let second = translate(&request, &frontends, &loaders, &second_capture)
+        .expect("the second whole_tree run excludes the emitted output");
+    assert_eq!(second.coverage.total(), 1);
+    assert_eq!(second.coverage.translated(), 1);
+    assert_eq!(second.contents("Cargo.toml"), first.contents("Cargo.toml"));
+    std::fs::remove_dir_all(&root).unwrap();
 }

@@ -52,14 +52,19 @@ impl FrontendRegistry {
 
     /// The first registered frontend that handles `path` in `context`, with
     /// the role it gives the file.
+    ///
+    /// A frontend that returns `Some(FileRole::Ignored)` claims the file and
+    /// excludes it from translation; that role is returned, not filtered.
+    /// `None` means no registered frontend handles the file.
     pub fn resolve<'a>(
         &'a self,
         path: &Path,
         context: &FileContext<'_>,
     ) -> Option<(&'a dyn Frontend, FileRole)> {
         self.frontends.iter().find_map(|frontend| {
-            let role = frontend.handles_file(path, context);
-            (role != FileRole::Ignored).then(|| (frontend.as_ref(), role))
+            frontend
+                .handles_file(path, context)
+                .map(|role| (frontend.as_ref(), role))
         })
     }
 }
@@ -80,11 +85,11 @@ mod tests {
             LanguageId::Other("synthetic".into())
         }
 
-        fn handles_file(&self, path: &Path, _context: &FileContext<'_>) -> FileRole {
-            if path.extension().is_some_and(|extension| extension == "syn") {
-                FileRole::CompiledUnit
-            } else {
-                FileRole::Ignored
+        fn handles_file(&self, path: &Path, _context: &FileContext<'_>) -> Option<FileRole> {
+            match path.extension().and_then(|extension| extension.to_str()) {
+                Some("syn") => Some(FileRole::CompiledUnit),
+                Some("md") => Some(FileRole::Ignored),
+                _ => None,
             }
         }
 
@@ -116,6 +121,8 @@ mod tests {
         let (frontend, role) = registry.resolve(Path::new("main.syn"), &context).unwrap();
         assert_eq!(frontend.language(), LanguageId::Other("synthetic".into()));
         assert_eq!(role, FileRole::CompiledUnit);
+        let (_, role) = registry.resolve(Path::new("README.md"), &context).unwrap();
+        assert_eq!(role, FileRole::Ignored);
         assert!(registry.resolve(Path::new("main.rb"), &context).is_none());
         assert!(FrontendRegistry::builtin().is_empty());
     }

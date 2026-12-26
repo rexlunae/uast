@@ -8,7 +8,13 @@ pub trait Frontend: Send + Sync {
     fn language(&self) -> LanguageId;
 
     /// What this frontend makes of `path` in `context`.
-    fn handles_file(&self, path: &Path, context: &FileContext<'_>) -> FileRole;
+    ///
+    /// `None` means the file is not one this frontend handles (for example,
+    /// another language). `Some(FileRole::Ignored)` means the frontend
+    /// recognizes the file and explicitly excludes it from translation, which
+    /// is recorded as [`Disposition::Ignored`](crate::Disposition::Ignored)
+    /// rather than as an unsupported language file.
+    fn handles_file(&self, path: &Path, context: &FileContext<'_>) -> Option<FileRole>;
 
     /// Lowers one file into a semantic unit.
     fn lower(
