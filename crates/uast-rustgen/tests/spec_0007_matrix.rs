@@ -84,6 +84,22 @@ fn call(function: &str, arguments: Vec<Expression>) -> Expression {
     })
 }
 
+fn field_of(value: Expression, field: &str) -> Expression {
+    e(ExpressionKind::Field {
+        value: Box::new(value),
+        field: field.into(),
+    })
+}
+
+fn reached_field(root: &str, field: &str) -> Expression {
+    field_of(
+        e(ExpressionKind::Target {
+            reference: Box::new(name(root)),
+        }),
+        field,
+    )
+}
+
 fn normalized(source: &str) -> String {
     source.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -2387,4 +2403,259 @@ fn select_send_on_full_bounded_channel_uses_try_send() {
     assert!(text.contains("sync_channel"), "{text}");
     assert!(text.contains("try_send"), "{text}");
     assert!(text.contains("try_recv"), "{text}");
+}
+
+#[test]
+fn module_scoped_record_member_is_visible_to_crate_root_callers() {
+    let mut type_meta = BTreeMap::new();
+    type_meta.insert(
+        TypeId(0),
+        TypeMeta {
+            module: Some(ModuleId(0)),
+            visibility: Visibility::Package,
+            ..TypeMeta::default()
+        },
+    );
+    let program = Program {
+        modules: vec![Module {
+            name: "m".into(),
+            parent: None,
+            visibility: Visibility::Public,
+            imports: vec![],
+        }],
+        types: vec![TypeDefinition::Record {
+            name: "Thing".into(),
+            fields: vec![Field {
+                name: "value".into(),
+                value_type: I32,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        type_meta,
+        members: vec![Member {
+            of: TypeId(0),
+            function: "thing_get".into(),
+            name: "get".into(),
+            role: MemberRole::Associated,
+        }],
+        functions: vec![
+            Function {
+                name: "thing_get".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![ret(i32_lit(7))],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![ret(call("thing_get", vec![]))],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_module_member_visibility",
+        &exported,
+        "assert_eq!(run(), 7);",
+    );
+    let text = normalized(&lib);
+    assert!(text.contains("pub mod m"), "{text}");
+    assert!(text.contains("pub fn get"), "{text}");
+    assert!(text.contains("crate :: m :: Thing :: get"), "{text}");
+}
+
+#[test]
+fn module_private_trait_implemented_by_root_record_is_visible_to_impl_path() {
+    let iface = ValueType::Aggregate(TypeId(0));
+    let record_ty = ValueType::Aggregate(TypeId(1));
+    let iface_ref = ValueType::Reference(TypeId(2));
+    let record_ref = ValueType::Reference(TypeId(3));
+    let mut type_meta = BTreeMap::new();
+    type_meta.insert(
+        TypeId(0),
+        TypeMeta {
+            module: Some(ModuleId(0)),
+            visibility: Visibility::Private,
+            ..TypeMeta::default()
+        },
+    );
+    let program = Program {
+        modules: vec![Module {
+            name: "m".into(),
+            parent: None,
+            visibility: Visibility::Public,
+            imports: vec![],
+        }],
+        types: vec![
+            TypeDefinition::Interface {
+                name: "Hidden".into(),
+                methods: vec![InterfaceMethod {
+                    name: "get".into(),
+                    function: "hidden_get".into(),
+                    parameters: vec![Parameter::new("r", iface_ref, Span::EMPTY)],
+                    return_type: I32,
+                }],
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Record {
+                name: "Rooted".into(),
+                fields: vec![Field {
+                    name: "value".into(),
+                    value_type: I32,
+                }],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Access {
+                target: iface,
+                hold: Hold::Borrowed { mutable: false },
+                nullable: false,
+            },
+            TypeDefinition::Access {
+                target: record_ty,
+                hold: Hold::Borrowed { mutable: false },
+                nullable: false,
+            },
+        ],
+        type_meta,
+        implementations: vec![Implementation {
+            interface: TypeId(0),
+            of: TypeId(1),
+            functions: vec!["rooted_get".into()],
+        }],
+        functions: vec![
+            Function {
+                name: "rooted_get".into(),
+                parameters: vec![Parameter::new("r", record_ref, Span::EMPTY)],
+                return_type: I32,
+                body: vec![ret(reached_field("r", "value"))],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![ret(i32_lit(7))],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_module_trait_impl_visibility",
+        &exported,
+        "assert_eq!(run(), 7);",
+    );
+    let text = normalized(&lib);
+    assert!(text.contains("pub mod m"), "{text}");
+    assert!(text.contains("pub ( crate ) trait Hidden"), "{text}");
+    assert!(
+        text.contains("impl crate :: m :: Hidden for Rooted"),
+        "{text}"
+    );
+}
+
+#[test]
+fn module_private_exception_payload_is_visible_to_root_exception_enum() {
+    let secret = ValueType::Aggregate(TypeId(0));
+    let mut type_meta = BTreeMap::new();
+    type_meta.insert(
+        TypeId(0),
+        TypeMeta {
+            module: Some(ModuleId(0)),
+            visibility: Visibility::Private,
+            ..TypeMeta::default()
+        },
+    );
+    let mut function_meta = BTreeMap::new();
+    function_meta.insert(
+        "catch_secret".to_string(),
+        FunctionMeta {
+            module: Some(ModuleId(0)),
+            visibility: Visibility::Package,
+            ..FunctionMeta::default()
+        },
+    );
+    function_meta.insert(
+        "run".to_string(),
+        FunctionMeta {
+            module: None,
+            visibility: Visibility::Public,
+            ..FunctionMeta::default()
+        },
+    );
+    let program = Program {
+        modules: vec![Module {
+            name: "m".into(),
+            parent: None,
+            visibility: Visibility::Public,
+            imports: vec![],
+        }],
+        types: vec![TypeDefinition::Record {
+            name: "Secret".into(),
+            fields: vec![Field {
+                name: "value".into(),
+                value_type: I32,
+            }],
+            overlapping: false,
+            span: Span::EMPTY,
+        }],
+        type_meta,
+        function_meta,
+        functions: vec![
+            Function {
+                name: "catch_secret".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    Statement::TypedTry {
+                        body: vec![Statement::TypedRaise {
+                            value: e(ExpressionKind::Record {
+                                value_type: secret,
+                                fields: vec![("value".into(), i32_lit(7))],
+                            }),
+                        }],
+                        handlers: vec![TypedHandler {
+                            exception_type: Some(secret),
+                            name: Some("e".into()),
+                            body: vec![ret(field_of(name("e"), "value"))],
+                        }],
+                        finally_body: vec![],
+                    },
+                    ret(i32_lit(0)),
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind("value", I32, call("catch_secret", vec![])),
+                    ret(name("value")),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_exception_payload_visibility",
+        &exported,
+        "assert_eq!(run().unwrap_or(1), 7);",
+    );
+    let text = normalized(&lib);
+    assert!(text.contains("pub mod m"), "{text}");
+    assert!(text.contains("pub ( crate ) struct Secret"), "{text}");
+    assert!(text.contains("crate :: m :: Secret"), "{text}");
 }

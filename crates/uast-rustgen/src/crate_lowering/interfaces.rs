@@ -3,7 +3,7 @@
 //! methods call the functions the program names, and a call of a method
 //! is a method call on the reference.
 use super::*;
-use uast_semantic::{Hold, InterfaceMethod, Place, Projection, TypeDefinition, TypeId};
+use uast_semantic::{Hold, InterfaceMethod, Place, Projection, TypeDefinition, TypeId, Visibility};
 
 /// The name what an `Option` holds is bound by where it is lent as an
 /// interface ([`Lowerer::lent_as`]). No global is spelled so, with any
@@ -90,6 +90,23 @@ impl Lowerer<'_> {
         Ok(children)
     }
 
+    /// The visibility of an interface's trait. An `impl` outside the
+    /// interface's module names the trait by its crate path, so a
+    /// module-private trait implemented elsewhere is widened to `pub(crate)`.
+    fn interface_visibility(&self, interface: TypeId, module: Option<usize>) -> Result<Option<S>> {
+        let narrow = self.program.type_meta.get(&interface).is_some_and(|meta| {
+            matches!(meta.visibility, Visibility::Private | Visibility::Module)
+        });
+        let implemented_outside = self.program.implementations.iter().any(|implementation| {
+            implementation.interface == interface && self.type_module(implementation.of) != module
+        });
+        let payload = self.exception_payload_type(interface);
+        if narrow && module.is_some() && (implemented_outside || payload) {
+            return Ok(Some(crate_visibility()));
+        }
+        self.type_visibility(interface)
+    }
+
     /// `trait I { fn name(&self, ..) -> R; }` for each interface, and
     /// `impl I for T { fn name(&self, ..) -> R { T::f(self, ..) } }` for
     /// each record that implements one.
@@ -139,7 +156,7 @@ impl Lowerer<'_> {
             }
             body.push(tok("}"));
             let mut trait_children = vec![];
-            if let Some(visibility) = self.type_visibility(interface)? {
+            if let Some(visibility) = self.interface_visibility(interface, interface_module)? {
                 trait_children.push(visibility);
             }
             trait_children.extend([

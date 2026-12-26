@@ -292,6 +292,15 @@ pub(crate) fn crate_item(name: &str) -> S {
     )
 }
 
+/// `pub(crate)`, the narrowest visibility that reaches every module of the
+/// crate.
+pub(crate) fn crate_visibility() -> S {
+    S::node(
+        "visibility_modifier",
+        vec![tok("pub"), tok("("), S::leaf("crate", "crate"), tok(")")],
+    )
+}
+
 /// A name no function, global or declaration of the program takes.
 fn unique_internal_name(program: &Program, base: &str) -> String {
     let taken = |name: &str| {
@@ -814,7 +823,13 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
                     "a function named `main` other than the entry point cannot be kept in a binary"
                 );
             }
-            let public = !binary && shape.exported.contains(&f.name);
+            // A member of a module-scoped record is written inside that
+            // module's `impl`; a member private at the crate root would stay
+            // private to the module, so a root caller could not reach
+            // `crate::m::Thing::get`. Derive its visibility from the record's
+            // module instead.
+            let module_record = member.is_some_and(|m| lowerer.type_module(m.of).is_some());
+            let public = (!binary && shape.exported.contains(&f.name)) || module_record;
             let module = lowerer.function_module(&f.name);
             let lowered = lowerer.function(f, public, &name)?;
             match member {

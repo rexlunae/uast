@@ -3,7 +3,7 @@
 //! global is a `static mut`, and an address is a raw borrow.
 #[allow(unused_imports)]
 use super::*;
-use uast_semantic::{Hold, Place, Projection, TypeDefinition, TypeId};
+use uast_semantic::{Hold, Place, Projection, TypeDefinition, TypeId, Visibility};
 
 /// Rust primitive type names a record may not take.
 const PRIMITIVES: &[&str] = &[
@@ -777,6 +777,112 @@ impl Lowerer<'_> {
             .with_context(|| format!("type {} is not defined", id.0))
     }
 
+    /// Whether the Rust type written for `ty` names the aggregate type `id`.
+    fn type_mentions(&self, ty: ValueType, id: TypeId, seen: &mut HashSet<TypeId>) -> bool {
+        match ty {
+            ValueType::Aggregate(other) => {
+                if other == id {
+                    return true;
+                }
+                if !seen.insert(other) {
+                    return false;
+                }
+                let mentioned = match self.program.types.get(other.0 as usize) {
+                    Some(TypeDefinition::Array { element, .. })
+                    | Some(TypeDefinition::Run { element, .. }) => {
+                        self.type_mentions(*element, id, seen)
+                    }
+                    Some(TypeDefinition::List { element }) => {
+                        self.type_mentions(*element, id, seen)
+                    }
+                    Some(TypeDefinition::Optional { value }) => {
+                        self.type_mentions(*value, id, seen)
+                    }
+                    Some(TypeDefinition::Tuple { elements }) => {
+                        elements.iter().any(|e| self.type_mentions(*e, id, seen))
+                    }
+                    Some(TypeDefinition::Mapping { key, value, .. }) => {
+                        self.type_mentions(*key, id, seen) || self.type_mentions(*value, id, seen)
+                    }
+                    Some(TypeDefinition::Set { element, .. }) => {
+                        self.type_mentions(*element, id, seen)
+                    }
+                    Some(TypeDefinition::Function {
+                        parameters,
+                        return_type,
+                        ..
+                    }) => {
+                        parameters.iter().any(|p| self.type_mentions(*p, id, seen))
+                            || self.type_mentions(*return_type, id, seen)
+                    }
+                    Some(TypeDefinition::Future { output }) => {
+                        self.type_mentions(*output, id, seen)
+                    }
+                    Some(TypeDefinition::Generator { yielded, returned }) => {
+                        self.type_mentions(*yielded, id, seen)
+                            || self.type_mentions(*returned, id, seen)
+                    }
+                    Some(TypeDefinition::Channel { element, .. }) => {
+                        self.type_mentions(*element, id, seen)
+                    }
+                    Some(TypeDefinition::ThreadHandle { result }) => {
+                        self.type_mentions(*result, id, seen)
+                    }
+                    Some(TypeDefinition::Cell { inner, .. }) => {
+                        self.type_mentions(*inner, id, seen)
+                    }
+                    Some(TypeDefinition::GenericInstance { base, arguments }) => {
+                        self.type_mentions(ValueType::Aggregate(*base), id, seen)
+                            || arguments.iter().any(|a| self.type_mentions(*a, id, seen))
+                    }
+                    _ => false,
+                };
+                seen.remove(&other);
+                mentioned
+            }
+            ValueType::Reference(other) => {
+                if !seen.insert(other) {
+                    return false;
+                }
+                let mentioned = match self.program.types.get(other.0 as usize) {
+                    Some(TypeDefinition::Access { target, .. }) => {
+                        self.type_mentions(*target, id, seen)
+                    }
+                    Some(TypeDefinition::List { element }) => {
+                        self.type_mentions(*element, id, seen)
+                    }
+                    _ => false,
+                };
+                seen.remove(&other);
+                mentioned
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a `__UastException` variant holds the aggregate type `id`.
+    pub(crate) fn exception_payload_type(&self, id: TypeId) -> bool {
+        let types = self.exception_types.borrow();
+        let mut seen = HashSet::new();
+        types
+            .iter()
+            .any(|ty| self.type_mentions(*ty, id, &mut seen))
+    }
+
+    /// The visibility of a type item. A payload of the crate-level
+    /// `__UastException` lives in a variant at the crate root, so a
+    /// module-scoped payload not already visible across the crate is
+    /// widened to `pub(crate)`.
+    fn type_item_visibility(&self, id: TypeId) -> Result<Option<S>> {
+        let narrow = self.program.type_meta.get(&id).is_some_and(|meta| {
+            matches!(meta.visibility, Visibility::Private | Visibility::Module)
+        });
+        if narrow && self.type_module(id).is_some() && self.exception_payload_type(id) {
+            return Ok(Some(crate_visibility()));
+        }
+        self.type_visibility(id)
+    }
+
     /// The items for the records: `#[repr(C)] #[derive(Clone, Copy)] struct`s,
     /// or `union`s for overlapping ones.
     pub(crate) fn type_items(
@@ -864,7 +970,7 @@ impl Lowerer<'_> {
                     attribute_item("derive", &["Clone", "Debug", "PartialEq"]),
                 ));
                 let mut enum_children = vec![];
-                if let Some(visibility) = self.type_visibility(TypeId(index as u32))? {
+                if let Some(visibility) = self.type_item_visibility(TypeId(index as u32))? {
                     enum_children.push(visibility);
                 }
                 enum_children.push(tok("enum"));
@@ -935,7 +1041,7 @@ impl Lowerer<'_> {
             }
             let keyword = if *overlapping { "union" } else { "struct" };
             let mut record_children = vec![];
-            if let Some(visibility) = self.type_visibility(tid)? {
+            if let Some(visibility) = self.type_item_visibility(tid)? {
                 record_children.push(visibility);
             }
             record_children.push(tok(keyword));
