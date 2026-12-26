@@ -112,7 +112,7 @@ impl Sema {
     fn base_spelling(&mut self, t: TypeId) -> String {
         match self.ty(t).clone() {
             Type::Builtin(b) => b.spelling().to_string(),
-            Type::Record(e) | Type::Enum(e) => self.qualified_spelling(e),
+            Type::Record(e) | Type::Enum(e) => self.entity_spelling(e),
             Type::Typedef { declaration, .. } => self.entity(declaration).name.to_string(),
             Type::Elaborated { qualifier, named } => {
                 let bare = self.bare_spelling(named);
@@ -123,8 +123,8 @@ impl Sema {
                 arguments,
                 ..
             } => {
-                let name = if self.qualify_templates {
-                    self.qualified_spelling(template)
+                let name = if self.qualify_templates || self.linkage_spellings {
+                    self.entity_spelling(template)
                 } else {
                     self.entity(template).name.to_string()
                 };
@@ -208,6 +208,14 @@ impl Sema {
     /// different units link by.
     pub fn linkage_spelling(&mut self, e: EntityId) -> String {
         self.qualified_spelling_with(e, true)
+    }
+
+    /// The fully qualified name of a declaration as a type in a signature
+    /// spells it: like [`linkage_spelling`](Self::linkage_spelling) while
+    /// [`Sema::linkage_spellings`] is set, else like
+    /// [`qualified_spelling`](Self::qualified_spelling).
+    fn entity_spelling(&mut self, e: EntityId) -> String {
+        self.qualified_spelling_with(e, self.linkage_spellings)
     }
 
     fn qualified_spelling_with(&mut self, e: EntityId, inline_namespaces: bool) -> String {
@@ -296,7 +304,7 @@ impl Sema {
                 if matches!(self.entity(*e).kind, EntityKind::TemplateParameter(_)) {
                     self.entity(*e).name.to_string()
                 } else {
-                    self.qualified_spelling(*e)
+                    self.entity_spelling(*e)
                 }
             }
             Arg::Pack(items) => self.arguments_spelling(items),

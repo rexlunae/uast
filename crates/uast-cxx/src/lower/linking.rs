@@ -466,7 +466,7 @@ impl ProgramLowering<'_> {
         {
             return Some(format!("c {}", self.sema.entity(e).name));
         }
-        Some(format!("var {}", self.sema.qualified_spelling(e)))
+        Some(format!("var {}", self.sema.linkage_spelling(e)))
     }
 
     /// `Some` when variable template `e`'s specializations have external

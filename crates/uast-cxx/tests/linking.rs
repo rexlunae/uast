@@ -374,6 +374,55 @@ fn an_out_of_line_definition_in_an_inline_namespace_keeps_its_namespace() {
     );
 }
 
+/// Reopening an inline namespace without `inline` in another unit keeps its
+/// inline-ness: a type and a function declared there link under the same
+/// names as in the unit that declared it `inline`.
+#[test]
+fn a_reopened_inline_namespace_keeps_its_inline_linkage() {
+    const PT_MAIN: &str = r#"
+namespace N { inline namespace I { struct A { int x; }; int f(A); } }
+int main() { N::I::A a{0}; return N::f(a); }
+"#;
+    const PT_OTHER: &str = r#"
+namespace N { namespace I { struct A { int x; }; } }
+namespace N { namespace I { int f(A a) { return 3; } } }
+"#;
+    let pt = [("main.cc", PT_MAIN), ("other.cc", PT_OTHER)];
+    assert_eq!(compiled("reopened_inline_pt", &pt), 3);
+    same("reopened_inline_pt", &pt);
+
+    const VAR_MAIN: &str = r#"
+namespace N { inline namespace I { extern int v; } }
+int main() { return N::I::v; }
+"#;
+    const VAR_OTHER: &str = r#"
+namespace N { namespace I { int v = 3; } }
+"#;
+    let var = [("main.cc", VAR_MAIN), ("other.cc", VAR_OTHER)];
+    assert_eq!(compiled("reopened_inline_var", &var), 3);
+    same("reopened_inline_var", &var);
+}
+
+/// An out-of-line definition names its parameter's inline namespace, so
+/// `N::f(I::A)` and `N::f(J::A)` stay distinct declarations and the
+/// definition attaches to the right overload.
+#[test]
+fn an_out_of_line_definition_keeps_inline_namespaces_in_its_signature() {
+    const MAIN: &str = r#"
+namespace N { inline namespace I { struct A { int x; }; int f(A); } }
+namespace N { inline namespace J { struct A { int x; }; int f(A); } }
+int main() { N::J::A b{0}; return N::f(b); }
+"#;
+    const OTHER: &str = r#"
+namespace N { inline namespace I { struct A { int x; }; int f(A); } }
+namespace N { inline namespace J { struct A { int x; }; int f(A); } }
+int N::f(J::A a) { return 9; }
+"#;
+    let files = [("main.cc", MAIN), ("other.cc", OTHER)];
+    assert_eq!(compiled("out_of_line_inline_signature", &files), 9);
+    same("out_of_line_inline_signature", &files);
+}
+
 #[test]
 fn an_undefined_call_names_what_a_unit_must_define() {
     let mut units = units_of(&[("shared.h", SHARED), ("main.cc", MAIN)]);

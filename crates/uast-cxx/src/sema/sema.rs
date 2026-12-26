@@ -152,6 +152,9 @@ pub struct Sema {
     /// Spell template parameters by their place, not their name, so two
     /// declarations of one template spell their signatures alike.
     pub(crate) parameters_by_place: bool,
+    /// Spell type names with inline namespaces, so two declarations whose
+    /// parameters lie in different inline namespaces spell apart.
+    pub(crate) linkage_spellings: bool,
     /// Whether a specialization prints its template's full name.
     pub(crate) qualify_templates: bool,
     /// What an unnamed class or enumeration is called where a name is
@@ -229,6 +232,7 @@ impl Sema {
             objects: vec![],
             defaulting: vec![],
             parameters_by_place: false,
+            linkage_spellings: false,
             qualify_templates: false,
             unnamed: HashMap::new(),
             lexical: HashMap::new(),

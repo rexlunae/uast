@@ -49,6 +49,15 @@ impl Builder {
                         .copied()
                         .find(|i| matches!(sema.entity(*i).kind, EntityKind::Namespace { .. }))
                 });
+                // An inline namespace keeps its inline-ness when reopened
+                // without `inline`: its members stay in the enclosing
+                // namespace, and their names link without its name.
+                let inherited_inline = existing.is_some_and(|e| {
+                    matches!(
+                        sema.entity(e).kind,
+                        EntityKind::Namespace { inline: true, .. }
+                    )
+                });
                 let id = new(
                     sema,
                     EntityKind::Unit,
@@ -58,6 +67,7 @@ impl Builder {
                     attributes,
                 );
                 let first = existing.unwrap_or(id);
+                let inline = inline || inherited_inline;
                 sema.entity_mut(id).kind = EntityKind::Namespace { inline, first };
                 if existing.is_none() {
                     sema.scopes.insert(id, Default::default());

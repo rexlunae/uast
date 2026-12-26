@@ -546,8 +546,10 @@ impl Sema {
     }
 
     /// Whether `scope` lies in the complete-class context of the class that
-    /// declares friend `f`: a member body or other member declaration
-    /// written inside the class, where a friend declared later is visible.
+    /// declares friend `f`: a member body, default argument, noexcept
+    /// specifier or default member initializer written inside the class,
+    /// where a friend declared later is visible. A class-scope alias or
+    /// other member declaration is not such a context.
     fn in_complete_class_of(&self, f: EntityId, scope: Option<EntityId>) -> bool {
         let Some(class) = self.entity(f).parent else {
             return false;
@@ -558,15 +560,30 @@ impl Sema {
         if self.record(def).is_none() {
             return false;
         }
+        let target = |e: EntityId| {
+            e == class || e == def || self.record(e).is_some() && self.definition(e) == Some(def)
+        };
         let mut current = scope;
         while let Some(c) = current {
-            if c == def || c == class {
+            if target(c) {
                 return true;
             }
-            if self.record(c).is_some() && self.definition(c) == Some(def) {
-                return true;
+            let Some(parent) = self.entity(c).parent else {
+                return false;
+            };
+            if self.record(parent).is_some() {
+                let complete = matches!(
+                    &self.entity(c).kind,
+                    EntityKind::Function(_) | EntityKind::Record(_)
+                );
+                if target(parent) {
+                    return complete;
+                }
+                if !complete {
+                    return false;
+                }
             }
-            current = self.entity(c).parent;
+            current = Some(parent);
         }
         false
     }

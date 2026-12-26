@@ -3627,6 +3627,25 @@ fn other_character_strings_compare_by_their_values() {
     );
 }
 
+/// A class-scope alias is not a complete-class context: a hidden friend
+/// declared after the alias is not visible in its `decltype`, so `T` is
+/// `int` (4 bytes), not `long` (8 bytes), as g++ and clang give.
+#[test]
+fn a_class_scope_alias_does_not_see_a_later_hidden_friend() {
+    let source = "\
+template <class T> struct Tmpl {\n\
+  operator int() const { return 1; }\n\
+};\n\
+struct A {\n\
+  using T = decltype(Tmpl<A>{} + 1);\n\
+  friend long operator+(Tmpl<A>, int) { return 5; }\n\
+  int f() { return sizeof(T); }\n\
+};\n\
+int main() { A a; return a.f(); }\n";
+    assert_eq!(built("class_scope_alias_later_friend", source), 4);
+    evaluated_as("class_scope_alias_later_friend", source, 4);
+}
+
 /// An operator declared after the expression that uses it is not a
 /// candidate, even through argument-dependent lookup in the operand's
 /// namespace: the built-in operator is used, as the C++ compilers do.
