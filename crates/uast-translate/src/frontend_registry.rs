@@ -19,7 +19,11 @@ impl FrontendRegistry {
     /// a caller's own frontend is added with [`FrontendRegistry::register`]
     /// and needs no change here.
     pub fn builtin() -> Self {
-        Self::default()
+        let mut registry = Self::default();
+        registry.register(Box::new(crate::CFrontend));
+        registry.register(Box::new(crate::CxxFrontend));
+        registry.register(Box::new(crate::AssemblyFrontend));
+        registry
     }
 
     /// Adds `frontend` to the registry.
@@ -124,6 +128,10 @@ mod tests {
         let (_, role) = registry.resolve(Path::new("README.md"), &context).unwrap();
         assert_eq!(role, FileRole::Ignored);
         assert!(registry.resolve(Path::new("main.rb"), &context).is_none());
-        assert!(FrontendRegistry::builtin().is_empty());
+        let builtin = FrontendRegistry::builtin();
+        assert_eq!(
+            builtin.languages(),
+            [LanguageId::C, LanguageId::Cpp, LanguageId::Assembly]
+        );
     }
 }

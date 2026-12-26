@@ -11,6 +11,7 @@
 //! writes to a terminal itself.
 
 mod build_loader_registry;
+pub mod c_units;
 mod copy_entry;
 mod disposition;
 mod emitted_file;
@@ -21,6 +22,7 @@ mod frontend;
 mod frontend_error;
 mod frontend_input;
 mod frontend_registry;
+pub mod frontends;
 mod language_id;
 mod linked_workspace;
 mod lowered_unit;
@@ -49,6 +51,7 @@ pub use frontend::Frontend;
 pub use frontend_error::FrontendError;
 pub use frontend_input::FrontendInput;
 pub use frontend_registry::FrontendRegistry;
+pub use frontends::{AssemblyFrontend, CFrontend, CxxFrontend};
 pub use language_id::LanguageId;
 pub use linked_workspace::LinkedWorkspace;
 pub use lowered_unit::LoweredUnit;

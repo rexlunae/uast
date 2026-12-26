@@ -19,7 +19,9 @@ impl BuildLoaderRegistry {
     /// them; a caller's own loader is added with
     /// [`BuildLoaderRegistry::register`] and needs no change here.
     pub fn builtin() -> Self {
-        Self::default()
+        let mut registry = Self::default();
+        registry.register(Box::new(uast_mozilla::MozillaLoader));
+        registry
     }
 
     /// Adds `loader` to the registry.
@@ -121,7 +123,10 @@ mod tests {
                 .loader_for(Path::new("/definitely/not/a/synthetic/root"))
                 .is_none()
         );
-        assert!(BuildLoaderRegistry::builtin().is_empty());
+        assert_eq!(
+            BuildLoaderRegistry::builtin().systems(),
+            [BuildSystem::Mozilla]
+        );
 
         std::fs::remove_dir_all(&root).unwrap();
     }

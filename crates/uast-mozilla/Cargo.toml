@@ -1,0 +1,20 @@
+[package]
+name = "uast-mozilla"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Mozilla (mach) builds read as a BuildLoader: mozinfo.json, backend.mk, global configured flags and dist_include manifests"
+keywords = ["mozilla", "firefox", "mach", "build-system", "build-graph"]
+categories = ["development-tools::build-utils", "parser-implementations"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uast-build.workspace = true
+uast-core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
