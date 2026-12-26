@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::process::Command;
-use uast_core::Span;
+use uast_core::{ByteOrder, Span};
 use uast_semantic::*;
 
 const I32: ValueType = ValueType::Fixed {
@@ -1433,4 +1433,384 @@ fn spec_0007_collections_closures_generics_atomics_channels_defer_round_trip() {
         text.contains("fn boxed_pass ( mut x : Boxed < i32 > )"),
         "{text}"
     );
+}
+
+#[test]
+fn module_thread_local_global_is_qualified_and_public() {
+    let mut global_meta = BTreeMap::new();
+    global_meta.insert(
+        "tl".to_string(),
+        GlobalMeta {
+            module: Some(ModuleId(0)),
+            visibility: Visibility::Public,
+            storage: StorageClass::ThreadLocal,
+            ..GlobalMeta::default()
+        },
+    );
+    let program = Program {
+        modules: vec![Module {
+            name: "m".into(),
+            parent: None,
+            visibility: Visibility::Public,
+            imports: vec![],
+        }],
+        globals: vec![Global {
+            name: "tl".into(),
+            value_type: I32,
+            value: i32_lit(9),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        global_meta,
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                Statement::Set {
+                    place: Place {
+                        root: "tl".into(),
+                        path: vec![],
+                    },
+                    value: i32_lit(2),
+                    span: Span::EMPTY,
+                },
+                ret(add(name("tl"), i32_lit(40))),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_module_tls",
+        &exported,
+        "assert_eq!(run(), 42);",
+    );
+    let text = normalized(&lib);
+    assert!(text.contains("pub mod m"), "{text}");
+    assert!(text.contains("pub static tl"), "{text}");
+    assert!(text.contains("crate :: m :: tl . with"), "{text}");
+    assert!(!text.contains("return tl . with"), "{text}");
+}
+
+#[test]
+fn declared_throws_handler_named_err_uses_spelled_identifier() {
+    let mut function_meta = BTreeMap::new();
+    function_meta.insert(
+        "catch_err".to_string(),
+        FunctionMeta {
+            effects: FunctionEffects {
+                throws: Some(I32),
+                ..FunctionEffects::default()
+            },
+            ..FunctionMeta::default()
+        },
+    );
+    let program = Program {
+        function_meta,
+        functions: vec![
+            Function {
+                name: "catch_err".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    Statement::TypedTry {
+                        body: vec![Statement::TypedRaise { value: i32_lit(7) }],
+                        handlers: vec![TypedHandler {
+                            exception_type: Some(I32),
+                            name: Some("Err".into()),
+                            body: vec![ret(name("Err"))],
+                        }],
+                        finally_body: vec![],
+                    },
+                    ret(i32_lit(0)),
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind("value", I32, call("catch_err", vec![])),
+                    ret(name("value")),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_handler_err",
+        &exported,
+        "assert_eq!(run().unwrap_or(1), 7);",
+    );
+    let text = normalized(&lib);
+    assert!(text.contains("let mut Err_ : i32"), "{text}");
+    assert!(text.contains("Some ( Err_ )"), "{text}");
+    assert!(!text.contains("let mut Err :"), "{text}");
+}
+
+#[test]
+fn generator_match_binding_is_not_rewritten_to_a_field() {
+    let generator_ty = ValueType::Aggregate(TypeId(0));
+    let mut function_meta = BTreeMap::new();
+    function_meta.insert(
+        "gen_first".to_string(),
+        FunctionMeta {
+            effects: FunctionEffects {
+                is_generator: true,
+                yield_type: Some(I32),
+                ..FunctionEffects::default()
+            },
+            ..FunctionMeta::default()
+        },
+    );
+    let program = Program {
+        types: vec![TypeDefinition::Generator {
+            yielded: I32,
+            returned: ValueType::Unit,
+        }],
+        function_meta,
+        functions: vec![
+            Function {
+                name: "gen_first".into(),
+                parameters: vec![Parameter::new("start", I32, Span::EMPTY)],
+                return_type: generator_ty,
+                body: vec![
+                    bind("out", I32, i32_lit(0)),
+                    Statement::Match {
+                        scrutinee: name("start"),
+                        arms: vec![MatchArm {
+                            pattern: Pattern::Binding("v".into()),
+                            guard: None,
+                            body: vec![assign("out", name("v"))],
+                        }],
+                    },
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Yield {
+                            value: Box::new(name("out")),
+                        }),
+                    },
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind("got", I32, i32_lit(0)),
+                    Statement::ForEach {
+                        name: "x".into(),
+                        iterable: call("gen_first", vec![i32_lit(5)]),
+                        body: vec![assign("got", name("x")), Statement::Break { label: None }],
+                        label: None,
+                    },
+                    ret(name("got")),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_generator_match",
+        &exported,
+        "assert_eq!(run(), 5);",
+    );
+    let text = normalized(&lib);
+    assert!(text.contains("self . out = v"), "{text}");
+    assert!(!text.contains("self . v"), "{text}");
+}
+
+#[test]
+fn volatile_big_endian_record_bails_for_store_and_load() {
+    let record_ty = ValueType::Aggregate(TypeId(0));
+    let record = || TypeDefinition::Record {
+        name: "Thing".into(),
+        fields: vec![Field {
+            name: "value".into(),
+            value_type: I32,
+        }],
+        overlapping: false,
+        span: Span::EMPTY,
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let store = Program {
+        types: vec![record()],
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                bind(
+                    "t",
+                    record_ty,
+                    e(ExpressionKind::Record {
+                        value_type: record_ty,
+                        fields: vec![("value".into(), i32_lit(7))],
+                    }),
+                ),
+                Statement::VolatileStore {
+                    address: e(ExpressionKind::Address(Place {
+                        root: "t".into(),
+                        path: vec![],
+                    })),
+                    value: name("t"),
+                    order: Some(ByteOrder::Big),
+                },
+                ret(i32_lit(0)),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    store.check().expect("volatile store program checks");
+    let err = uast_rustgen::compile_program(&store, &exported, None, "spec_0007_volatile_store")
+        .expect_err("big-endian volatile record store must bail");
+    assert!(
+        format!("{err}").to_lowercase().contains("big-endian"),
+        "{err}"
+    );
+
+    let load = Program {
+        types: vec![record()],
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                bind(
+                    "t",
+                    record_ty,
+                    e(ExpressionKind::Record {
+                        value_type: record_ty,
+                        fields: vec![],
+                    }),
+                ),
+                bind(
+                    "u",
+                    record_ty,
+                    e(ExpressionKind::VolatileLoad {
+                        value_type: record_ty,
+                        address: Box::new(e(ExpressionKind::Address(Place {
+                            root: "t".into(),
+                            path: vec![],
+                        }))),
+                        order: Some(ByteOrder::Big),
+                    }),
+                ),
+                Statement::Evaluate {
+                    value: e(ExpressionKind::Field {
+                        value: Box::new(name("u")),
+                        field: "value".into(),
+                    }),
+                },
+                ret(i32_lit(0)),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    load.check().expect("volatile load program checks");
+    let err = uast_rustgen::compile_program(&load, &exported, None, "spec_0007_volatile_load")
+        .expect_err("big-endian volatile record load must bail");
+    assert!(
+        format!("{err}").to_lowercase().contains("big-endian"),
+        "{err}"
+    );
+}
+
+#[test]
+fn type_meta_module_and_visibility_are_honored() {
+    let record_ty = ValueType::Aggregate(TypeId(0));
+    let mut type_meta = BTreeMap::new();
+    type_meta.insert(
+        TypeId(0),
+        TypeMeta {
+            module: Some(ModuleId(0)),
+            visibility: Visibility::Package,
+            ..TypeMeta::default()
+        },
+    );
+    type_meta.insert(
+        TypeId(1),
+        TypeMeta {
+            module: Some(ModuleId(0)),
+            visibility: Visibility::Public,
+            ..TypeMeta::default()
+        },
+    );
+    let program = Program {
+        modules: vec![Module {
+            name: "m".into(),
+            parent: None,
+            visibility: Visibility::Public,
+            imports: vec![],
+        }],
+        types: vec![
+            TypeDefinition::Record {
+                name: "Thing".into(),
+                fields: vec![Field {
+                    name: "value".into(),
+                    value_type: I32,
+                }],
+                overlapping: false,
+                span: Span::EMPTY,
+            },
+            TypeDefinition::Interface {
+                name: "Marker".into(),
+                methods: vec![],
+                span: Span::EMPTY,
+            },
+        ],
+        type_meta,
+        functions: vec![Function {
+            name: "run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                bind(
+                    "t",
+                    record_ty,
+                    e(ExpressionKind::Record {
+                        value_type: record_ty,
+                        fields: vec![("value".into(), i32_lit(7))],
+                    }),
+                ),
+                ret(e(ExpressionKind::Field {
+                    value: Box::new(name("t")),
+                    field: "value".into(),
+                })),
+            ],
+            span: Span::EMPTY,
+        }],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_type_module",
+        &exported,
+        "assert_eq!(run(), 7);",
+    );
+    let text = normalized(&lib);
+    let module = text.find("pub mod m").expect("module m emitted");
+    let record = text
+        .find("pub ( crate ) struct Thing")
+        .expect("record visibility emitted");
+    let interface = text
+        .find("pub trait Marker")
+        .expect("interface visibility emitted");
+    assert!(record > module, "{text}");
+    assert!(interface > module, "{text}");
+    assert!(!text.contains("pub struct Thing"), "{text}");
+    assert!(text.contains("crate :: m :: Thing"), "{text}");
 }

@@ -522,13 +522,20 @@ impl Lowerer<'_> {
         matches!(ty, ValueType::Aggregate(id) if self.with_members.contains(&id))
     }
 
+    /// Whether `name` is a field of the generator state machine being
+    /// lowered: a parameter or top-level binding whose scope is the
+    /// machine's field map, not one bound inside a construct's own scope.
+    pub(crate) fn generator_field(&self, name: &str) -> bool {
+        self.generator_mode && self.scopes.iter().rposition(|s| s.contains_key(name)) == Some(0)
+    }
+
     /// A local variable by its name: `self` for the receiver of the
-    /// method being written.
+    /// method being written, and `self.<name>` for a generator's field.
     pub(crate) fn local(&self, name: &str) -> Result<S> {
         if self.receiver.as_deref() == Some(name) {
             return Ok(S::leaf("self", "self"));
         }
-        if self.generator_mode && self.scopes.iter().any(|s| s.contains_key(name)) {
+        if self.generator_field(name) {
             return Ok(S::node(
                 "field_expression",
                 vec![
@@ -559,13 +566,10 @@ impl Lowerer<'_> {
         let of = self.names.types[member.of.0 as usize]
             .as_deref()
             .context("a member's record has a name")?;
-        Ok(Some(S::node(
-            "scoped_identifier",
-            vec![
-                S::leaf("identifier", of).at("path"),
-                tok("::"),
-                S::leaf("identifier", self.names.identifier(&member.name)?).at("name"),
-            ],
+        Ok(Some(self.type_member_path(
+            member.of,
+            of,
+            &self.names.identifier(&member.name)?,
         )))
     }
 

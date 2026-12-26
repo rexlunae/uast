@@ -818,7 +818,7 @@ impl<'a> Lowerer<'a> {
                     .last_mut()
                     .context("scope")?
                     .insert(name.clone(), ty);
-                if self.generator_mode {
+                if self.generator_field(name) {
                     let value = self.expression(value)?;
                     let target = self.local(name)?;
                     return Ok(statement(S::node(
@@ -1306,10 +1306,7 @@ impl<'a> Lowerer<'a> {
                 {
                     method(self.local(n)?, "clone", vec![])
                 }
-                None if self.generator_mode
-                    && self.scopes.iter().any(|s| s.contains_key(n))
-                    && !is_copy_type(self.type_of(e)?) =>
-                {
+                None if self.generator_field(n) && !is_copy_type(self.type_of(e)?) => {
                     method(self.local(n)?, "clone", vec![])
                 }
                 None => self.local(n)?,
@@ -1792,9 +1789,9 @@ impl<'a> Lowerer<'a> {
                     .context("enum name")?;
                 let vname = self.names.identifier(variant)?;
                 if fields.is_empty() {
-                    scoped(&[&enum_name, &vname])
+                    self.type_member_path(id, &enum_name, &vname)
                 } else {
-                    let path = scoped_type(&[&enum_name, &vname]);
+                    let path = self.type_member_type_path(id, &enum_name, &vname);
                     let mut body = vec![tok("{")];
                     for (i, (fname, fexpr)) in fields.iter().enumerate() {
                         if i > 0 {
@@ -2734,7 +2731,7 @@ impl<'a> Lowerer<'a> {
                     .clone()
                     .context("enum name")?;
                 let vname = self.names.identifier(variant)?;
-                let path = scoped(&[&enum_name, &vname]);
+                let path = self.type_member_path(id, &enum_name, &vname);
                 let vfields = match self.definition(id)? {
                     TypeDefinition::Enum { variants, .. } => variants
                         .iter()
@@ -2746,7 +2743,7 @@ impl<'a> Lowerer<'a> {
                 if bindings.is_empty() && vfields.is_empty() {
                     path
                 } else {
-                    let path = scoped_type(&[&enum_name, &vname]);
+                    let path = self.type_member_type_path(id, &enum_name, &vname);
                     let mut parts = vec![path.at("type"), tok("{")];
                     for (i, (fname, subpat)) in bindings.iter().enumerate() {
                         if i > 0 {
@@ -3191,7 +3188,12 @@ impl<'a> Lowerer<'a> {
                 };
                 let mut handler_stmts = vec![];
                 if let Some(name) = &handler.name {
-                    handler_stmts.push(let_decl_typed(name, Some(self.ty(declared)?), ident(&err)));
+                    let rust = self.names.identifier(name)?;
+                    handler_stmts.push(let_decl_typed(
+                        &rust,
+                        Some(self.ty(declared)?),
+                        ident(&err),
+                    ));
                 }
                 self.scopes.push(HashMap::new());
                 if let (Some(name), Some(ex_ty)) = (&handler.name, handler.exception_type) {
@@ -3313,8 +3315,9 @@ impl<'a> Lowerer<'a> {
                         .last_mut()
                         .context("scope")?
                         .insert(binding.clone(), element);
+                    let rust = self.names.identifier(binding)?;
                     body.push(let_decl_typed(
-                        binding,
+                        &rust,
                         Some(self.ty(element)?),
                         method(ident(&temp), "unwrap", vec![]),
                     ));
@@ -3405,6 +3408,19 @@ impl<'a> Lowerer<'a> {
                 ))))
             }
             _ => {
+                if matches!(ord, ByteOrder::Big) {
+                    match ty {
+                        ValueType::Vector { .. } => {
+                            bail!("a vector stored in big-endian order has no Rust form here")
+                        }
+                        ValueType::Aggregate(_) => {
+                            bail!(
+                                "a record or array stored in big-endian order has no Rust form here"
+                            )
+                        }
+                        _ => {}
+                    }
+                }
                 let target = super::aggregates::cast_pointer(address, self.ty(ty)?);
                 Ok(statement(unsafe_block(call(
                     scoped(&["std", "ptr", "write_volatile"]),
@@ -3467,6 +3483,19 @@ impl<'a> Lowerer<'a> {
                 Ok(call(scoped(&["f64", "from_bits"]), vec![ordered]))
             }
             _ => {
+                if matches!(ord, ByteOrder::Big) {
+                    match ty {
+                        ValueType::Vector { .. } => {
+                            bail!("a vector loaded in big-endian order has no Rust form here")
+                        }
+                        ValueType::Aggregate(_) => {
+                            bail!(
+                                "a record or array loaded in big-endian order has no Rust form here"
+                            )
+                        }
+                        _ => {}
+                    }
+                }
                 let target = super::aggregates::cast_pointer(address, self.ty(ty)?);
                 Ok(unsafe_block(call(
                     scoped(&["std", "ptr", "read_volatile"]),

@@ -751,8 +751,12 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
     if let Some(exception_enum) = exception_enum_item(&lowerer)? {
         items.push(exception_enum);
     }
-    items.extend(lowerer.type_items(&mut members)?);
-    items.extend(lowerer.interface_items()?);
+    for (module, item) in lowerer.type_items(&mut members)? {
+        by_module.entry(module).or_default().push(item);
+    }
+    for (module, item) in lowerer.interface_items()? {
+        by_module.entry(module).or_default().push(item);
+    }
     for (module, item) in lowerer.global_items()? {
         by_module.entry(module).or_default().push(item);
     }

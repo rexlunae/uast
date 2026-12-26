@@ -200,12 +200,14 @@ impl Lowerer<'_> {
     /// The Rust type a reference to type `id` has.
     pub(crate) fn reference_type(&self, id: TypeId) -> Result<S> {
         Ok(match self.definition(id)? {
-            TypeDefinition::Object { .. } => shared(S::leaf(
-                "type_identifier",
-                self.names.types[id.0 as usize]
-                    .clone()
-                    .context("an object without a name")?,
-            )),
+            TypeDefinition::Object { .. } => shared(
+                self.type_reference(
+                    id,
+                    &self.names.types[id.0 as usize]
+                        .clone()
+                        .context("an object without a name")?,
+                ),
+            ),
             TypeDefinition::List { element } => {
                 // Rust has no unnamed type for a list that holds lists of
                 // its own type; one through an object is named by the object.
@@ -403,15 +405,16 @@ impl Lowerer<'_> {
             ));
         }
         body.push(tok("}"));
-        Ok(Some(S::node(
-            "struct_item",
-            vec![
-                S::node("visibility_modifier", vec![tok("pub")]),
-                tok("struct"),
-                S::leaf("type_identifier", name).at("name"),
-                S::node("field_declaration_list", body).at("body"),
-            ],
-        )))
+        let mut children = vec![];
+        if let Some(visibility) = self.type_visibility(TypeId(index as u32))? {
+            children.push(visibility);
+        }
+        children.extend([
+            tok("struct"),
+            S::leaf("type_identifier", name).at("name"),
+            S::node("field_declaration_list", body).at("body"),
+        ]);
+        Ok(Some(S::node("struct_item", children)))
     }
 
     /// The element type of a list reference.
@@ -510,7 +513,7 @@ impl Lowerer<'_> {
                 share(S::node(
                     "struct_expression",
                     vec![
-                        S::leaf("type_identifier", name).at("name"),
+                        self.type_reference(*id, &name).at("name"),
                         S::node("field_initializer_list", body).at("body"),
                     ],
                 ))

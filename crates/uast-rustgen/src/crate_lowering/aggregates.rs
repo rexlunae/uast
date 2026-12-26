@@ -443,7 +443,7 @@ impl Lowerer<'_> {
                 let name = self.names.types[id.0 as usize]
                     .clone()
                     .context("a record without a name")?;
-                S::leaf("type_identifier", name)
+                self.type_reference(id, &name)
             }
             TypeDefinition::Array { element, length } => S::node(
                 "array_type",
@@ -478,7 +478,7 @@ impl Lowerer<'_> {
                 let name = self.names.types[id.0 as usize]
                     .clone()
                     .context("an enum without a name")?;
-                S::leaf("type_identifier", name)
+                self.type_reference(id, &name)
             }
             TypeDefinition::Optional { value } => S::node(
                 "generic_type",
@@ -779,11 +779,15 @@ impl Lowerer<'_> {
 
     /// The items for the records: `#[repr(C)] #[derive(Clone, Copy)] struct`s,
     /// or `union`s for overlapping ones.
-    pub(crate) fn type_items(&self, members: &mut HashMap<usize, Vec<S>>) -> Result<Vec<S>> {
+    pub(crate) fn type_items(
+        &self,
+        members: &mut HashMap<usize, Vec<S>>,
+    ) -> Result<Vec<(Option<usize>, S)>> {
         let mut items = vec![];
         for (index, definition) in self.program.types.iter().enumerate() {
+            let module = self.type_module(TypeId(index as u32));
             if let Some(item) = self.object_item(index)? {
-                items.push(item);
+                items.push((module, item));
                 continue;
             }
             if let TypeDefinition::Enum {
@@ -853,9 +857,12 @@ impl Lowerer<'_> {
                 }
                 body.push(tok("}"));
                 if let Some(repr) = repr_name {
-                    items.push(attribute_item("repr", &[repr.as_str()]));
+                    items.push((module, attribute_item("repr", &[repr.as_str()])));
                 }
-                items.push(attribute_item("derive", &["Clone", "Debug", "PartialEq"]));
+                items.push((
+                    module,
+                    attribute_item("derive", &["Clone", "Debug", "PartialEq"]),
+                ));
                 let mut enum_children = vec![];
                 if let Some(visibility) = self.type_visibility(TypeId(index as u32))? {
                     enum_children.push(visibility);
@@ -866,9 +873,9 @@ impl Lowerer<'_> {
                     enum_children.push(params);
                 }
                 enum_children.push(S::node("enum_variant_list", body).at("body"));
-                items.push(S::node("enum_item", enum_children));
+                items.push((module, S::node("enum_item", enum_children)));
                 if let Some(members) = members.remove(&index) {
-                    items.push(self.impl_item(index, members)?);
+                    items.push((module, self.impl_item(index, members)?));
                 }
                 continue;
             }
@@ -905,15 +912,17 @@ impl Lowerer<'_> {
                 .map(|m| m.record_layout)
                 .unwrap_or_default()
             {
-                uast_semantic::RecordLayout::C => items.push(attribute_item("repr", &["C"])),
+                uast_semantic::RecordLayout::C => {
+                    items.push((module, attribute_item("repr", &["C"])));
+                }
                 uast_semantic::RecordLayout::Packed(n) => {
-                    items.push(repr_with_arg("packed", n.max(1)));
+                    items.push((module, repr_with_arg("packed", n.max(1))));
                 }
                 uast_semantic::RecordLayout::Aligned(n) => {
-                    items.push(repr_with_arg("align", n.max(1)));
+                    items.push((module, repr_with_arg("align", n.max(1))));
                 }
                 uast_semantic::RecordLayout::Transparent => {
-                    items.push(attribute_item("repr", &["transparent"]));
+                    items.push((module, attribute_item("repr", &["transparent"])));
                 }
             }
             // A record that holds an owner has one holder, as the owner
@@ -922,7 +931,7 @@ impl Lowerer<'_> {
                 .owners
                 .holds_owner(ValueType::Aggregate(TypeId(index as u32)))
             {
-                items.push(attribute_item("derive", &["Clone", "Copy"]));
+                items.push((module, attribute_item("derive", &["Clone", "Copy"])));
             }
             let keyword = if *overlapping { "union" } else { "struct" };
             let mut record_children = vec![];
@@ -935,12 +944,12 @@ impl Lowerer<'_> {
                 record_children.push(params);
             }
             record_children.push(S::node("field_declaration_list", body).at("body"));
-            items.push(S::node(&format!("{keyword}_item"), record_children));
+            items.push((module, S::node(&format!("{keyword}_item"), record_children)));
             if let Some(members) = members.remove(&index) {
-                items.push(self.impl_item(index, members)?);
+                items.push((module, self.impl_item(index, members)?));
             }
             if let Some(finalizer) = self.owners.finalizer(TypeId(index as u32)) {
-                items.push(self.drop_item(index, finalizer)?);
+                items.push((module, self.drop_item(index, finalizer)?));
             }
         }
         Ok(items)
@@ -960,7 +969,7 @@ impl Lowerer<'_> {
                 _ => self.expression(&g.value)?,
             };
             let item = if self.tls_globals.contains(&g.name) {
-                self.thread_local_item(rust, g.value_type, value)?
+                self.thread_local_item(rust, g.value_type, value, visibility)?
             } else if self.runtime_globals.contains(&g.name) {
                 self.runtime_global_item(&g.name, rust, g.value_type, value, visibility)?
             } else {
@@ -1059,7 +1068,13 @@ impl Lowerer<'_> {
     }
 
     /// `thread_local! { static NAME: RefCell<T> = RefCell::new(value); }`.
-    fn thread_local_item(&self, rust: &str, ty: ValueType, value: S) -> Result<S> {
+    fn thread_local_item(
+        &self,
+        rust: &str,
+        ty: ValueType,
+        value: S,
+        visibility: Option<S>,
+    ) -> Result<S> {
         let cell_ty = S::node(
             "generic_type",
             vec![
@@ -1069,7 +1084,11 @@ impl Lowerer<'_> {
             ],
         );
         let initializer = call(scoped(&["std", "cell", "RefCell", "new"]), vec![value]);
-        let mut flat = vec![tok("static"), S::leaf("identifier", rust), tok(":")];
+        let mut flat = vec![];
+        if let Some(visibility) = visibility {
+            flatten_token_tree(&visibility, &mut flat);
+        }
+        flat.extend([tok("static"), S::leaf("identifier", rust), tok(":")]);
         flatten_token_tree(&cell_ty, &mut flat);
         flat.push(tok("="));
         flatten_token_tree(&initializer, &mut flat);
@@ -1113,7 +1132,11 @@ impl Lowerer<'_> {
                     read.at("body"),
                 ],
             );
-            return Ok(method(S::leaf("identifier", rust), "with", vec![closure]));
+            return Ok(method(
+                self.global_reference(name, &rust),
+                "with",
+                vec![closure],
+            ));
         }
         if self.runtime_globals.contains(name) {
             let path = self.global_reference(name, &rust);
@@ -1164,7 +1187,7 @@ impl Lowerer<'_> {
                 ],
             );
             return Ok(statement(method(
-                S::leaf("identifier", rust.to_string()),
+                self.global_reference(name, rust),
                 "with",
                 vec![closure],
             )));

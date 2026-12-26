@@ -54,7 +54,7 @@ impl Lowerer<'_> {
             .context("an interface without a name")?;
         Ok(S::node(
             "dynamic_type",
-            vec![tok("dyn"), S::leaf("type_identifier", name).at("trait")],
+            vec![tok("dyn"), self.type_reference(id, &name).at("trait")],
         ))
     }
 
@@ -93,7 +93,7 @@ impl Lowerer<'_> {
     /// `trait I { fn name(&self, ..) -> R; }` for each interface, and
     /// `impl I for T { fn name(&self, ..) -> R { T::f(self, ..) } }` for
     /// each record that implements one.
-    pub(crate) fn interface_items(&self) -> Result<Vec<S>> {
+    pub(crate) fn interface_items(&self) -> Result<Vec<(Option<usize>, S)>> {
         let mut items = vec![];
         // The implementations of each interface, read once for all.
         let mut implemented: HashMap<TypeId, Vec<&uast_semantic::Implementation>> = HashMap::new();
@@ -107,6 +107,8 @@ impl Lowerer<'_> {
             let TypeDefinition::Interface { methods, .. } = definition else {
                 continue;
             };
+            let interface = TypeId(index as u32);
+            let interface_module = self.type_module(interface);
             let name = self.names.types[index]
                 .clone()
                 .context("an interface without a name")?;
@@ -136,18 +138,20 @@ impl Lowerer<'_> {
                 body.push(S::node("function_signature_item", signature));
             }
             body.push(tok("}"));
-            items.push(S::node(
-                "trait_item",
-                vec![
-                    S::node("visibility_modifier", vec![tok("pub")]),
-                    tok("trait"),
-                    S::leaf("type_identifier", name.clone()).at("name"),
-                    S::node("declaration_list", body).at("body"),
-                ],
-            ));
+            let mut trait_children = vec![];
+            if let Some(visibility) = self.type_visibility(interface)? {
+                trait_children.push(visibility);
+            }
+            trait_children.extend([
+                tok("trait"),
+                S::leaf("type_identifier", name.clone()).at("name"),
+                S::node("declaration_list", body).at("body"),
+            ]);
+            items.push((interface_module, S::node("trait_item", trait_children)));
             let of = implemented.get(&TypeId(index as u32));
             for implementation in of.into_iter().flatten() {
-                let of = self.names.types[implementation.of.0 as usize]
+                let record = implementation.of;
+                let of = self.names.types[record.0 as usize]
                     .clone()
                     .context("a record that implements an interface has a name")?;
                 let mut body = vec![tok("{")];
@@ -194,15 +198,18 @@ impl Lowerer<'_> {
                     body.push(S::node("function_item", item));
                 }
                 body.push(tok("}"));
-                items.push(S::node(
-                    "impl_item",
-                    vec![
-                        tok("impl"),
-                        S::leaf("type_identifier", name.clone()).at("trait"),
-                        tok("for"),
-                        S::leaf("type_identifier", of).at("type"),
-                        S::node("declaration_list", body).at("body"),
-                    ],
+                items.push((
+                    self.type_module(record),
+                    S::node(
+                        "impl_item",
+                        vec![
+                            tok("impl"),
+                            self.type_reference(interface, &name).at("trait"),
+                            tok("for"),
+                            S::leaf("type_identifier", of).at("type"),
+                            S::node("declaration_list", body).at("body"),
+                        ],
+                    ),
                 ));
             }
         }
@@ -269,7 +276,7 @@ impl Lowerer<'_> {
             let of = self.names.types[interface.0 as usize]
                 .as_deref()
                 .context("an interface without a name")?;
-            let path = scoped(&[of, &name]);
+            let path = self.type_member_path(interface, of, &name);
             if let Some((lets, passed)) = self.lent_last(&called.function, &path, arguments)? {
                 return Ok(block(
                     lets.into_iter().chain([call(path, passed)]).collect(),

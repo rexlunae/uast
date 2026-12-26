@@ -109,12 +109,89 @@ impl Lowerer<'_> {
         ))
     }
 
+    pub(crate) fn type_module(&self, tid: TypeId) -> Option<usize> {
+        self.program
+            .type_meta
+            .get(&tid)
+            .and_then(|meta| meta.module)
+            .map(|id| id.0 as usize)
+    }
+
+    /// `crate::m::Name` as a type, or `Name` when the type is at the crate root.
+    pub(crate) fn type_reference(&self, tid: TypeId, rust_name: &str) -> S {
+        let Some(module) = self.type_module(tid) else {
+            return S::leaf("type_identifier", rust_name.to_string());
+        };
+        let Some(path) = self.module_paths.get(module) else {
+            return S::leaf("type_identifier", rust_name.to_string());
+        };
+        if path.is_empty() {
+            return S::leaf("type_identifier", rust_name.to_string());
+        }
+        let mut node = S::leaf("crate", "crate");
+        for segment in path.iter().map(String::as_str) {
+            node = S::node(
+                "scoped_identifier",
+                vec![
+                    node.at("path"),
+                    tok("::"),
+                    S::leaf("identifier", segment).at("name"),
+                ],
+            );
+        }
+        S::node(
+            "scoped_type_identifier",
+            vec![
+                node.at("path"),
+                tok("::"),
+                S::leaf("type_identifier", rust_name.to_string()).at("name"),
+            ],
+        )
+    }
+
+    /// `crate::m::Name` as an expression or pattern path, or `Name` at the root.
+    pub(crate) fn type_expression_path(&self, tid: TypeId, rust_name: &str) -> S {
+        match self.type_module(tid) {
+            Some(module) => self.module_qualified(module, rust_name),
+            None => S::leaf("identifier", rust_name.to_string()),
+        }
+    }
+
+    /// `crate::m::Type::tail` as an expression or pattern path.
+    pub(crate) fn type_member_path(&self, tid: TypeId, rust_name: &str, tail: &str) -> S {
+        let base = self.type_expression_path(tid, rust_name);
+        S::node(
+            "scoped_identifier",
+            vec![
+                base.at("path"),
+                tok("::"),
+                S::leaf("identifier", tail.to_string()).at("name"),
+            ],
+        )
+    }
+
+    /// `crate::m::Type::tail` as a type path (an enum variant in a struct expression).
+    pub(crate) fn type_member_type_path(&self, tid: TypeId, rust_name: &str, tail: &str) -> S {
+        let base = self.type_expression_path(tid, rust_name);
+        S::node(
+            "scoped_type_identifier",
+            vec![
+                base.at("path"),
+                tok("::"),
+                S::leaf("type_identifier", tail.to_string()).at("name"),
+            ],
+        )
+    }
+
     pub(crate) fn type_visibility(&self, tid: TypeId) -> Result<Option<S>> {
         let Some(meta) = self.program.type_meta.get(&tid) else {
             // Preserve the historical public items for types without metadata.
             return Ok(Some(public_visibility()));
         };
-        Ok(visibility_modifier(meta.visibility, false))
+        Ok(visibility_modifier(
+            meta.visibility,
+            self.type_module(tid).is_some(),
+        ))
     }
 
     pub(crate) fn function_visibility(&self, f: &Function, public: bool) -> Result<Option<S>> {
