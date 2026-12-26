@@ -804,7 +804,11 @@ impl Body<'_, '_> {
         // are destroyed on this path too, and stay that expression's to
         // destroy where it goes on.
         self.end_temporaries(mark, out)?;
-        self.leave_temporaries(out)?;
+        if self.order_active.is_empty() {
+            self.leave_temporaries(out)?;
+        } else {
+            self.defer_leave_temporaries(out);
+        }
         self.leave_scopes(0, out)?;
         match self.destructor_exit.clone() {
             Some(exit) => out.push(leave(&exit)),

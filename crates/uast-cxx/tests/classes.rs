@@ -3892,3 +3892,52 @@ fn a_user_declared_compound_assignment_keeps_its_operand_order() {
         57,
     );
 }
+
+/// A built-in class compound assignment whose right operand returns from an
+/// enclosing statement expression: the right side runs first, so the left
+/// temporary is never constructed and is not destroyed on that path.
+#[test]
+fn a_builtin_compound_assignment_right_return_destroys_no_left_temporary() {
+    evaluated_as(
+        "builtin_compound_assignment_right_return",
+        "struct T {\n\
+           int v;\n\
+           T(int x) : v(x) {}\n\
+           operator int&() { return v; }\n\
+           ~T() {}\n\
+         };\n\
+         T& pick(T&& t) { return t; }\n\
+         int main() {\n\
+           pick(T(3)) += ({ return 5; 1; });\n\
+           return 0;\n\
+         }\n",
+        5,
+    );
+}
+
+/// A built-in class compound assignment whose left operand returns from an
+/// enclosing statement expression: the right side ran first, so the
+/// temporary it constructed is destroyed on the way out.
+#[test]
+fn a_builtin_compound_assignment_left_return_destroys_the_right_temporary() {
+    evaluated_as(
+        "builtin_compound_assignment_left_return",
+        "static int destroyed = 0;\n\
+         struct T {\n\
+           int v;\n\
+           T(int x) : v(x) {}\n\
+           operator int&() { return v; }\n\
+           ~T() { destroyed += v; }\n\
+         };\n\
+         int taker(T t) { return t.v; }\n\
+         T& pick(T&& t) { return t; }\n\
+         int f() {\n\
+           pick(({ return 4; 0; })) += taker(T(3));\n\
+           return 0;\n\
+         }\n\
+         int main() {\n\
+           return f() + destroyed * 10;\n\
+         }\n",
+        34,
+    );
+}

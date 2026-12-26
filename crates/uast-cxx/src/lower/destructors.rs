@@ -7,7 +7,7 @@ use uast_semantic::{BinaryOp, Expression, ExpressionKind as K, Statement};
 
 use super::body::{Result, THIS};
 use super::conversions::{binary, constant, name, offset_integer};
-use super::{Body, Cleanup, LowerError, PendingKind, Scope};
+use super::{Body, Cleanup, DeferredReturn, LowerError, OrderFrame, OrderSide, PendingKind, Scope};
 use crate::sema::{EntityId, EntityKind, FunctionKind, Type, TypeId};
 
 impl Body<'_, '_> {
@@ -309,6 +309,125 @@ impl Body<'_, '_> {
         let made: Vec<Cleanup> = self.temporaries.drain(mark..).collect();
         for c in made.into_iter().rev() {
             self.destroy_cleanup(c, out)?;
+        }
+        Ok(())
+    }
+
+    /// Starts reading an assignment's operands, whose built-in path may
+    /// run the right one before the left.
+    pub(crate) fn begin_order_frame(&mut self) -> usize {
+        let barrier = self.temporaries.len();
+        let frame = self.order_frames.len();
+        self.order_frames.push(OrderFrame {
+            barrier,
+            left_len: 0,
+            side: OrderSide::Left,
+        });
+        self.order_active.push(frame);
+        frame
+    }
+
+    /// The left operand is read: the next one is the right, and a return
+    /// in either remembers which side of the frame it was in.
+    pub(crate) fn finish_order_left(&mut self, frame: usize) {
+        let barrier = self.order_frames[frame].barrier;
+        self.order_frames[frame].left_len = self.temporaries.len() - barrier;
+        self.order_frames[frame].side = OrderSide::Right;
+    }
+
+    /// The assignment's operands are read: its frame is no longer active.
+    pub(crate) fn pop_order_frame(&mut self, frame: usize) {
+        debug_assert_eq!(self.order_active.last().copied(), Some(frame));
+        self.order_active.pop();
+    }
+
+    /// The frame's temporaries are in their execution order: the right
+    /// operand's, when `right` is given, come before the left's, so a
+    /// return on either side destroys those that were made before it.
+    pub(crate) fn apply_order_frame(&mut self, frame: usize, right: Option<Vec<Cleanup>>) {
+        let barrier = self.order_frames[frame].barrier;
+        let left_len = self.order_frames[frame].left_len;
+        for site in self.deferred_returns.values_mut() {
+            let Some(i) = site.frames.iter().position(|(f, _)| *f == frame) else {
+                continue;
+            };
+            let (_, side) = site.frames.remove(i);
+            let Some(right) = &right else {
+                continue;
+            };
+            match side {
+                OrderSide::Left => {
+                    site.pending.splice(barrier..barrier, right.iter().cloned());
+                }
+                OrderSide::Right => {
+                    site.pending.drain(barrier..barrier + left_len);
+                }
+            }
+        }
+    }
+
+    /// Ends an assignment frame whose operands keep their lowering order.
+    pub(crate) fn finish_order_frame(&mut self, frame: usize) {
+        self.pop_order_frame(frame);
+        self.apply_order_frame(frame, None);
+    }
+
+    /// A return whose enclosing temporaries' cleanup waits for the active
+    /// assignments to know their execution order.
+    pub(crate) fn defer_leave_temporaries(&mut self, out: &mut Vec<Statement>) {
+        let id = self.deferred_count;
+        self.deferred_count += 1;
+        let marker = format!("\u{1}deferred-return-{id}");
+        let frames = self
+            .order_active
+            .iter()
+            .map(|frame| (*frame, self.order_frames[*frame].side))
+            .collect();
+        let site = DeferredReturn {
+            pending: self.temporaries.clone(),
+            frames,
+        };
+        self.deferred_returns.insert(marker.clone(), site);
+        out.push(Statement::Label { name: marker });
+    }
+
+    /// Destroys the temporaries of every deferred return in `statements`,
+    /// replacing its marker label.
+    pub(crate) fn resolve_deferred_in(&mut self, statements: &mut Vec<Statement>) -> Result<()> {
+        let mut i = 0;
+        while i < statements.len() {
+            let marker = match &statements[i] {
+                Statement::Label { name } if self.deferred_returns.contains_key(name) => {
+                    Some(name.clone())
+                }
+                _ => None,
+            };
+            if let Some(marker) = marker {
+                let site = self
+                    .deferred_returns
+                    .remove(&marker)
+                    .expect("a deferred return");
+                let mut replacement = vec![];
+                for c in site.pending.into_iter().rev() {
+                    self.destroy_cleanup(c, &mut replacement)?;
+                }
+                statements.splice(i..=i, replacement);
+                continue;
+            }
+            match &mut statements[i] {
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    self.resolve_deferred_in(then_body)?;
+                    self.resolve_deferred_in(else_body)?;
+                }
+                Statement::While { body, .. } => self.resolve_deferred_in(body)?,
+                Statement::ForEach { body, .. } => self.resolve_deferred_in(body)?,
+                _ => {}
+            }
+            i += 1;
         }
         Ok(())
     }

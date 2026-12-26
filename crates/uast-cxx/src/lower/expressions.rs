@@ -44,12 +44,19 @@ impl Body<'_, '_> {
         // built-in assignment first.
         let mut left_out = vec![];
         let left_mark = self.temporaries.len();
+        let frame = self.begin_order_frame();
         let left = self.binary(1, &mut left_out)?;
-        let left_end = self.temporaries.len();
+        self.finish_order_left(frame);
         let op = AssignOperator::from_token(self.peek()).filter(|_| !self.at("?"));
         let class_operand = self.is_class_operand(&left);
         let scalar = op.is_some() && !class_operand;
         let class_assign = op.is_some() && class_operand;
+        if !class_assign {
+            self.finish_order_frame(frame);
+            if self.order_active.is_empty() {
+                self.resolve_deferred_in(&mut left_out)?;
+            }
+        }
         // The left side's temporaries, kept apart with its statements:
         // made after the right side's, they end before them.
         let mut left_temporaries = vec![];
@@ -72,6 +79,10 @@ impl Body<'_, '_> {
                 // operator's parameter says how it initializes it
                 // (`operator=(int)`, an initializer list, or the class's
                 // own copy or move from an object the list makes).
+                self.finish_order_frame(frame);
+                if self.order_active.is_empty() {
+                    self.resolve_deferred_in(&mut left_out)?;
+                }
                 out.append(&mut left_out);
                 if op != AssignOperator::Assign {
                     return Err(self.unsupported(op_at, "a compound assignment of a braced list"));
@@ -104,6 +115,12 @@ impl Body<'_, '_> {
                 &mut call_out,
             )? {
                 // A user-declared operator keeps the left-to-right order.
+                self.finish_order_frame(frame);
+                if self.order_active.is_empty() {
+                    self.resolve_deferred_in(&mut left_out)?;
+                    self.resolve_deferred_in(&mut right_out)?;
+                    self.resolve_deferred_in(&mut call_out)?;
+                }
                 out.append(&mut left_out);
                 out.append(&mut right_out);
                 out.append(&mut call_out);
@@ -122,9 +139,14 @@ impl Body<'_, '_> {
                     ),
                 ));
             };
-            let left_temporaries: Vec<_> = self.temporaries.drain(left_mark..left_end).collect();
-            out.append(&mut right_out);
-            let Some(right) = self.converted_operand(right, op_at, out)? else {
+            let barrier = self.order_frames[frame].barrier;
+            let left_len = self.order_frames[frame].left_len;
+            let mut tail = self.temporaries.split_off(barrier);
+            let right_temporaries = tail.split_off(left_len);
+            self.temporaries.extend(right_temporaries);
+            self.pop_order_frame(frame);
+            let mut right_side = std::mem::take(&mut right_out);
+            let Some(right) = self.converted_operand(right, op_at, &mut right_side)? else {
                 return Err(LowerError::at(
                     op_at,
                     format!(
@@ -134,8 +156,21 @@ impl Body<'_, '_> {
                 ));
             };
             let (right, right_type) = self.value(right, op_at)?;
-            let right = self.freeze(Operand::Value(right, right_type), out, out.len())?;
-            self.temporaries.extend(left_temporaries);
+            let right_mark = right_side.len();
+            let right = self.freeze(
+                Operand::Value(right, right_type),
+                &mut right_side,
+                right_mark,
+            )?;
+            let right_all = self.temporaries[barrier..].to_vec();
+            self.apply_order_frame(frame, Some(right_all));
+            self.temporaries.extend(tail);
+            if self.order_active.is_empty() {
+                self.resolve_deferred_in(&mut right_side)?;
+                self.resolve_deferred_in(&mut left_out)?;
+                self.resolve_deferred_in(&mut call_out)?;
+            }
+            out.append(&mut right_side);
             out.append(&mut left_out);
             let Some(left) = self.converted_operand(left, op_at, out)? else {
                 return Err(LowerError::at(
