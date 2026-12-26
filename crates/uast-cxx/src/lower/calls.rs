@@ -844,7 +844,11 @@ impl Body<'_, '_> {
         }
         // A built-in operator, on a class object converted to the one
         // type its conversion functions give.
-        if let Some(op) = function.binary().filter(|b| b.is_arithmetic())
+        let assignment = function.assignment();
+        if let Some(op) = function
+            .binary()
+            .filter(|b| b.is_arithmetic())
+            .or_else(|| assignment.and_then(|a| a.binary()))
             && operands.len() == 2
         {
             let mut converted = vec![];
@@ -872,7 +876,19 @@ impl Body<'_, '_> {
             if converted.len() == 2 {
                 let right = converted.pop().expect("two operands");
                 let left = converted.pop().expect("two operands");
-                return self.arithmetic(op, left, right, at, out);
+                if assignment.is_some() {
+                    if let Operand::Object(place, ty, Category::LValue) = left {
+                        let bare = self.bare(ty);
+                        let current = self.load(&place, ty, at)?;
+                        let combined =
+                            self.arithmetic(op, Operand::Value(current, bare), right, at, out)?;
+                        let value = self.value_as(combined, ty, at, out)?;
+                        self.store(&place, ty, value, at, out)?;
+                        return Ok(Operand::Object(place, ty, Category::LValue));
+                    }
+                } else {
+                    return self.arithmetic(op, left, right, at, out);
+                }
             }
         }
         Err(LowerError::at(

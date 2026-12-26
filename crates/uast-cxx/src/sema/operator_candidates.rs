@@ -176,16 +176,9 @@ impl Sema {
                 self.pointer_comparison_candidates(args, bool_ty, out);
             }
             B::LogicalAnd | B::LogicalOr => {
-                let types = promoted_arithmetic(self, false);
-                for &l in &types {
-                    for &r in &types {
-                        out.push((l, r, bool_ty));
-                    }
-                }
+                // [over.built]: only `bool operator&&(bool, bool)` and
+                // `bool operator||(bool, bool)`.
                 out.push((bool_ty, bool_ty, bool_ty));
-                for p in observed_pointers(self, args) {
-                    out.push((p, p, bool_ty));
-                }
             }
             B::ThreeWay | B::PtrMemDot | B::PtrMemArrow => {}
         }

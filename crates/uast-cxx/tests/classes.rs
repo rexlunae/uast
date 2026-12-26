@@ -3690,3 +3690,50 @@ fn a_named_initializer_list_keeps_scalars_and_refuses_static_ones() {
         );
     }
 }
+
+/// [over.built] has only `bool operator&&(bool, bool)` and `bool
+/// operator||(bool, bool)`: a declared `long operator&&(B, void*)` wins
+/// over the operands converted to `B` and `int*`, and `decltype(A{} &&
+/// p)` is `long`.
+#[test]
+fn logical_operators_have_only_the_builtin_bool_candidate() {
+    for (name, op) in [("logical_builtin_and", "&&"), ("logical_builtin_or", "||")] {
+        let source = format!(
+            "struct B {{}};\n\
+             struct A {{\n\
+               operator B() const {{ return B{{}}; }}\n\
+               operator int*() const {{ return nullptr; }}\n\
+             }};\n\
+             long operator{op}(B, void*) {{ return 9; }}\n\
+             template <class T, class U> struct same {{ static constexpr bool value = false; }};\n\
+             template <class T> struct same<T, T> {{ static constexpr bool value = true; }};\n\
+             int* p;\n\
+             int main() {{\n\
+               long r = A{{}} {op} p;\n\
+               return same<decltype(A{{}} {op} p), long>::value ? (int)r : 0;\n\
+             }}\n"
+        );
+        evaluated_as(name, &source, 9);
+    }
+}
+
+/// A compound assignment whose built-in candidate wins converts the
+/// object by its conversion function and applies the operation through
+/// the reference it gives.
+#[test]
+fn a_builtin_compound_assignment_runs_the_conversion_function() {
+    evaluated_as(
+        "builtin_compound_assignment_conversion",
+        "struct A {\n\
+           int x;\n\
+           operator int&() { return x; }\n\
+         };\n\
+         int main() {\n\
+           A a;\n\
+           a.x = 3;\n\
+           a += 4;\n\
+           return a.x;\n\
+         }\n",
+        7,
+    );
+}
