@@ -632,9 +632,14 @@ impl Lowerer<'_> {
                             "type_arguments",
                             vec![
                                 tok("<"),
-                                S::leaf("type_identifier", "Output"),
-                                tok("="),
-                                self.ty(*output)?,
+                                S::node(
+                                    "type_binding",
+                                    vec![
+                                        S::leaf("type_identifier", "Output").at("name"),
+                                        tok("="),
+                                        self.ty(*output)?.at("type"),
+                                    ],
+                                ),
                                 tok(">"),
                             ],
                         )
@@ -665,28 +670,70 @@ impl Lowerer<'_> {
                     ],
                 )
             }
-            TypeDefinition::Generator { yielded, .. } => S::node(
-                "generic_type",
-                vec![
-                    S::leaf("type_identifier", "Vec").at("type"),
-                    S::node(
-                        "type_arguments",
-                        vec![tok("<"), self.ty(*yielded)?, tok(">")],
-                    )
-                    .at("type_arguments"),
-                ],
-            ),
-            TypeDefinition::Channel { element, .. } => S::node(
-                "generic_type",
-                vec![
-                    scoped_type(&["std", "sync", "mpsc", "Sender"]).at("type"),
-                    S::node(
-                        "type_arguments",
-                        vec![tok("<"), self.ty(*element)?, tok(">")],
-                    )
-                    .at("type_arguments"),
-                ],
-            ),
+            TypeDefinition::Generator { yielded, .. } => {
+                // A lazy iterator state machine is returned boxed as a trait object.
+                let mut item_args = vec![tok("<")];
+                item_args.push(S::node(
+                    "type_binding",
+                    vec![
+                        S::leaf("type_identifier", "Item").at("name"),
+                        tok("="),
+                        self.ty(*yielded)?.at("type"),
+                    ],
+                ));
+                item_args.push(tok(">"));
+                let iterator = S::node(
+                    "generic_type",
+                    vec![
+                        S::leaf("type_identifier", "Iterator").at("type"),
+                        S::node("type_arguments", item_args).at("type_arguments"),
+                    ],
+                );
+                let dyn_iterator = S::node("dynamic_type", vec![tok("dyn"), iterator.at("trait")]);
+                S::node(
+                    "generic_type",
+                    vec![
+                        S::leaf("type_identifier", "Box").at("type"),
+                        S::node("type_arguments", vec![tok("<"), dyn_iterator, tok(">")])
+                            .at("type_arguments"),
+                    ],
+                )
+            }
+            TypeDefinition::Channel {
+                element, capacity, ..
+            } => {
+                let sender = if capacity.is_some() {
+                    scoped_type(&["std", "sync", "mpsc", "SyncSender"])
+                } else {
+                    scoped_type(&["std", "sync", "mpsc", "Sender"])
+                };
+                let sender = S::node(
+                    "generic_type",
+                    vec![
+                        sender.at("type"),
+                        S::node(
+                            "type_arguments",
+                            vec![tok("<"), self.ty(*element)?, tok(">")],
+                        )
+                        .at("type_arguments"),
+                    ],
+                );
+                let receiver = S::node(
+                    "generic_type",
+                    vec![
+                        scoped_type(&["std", "sync", "mpsc", "Receiver"]).at("type"),
+                        S::node(
+                            "type_arguments",
+                            vec![tok("<"), self.ty(*element)?, tok(">")],
+                        )
+                        .at("type_arguments"),
+                    ],
+                );
+                S::node(
+                    "tuple_type",
+                    vec![tok("("), sender, tok(","), receiver, tok(")")],
+                )
+            }
             TypeDefinition::ThreadHandle { result } => S::node(
                 "generic_type",
                 vec![
@@ -809,15 +856,17 @@ impl Lowerer<'_> {
                     items.push(attribute_item("repr", &[repr.as_str()]));
                 }
                 items.push(attribute_item("derive", &["Clone", "Debug", "PartialEq"]));
-                items.push(S::node(
-                    "enum_item",
-                    vec![
-                        S::node("visibility_modifier", vec![tok("pub")]),
-                        tok("enum"),
-                        S::leaf("type_identifier", name).at("name"),
-                        S::node("enum_variant_list", body).at("body"),
-                    ],
-                ));
+                let mut enum_children = vec![];
+                if let Some(visibility) = self.type_visibility(TypeId(index as u32))? {
+                    enum_children.push(visibility);
+                }
+                enum_children.push(tok("enum"));
+                enum_children.push(S::leaf("type_identifier", name).at("name"));
+                if let Some(params) = self.type_parameters_of(TypeId(index as u32))? {
+                    enum_children.push(params);
+                }
+                enum_children.push(S::node("enum_variant_list", body).at("body"));
+                items.push(S::node("enum_item", enum_children));
                 if let Some(members) = members.remove(&index) {
                     items.push(self.impl_item(index, members)?);
                 }
@@ -876,15 +925,17 @@ impl Lowerer<'_> {
                 items.push(attribute_item("derive", &["Clone", "Copy"]));
             }
             let keyword = if *overlapping { "union" } else { "struct" };
-            items.push(S::node(
-                &format!("{keyword}_item"),
-                vec![
-                    S::node("visibility_modifier", vec![tok("pub")]),
-                    tok(keyword),
-                    S::leaf("type_identifier", name).at("name"),
-                    S::node("field_declaration_list", body).at("body"),
-                ],
-            ));
+            let mut record_children = vec![];
+            if let Some(visibility) = self.type_visibility(tid)? {
+                record_children.push(visibility);
+            }
+            record_children.push(tok(keyword));
+            record_children.push(S::leaf("type_identifier", name).at("name"));
+            if let Some(params) = self.type_parameters_of(tid)? {
+                record_children.push(params);
+            }
+            record_children.push(S::node("field_declaration_list", body).at("body"));
+            items.push(S::node(&format!("{keyword}_item"), record_children));
             if let Some(members) = members.remove(&index) {
                 items.push(self.impl_item(index, members)?);
             }
@@ -895,35 +946,50 @@ impl Lowerer<'_> {
         Ok(items)
     }
 
-    /// The `static mut` items for the globals, and a `const` item for each
-    /// named constant.
-    pub(crate) fn global_items(&self) -> Result<Vec<S>> {
+    /// The items for the globals, each with the module it belongs to: a
+    /// `static mut` or `const`, a lazy `LazyLock` for runtime-initialized
+    /// globals, or a `thread_local!` declaration for thread-local storage.
+    pub(crate) fn global_items(&self) -> Result<Vec<(Option<usize>, S)>> {
         let mut items = vec![];
         for g in &self.program.globals {
             let (rust, _) = &self.names.globals[&g.name];
+            let module = self.global_module(&g.name);
+            let visibility = self.global_visibility(&g.name)?;
             let value = match g.value_type {
                 ValueType::Vector { .. } => self.vector_constant(&g.value, g.value_type)?,
                 _ => self.expression(&g.value)?,
             };
-            let mut children = if g.constant {
-                vec![tok("const")]
+            let item = if self.tls_globals.contains(&g.name) {
+                self.thread_local_item(rust, g.value_type, value)?
+            } else if self.runtime_globals.contains(&g.name) {
+                self.runtime_global_item(&g.name, rust, g.value_type, value, visibility)?
             } else {
-                vec![tok("static"), S::leaf("mutable_specifier", "mut")]
+                let mut children = vec![];
+                if let Some(visibility) = visibility {
+                    children.push(visibility);
+                }
+                if g.constant {
+                    children.push(tok("const"));
+                } else {
+                    children.push(tok("static"));
+                    children.push(S::leaf("mutable_specifier", "mut"));
+                }
+                children.extend([
+                    S::leaf("identifier", rust.clone()).at("name"),
+                    tok(":"),
+                    self.ty(g.value_type)?.at("type"),
+                    tok("="),
+                    value.at("value"),
+                    tok(";"),
+                ]);
+                let kind = if g.constant {
+                    "const_item"
+                } else {
+                    "static_item"
+                };
+                S::node(kind, children)
             };
-            children.extend([
-                S::leaf("identifier", rust.clone()).at("name"),
-                tok(":"),
-                self.ty(g.value_type)?.at("type"),
-                tok("="),
-                value.at("value"),
-                tok(";"),
-            ]);
-            let kind = if g.constant {
-                "const_item"
-            } else {
-                "static_item"
-            };
-            items.push(S::node(kind, children));
+            items.push((module, item));
         }
         Ok(items)
     }
@@ -934,6 +1000,199 @@ impl Lowerer<'_> {
             return None;
         }
         self.names.globals.get(name)
+    }
+
+    /// `static NAME: LazyLock<T> = LazyLock::new(|| value);` (or a
+    /// `LazyLock<Mutex<T>>` when the global is written).
+    fn runtime_global_item(
+        &self,
+        name: &str,
+        rust: &str,
+        ty: ValueType,
+        value: S,
+        visibility: Option<S>,
+    ) -> Result<S> {
+        let inner = self.ty(ty)?;
+        let mutable = self.mutable_runtime_globals.contains(name);
+        let (lock_ty, init) = if mutable {
+            let mutex = S::node(
+                "generic_type",
+                vec![
+                    scoped_type(&["std", "sync", "Mutex"]).at("type"),
+                    S::node("type_arguments", vec![tok("<"), inner, tok(">")]).at("type_arguments"),
+                ],
+            );
+            let init = call(scoped(&["std", "sync", "Mutex", "new"]), vec![value]);
+            (mutex, init)
+        } else {
+            (inner, value)
+        };
+        let lazy = S::node(
+            "generic_type",
+            vec![
+                scoped_type(&["std", "sync", "LazyLock"]).at("type"),
+                S::node("type_arguments", vec![tok("<"), lock_ty, tok(">")]).at("type_arguments"),
+            ],
+        );
+        let closure = S::node(
+            "closure_expression",
+            vec![
+                S::node("closure_parameters", vec![tok("|"), tok("|")]).at("parameters"),
+                init.at("body"),
+            ],
+        );
+        let initializer = call(scoped(&["std", "sync", "LazyLock", "new"]), vec![closure]);
+        let mut children = vec![];
+        if let Some(visibility) = visibility {
+            children.push(visibility);
+        }
+        children.extend([
+            tok("static"),
+            S::leaf("identifier", rust.to_string()).at("name"),
+            tok(":"),
+            lazy.at("type"),
+            tok("="),
+            initializer.at("value"),
+            tok(";"),
+        ]);
+        Ok(S::node("static_item", children))
+    }
+
+    /// `thread_local! { static NAME: RefCell<T> = RefCell::new(value); }`.
+    fn thread_local_item(&self, rust: &str, ty: ValueType, value: S) -> Result<S> {
+        let cell_ty = S::node(
+            "generic_type",
+            vec![
+                scoped_type(&["std", "cell", "RefCell"]).at("type"),
+                S::node("type_arguments", vec![tok("<"), self.ty(ty)?, tok(">")])
+                    .at("type_arguments"),
+            ],
+        );
+        let initializer = call(scoped(&["std", "cell", "RefCell", "new"]), vec![value]);
+        let mut flat = vec![tok("static"), S::leaf("identifier", rust), tok(":")];
+        flatten_token_tree(&cell_ty, &mut flat);
+        flat.push(tok("="));
+        flatten_token_tree(&initializer, &mut flat);
+        flat.push(tok(";"));
+        let mut at = 0;
+        let inner = group_token_trees(&flat, &mut at, None);
+        let mut children = vec![tok("{")];
+        children.extend(inner);
+        children.push(tok("}"));
+        let token_tree = S::node("token_tree", children);
+        Ok(S::node(
+            "macro_invocation",
+            vec![
+                S::leaf("identifier", "thread_local").at("macro"),
+                tok("!"),
+                token_tree,
+            ],
+        ))
+    }
+
+    /// Reads the global `name`, as `rust` names it.
+    pub(crate) fn global_read(&self, name: &str, rust: String) -> Result<S> {
+        if self.tls_globals.contains(name) {
+            let value = S::leaf("identifier", "v");
+            let read = method(
+                S::node(
+                    "unary_expression",
+                    vec![tok("*"), method(value, "borrow", vec![])],
+                ),
+                "clone",
+                vec![],
+            );
+            let closure = S::node(
+                "closure_expression",
+                vec![
+                    S::node(
+                        "closure_parameters",
+                        vec![tok("|"), S::leaf("identifier", "v"), tok("|")],
+                    )
+                    .at("parameters"),
+                    read.at("body"),
+                ],
+            );
+            return Ok(method(S::leaf("identifier", rust), "with", vec![closure]));
+        }
+        if self.runtime_globals.contains(name) {
+            let path = self.global_reference(name, &rust);
+            let guard = if self.mutable_runtime_globals.contains(name) {
+                method(method(path, "lock", vec![]), "unwrap", vec![])
+            } else {
+                path
+            };
+            return Ok(method(
+                S::node("unary_expression", vec![tok("*"), operand(guard)]),
+                "clone",
+                vec![],
+            ));
+        }
+        let path = self.global_reference(name, &rust);
+        if self.names.constants.contains(name) {
+            Ok(path)
+        } else {
+            Ok(unsafe_block(path))
+        }
+    }
+
+    /// Writes `value` to the thread-local or runtime-initialized global `name`.
+    pub(crate) fn global_write(&self, name: &str, rust: &str, value: S) -> Result<S> {
+        if self.tls_globals.contains(name) {
+            let cell = S::leaf("identifier", "v");
+            let assignment = S::node(
+                "assignment_expression",
+                vec![
+                    S::node(
+                        "unary_expression",
+                        vec![tok("*"), method(cell, "borrow_mut", vec![])],
+                    )
+                    .at("left"),
+                    tok("="),
+                    value.at("right"),
+                ],
+            );
+            let closure = S::node(
+                "closure_expression",
+                vec![
+                    S::node(
+                        "closure_parameters",
+                        vec![tok("|"), S::leaf("identifier", "v"), tok("|")],
+                    )
+                    .at("parameters"),
+                    assignment.at("body"),
+                ],
+            );
+            return Ok(statement(method(
+                S::leaf("identifier", rust.to_string()),
+                "with",
+                vec![closure],
+            )));
+        }
+        if self.runtime_globals.contains(name) {
+            if !self.mutable_runtime_globals.contains(name) {
+                bail!(
+                    "runtime-initialized global `{name}` has no writes but is assigned here; its lazy value is immutable"
+                );
+            }
+            let path = self.global_reference(name, rust);
+            let guard = method(method(path, "lock", vec![]), "unwrap", vec![]);
+            let assignment = S::node(
+                "assignment_expression",
+                vec![
+                    S::node("unary_expression", vec![tok("*"), operand(guard)]).at("left"),
+                    tok("="),
+                    value.at("right"),
+                ],
+            );
+            return Ok(statement(assignment));
+        }
+        let path = self.global_reference(name, rust);
+        let assignment = S::node(
+            "assignment_expression",
+            vec![path.at("left"), tok("="), value.at("right")],
+        );
+        Ok(statement(unsafe_block(assignment)))
     }
 
     /// The type of a record's field.
@@ -994,7 +1253,7 @@ impl Lowerer<'_> {
         span: uast_core::Span,
     ) -> Result<(S, bool, ValueType)> {
         let (mut node, global, mut ty) = match self.global(&place.root) {
-            Some((rust, ty)) => (S::leaf("identifier", rust.clone()), true, *ty),
+            Some((rust, ty)) => (self.global_reference(&place.root, rust), true, *ty),
             None => (
                 self.local(&place.root)?,
                 false,
@@ -1004,12 +1263,17 @@ impl Lowerer<'_> {
                 ))?,
             ),
         };
+        let promoted_root = !global && self.promoted.contains(&place.root);
         let mut union = false;
         for (at, step) in place.path.iter().enumerate() {
             if let Projection::Target = step {
                 let Some((target, _, nullable)) = self.access(ty)? else {
                     bail!("{ty:?} is not a reference to an access");
                 };
+                if promoted_root && at == 0 {
+                    ty = target;
+                    continue;
+                }
                 let part = matches!(
                     place.path.get(at + 1),
                     Some(Projection::Field(_) | Projection::Index(_))
@@ -1083,6 +1347,51 @@ impl Lowerer<'_> {
         Ok((node, global || union, ty))
     }
 
+    /// Whether writing `place` reaches a `Hold::Managed` value through a
+    /// `RefCell` or `Mutex` borrow.
+    fn place_writes_managed(&self, place: &Place) -> Result<bool> {
+        if place.path.is_empty() {
+            return Ok(false);
+        }
+        let mut ty = match self.global(&place.root) {
+            Some((_, ty)) => *ty,
+            None => self.type_of(&Expression::new(
+                K::Name(place.root.clone()),
+                uast_core::Span::EMPTY,
+            ))?,
+        };
+        for step in &place.path {
+            if let Projection::Target = step {
+                let Some((target, hold, _)) = self.access(ty)? else {
+                    return Ok(false);
+                };
+                if matches!(hold, Hold::Managed) {
+                    return Ok(true);
+                }
+                ty = target;
+                continue;
+            }
+            if let ValueType::Reference(_) = ty {
+                return Ok(false);
+            }
+            ty = match step {
+                Projection::Field(field) => self.field_type(ty, field)?.0,
+                Projection::Index(_) => self.element_type(ty)?.0,
+                Projection::Target => unreachable!("handled above"),
+                Projection::TupleIndex(idx) => {
+                    let ValueType::Aggregate(tid) = ty else {
+                        return Ok(false);
+                    };
+                    let TypeDefinition::Tuple { elements } = self.definition(tid)? else {
+                        return Ok(false);
+                    };
+                    *elements.get(*idx).context("tuple index out of range")?
+                }
+            };
+        }
+        Ok(false)
+    }
+
     /// Whether a place's path goes through a reference.
     fn through_reference(&self, place: &Place) -> Result<bool> {
         if place.path.is_empty() || self.global(&place.root).is_some() {
@@ -1128,8 +1437,51 @@ impl Lowerer<'_> {
         value: &Expression,
         span: uast_core::Span,
     ) -> Result<S> {
+        if place.path.is_empty()
+            && (self.tls_globals.contains(&place.root)
+                || (self.runtime_globals.contains(&place.root)
+                    && self.mutable_runtime_globals.contains(&place.root)))
+            && let Some((rust, _)) = self.global(&place.root)
+        {
+            let value = self.expression(value)?;
+            return self.global_write(&place.root, rust, value);
+        }
         if self.through_reference(place)? {
             return self.shared_set(place, value);
+        }
+        let promoted_root =
+            self.global(&place.root).is_none() && self.promoted.contains(&place.root);
+        if !promoted_root && self.place_writes_managed(place)? {
+            let value = self.expression(value)?;
+            let id = self.try_counter.get();
+            self.try_counter.set(id + 1);
+            let name = format!("__uast_set_value_{id}");
+            let hold = S::node(
+                "let_declaration",
+                vec![
+                    tok("let"),
+                    S::leaf("mutable_specifier", "mut"),
+                    S::leaf("identifier", name.clone()).at("pattern"),
+                    tok("="),
+                    value.at("value"),
+                    tok(";"),
+                ],
+            );
+            let (target, needs_unsafe, _) = self.place(place, span)?;
+            let assignment = S::node(
+                "assignment_expression",
+                vec![
+                    target.at("left"),
+                    tok("="),
+                    S::leaf("identifier", name).at("right"),
+                ],
+            );
+            let assignment = if needs_unsafe {
+                statement(unsafe_block(assignment))
+            } else {
+                statement(assignment)
+            };
+            return Ok(statement(block(vec![hold, assignment])));
         }
         let (target, needs_unsafe, _) = self.place(place, span)?;
         let assignment = S::node(
@@ -1212,6 +1564,30 @@ impl Lowerer<'_> {
             };
             method(held, "expect", vec![string_literal(&message)])
         };
+        if matches!(self.access(ty), Ok(Some((_, Hold::Managed, _)))) {
+            let atomic = matches!(
+                ty,
+                ValueType::Reference(id) if self.thread_managed.contains(&id)
+            );
+            let guard = if atomic {
+                method(method(reference, "lock", vec![]), "unwrap", vec![])
+            } else if write {
+                method(reference, "borrow_mut", vec![])
+            } else {
+                method(reference, "borrow", vec![])
+            };
+            if part {
+                return guard;
+            }
+            if write {
+                return S::node("unary_expression", vec![tok("*"), operand(guard)]);
+            }
+            return method(
+                S::node("unary_expression", vec![tok("*"), guard]),
+                "clone",
+                vec![],
+            );
+        }
         if part {
             return reference;
         }
@@ -1224,6 +1600,12 @@ impl Lowerer<'_> {
         let K::Target { reference } = &value.kind else {
             return self.expression(value);
         };
+        if let K::Name(n) = &reference.kind
+            && self.global(n).is_none()
+            && self.promoted.contains(n)
+        {
+            return self.local(n);
+        }
         let ty = self.type_of(reference)?;
         let Some((target, _, nullable)) = self.access(ty)? else {
             bail!("{ty:?} is not a reference to an access");
@@ -2042,6 +2424,12 @@ impl Lowerer<'_> {
                 }
             }
             K::Target { reference } => {
+                if let K::Name(n) = &reference.kind
+                    && self.global(n).is_none()
+                    && self.promoted.contains(n)
+                {
+                    return Ok(method(self.local(n)?, "clone", vec![]));
+                }
                 let ty = self.type_of(reference)?;
                 let Some((_, _, nullable)) = self.access(ty)? else {
                     bail!("{ty:?} is not a reference to an access");
@@ -2345,4 +2733,61 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
         K::Function { .. } | K::Namespace { .. } => false,
         K::Class { bases, .. } => bases.iter().any(|b| mentions(b, name)),
     }
+}
+
+/// Flattens a Rust syntax tree into token-tree tokens: delimiters stay as
+/// tokens and type names become plain identifiers, as tree-sitter's
+/// `token_tree` parses macro bodies.
+fn flatten_token_tree(node: &S, out: &mut Vec<S>) {
+    if node.children.is_empty() {
+        let mut leaf = node.clone();
+        leaf.kind = match node.kind.as_str() {
+            "type_identifier" | "field_identifier" => "identifier".into(),
+            _ => node.kind.clone(),
+        };
+        leaf.field = None;
+        out.push(leaf);
+        return;
+    }
+    if matches!(
+        node.kind.as_str(),
+        "string_literal" | "char_literal" | "boolean_literal" | "float_literal" | "integer_literal"
+    ) {
+        let mut leaf = node.clone();
+        leaf.field = None;
+        out.push(leaf);
+        return;
+    }
+    for child in &node.children {
+        flatten_token_tree(child, out);
+    }
+}
+
+/// Groups matching delimiter tokens into nested `token_tree` nodes.
+fn group_token_trees(flat: &[S], at: &mut usize, stop: Option<&str>) -> Vec<S> {
+    let mut out = vec![];
+    while *at < flat.len() {
+        if stop.is_some_and(|stop| flat[*at].kind == stop) {
+            out.push(flat[*at].clone());
+            *at += 1;
+            break;
+        }
+        let close = match flat[*at].kind.as_str() {
+            "(" => Some(")"),
+            "[" => Some("]"),
+            "{" => Some("}"),
+            _ => None,
+        };
+        if let Some(close) = close {
+            let open = flat[*at].clone();
+            *at += 1;
+            let mut children = vec![open];
+            children.extend(group_token_trees(flat, at, Some(close)));
+            out.push(S::node("token_tree", children));
+        } else {
+            out.push(flat[*at].clone());
+            *at += 1;
+        }
+    }
+    out
 }

@@ -19,9 +19,11 @@ use uast_semantic::{
 
 mod addressed;
 mod aggregates;
+mod generators;
 mod interfaces;
 mod lowerer;
 mod members;
+mod modules;
 mod position_file;
 mod positions;
 mod references;
@@ -52,7 +54,7 @@ const KEPT: [&str; 9] = [
 
 /// A Rust identifier for a source name: raw for a keyword, and for a name
 /// Rust keeps ([`KEPT`]) as `kept` spells it.
-fn spelled(name: &str, kept: &HashMap<String, String>) -> Result<String> {
+pub(crate) fn spelled(name: &str, kept: &HashMap<String, String>) -> Result<String> {
     let valid = name
         .chars()
         .next()
@@ -585,6 +587,60 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
     }
     let names = aggregates::Names::of(program)?;
     let by_path = members::called_by_path(program, &names)?;
+    let module_paths = modules::module_paths(program, &names.kept)?;
+    let thread_managed = lowerer::thread_managed_types(program);
+    let tls_globals: HashSet<String> = program
+        .globals
+        .iter()
+        .filter(|g| {
+            program
+                .global_meta
+                .get(&g.name)
+                .is_some_and(|m| m.storage == uast_semantic::StorageClass::ThreadLocal)
+        })
+        .map(|g| g.name.clone())
+        .collect();
+    let runtime_globals: HashSet<String> = program
+        .globals
+        .iter()
+        .filter(|g| {
+            program
+                .global_meta
+                .get(&g.name)
+                .is_some_and(|m| matches!(m.init_order, uast_semantic::GlobalInit::Runtime { .. }))
+        })
+        .map(|g| g.name.clone())
+        .collect();
+    let mutable_runtime_globals = lowerer::global_written(program, &runtime_globals);
+    let uses_runtime_type = lowerer::uses_runtime_type(program);
+    let mut result_functions: HashMap<String, Option<ValueType>> = program
+        .functions
+        .iter()
+        .filter_map(|f| {
+            let declared = program
+                .function_meta
+                .get(&f.name)
+                .and_then(|m| m.effects.throws);
+            if declared.is_some() || lowerer::contains_typed(&f.body) {
+                Some((f.name.clone(), declared))
+            } else {
+                None
+            }
+        })
+        .collect();
+    loop {
+        let fallible: HashSet<String> = result_functions.keys().cloned().collect();
+        let mut added = false;
+        for f in &program.functions {
+            if !result_functions.contains_key(&f.name) && lowerer::calls_any(&f.body, &fallible) {
+                result_functions.insert(f.name.clone(), None);
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
     let mut lowerer = Lowerer {
         program,
         names,
@@ -609,6 +665,18 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         try_counter: std::cell::Cell::new(0),
         current_return_type: ValueType::Unit,
         in_try_closure: false,
+        current_returns_result: false,
+        current_declared_throws: None,
+        result_functions,
+        exception_types: std::cell::RefCell::new(vec![]),
+        module_paths,
+        thread_managed,
+        promoted: HashSet::new(),
+        generator_mode: false,
+        uses_runtime_type,
+        tls_globals,
+        runtime_globals,
+        mutable_runtime_globals,
         addressed: addressed::addressed(program),
         positions: shape.positions,
         members: program
@@ -652,6 +720,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
                 );
             }
             let public = !binary && shape.exported.contains(&f.name);
+            let module = lowerer.function_module(&f.name);
             let lowered = lowerer.function(f, public, &name)?;
             match member {
                 Some(member) if lowered.len() == 1 => members
@@ -659,7 +728,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
                     .or_default()
                     .extend(lowered),
                 Some(_) => outside.push(f.name.as_str()),
-                None => functions.extend(lowered),
+                None => functions.extend(lowered.into_iter().map(|item| (module, item))),
             }
         }
         if outside.is_empty() {
@@ -674,12 +743,20 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
     lowerer.scopes.clear();
     lowerer.receiver = None;
     lowerer.lent.clear();
+    let mut by_module: HashMap<Option<usize>, Vec<S>> = HashMap::new();
+    for (module, item) in functions {
+        by_module.entry(module).or_default().push(item);
+    }
     let mut items = vec![allow_attribute()];
+    if let Some(exception_enum) = exception_enum_item(&lowerer)? {
+        items.push(exception_enum);
+    }
     items.extend(lowerer.type_items(&mut members)?);
     items.extend(lowerer.interface_items()?);
-    items.extend(lowerer.global_items()?);
+    for (module, item) in lowerer.global_items()? {
+        by_module.entry(module).or_default().push(item);
+    }
     items.extend(lowerer.declaration_items()?);
-    items.extend(functions);
     if lowerer.uses_text_element.get() {
         items.push(lowerer.text_element_item());
     }
@@ -703,6 +780,9 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         if lowerer.unsafe_functions.contains(entry) {
             run = unsafe_block(run);
         }
+        if lowerer.result_functions.contains_key(entry) {
+            run = method(run, "unwrap_or", vec![integer("1", "i32")]);
+        }
         // The process exit status is what C's main returned.
         let body = block(vec![statement(call(
             scoped(&["std", "process", "exit"]),
@@ -718,6 +798,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             ],
         ));
     }
+    let mut items = lowerer.module_tree_items(items, by_module)?;
     let root = if binary { "src/main.rs" } else { "src/lib.rs" };
     let mut manifest = format!(
         "[package]\nname = {package:?}\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n"
@@ -745,4 +826,51 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             ),
         ],
     })
+}
+
+/// The crate-level exception enum carrying every payload type that can be
+/// raised by a function without a declared `throws` type.
+fn exception_enum_item(lowerer: &Lowerer<'_>) -> Result<Option<S>> {
+    let types = lowerer.exception_types.borrow();
+    if types.is_empty() {
+        return Ok(None);
+    }
+    let mut variants = vec![tok("{")];
+    for (index, ty) in types.iter().enumerate() {
+        if index > 0 {
+            variants.push(tok(","));
+        }
+        variants.push(S::node(
+            "enum_variant",
+            vec![
+                S::leaf("identifier", format!("E{index}")).at("name"),
+                S::node(
+                    "field_declaration_list",
+                    vec![
+                        tok("{"),
+                        S::node(
+                            "field_declaration",
+                            vec![
+                                S::leaf("field_identifier", "value").at("name"),
+                                tok(":"),
+                                lowerer.ty(*ty)?.at("type"),
+                            ],
+                        ),
+                        tok("}"),
+                    ],
+                )
+                .at("body"),
+            ],
+        ));
+    }
+    variants.push(tok("}"));
+    Ok(Some(S::node(
+        "enum_item",
+        vec![
+            S::node("visibility_modifier", vec![tok("pub")]),
+            tok("enum"),
+            S::leaf("type_identifier", "__UastException").at("name"),
+            S::node("enum_variant_list", variants).at("body"),
+        ],
+    )))
 }

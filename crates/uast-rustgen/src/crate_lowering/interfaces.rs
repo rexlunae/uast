@@ -116,6 +116,25 @@ impl Lowerer<'_> {
                 signature.push(tok(";"));
                 body.push(S::node("function_signature_item", signature));
             }
+            if self.uses_runtime_type {
+                let mut signature = vec![
+                    tok("fn"),
+                    S::leaf("identifier", "__uast_any").at("name"),
+                    S::node(
+                        "parameters",
+                        vec![
+                            tok("("),
+                            S::node("self_parameter", vec![tok("&"), S::leaf("self", "self")]),
+                            tok(")"),
+                        ],
+                    )
+                    .at("parameters"),
+                    tok("->"),
+                    any_reference().at("return_type"),
+                ];
+                signature.push(tok(";"));
+                body.push(S::node("function_signature_item", signature));
+            }
             body.push(tok("}"));
             items.push(S::node(
                 "trait_item",
@@ -152,6 +171,26 @@ impl Lowerer<'_> {
                     }
                     let mut item = self.method_signature(method)?;
                     item.push(block(vec![run]).at("body"));
+                    body.push(S::node("function_item", item));
+                }
+                if self.uses_runtime_type {
+                    let parameters = S::node(
+                        "parameters",
+                        vec![
+                            tok("("),
+                            S::node("self_parameter", vec![tok("&"), S::leaf("self", "self")]),
+                            tok(")"),
+                        ],
+                    )
+                    .at("parameters");
+                    let item = vec![
+                        tok("fn"),
+                        S::leaf("identifier", "__uast_any").at("name"),
+                        parameters,
+                        tok("->"),
+                        any_reference().at("return_type"),
+                        block(vec![S::leaf("self", "self")]).at("body"),
+                    ];
                     body.push(S::node("function_item", item));
                 }
                 body.push(tok("}"));
@@ -281,4 +320,19 @@ fn called_on(e: S) -> S {
     } else {
         operand(e)
     }
+}
+
+/// `&dyn std::any::Any`.
+fn any_reference() -> S {
+    S::node(
+        "reference_type",
+        vec![
+            tok("&"),
+            S::node(
+                "dynamic_type",
+                vec![tok("dyn"), scoped_type(&["std", "any", "Any"]).at("trait")],
+            )
+            .at("type"),
+        ],
+    )
 }

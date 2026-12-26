@@ -19,6 +19,13 @@ fn shared(inner: S) -> S {
     })
 }
 
+/// `std::sync::Arc<std::sync::Mutex<inner>>`.
+fn atomic_shared(inner: S) -> S {
+    generic_type(&["std", "sync"], "Mutex", inner, |mutex| {
+        generic_type(&["std", "sync"], "Arc", mutex, |t| t)
+    })
+}
+
 /// `path::name<argument>`, passed to `wrap`.
 fn generic_type(path: &[&str], name: &str, argument: S, wrap: impl FnOnce(S) -> S) -> S {
     wrap(S::node(
@@ -344,7 +351,11 @@ impl Lowerer<'_> {
                 hold: uast_semantic::Hold::Managed,
                 nullable,
             } => {
-                let wrapped = shared(self.ty(*target)?);
+                let wrapped = if self.thread_managed.contains(&id) {
+                    atomic_shared(self.ty(*target)?)
+                } else {
+                    shared(self.ty(*target)?)
+                };
                 if *nullable {
                     S::node(
                         "generic_type",

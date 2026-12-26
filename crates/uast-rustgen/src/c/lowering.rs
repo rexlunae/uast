@@ -1106,13 +1106,12 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     else_body: vec![],
                 });
                 if test_after {
-                    loop_body.extend(body);
+                    loop_body.extend(std::mem::take(&mut body));
                     loop_body.extend(test);
                 } else {
                     loop_body.extend(test);
-                    loop_body.extend(body);
+                    loop_body.extend(std::mem::take(&mut body));
                 }
-                body = vec![];
                 truth(span)
             }
             None => truth(span),

@@ -528,6 +528,16 @@ impl Lowerer<'_> {
         if self.receiver.as_deref() == Some(name) {
             return Ok(S::leaf("self", "self"));
         }
+        if self.generator_mode && self.scopes.iter().any(|s| s.contains_key(name)) {
+            return Ok(S::node(
+                "field_expression",
+                vec![
+                    S::leaf("self", "self").at("value"),
+                    tok("."),
+                    S::leaf("field_identifier", self.names.identifier(name)?).at("field"),
+                ],
+            ));
+        }
         Ok(S::leaf("identifier", self.names.identifier(name)?))
     }
 
