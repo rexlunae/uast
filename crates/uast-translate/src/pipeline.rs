@@ -1912,8 +1912,9 @@ mod tests {
     use crate::LanguageId;
     use uast_core::Span;
     use uast_semantic::{
-        BinaryOp, DeclarationKind, DeclarationMeta, Field, FunctionMeta, Global, GlobalMeta,
-        Linkage, Literal, Module, ModuleId, ModuleImport, Signedness, TypeMeta,
+        BinaryOp, Capture, CaptureKind, CaptureMode, DeclarationKind, DeclarationMeta, Field,
+        FunctionMeta, Global, GlobalMeta, Linkage, Literal, Module, ModuleId, ModuleImport,
+        Signedness, TypeMeta,
     };
 
     const I32: ValueType = ValueType::Fixed {
@@ -2458,6 +2459,264 @@ mod tests {
             normalize_relative(Path::new("../escape.syn"))
                 .unwrap_err()
                 .contains("escapes")
+        );
+    }
+
+    fn closure_shadow_program() -> Program {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let mut program = Program {
+            types: vec![TypeDefinition::Function {
+                parameters: vec![I32],
+                return_type: I32,
+                capture: CaptureKind::Immutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            }],
+            globals: vec![Global {
+                name: "x".into(),
+                value_type: I32,
+                value: literal("100"),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![
+                Function {
+                    name: "add_x".into(),
+                    parameters: vec![Parameter::new("y", I32, Span::EMPTY)],
+                    return_type: I32,
+                    body: vec![Statement::Return {
+                        value: Expression::new(
+                            ExpressionKind::Binary {
+                                op: BinaryOp::Add,
+                                left: Box::new(Expression::new(
+                                    ExpressionKind::Name("x".into()),
+                                    Span::EMPTY,
+                                )),
+                                right: Box::new(Expression::new(
+                                    ExpressionKind::Name("y".into()),
+                                    Span::EMPTY,
+                                )),
+                            },
+                            Span::EMPTY,
+                        ),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        Statement::Let {
+                            name: "x".into(),
+                            value_type: Some(I32),
+                            value: literal("15"),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "clos".into(),
+                            value_type: Some(fn_type),
+                            value: Expression::new(
+                                ExpressionKind::Closure {
+                                    function: "add_x".into(),
+                                    value_type: fn_type,
+                                    captures: vec![Capture {
+                                        name: "x".into(),
+                                        mode: CaptureMode::ByValue,
+                                    }],
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Return {
+                            value: Expression::new(
+                                ExpressionKind::CallValue {
+                                    callee: Box::new(Expression::new(
+                                        ExpressionKind::Name("clos".into()),
+                                        Span::EMPTY,
+                                    )),
+                                    arguments: vec![literal("5")],
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+        program.global_meta.insert(
+            "x".into(),
+            GlobalMeta {
+                linkage: Linkage::Internal,
+                ..GlobalMeta::default()
+            },
+        );
+        program
+    }
+
+    fn nested_closure_shadow_program() -> Program {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let mut program = closure_shadow_program();
+        program.functions[0].name = "inner".into();
+        if let Statement::Let { value, .. } = &mut program.functions[1].body[1]
+            && let ExpressionKind::Closure { function, .. } = &mut value.kind
+        {
+            *function = "outer".into();
+        }
+        let outer = Function {
+            name: "outer".into(),
+            parameters: vec![Parameter::new("z", I32, Span::EMPTY)],
+            return_type: I32,
+            body: vec![
+                Statement::Let {
+                    name: "inner_clos".into(),
+                    value_type: Some(fn_type),
+                    value: Expression::new(
+                        ExpressionKind::Closure {
+                            function: "inner".into(),
+                            value_type: fn_type,
+                            captures: vec![Capture {
+                                name: "x".into(),
+                                mode: CaptureMode::ByValue,
+                            }],
+                        },
+                        Span::EMPTY,
+                    ),
+                    span: Span::EMPTY,
+                },
+                Statement::Return {
+                    value: Expression::new(
+                        ExpressionKind::CallValue {
+                            callee: Box::new(Expression::new(
+                                ExpressionKind::Name("inner_clos".into()),
+                                Span::EMPTY,
+                            )),
+                            arguments: vec![Expression::new(
+                                ExpressionKind::Name("z".into()),
+                                Span::EMPTY,
+                            )],
+                        },
+                        Span::EMPTY,
+                    ),
+                },
+            ],
+            span: Span::EMPTY,
+        };
+        program.functions.insert(1, outer);
+        program
+    }
+
+    fn run_rust(main_rs: &str, name: &str) -> i32 {
+        let dir = std::env::temp_dir().join(format!(
+            "uast-translate-closure-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("main.rs");
+        let binary = dir.join("prog");
+        std::fs::write(&source, main_rs).unwrap();
+        let output = std::process::Command::new("rustc")
+            .arg("--edition=2024")
+            .arg(&source)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .expect("invoke rustc");
+        assert!(
+            output.status.success(),
+            "rustc failed:\n{}\n--- generated Rust ---\n{}",
+            String::from_utf8_lossy(&output.stderr),
+            main_rs
+        );
+        let status = std::process::Command::new(&binary)
+            .status()
+            .expect("run compiled binary");
+        let _ = std::fs::remove_dir_all(&dir);
+        status.code().unwrap_or(-1)
+    }
+
+    #[test]
+    fn file_local_global_rename_keeps_closure_capture_shadowing() {
+        let program = closure_shadow_program();
+        let (merged, _, _) = merge_units(&[unit("closures.syn", program)]).expect("merge succeeds");
+        assert_ne!(merged.globals[0].name, "x");
+
+        let add_x = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "add_x")
+            .expect("add_x merged");
+        let Statement::Return { value } = &add_x.body[0] else {
+            panic!("expected return");
+        };
+        let ExpressionKind::Binary { left, .. } = &value.kind else {
+            panic!("expected binary");
+        };
+        assert!(
+            matches!(&left.kind, ExpressionKind::Name(name) if name == "x"),
+            "closure target must keep the captured local name x"
+        );
+
+        let run = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "run")
+            .expect("run merged");
+        let Statement::Let { value, .. } = &run.body[1] else {
+            panic!("expected closure binding");
+        };
+        let ExpressionKind::Closure { captures, .. } = &value.kind else {
+            panic!("expected closure");
+        };
+        assert_eq!(captures[0].name, "x");
+
+        let tree = compile_program(&merged, &HashSet::new(), Some("run"), "closure_shadow")
+            .expect("merged program compiles");
+        let files = render_crate(&tree).expect("merged program renders");
+        let main_rs = files
+            .iter()
+            .find(|(path, _)| path == "src/main.rs")
+            .map(|(_, contents)| contents.clone())
+            .expect("src/main.rs emitted");
+        assert_eq!(
+            run_rust(&main_rs, "shadow"),
+            20,
+            "captured x = 15 plus y = 5 must be 20, not global x = 100 plus y = 5\n{main_rs}"
+        );
+    }
+
+    #[test]
+    fn file_local_global_rename_keeps_nested_closure_capture_shadowing() {
+        let program = nested_closure_shadow_program();
+        let (merged, _, _) = merge_units(&[unit("nested.syn", program)]).expect("merge succeeds");
+        assert_ne!(merged.globals[0].name, "x");
+        for name in ["inner", "outer"] {
+            let function = merged
+                .functions
+                .iter()
+                .find(|function| function.name == name)
+                .expect("closure target merged");
+            assert_eq!(
+                function.parameters[0].name, "x",
+                "{name} must normalize its capture x into a leading parameter"
+            );
+        }
+        let tree = compile_program(&merged, &HashSet::new(), Some("run"), "nested_closure")
+            .expect("merged program compiles");
+        let files = render_crate(&tree).expect("merged program renders");
+        let main_rs = files
+            .iter()
+            .find(|(path, _)| path == "src/main.rs")
+            .map(|(_, contents)| contents.clone())
+            .expect("src/main.rs emitted");
+        assert_eq!(
+            run_rust(&main_rs, "nested-shadow"),
+            20,
+            "nested closures must compute captured x = 15 plus 5\n{main_rs}"
         );
     }
 }

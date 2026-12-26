@@ -86,8 +86,8 @@ fn frame_pointers_reach_the_same_slots() {
             (0, 8, SlotKind::ReturnAddress),
         ]
     );
-    assert!(uses(&flow).contains(&"3 stack[-12] <- @2".to_string()));
-    assert!(uses(&flow).contains(&"4 stack[-8] <- @0".to_string()));
+    assert!(uses(&flow).iter().any(|use_| use_ == "3 stack[-12] <- @2"));
+    assert!(uses(&flow).iter().any(|use_| use_ == "4 stack[-8] <- @0"));
     assert_eq!(names(&flow.parameters), ["rdi"]);
     assert!(flow.result.is_some());
 }
