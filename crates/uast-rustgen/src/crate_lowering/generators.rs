@@ -1,7 +1,7 @@
 //! Generator functions lowered to lazy `Iterator` state machines.
 use super::lowerer::{ident, if_expr, match_arm, match_expression, option_type};
 use super::*;
-use uast_semantic::{Function, TypeDefinition as T};
+use uast_semantic::{CaptureKind, Function, TypeDefinition as T};
 
 /// `self.<field>`.
 fn self_field(field: &str) -> S {
@@ -144,14 +144,46 @@ impl Lowerer<'_> {
         )
     }
 
+    /// How a callable type captures its environment, or `None` where `ty`
+    /// is not a callable type.
+    pub(crate) fn callable_capture(&self, ty: ValueType) -> Result<Option<CaptureKind>> {
+        if let ValueType::Aggregate(id) = ty
+            && let T::Function { capture, .. } = self.definition(id)?
+        {
+            return Ok(Some(*capture));
+        }
+        Ok(None)
+    }
+
     /// Whether `ty` is a callable type, which has no valid zero value.
     fn is_callable(&self, ty: ValueType) -> Result<bool> {
-        if let ValueType::Aggregate(id) = ty
-            && let T::Function { .. } = self.definition(id)?
-        {
-            return Ok(true);
+        Ok(self.callable_capture(ty)?.is_some())
+    }
+
+    /// The callee of a generator's `Option`-wrapped callable field, read
+    /// without cloning: a plain function pointer is copied out, an `Fn`
+    /// field is called through a shared reference, an `FnMut` field through
+    /// a mutable reference, and an `FnOnce` field by taking it. `None` where
+    /// `callee` is not such a field.
+    pub(crate) fn generator_callable_callee(&self, callee: &Expression) -> Result<Option<S>> {
+        let K::Name(name) = &callee.kind else {
+            return Ok(None);
+        };
+        if !self.generator_field_optional(name) {
+            return Ok(None);
         }
-        Ok(false)
+        let Some(capture) = self.callable_capture(self.type_of(callee)?)? else {
+            return Ok(None);
+        };
+        let field = self.local(name)?;
+        Ok(Some(match capture {
+            CaptureKind::None => method(field, "unwrap", vec![]),
+            CaptureKind::Immutable | CaptureKind::Shared => {
+                method(method(field, "as_ref", vec![]), "unwrap", vec![])
+            }
+            CaptureKind::Mutable => method(method(field, "as_mut", vec![]), "unwrap", vec![]),
+            CaptureKind::Once => method(method(field, "take", vec![]), "unwrap", vec![]),
+        }))
     }
 
     /// A fresh state-machine field identifier for a binding of `source`.

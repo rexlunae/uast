@@ -1346,13 +1346,21 @@ impl<'a> Lowerer<'a> {
                 // A promoted managed local holds the owned value.
                 None if self.promoted.contains(n) => self.local(n)?,
                 // A generator field wrapped in `Option` holds a callable that
-                // is zeroed as `None`; reading unwraps it before cloning.
+                // is zeroed as `None`. A plain function pointer is `Copy`, so
+                // reading unwraps it. A boxed callable is not `Clone`: a
+                // direct invocation is lowered from `CallValue` through a
+                // reference, and any other read has no non-cloning Rust form.
                 None if self.generator_field_optional(n) => {
-                    let read = method(self.local(n)?, "unwrap", vec![]);
-                    if is_copy_type(self.type_of(e)?) {
-                        read
-                    } else {
-                        method(read, "clone", vec![])
+                    match self.callable_capture(self.type_of(e)?)? {
+                        Some(uast_semantic::CaptureKind::None) => {
+                            method(self.local(n)?, "unwrap", vec![])
+                        }
+                        Some(_) => bail!(
+                            "reading boxed callable generator field `{n}` outside a direct call has no non-cloning Rust lowering"
+                        ),
+                        None => bail!(
+                            "generator field `{n}` is wrapped in `Option` without a callable type"
+                        ),
                     }
                 }
                 // Copying a reference copies the `Rc`, not what it reaches.
@@ -2086,12 +2094,35 @@ impl<'a> Lowerer<'a> {
                 }
             }
             K::CallValue { callee, arguments } => {
-                let target = operand(self.expression(callee)?);
-                let args = arguments
-                    .iter()
-                    .map(|a| self.expression(a))
-                    .collect::<Result<Vec<_>>>()?;
-                call(target, args)
+                if let Some(target) = self.generator_callable_callee(callee)? {
+                    // Evaluate the arguments before borrowing the callable
+                    // field, so an argument that invokes the same callback
+                    // does not overlap the callable's borrow.
+                    let mut prelude = Vec::with_capacity(arguments.len());
+                    let mut args = Vec::with_capacity(arguments.len());
+                    for argument in arguments {
+                        let id = self.try_counter.get();
+                        self.try_counter.set(id + 1);
+                        let name = format!("__uast_call_arg_{id}");
+                        let value = self.expression(argument)?;
+                        prelude.push(let_decl_typed(&name, None, value));
+                        args.push(ident(&name));
+                    }
+                    let invocation = call(target, args);
+                    if prelude.is_empty() {
+                        invocation
+                    } else {
+                        prelude.push(invocation);
+                        block(prelude)
+                    }
+                } else {
+                    let target = operand(self.expression(callee)?);
+                    let args = arguments
+                        .iter()
+                        .map(|a| self.expression(a))
+                        .collect::<Result<Vec<_>>>()?;
+                    call(target, args)
+                }
             }
             K::Share { value, value_type } => {
                 let v = self.expression(value)?;

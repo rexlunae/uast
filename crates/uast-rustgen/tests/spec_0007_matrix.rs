@@ -2845,6 +2845,107 @@ fn generator_boxed_callable_parameter_is_initialized_in_constructor() {
 }
 
 #[test]
+fn generator_boxed_callable_parameter_is_invoked_without_clone() {
+    let gen_ty = ValueType::Aggregate(TypeId(0));
+    let callable_ty = ValueType::Aggregate(TypeId(1));
+    let mut function_meta = BTreeMap::new();
+    function_meta.insert(
+        "gen".to_string(),
+        FunctionMeta {
+            effects: FunctionEffects {
+                is_generator: true,
+                yield_type: Some(I32),
+                ..FunctionEffects::default()
+            },
+            ..FunctionMeta::default()
+        },
+    );
+    let program = Program {
+        types: vec![
+            TypeDefinition::Generator {
+                yielded: I32,
+                returned: ValueType::Unit,
+            },
+            TypeDefinition::Function {
+                parameters: vec![I32],
+                return_type: I32,
+                capture: CaptureKind::Immutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            },
+        ],
+        function_meta,
+        functions: vec![
+            Function {
+                name: "inc".into(),
+                parameters: vec![Parameter::new("x", I32, Span::EMPTY)],
+                return_type: I32,
+                body: vec![ret(add(name("x"), i32_lit(1)))],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "gen".into(),
+                parameters: vec![Parameter::new("cb", callable_ty, Span::EMPTY)],
+                return_type: gen_ty,
+                body: vec![
+                    bind(
+                        "v",
+                        I32,
+                        e(ExpressionKind::CallValue {
+                            callee: Box::new(name("cb")),
+                            arguments: vec![i32_lit(41)],
+                        }),
+                    ),
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Yield {
+                            value: Box::new(name("v")),
+                        }),
+                    },
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind("got", I32, i32_lit(0)),
+                    Statement::ForEach {
+                        name: "x".into(),
+                        iterable: call(
+                            "gen",
+                            vec![e(ExpressionKind::Closure {
+                                function: "inc".into(),
+                                value_type: callable_ty,
+                                captures: vec![],
+                            })],
+                        ),
+                        body: vec![assign("got", name("x")), Statement::Break { label: None }],
+                        label: None,
+                    },
+                    ret(name("got")),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_generator_boxed_invoke",
+        &exported,
+        "assert_eq!(run(), 42);",
+    );
+    let text = normalized(&lib);
+    assert!(
+        text.contains("cb . as_ref ( ) . unwrap ( ) ( __uast_call_arg_"),
+        "{text}"
+    );
+    assert!(!text.contains("cb . unwrap ( ) . clone ( )"), "{text}");
+}
+
+#[test]
 fn select_send_payload_is_evaluated_once_before_the_poll_loop() {
     let full_ty = ValueType::Aggregate(TypeId(0));
     let sig_ty = ValueType::Aggregate(TypeId(1));
