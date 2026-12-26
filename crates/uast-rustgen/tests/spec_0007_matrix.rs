@@ -2659,3 +2659,308 @@ fn module_private_exception_payload_is_visible_to_root_exception_enum() {
     assert!(text.contains("pub ( crate ) struct Secret"), "{text}");
     assert!(text.contains("crate :: m :: Secret"), "{text}");
 }
+
+#[test]
+fn managed_index_snapshots_base_before_evaluating_index() {
+    let array_ty = ValueType::Aggregate(TypeId(1));
+    let managed_ref = ValueType::Reference(TypeId(0));
+    let program = Program {
+        types: vec![
+            TypeDefinition::Access {
+                target: array_ty,
+                hold: Hold::Managed,
+                nullable: false,
+            },
+            TypeDefinition::Array {
+                element: I32,
+                length: 2,
+            },
+        ],
+        functions: vec![
+            Function {
+                name: "side".into(),
+                parameters: vec![Parameter::new("m", managed_ref, Span::EMPTY)],
+                return_type: I32,
+                body: vec![
+                    Statement::Set {
+                        place: Place {
+                            root: "m".into(),
+                            path: vec![Projection::Target, Projection::Index(i32_lit(0))],
+                        },
+                        value: i32_lit(99),
+                        span: Span::EMPTY,
+                    },
+                    ret(i32_lit(0)),
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind(
+                        "arr",
+                        array_ty,
+                        e(ExpressionKind::Array {
+                            value_type: array_ty,
+                            elements: vec![(0, i32_lit(10)), (1, i32_lit(20))],
+                        }),
+                    ),
+                    bind(
+                        "m",
+                        managed_ref,
+                        e(ExpressionKind::Share {
+                            value: Box::new(name("arr")),
+                            value_type: managed_ref,
+                        }),
+                    ),
+                    bind(
+                        "m2",
+                        managed_ref,
+                        e(ExpressionKind::CloneRef {
+                            reference: Box::new(name("m")),
+                        }),
+                    ),
+                    bind(
+                        "x",
+                        I32,
+                        e(ExpressionKind::Index {
+                            value: Box::new(e(ExpressionKind::Target {
+                                reference: Box::new(name("m")),
+                            })),
+                            index: Box::new(call("side", vec![name("m2")])),
+                        }),
+                    ),
+                    ret(name("x")),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_managed_index_order",
+        &exported,
+        "assert_eq!(run(), 10);",
+    );
+    let text = normalized(&lib);
+    assert!(
+        text.find("m . borrow ( )").unwrap() < text.find("side ( m2 )").unwrap(),
+        "{text}"
+    );
+}
+
+#[test]
+fn generator_boxed_callable_parameter_is_initialized_in_constructor() {
+    let gen_ty = ValueType::Aggregate(TypeId(0));
+    let callable_ty = ValueType::Aggregate(TypeId(1));
+    let mut function_meta = BTreeMap::new();
+    function_meta.insert(
+        "gen".to_string(),
+        FunctionMeta {
+            effects: FunctionEffects {
+                is_generator: true,
+                yield_type: Some(I32),
+                ..FunctionEffects::default()
+            },
+            ..FunctionMeta::default()
+        },
+    );
+    let program = Program {
+        types: vec![
+            TypeDefinition::Generator {
+                yielded: I32,
+                returned: ValueType::Unit,
+            },
+            TypeDefinition::Function {
+                parameters: vec![I32],
+                return_type: I32,
+                capture: CaptureKind::Immutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            },
+        ],
+        function_meta,
+        functions: vec![
+            Function {
+                name: "inc".into(),
+                parameters: vec![Parameter::new("x", I32, Span::EMPTY)],
+                return_type: I32,
+                body: vec![ret(name("x"))],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "gen".into(),
+                parameters: vec![Parameter::new("cb", callable_ty, Span::EMPTY)],
+                return_type: gen_ty,
+                body: vec![Statement::Evaluate {
+                    value: e(ExpressionKind::Yield {
+                        value: Box::new(i32_lit(1)),
+                    }),
+                }],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind("taken", I32, i32_lit(0)),
+                    Statement::ForEach {
+                        name: "x".into(),
+                        iterable: call(
+                            "gen",
+                            vec![e(ExpressionKind::Closure {
+                                function: "inc".into(),
+                                value_type: callable_ty,
+                                captures: vec![],
+                            })],
+                        ),
+                        body: vec![assign("taken", add(name("taken"), i32_lit(1)))],
+                        label: None,
+                    },
+                    ret(name("taken")),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_generator_boxed_callback",
+        &exported,
+        "assert_eq!(run(), 1);",
+    );
+    let text = normalized(&lib);
+    assert!(
+        text.contains("cb : Option < Box < dyn Fn ( i32 ) -> i32 > >"),
+        "{text}"
+    );
+    assert!(text.contains("cb : Some ( cb )"), "{text}");
+}
+
+#[test]
+fn select_send_payload_is_evaluated_once_before_the_poll_loop() {
+    let full_ty = ValueType::Aggregate(TypeId(0));
+    let sig_ty = ValueType::Aggregate(TypeId(1));
+    let rx_ty = ValueType::Aggregate(TypeId(2));
+    let program = Program {
+        types: vec![
+            TypeDefinition::Channel {
+                element: I32,
+                capacity: Some(1),
+            },
+            TypeDefinition::Channel {
+                element: ValueType::Unit,
+                capacity: Some(1),
+            },
+            TypeDefinition::Channel {
+                element: I32,
+                capacity: None,
+            },
+        ],
+        globals: vec![Global {
+            name: "CALLS".into(),
+            value_type: I32,
+            value: i32_lit(0),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![
+            Function {
+                name: "bump".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    assign("CALLS", add(name("CALLS"), i32_lit(1))),
+                    ret(name("CALLS")),
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind(
+                        "full",
+                        full_ty,
+                        e(ExpressionKind::ChannelNew {
+                            value_type: full_ty,
+                        }),
+                    ),
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Send {
+                            channel: Box::new(name("full")),
+                            value: Box::new(i32_lit(10)),
+                        }),
+                    },
+                    bind(
+                        "sig",
+                        sig_ty,
+                        e(ExpressionKind::ChannelNew { value_type: sig_ty }),
+                    ),
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Send {
+                            channel: Box::new(name("sig")),
+                            value: Box::new(e(ExpressionKind::Literal(Literal::Unit))),
+                        }),
+                    },
+                    bind(
+                        "rx",
+                        rx_ty,
+                        e(ExpressionKind::ChannelNew { value_type: rx_ty }),
+                    ),
+                    bind("result", I32, i32_lit(0)),
+                    Statement::Select {
+                        arms: vec![
+                            SelectArm {
+                                channel: name("full"),
+                                binding: None,
+                                send_value: Some(call("bump", vec![])),
+                                body: vec![assign("result", i32_lit(1))],
+                            },
+                            SelectArm {
+                                channel: name("rx"),
+                                binding: Some("msg".into()),
+                                send_value: None,
+                                body: vec![assign("result", name("msg"))],
+                            },
+                            SelectArm {
+                                channel: name("sig"),
+                                binding: None,
+                                send_value: Some(e(ExpressionKind::Send {
+                                    channel: Box::new(name("rx")),
+                                    value: Box::new(i32_lit(7)),
+                                })),
+                                body: vec![assign("result", i32_lit(3))],
+                            },
+                        ],
+                        default_body: None,
+                    },
+                    ret(add(name("result"), mul(name("CALLS"), i32_lit(100)))),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_select_send_payload_once",
+        &exported,
+        "assert_eq!(run(), 107);",
+    );
+    let text = normalized(&lib);
+    assert!(
+        text.find("bump ( )").unwrap() < text.find("loop {").unwrap(),
+        "{text}"
+    );
+    assert!(text.contains("__uast_select_value_"), "{text}");
+}

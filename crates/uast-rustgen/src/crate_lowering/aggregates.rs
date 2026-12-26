@@ -2422,19 +2422,33 @@ impl Lowerer<'_> {
                 if let Some(guard) = self.managed_base_guard(value)? {
                     let id = self.try_counter.get();
                     self.try_counter.set(id + 1);
+                    let base_name = format!("__uast_base_{id}");
                     let index_name = format!("__uast_index_{id}");
                     let guard_name = format!("__uast_guard_{id}");
+                    // Snapshot the base before evaluating the index, so a side
+                    // effect of the index cannot change what is indexed.
+                    let snapshot = block(vec![
+                        super::lowerer::let_decl_typed(&guard_name, None, guard),
+                        method(
+                            S::node(
+                                "unary_expression",
+                                vec![tok("*"), operand(super::lowerer::ident(&guard_name))],
+                            ),
+                            "clone",
+                            vec![],
+                        ),
+                    ]);
+                    let base_binding = super::lowerer::let_decl_typed(&base_name, None, snapshot);
                     let index_binding =
                         super::lowerer::let_decl_typed(&index_name, None, self.index(index)?);
-                    let guard_binding = super::lowerer::let_decl_typed(&guard_name, None, guard);
-                    let guard_ident = super::lowerer::ident(&guard_name);
+                    let base_ident = super::lowerer::ident(&base_name);
                     let index_ident = super::lowerer::ident(&index_name);
                     let read = if self.utf8(of) {
-                        self.text_element(guard_ident, index_ident)
+                        self.text_element(base_ident, index_ident)
                     } else {
                         S::node(
                             "index_expression",
-                            vec![operand(guard_ident), tok("["), index_ident, tok("]")],
+                            vec![operand(base_ident), tok("["), index_ident, tok("]")],
                         )
                     };
                     let read = if self.terminated(of) {
@@ -2442,7 +2456,7 @@ impl Lowerer<'_> {
                     } else {
                         read
                     };
-                    return Ok(block(vec![index_binding, guard_binding, read]));
+                    return Ok(block(vec![base_binding, index_binding, read]));
                 }
                 let read = if self.utf8(of) {
                     self.text_element(self.whole(value)?, self.index(index)?)

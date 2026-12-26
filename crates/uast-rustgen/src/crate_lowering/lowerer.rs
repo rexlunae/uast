@@ -3345,6 +3345,7 @@ impl<'a> Lowerer<'a> {
     ) -> Result<S> {
         let id = self.try_counter.get();
         self.try_counter.set(id + 1);
+        let mut prelude = vec![];
         let mut loop_stmts = vec![];
         for (index, arm) in arms.iter().enumerate() {
             let cty = self.type_of(&arm.channel)?;
@@ -3361,7 +3362,17 @@ impl<'a> Lowerer<'a> {
             };
             let channel = self.expression(&arm.channel)?;
             if let Some(send_value) = &arm.send_value {
-                let value = self.expression(send_value)?;
+                let value_temp = format!("__uast_select_value_{id}_{index}");
+                prelude.push(let_decl_typed(
+                    &value_temp,
+                    None,
+                    self.expression(send_value)?,
+                ));
+                let value = if is_copy_type(element) {
+                    ident(&value_temp)
+                } else {
+                    method(ident(&value_temp), "clone", vec![])
+                };
                 // A bounded channel's Sender is a SyncSender: `send` blocks
                 // while the buffer is full, which would stop select from
                 // reaching later arms or its default.
@@ -3419,7 +3430,8 @@ impl<'a> Lowerer<'a> {
             "loop_expression",
             vec![tok("loop"), block(loop_stmts).at("body")],
         );
-        Ok(statement(block(vec![statement(loop_expr)])))
+        prelude.push(statement(loop_expr));
+        Ok(statement(block(prelude)))
     }
 
     /// Lowers a volatile store preserving explicit [`ByteOrder`] on multi-byte

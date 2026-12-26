@@ -1,7 +1,7 @@
 //! Generator functions lowered to lazy `Iterator` state machines.
 use super::lowerer::{ident, if_expr, match_arm, match_expression, option_type};
 use super::*;
-use uast_semantic::{CaptureKind, Function, TypeDefinition as T};
+use uast_semantic::{Function, TypeDefinition as T};
 
 /// `self.<field>`.
 fn self_field(field: &str) -> S {
@@ -144,15 +144,14 @@ impl Lowerer<'_> {
         )
     }
 
-    /// Whether `ty` is a callable type, and whether it is a plain function
-    /// pointer (which is `Copy`, so `Option<fn(..)>` can be unwrapped by copy).
-    fn callable_capture(&self, ty: ValueType) -> Result<Option<bool>> {
+    /// Whether `ty` is a callable type, which has no valid zero value.
+    fn is_callable(&self, ty: ValueType) -> Result<bool> {
         if let ValueType::Aggregate(id) = ty
-            && let T::Function { capture, .. } = self.definition(id)?
+            && let T::Function { .. } = self.definition(id)?
         {
-            return Ok(Some(*capture == CaptureKind::None));
+            return Ok(true);
         }
-        Ok(None)
+        Ok(false)
     }
 
     /// A fresh state-machine field identifier for a binding of `source`.
@@ -167,16 +166,11 @@ impl Lowerer<'_> {
         Ok(candidate)
     }
 
-    /// Adds a binding's state-machine field, wrapping callable function
-    /// pointers in `Option` because they have no valid zero value.
+    /// Adds a binding's state-machine field, wrapping callables in `Option`
+    /// because they have no valid zero value.
     fn add_generator_field(&mut self, source: &str, ty: ValueType) -> Result<String> {
         let field = self.fresh_generator_field(source)?;
-        if let Some(plain_fn) = self.callable_capture(ty)? {
-            if !plain_fn {
-                bail!(
-                    "generator local or parameter `{source}` has a boxed callable type, which has no zero state-machine value here"
-                );
-            }
+        if self.is_callable(ty)? {
             self.generator_optional_fields.insert(field.clone());
         }
         self.generator_fields.push((field.clone(), ty));
