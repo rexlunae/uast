@@ -1227,9 +1227,10 @@ impl Lowerer<'_> {
         block(vec![binding, value])
     }
 
-    /// The guard locking or borrowing an atomically managed reference, when
-    /// `value` is a read through such a reference.
-    fn managed_base_guard(&self, value: &Expression) -> Result<Option<S>> {
+    /// The handle of the atomically managed reference that `value` reads
+    /// through, unwrapped when it may be null, and whether its lock is
+    /// atomic, when `value` is a read through such a reference.
+    fn managed_base_handle(&self, value: &Expression) -> Result<Option<(S, bool)>> {
         let K::Target { reference } = &value.kind else {
             return Ok(None);
         };
@@ -1244,9 +1245,40 @@ impl Lowerer<'_> {
             return Ok(None);
         };
         let reference = self.expression(reference)?;
-        Ok(Some(
-            self.reached(reference, ty, nullable, false, true, value.span),
-        ))
+        let reference = if !nullable {
+            reference
+        } else {
+            let place = (!value.span.is_empty())
+                .then(|| self.positions?.at(value.span.start))
+                .flatten();
+            let message = match place {
+                Some(place) => format!("{place}: a null pointer is used to reach a value"),
+                None => "a null pointer is used to reach a value".to_string(),
+            };
+            method(reference, "expect", vec![string_literal(&message)])
+        };
+        let atomic = matches!(
+            ty,
+            ValueType::Reference(id) if self.thread_managed.contains(&id)
+        );
+        Ok(Some((reference, atomic)))
+    }
+
+    /// The guard locking or borrowing an atomically managed `reference`.
+    fn managed_guard(&self, reference: S, atomic: bool) -> S {
+        if atomic {
+            method(method(reference, "lock", vec![]), "unwrap", vec![])
+        } else {
+            method(reference, "borrow", vec![])
+        }
+    }
+
+    /// The guard locking or borrowing an atomically managed reference, when
+    /// `value` is a read through such a reference.
+    fn managed_base_guard(&self, value: &Expression) -> Result<Option<S>> {
+        Ok(self
+            .managed_base_handle(value)?
+            .map(|(reference, atomic)| self.managed_guard(reference, atomic)))
     }
 
     /// Reads the global `name`, as `rust` names it.
@@ -2419,36 +2451,37 @@ impl Lowerer<'_> {
             }
             K::Index { value, index } => {
                 let of = self.type_of(value)?;
-                if let Some(guard) = self.managed_base_guard(value)? {
+                if let Some((handle, atomic)) = self.managed_base_handle(value)? {
                     let id = self.try_counter.get();
                     self.try_counter.set(id + 1);
                     let base_name = format!("__uast_base_{id}");
                     let index_name = format!("__uast_index_{id}");
                     let guard_name = format!("__uast_guard_{id}");
-                    // Snapshot the base before evaluating the index, so a side
-                    // effect of the index cannot change what is indexed.
-                    let snapshot = block(vec![
-                        super::lowerer::let_decl_typed(&guard_name, None, guard),
-                        method(
-                            S::node(
-                                "unary_expression",
-                                vec![tok("*"), operand(super::lowerer::ident(&guard_name))],
-                            ),
-                            "clone",
-                            vec![],
-                        ),
-                    ]);
-                    let base_binding = super::lowerer::let_decl_typed(&base_name, None, snapshot);
+                    // Bind the base handle before the index is evaluated, so a
+                    // side effect of the index cannot change which value is
+                    // indexed. The borrow is taken after, so the side effect is
+                    // not blocked and its update is read from the live value.
+                    let base_binding = super::lowerer::let_decl_typed(
+                        &base_name,
+                        None,
+                        method(handle, "clone", vec![]),
+                    );
                     let index_binding =
                         super::lowerer::let_decl_typed(&index_name, None, self.index(index)?);
                     let base_ident = super::lowerer::ident(&base_name);
                     let index_ident = super::lowerer::ident(&index_name);
+                    let guard_binding = super::lowerer::let_decl_typed(
+                        &guard_name,
+                        None,
+                        self.managed_guard(base_ident, atomic),
+                    );
+                    let guard_ident = super::lowerer::ident(&guard_name);
                     let read = if self.utf8(of) {
-                        self.text_element(base_ident, index_ident)
+                        self.text_element(guard_ident, index_ident)
                     } else {
                         S::node(
                             "index_expression",
-                            vec![operand(base_ident), tok("["), index_ident, tok("]")],
+                            vec![operand(guard_ident), tok("["), index_ident, tok("]")],
                         )
                     };
                     let read = if self.terminated(of) {
@@ -2456,7 +2489,12 @@ impl Lowerer<'_> {
                     } else {
                         read
                     };
-                    return Ok(block(vec![base_binding, index_binding, read]));
+                    return Ok(block(vec![
+                        base_binding,
+                        index_binding,
+                        guard_binding,
+                        read,
+                    ]));
                 }
                 let read = if self.utf8(of) {
                     self.text_element(self.whole(value)?, self.index(index)?)

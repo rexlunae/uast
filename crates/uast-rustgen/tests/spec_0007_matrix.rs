@@ -2661,7 +2661,7 @@ fn module_private_exception_payload_is_visible_to_root_exception_enum() {
 }
 
 #[test]
-fn managed_index_snapshots_base_before_evaluating_index() {
+fn managed_index_reads_live_element_after_evaluating_index() {
     let array_ty = ValueType::Aggregate(TypeId(1));
     let managed_ref = ValueType::Reference(TypeId(0));
     let program = Program {
@@ -2744,13 +2744,14 @@ fn managed_index_snapshots_base_before_evaluating_index() {
         &program,
         "spec_0007_managed_index_order",
         &exported,
-        "assert_eq!(run(), 10);",
+        "assert_eq!(run(), 99);",
     );
     let text = normalized(&lib);
-    assert!(
-        text.find("m . borrow ( )").unwrap() < text.find("side ( m2 )").unwrap(),
-        "{text}"
-    );
+    let base = text.find("__uast_base_").unwrap();
+    let side = text.find("side ( m2 )").unwrap();
+    let borrow = text.find("borrow ( )").unwrap();
+    assert!(base < side, "{text}");
+    assert!(side < borrow, "{text}");
 }
 
 #[test]
