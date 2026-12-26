@@ -151,19 +151,23 @@ impl Sema {
         env
     }
 
-    /// Template arguments spelled in a fixed order, which tells two
-    /// environments apart.
+    /// Template arguments spelled in a fixed order with their inline
+    /// namespaces, which tells two environments apart even when their
+    /// arguments lie in different inline namespaces and spell alike
+    /// without them (`N::I::A` and `N::J::A`).
     pub(crate) fn env_spelling(&mut self, env: Option<&super::Env>) -> String {
         let Some(env) = env else {
             return String::new();
         };
         let mut bindings: Vec<_> = env.bindings.iter().map(|(p, a)| (*p, a.clone())).collect();
         bindings.sort_by_key(|(p, _)| *p);
+        let was_linkage = std::mem::replace(&mut self.linkage_spellings, true);
         let mut parts = vec![];
         for (_, a) in bindings {
             let a = self.canonical_arg(&a);
             parts.push(self.argument_spelling(&a));
         }
+        self.linkage_spellings = was_linkage;
         parts.join(", ")
     }
 

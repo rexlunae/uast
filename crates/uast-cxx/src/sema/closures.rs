@@ -17,8 +17,9 @@ use crate::syntax::{
 impl Sema {
     /// The closure class of the lambda at `at`, read in `ctx`, whose
     /// members hold `captures` (each a name and the member's type): its
-    /// definition, made once for the lambda and the arguments `ctx`
-    /// gives its template parameters.
+    /// definition, made once for the lambda and the full specialization
+    /// `ctx` names (its template arguments spelled with their inline
+    /// namespaces), so each specialization holds captures of its own types.
     /// Whether record `r` is a lambda's closure class.
     pub(crate) fn is_closure(&self, r: EntityId) -> bool {
         self.closures.values().any(|c| *c == r)

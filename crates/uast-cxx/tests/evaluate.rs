@@ -1679,6 +1679,36 @@ int main() {
     );
 }
 
+/// Two specializations of one function template, for classes in different
+/// inline namespaces, capture a scalar local of different types by
+/// reference: each specialization's closure holds its own member type and
+/// the lambda's writes reach the captured variable.
+#[test]
+fn lambdas_in_inline_namespace_specializations_capture_their_own_variables() {
+    same(
+        "lambda_inline_namespace_captures",
+        r#"
+namespace N {
+inline namespace I { struct Tag { using T = int; }; }
+inline namespace J { struct Tag { using T = long long; }; }
+template <class X> int bump(int seed) {
+    typename X::T v = seed;
+    auto add = [&v](int d) { v += d; };
+    add(2);
+    auto scale = [&v](int m) { v *= m; };
+    scale(3);
+    return (int)v;
+}
+}
+int main() {
+    int a = N::bump<N::I::Tag>(4);
+    int b = N::bump<N::J::Tag>(4);
+    return a + b * 10;
+}
+"#,
+    );
+}
+
 #[test]
 fn static_members_defined_outside_their_class() {
     same(

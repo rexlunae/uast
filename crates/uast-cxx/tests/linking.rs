@@ -403,6 +403,49 @@ namespace N { namespace I { int v = 3; } }
     same("reopened_inline_var", &var);
 }
 
+/// A reopened inline namespace, written without `inline` where the
+/// definition is, still links with a call through the original inline
+/// declaration in another unit: the parameter's type is in the inline
+/// namespace, so both units' signatures agree only when its name is kept.
+#[test]
+fn a_reopened_inline_namespace_definition_links_with_the_original_declaration() {
+    same(
+        "reopened_inline_definition",
+        &[
+            (
+                "shared.h",
+                "#pragma once\nnamespace N { inline namespace I { struct A { int x; }; int f(A); } }\n",
+            ),
+            (
+                "main.cc",
+                "#include \"shared.h\"\nint main() { N::A a{5}; return N::f(a); }\n",
+            ),
+            (
+                "other.cc",
+                "namespace N { namespace I { struct A { int x; }; int f(A a) { return a.x; } } }\n",
+            ),
+        ],
+    );
+}
+
+/// Reopening an inline namespace without `inline` in the unit that saw
+/// the original declaration keeps its inline-ness: `N::f()` names the
+/// function defined in the reopened block.
+#[test]
+fn an_inline_namespace_reopened_without_inline_stays_inline() {
+    same(
+        "reopened_inline_same_unit",
+        &[(
+            "main.cc",
+            r#"
+namespace N { inline namespace I { int f(); } }
+namespace N { namespace I { int f() { return 4; } } }
+int main() { return N::f(); }
+"#,
+        )],
+    );
+}
+
 /// An out-of-line definition names its parameter's inline namespace, so
 /// `N::f(I::A)` and `N::f(J::A)` stay distinct declarations and the
 /// definition attaches to the right overload.
