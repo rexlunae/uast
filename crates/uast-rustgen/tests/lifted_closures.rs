@@ -306,6 +306,143 @@ fn lifted_closure_calls_an_unsafe_target_inside_unsafe() {
     );
 }
 
+fn generator_closure_capture_program() -> Program {
+    let generator = ValueType::Aggregate(TypeId(0));
+    let callable = ValueType::Aggregate(TypeId(1));
+    let capture = Capture {
+        name: "x".into(),
+        mode: CaptureMode::ByValue,
+    };
+    let closure = |function: &str| {
+        e(ExpressionKind::Closure {
+            function: function.into(),
+            value_type: callable,
+            captures: vec![capture.clone()],
+        })
+    };
+    let call_value = |callee: &str| {
+        e(ExpressionKind::CallValue {
+            callee: Box::new(name(callee)),
+            arguments: Vec::new(),
+        })
+    };
+    let mut function_meta = BTreeMap::new();
+    function_meta.insert(
+        "gen".into(),
+        FunctionMeta {
+            effects: FunctionEffects {
+                is_generator: true,
+                yield_type: Some(I32),
+                ..FunctionEffects::default()
+            },
+            ..FunctionMeta::default()
+        },
+    );
+    Program {
+        types: vec![
+            TypeDefinition::Generator {
+                yielded: I32,
+                returned: ValueType::Unit,
+            },
+            TypeDefinition::Function {
+                parameters: Vec::new(),
+                return_type: I32,
+                capture: CaptureKind::Immutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            },
+        ],
+        function_meta,
+        functions: vec![
+            Function {
+                name: "unread".into(),
+                parameters: Vec::new(),
+                return_type: I32,
+                body: vec![Statement::Return { value: int(5) }],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "reads_capture".into(),
+                parameters: vec![Parameter::new("x", I32, Span::EMPTY)],
+                return_type: I32,
+                body: vec![Statement::Return { value: name("x") }],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "gen".into(),
+                parameters: vec![Parameter::new("x", I32, Span::EMPTY)],
+                return_type: generator,
+                body: vec![
+                    Statement::Let {
+                        name: "unread_call".into(),
+                        value_type: Some(callable),
+                        value: closure("unread"),
+                        span: Span::EMPTY,
+                    },
+                    Statement::Let {
+                        name: "read_call".into(),
+                        value_type: Some(callable),
+                        value: closure("reads_capture"),
+                        span: Span::EMPTY,
+                    },
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Yield {
+                            value: Box::new(e(ExpressionKind::Binary {
+                                op: BinaryOp::Add,
+                                left: Box::new(call_value("unread_call")),
+                                right: Box::new(call_value("read_call")),
+                            })),
+                        }),
+                    },
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: Vec::new(),
+                return_type: I32,
+                body: vec![
+                    Statement::Let {
+                        name: "got".into(),
+                        value_type: Some(I32),
+                        value: int(0),
+                        span: Span::EMPTY,
+                    },
+                    Statement::ForEach {
+                        name: "v".into(),
+                        iterable: e(ExpressionKind::Call {
+                            function: "gen".into(),
+                            arguments: vec![int(7)],
+                        }),
+                        body: vec![
+                            Statement::Assign {
+                                name: "got".into(),
+                                value: name("v"),
+                                span: Span::EMPTY,
+                            },
+                            Statement::Break { label: None },
+                        ],
+                        label: None,
+                    },
+                    Statement::Return { value: name("got") },
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    }
+}
+
+#[test]
+fn generator_closure_captures_parameter_by_value() {
+    let program = generator_closure_capture_program();
+    let (status, main) = build_and_run(&program, "generator_closure_capture");
+    assert_eq!(
+        status, 12,
+        "a generator's closure must capture its parameter by value:\n{main}"
+    );
+}
+
 #[test]
 fn lifted_closure_qualifies_a_target_in_another_module() {
     let target = Function {

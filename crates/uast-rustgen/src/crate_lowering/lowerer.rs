@@ -1279,6 +1279,61 @@ impl<'a> Lowerer<'a> {
         }))
     }
 
+    /// Binds each capture that lives in a generator state field to a local
+    /// of the capture's name before a closure is built, so the `move`
+    /// closure captures that local instead of a bare name that does not
+    /// exist in `next(&mut self)`. A copy-valued capture is copied out; a
+    /// callable state field is taken; a shared reference handle is cloned
+    /// as a read of it is. A capture that cannot be moved out safely is
+    /// declined rather than emitted uncompilable.
+    fn scope_generator_captures(&self, captures: &[uast_semantic::Capture], value: S) -> Result<S> {
+        if !self.generator_mode {
+            return Ok(value);
+        }
+        let mut bound = HashSet::new();
+        let mut prelude = Vec::new();
+        for cap in captures {
+            if !bound.insert(cap.name.as_str()) {
+                continue;
+            }
+            let Some(field) = self.generator_field_ident(&cap.name).map(str::to_string) else {
+                continue;
+            };
+            let ty = self
+                .scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(&cap.name).copied())
+                .with_context(|| format!("captured variable `{}` is not in scope", cap.name))?;
+            let place = self.local(&cap.name)?;
+            let extracted = if self.generator_optional_fields.contains(&field) {
+                method(method(place, "take", vec![]), "unwrap", vec![])
+            } else if is_copy_type(ty) {
+                place
+            } else if matches!(ty, ValueType::Reference(_)) && self.access(ty)?.is_none() {
+                method(place, "clone", vec![])
+            } else {
+                bail!(
+                    "closure capturing `{}` inside a generator cannot move it out of state field `{field}`",
+                    cap.name
+                );
+            };
+            prelude.push(let_decl_typed(
+                &self.names.identifier(&cap.name)?,
+                Some(self.ty(ty)?),
+                extracted,
+            ));
+        }
+        if prelude.is_empty() {
+            return Ok(value);
+        }
+        let mut children = vec![tok("{")];
+        children.extend(prelude);
+        children.push(value);
+        children.push(tok("}"));
+        Ok(S::node("block", children))
+    }
+
     pub(crate) fn expression(&self, e: &Expression) -> Result<S> {
         Ok(match &e.kind {
             K::Literal(l) => match l {
@@ -1919,7 +1974,7 @@ impl<'a> Lowerer<'a> {
                     }
                     _ => (false, f.parameters.len()),
                 };
-                if captures.is_empty() && is_plain {
+                let value = if captures.is_empty() && is_plain {
                     target
                 } else if captures.is_empty() {
                     let mut params = vec![tok("|")];
@@ -2091,6 +2146,10 @@ impl<'a> Lowerer<'a> {
                     // dropped when the closure is dropped, and a finalizer
                     // runs there. Referencing each capture in listed order
                     // also fixes the closure's drop order to the capture list.
+                    // Inside a generator, `scope_generator_captures` has
+                    // already copied or moved each state-field capture into
+                    // a local of this name around the closure expression, so
+                    // the name resolves in `next(&mut self)`.
                     let mut forced_captures = Vec::with_capacity(captures.len());
                     for cap in captures {
                         forced_captures.push(S::node(
@@ -2120,7 +2179,8 @@ impl<'a> Lowerer<'a> {
                     bail!(
                         "closure function `{function}` parameter count does not match function type or captures"
                     );
-                }
+                };
+                self.scope_generator_captures(captures, value)?
             }
             K::CallValue { callee, arguments } => {
                 if let Some(target) = self.generator_callable_callee(callee)? {
