@@ -452,6 +452,15 @@ fn merge_units(
                 .insert(unit_index);
         }
     }
+    let mut global_owners: HashMap<String, HashSet<usize>> = HashMap::new();
+    for (unit_index, unit) in units.iter().enumerate() {
+        for global in &unit.program.globals {
+            global_owners
+                .entry(global.name.clone())
+                .or_default()
+                .insert(unit_index);
+        }
+    }
 
     for (unit_index, unit) in units.iter().enumerate() {
         let start_types = program.types.len();
@@ -495,7 +504,18 @@ fn merge_units(
             .collect();
         for name in internal_globals {
             let qualified = qualified_unit_name(&name, unit_index, &mut taken_names);
-            remapped.rename_global(&name, &qualified);
+            if !remapped.rename_global(&name, &qualified)
+                && global_owners
+                    .get(&name)
+                    .is_some_and(|owners| owners.iter().any(|owner| *owner != unit_index))
+            {
+                return Err(TranslateError::new(format!(
+                    "cannot isolate file-local global {name:?} in {}: a closure capture shadows it \
+                     and cannot be lifted, so units defining it would share or conflict by name; \
+                     rename the capture or make the global external",
+                    unit.path.display()
+                )));
+            }
         }
         let internal_functions: Vec<String> = remapped
             .functions
@@ -3432,17 +3452,106 @@ mod tests {
     }
 
     fn run_rust(main_rs: &str, name: &str) -> i32 {
+        run_rust_with(main_rs, name, None)
+    }
+
+    /// The subset of `wide`'s `u32x4` the generated vector comparisons use.
+    const WIDE_STUB: &str = r#"
+#[derive(Clone, Copy)]
+pub struct u32x4([u32; 4]);
+
+impl u32x4 {
+    pub fn from(value: [u32; 4]) -> Self {
+        Self(value)
+    }
+
+    pub fn to_array(self) -> [u32; 4] {
+        self.0
+    }
+
+    fn lanes(self, other: Self, f: impl Fn(u32, u32) -> u32) -> Self {
+        let mut out = [0u32; 4];
+        let mut index = 0;
+        while index < 4 {
+            out[index] = f(self.0[index], other.0[index]);
+            index += 1;
+        }
+        Self(out)
+    }
+
+    pub fn simd_eq(self, other: Self) -> Self {
+        self.lanes(other, |a, b| if a == b { u32::MAX } else { 0 })
+    }
+
+    pub fn simd_ne(self, other: Self) -> Self {
+        self.lanes(other, |a, b| if a != b { u32::MAX } else { 0 })
+    }
+
+    pub fn simd_lt(self, other: Self) -> Self {
+        self.lanes(other, |a, b| if a < b { u32::MAX } else { 0 })
+    }
+
+    pub fn simd_le(self, other: Self) -> Self {
+        self.lanes(other, |a, b| if a <= b { u32::MAX } else { 0 })
+    }
+
+    pub fn simd_gt(self, other: Self) -> Self {
+        self.lanes(other, |a, b| if a > b { u32::MAX } else { 0 })
+    }
+
+    pub fn simd_ge(self, other: Self) -> Self {
+        self.lanes(other, |a, b| if a >= b { u32::MAX } else { 0 })
+    }
+}
+"#;
+
+    fn run_rust_with_wide(main_rs: &str, name: &str) -> i32 {
+        run_rust_with(main_rs, name, Some(WIDE_STUB))
+    }
+
+    fn run_rust_with(main_rs: &str, name: &str, wide: Option<&str>) -> i32 {
         let dir = std::env::temp_dir().join(format!(
             "uast-translate-closure-{name}-{}",
             std::process::id()
         ));
         create_private_dir(&dir).expect("create private temp directory");
+        let mut extern_args: Vec<std::ffi::OsString> = Vec::new();
+        if let Some(wide) = wide {
+            let wide_source = dir.join("wide.rs");
+            let wide_library = dir.join("libwide.rlib");
+            std::fs::write(&wide_source, wide).unwrap();
+            let output = match std::process::Command::new("rustc")
+                .arg("--edition=2024")
+                .arg("--crate-type=rlib")
+                .arg("--crate-name=wide")
+                .arg(&wide_source)
+                .arg("-o")
+                .arg(&wide_library)
+                .output()
+            {
+                Ok(output) => output,
+                Err(error) => {
+                    std::fs::remove_dir_all(&dir).expect("remove temp directory");
+                    panic!("invoke rustc for wide stub: {error}");
+                }
+            };
+            if !output.status.success() {
+                std::fs::remove_dir_all(&dir).expect("remove temp directory");
+                panic!(
+                    "rustc failed to build wide stub:\n{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            extern_args.push("--extern".into());
+            extern_args.push(format!("wide={}", wide_library.display()).into());
+        }
         let source = dir.join("main.rs");
         let binary = dir.join("prog");
         std::fs::write(&source, main_rs).unwrap();
         let output = match std::process::Command::new("rustc")
             .arg("--edition=2024")
             .arg(&source)
+            .args(&extern_args)
             .arg("-o")
             .arg(&binary)
             .output()
@@ -3626,6 +3735,131 @@ mod tests {
         };
         program.global_meta.insert(
             "x".into(),
+            GlobalMeta {
+                linkage: Linkage::Internal,
+                ..GlobalMeta::default()
+            },
+        );
+        program
+    }
+
+    const U32X4: ValueType = ValueType::Vector {
+        lanes: 4,
+        bits: 32,
+        signedness: Signedness::Unsigned,
+    };
+
+    fn named(name: &str) -> Expression {
+        Expression::new(ExpressionKind::Name(name.into()), Span::EMPTY)
+    }
+
+    fn vector_zero() -> Expression {
+        Expression::new(ExpressionKind::Zero(U32X4), Span::EMPTY)
+    }
+
+    fn call_result(function: &str) -> Expression {
+        Expression::new(
+            ExpressionKind::Call {
+                function: function.into(),
+                arguments: Vec::new(),
+            },
+            Span::EMPTY,
+        )
+    }
+
+    fn vector_mask_program() -> Program {
+        let fn_type = ValueType::Aggregate(TypeId(0));
+        let mut program = Program {
+            types: vec![TypeDefinition::Function {
+                parameters: Vec::new(),
+                return_type: I32,
+                capture: CaptureKind::Immutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            }],
+            globals: vec![Global {
+                name: "mask".into(),
+                value_type: U32X4,
+                value: vector_zero(),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![
+                Function {
+                    name: "make_vec".into(),
+                    parameters: Vec::new(),
+                    return_type: U32X4,
+                    body: vec![Statement::Return {
+                        value: vector_zero(),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "use_mask".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![Statement::Return {
+                        value: literal("0"),
+                    }],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: Vec::new(),
+                    return_type: I32,
+                    body: vec![
+                        Statement::Let {
+                            name: "v".into(),
+                            value_type: Some(U32X4),
+                            value: vector_zero(),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "mask".into(),
+                            value_type: None,
+                            value: Expression::new(
+                                ExpressionKind::Binary {
+                                    op: BinaryOp::Less,
+                                    left: Box::new(call_result("make_vec")),
+                                    right: Box::new(named("v")),
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Let {
+                            name: "clos".into(),
+                            value_type: Some(fn_type),
+                            value: Expression::new(
+                                ExpressionKind::Closure {
+                                    function: "use_mask".into(),
+                                    value_type: fn_type,
+                                    captures: vec![Capture {
+                                        name: "mask".into(),
+                                        mode: CaptureMode::ByValue,
+                                    }],
+                                },
+                                Span::EMPTY,
+                            ),
+                            span: Span::EMPTY,
+                        },
+                        Statement::Return {
+                            value: Expression::new(
+                                ExpressionKind::CallValue {
+                                    callee: Box::new(named("clos")),
+                                    arguments: Vec::new(),
+                                },
+                                Span::EMPTY,
+                            ),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+        program.global_meta.insert(
+            "mask".into(),
             GlobalMeta {
                 linkage: Linkage::Internal,
                 ..GlobalMeta::default()
@@ -3825,6 +4059,72 @@ mod tests {
             run_rust(&main_rs, "direct-closure"),
             20,
             "the closure must use its captured x = 15 while direct calls keep their arguments\n{main_rs}"
+        );
+    }
+
+    #[test]
+    fn merge_units_reports_declined_file_local_global_rename() {
+        let mut differing = written_capture_program();
+        differing.globals[0].value = literal("200");
+        for (case, second) in [
+            ("differing", differing),
+            ("identical", written_capture_program()),
+        ] {
+            let error = merge_units(&[
+                unit("first.syn", written_capture_program()),
+                unit("second.syn", second),
+            ])
+            .expect_err("a file-local global that cannot be isolated must be refused");
+            let text = error.to_string();
+            assert!(
+                text.contains("file-local global") && text.contains("\"x\""),
+                "{case}: {text}"
+            );
+            assert!(
+                text.contains("closure capture") && text.contains("first.syn"),
+                "{case}: {text}"
+            );
+            assert!(
+                text.contains("rename the capture"),
+                "{case}: expected an actionable error: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn file_local_global_rename_types_vector_capture() {
+        let program = vector_mask_program();
+        let (merged, _, _) = merge_units(&[unit("mask.syn", program)]).expect("merge succeeds");
+        assert_eq!(merged.globals[0].name, "mask__0");
+        let use_mask = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "use_mask")
+            .expect("use_mask merged");
+        assert_eq!(use_mask.parameters.len(), 1);
+        assert_eq!(use_mask.parameters[0].name, "mask");
+        assert_eq!(
+            use_mask.parameters[0].value_type, U32X4,
+            "a comparison of call results stays a vector"
+        );
+        assert!(
+            merged.check().is_ok(),
+            "merged program must check: {:?}",
+            merged.check()
+        );
+        let main_rs = rendered_main(&merged, "run", "vector_mask");
+        assert!(
+            main_rs.contains("fn use_mask ( mut mask : [ u32 ;"),
+            "the kernel must take a [u32; 4] mask, not a bool:\n{main_rs}"
+        );
+        assert!(
+            !main_rs.contains("fn use_mask ( mut mask : bool"),
+            "the kernel must not take a bool mask:\n{main_rs}"
+        );
+        assert_eq!(
+            run_rust_with_wide(&main_rs, "vector-mask"),
+            0,
+            "the rendered closure must pass its [u32; 4] mask to use_mask:\n{main_rs}"
         );
     }
 
