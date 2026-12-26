@@ -911,7 +911,7 @@ impl Body<'_, '_> {
             }
         }
         let scope = self.ctx.scope;
-        for f in self.p.sema.lookup(function, scope) {
+        for f in self.p.sema.lookup_before(function, scope, Some(at)) {
             if is_function(self.p.sema, f) {
                 return Ok(true);
             }
@@ -956,7 +956,7 @@ impl Body<'_, '_> {
         }
         let scope = self.ctx.scope;
         let mut candidates = vec![];
-        for f in self.p.sema.lookup(function, scope) {
+        for f in self.p.sema.lookup_before(function, scope, Some(at)) {
             for f in self.p.sema.follow(f) {
                 if matches!(self.p.sema.entity(f).kind, EntityKind::Function(_))
                     && !candidates.contains(&f)
@@ -972,7 +972,15 @@ impl Body<'_, '_> {
                 candidates.push(f);
             }
         }
-        if let Ok((f, member, env)) = self.p.sema.choose_operator(&members, &candidates, &typed) {
+        let chosen = self
+            .p
+            .sema
+            .choose_operator(operator, &members, &candidates, &typed);
+        if let Ok((None, _, _)) = chosen {
+            // A built-in candidate won; let the built-in lowering take it.
+            return Ok(None);
+        }
+        if let Ok((Some(f), member, env)) = chosen {
             // An operand read early goes, as read, to a parameter taking
             // it by value (for both member and free operators).
             let mut operands = operands;

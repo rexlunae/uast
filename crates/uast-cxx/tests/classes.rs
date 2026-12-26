@@ -126,6 +126,10 @@ fn compiled(program: &Program, entry: &str, name: &str) -> (i32, String) {
     let output = Command::new(env!("CARGO"))
         .args(["run", "--quiet", "--offline", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
+        .env(
+            "CARGO_TARGET_DIR",
+            dir.parent().expect("a scratch parent").join("target"),
+        )
         .output()
         .unwrap();
     let status = output
@@ -1280,11 +1284,9 @@ fn a_copy_of_an_object_with_a_bool_member_copies_its_byte() {
         include_str!("classes/interface_copied_bool.cc"),
     );
     assert!(
-        fallbacks.contains(
-            &"`this__` in `Flag_area` stays an address: it reaches bytes that are not one \
-              part of its target"
-                .to_string()
-        ),
+        fallbacks.iter().any(|f| f
+            == "`this__` in `Flag_area` stays an address: it reaches bytes that are not one \
+                part of its target"),
         "{fallbacks:?}"
     );
     has(&main, &["unsafe fn virtual_Shape_area ("]);
@@ -2253,7 +2255,7 @@ fn a_renamed_function_is_renamed_where_it_is_stated() {
         program
             .implementations
             .iter()
-            .any(|i| i.functions.contains(&"square_surface".to_string()))
+            .any(|i| i.functions.iter().any(|f| f == "square_surface"))
     );
     assert_eq!(evaluated(&program, &entry), expected);
 
@@ -2270,7 +2272,7 @@ fn a_renamed_function_is_renamed_where_it_is_stated() {
         program
             .implementations
             .iter()
-            .any(|i| i.functions.contains(&"widen".to_string()))
+            .any(|i| i.functions.iter().any(|f| f == "widen"))
     );
     assert_eq!(
         program.interface_method("enlarge").map(|(_, at)| at),

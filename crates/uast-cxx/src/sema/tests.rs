@@ -1067,3 +1067,61 @@ fn an_operand_not_evaluated_may_hold_a_three_way_comparison() {
     let mut s = sema("struct S { char c[false && 1 <=> 2 == 0 ? 2 : 3]; };");
     assert_eq!(describe(&mut s, "S"), "size=3 align=1 c@0:char[3]");
 }
+
+#[test]
+fn builtin_operator_candidates_compete_with_user_operators() {
+    let mut s = sema(
+        "struct Tag {};
+         struct Arg { operator int() const; operator Tag() const; };
+         int& r();
+         char operator+=(const int&, Tag);
+         struct Compound { decltype(r() += Arg()) a; };
+         char operator+(long, Tag);
+         struct Binary { decltype(r() + Arg()) b; };",
+    );
+    assert_eq!(describe(&mut s, "Compound"), "size=8 align=8 a@0:int &");
+    assert_eq!(describe(&mut s, "Binary"), "size=4 align=4 b@0:int");
+}
+
+#[test]
+fn unqualified_operator_lookup_does_not_see_later_declarations() {
+    let mut s = sema(
+        "namespace N { struct Arg { operator int() const; }; }
+         int& r();
+         struct S { decltype(r() += N::Arg()) a; };
+         struct B { decltype(1 + N::Arg()) b; };
+         char operator+=(int&, N::Arg);
+         char operator+(int, N::Arg);",
+    );
+    assert_eq!(describe(&mut s, "S"), "size=8 align=8 a@0:int &");
+    assert_eq!(describe(&mut s, "B"), "size=4 align=4 b@0:int");
+}
+
+#[test]
+fn enum_only_operands_filter_converting_nonmember_operators() {
+    let mut s = sema(
+        "enum E { e };
+         struct Delta { Delta(E); };
+         char operator+=(int&, Delta);
+         int& r();
+         struct S { decltype(r() += e) a; };
+         char operator+(int, Delta);
+         struct B { decltype(1 + e) b; };",
+    );
+    assert_eq!(describe(&mut s, "S"), "size=8 align=8 a@0:int &");
+    assert_eq!(describe(&mut s, "B"), "size=4 align=4 b@0:int");
+}
+
+#[test]
+fn enum_operands_still_accept_exact_enum_nonmember_operator() {
+    let mut s = sema(
+        "enum E { e };
+         int& r();
+         char operator+=(int&, E);
+         struct S { decltype(r() += e) a; };
+         char operator+(int, E);
+         struct B { decltype(1 + e) b; };",
+    );
+    assert_eq!(describe(&mut s, "S"), "size=1 align=1 a@0:char");
+    assert_eq!(describe(&mut s, "B"), "size=1 align=1 b@0:char");
+}
