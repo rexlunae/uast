@@ -1283,9 +1283,10 @@ impl<'a> Lowerer<'a> {
     /// of the capture's name before a closure is built, so the `move`
     /// closure captures that local instead of a bare name that does not
     /// exist in `next(&mut self)`. A copy-valued capture is copied out; a
-    /// callable state field is taken; a shared reference handle is cloned
-    /// as a read of it is. A capture that cannot be moved out safely is
-    /// declined rather than emitted uncompilable.
+    /// plain function-pointer state field is unwrapped in place because it
+    /// is `Copy`; a boxed callable state field is taken; a shared reference
+    /// handle is cloned as a read of it is. A capture that cannot be moved
+    /// out safely is declined rather than emitted uncompilable.
     fn scope_generator_captures(&self, captures: &[uast_semantic::Capture], value: S) -> Result<S> {
         if !self.generator_mode {
             return Ok(value);
@@ -1307,7 +1308,13 @@ impl<'a> Lowerer<'a> {
                 .with_context(|| format!("captured variable `{}` is not in scope", cap.name))?;
             let place = self.local(&cap.name)?;
             let extracted = if self.generator_optional_fields.contains(&field) {
-                method(method(place, "take", vec![]), "unwrap", vec![])
+                match self.callable_capture(ty)? {
+                    Some(uast_semantic::CaptureKind::None) => method(place, "unwrap", vec![]),
+                    Some(_) => method(method(place, "take", vec![]), "unwrap", vec![]),
+                    None => bail!(
+                        "generator field `{field}` is wrapped in `Option` without a callable type"
+                    ),
+                }
             } else if is_copy_type(ty) {
                 place
             } else if matches!(ty, ValueType::Reference(_)) && self.access(ty)?.is_none() {

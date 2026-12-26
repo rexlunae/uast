@@ -443,6 +443,168 @@ fn generator_closure_captures_parameter_by_value() {
     );
 }
 
+fn generator_fn_pointer_capture_program() -> Program {
+    let generator = ValueType::Aggregate(TypeId(0));
+    let callback = ValueType::Aggregate(TypeId(1));
+    let closure_type = ValueType::Aggregate(TypeId(2));
+    let mut function_meta = BTreeMap::new();
+    function_meta.insert(
+        "gen".into(),
+        FunctionMeta {
+            effects: FunctionEffects {
+                is_generator: true,
+                yield_type: Some(I32),
+                ..FunctionEffects::default()
+            },
+            ..FunctionMeta::default()
+        },
+    );
+    Program {
+        types: vec![
+            TypeDefinition::Generator {
+                yielded: I32,
+                returned: ValueType::Unit,
+            },
+            TypeDefinition::Function {
+                parameters: vec![I32],
+                return_type: I32,
+                capture: CaptureKind::None,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            },
+            TypeDefinition::Function {
+                parameters: vec![I32],
+                return_type: I32,
+                capture: CaptureKind::Immutable,
+                calling_convention: CallingConvention::Default,
+                variadic: false,
+            },
+        ],
+        function_meta,
+        functions: vec![
+            Function {
+                name: "add_one".into(),
+                parameters: vec![Parameter::new("x", I32, Span::EMPTY)],
+                return_type: I32,
+                body: vec![Statement::Return {
+                    value: e(ExpressionKind::Binary {
+                        op: BinaryOp::Add,
+                        left: Box::new(name("x")),
+                        right: Box::new(int(1)),
+                    }),
+                }],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "call_cb".into(),
+                parameters: vec![
+                    Parameter::new("cb", callback, Span::EMPTY),
+                    Parameter::new("arg", I32, Span::EMPTY),
+                ],
+                return_type: I32,
+                body: vec![Statement::Return {
+                    value: e(ExpressionKind::CallValue {
+                        callee: Box::new(name("cb")),
+                        arguments: vec![name("arg")],
+                    }),
+                }],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "gen".into(),
+                parameters: vec![Parameter::new("cb", callback, Span::EMPTY)],
+                return_type: generator,
+                body: vec![
+                    Statement::Let {
+                        name: "clos".into(),
+                        value_type: Some(closure_type),
+                        value: e(ExpressionKind::Closure {
+                            function: "call_cb".into(),
+                            value_type: closure_type,
+                            captures: vec![Capture {
+                                name: "cb".into(),
+                                mode: CaptureMode::ByValue,
+                            }],
+                        }),
+                        span: Span::EMPTY,
+                    },
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::CallValue {
+                            callee: Box::new(name("clos")),
+                            arguments: vec![int(5)],
+                        }),
+                    },
+                    Statement::Let {
+                        name: "direct".into(),
+                        value_type: Some(I32),
+                        value: e(ExpressionKind::CallValue {
+                            callee: Box::new(name("cb")),
+                            arguments: vec![int(5)],
+                        }),
+                        span: Span::EMPTY,
+                    },
+                    Statement::Evaluate {
+                        value: e(ExpressionKind::Yield {
+                            value: Box::new(name("direct")),
+                        }),
+                    },
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: Vec::new(),
+                return_type: I32,
+                body: vec![
+                    Statement::Let {
+                        name: "got".into(),
+                        value_type: Some(I32),
+                        value: int(0),
+                        span: Span::EMPTY,
+                    },
+                    Statement::ForEach {
+                        name: "v".into(),
+                        iterable: e(ExpressionKind::Call {
+                            function: "gen".into(),
+                            arguments: vec![e(ExpressionKind::Closure {
+                                function: "add_one".into(),
+                                value_type: callback,
+                                captures: Vec::new(),
+                            })],
+                        }),
+                        body: vec![
+                            Statement::Assign {
+                                name: "got".into(),
+                                value: name("v"),
+                                span: Span::EMPTY,
+                            },
+                            Statement::Break { label: None },
+                        ],
+                        label: None,
+                    },
+                    Statement::Return { value: name("got") },
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    }
+}
+
+#[test]
+fn generator_closure_copies_fn_pointer_capture() {
+    let program = generator_fn_pointer_capture_program();
+    let (status, main) = build_and_run(&program, "generator_fn_pointer_capture");
+    assert_eq!(
+        status, 6,
+        "a plain fn pointer captured by a generator closure is Copy and must stay callable:\n{main}"
+    );
+    assert!(
+        !main.contains("self.cb.take()"),
+        "a Copy fn pointer capture must not be taken out of its Option field:\n{main}"
+    );
+}
+
 #[test]
 fn lifted_closure_qualifies_a_target_in_another_module() {
     let target = Function {
