@@ -2228,6 +2228,7 @@ dependencies = [
  "uast-semantic",
  "uast-text",
  "uast-tokenizer",
+ "uast-translate",
  "uast-treesitter",
  "uast-typescript",
  "uast-xml",
@@ -2482,6 +2483,18 @@ dependencies = [
  "serde_json",
  "uast-core",
  "uast-gguf",
+]
+
+[[package]]
+name = "uast-translate"
+version = "0.1.5"
+dependencies = [
+ "toml",
+ "uast-build",
+ "uast-core",
+ "uast-rustgen",
+ "uast-semantic",
+ "uast-treesitter",
 ]
 
 [[package]]

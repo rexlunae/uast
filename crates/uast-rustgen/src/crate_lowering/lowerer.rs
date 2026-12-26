@@ -1893,7 +1893,16 @@ impl<'a> Lowerer<'a> {
                     .signatures
                     .get(function.as_str())
                     .with_context(|| format!("unknown closure function `{function}`"))?;
-                let fn_ident = self.names.ident(function)?;
+                let target = self.callee(function)?;
+                let unsafe_target = self.unsafe_functions.contains(function.as_str());
+                let call_target = |target: &S, args: Vec<S>| {
+                    let call = call(target.clone(), args);
+                    if unsafe_target {
+                        unsafe_block(call)
+                    } else {
+                        call
+                    }
+                };
                 let (is_plain, fn_param_count) = match *value_type {
                     ValueType::Aggregate(id) | ValueType::Reference(id) => {
                         match self.definition(id)? {
@@ -1911,7 +1920,7 @@ impl<'a> Lowerer<'a> {
                     _ => (false, f.parameters.len()),
                 };
                 if captures.is_empty() && is_plain {
-                    fn_ident
+                    target
                 } else if captures.is_empty() {
                     let mut params = vec![tok("|")];
                     let mut args = vec![];
@@ -1929,7 +1938,7 @@ impl<'a> Lowerer<'a> {
                         vec![
                             tok("move"),
                             S::node("closure_parameters", params).at("parameters"),
-                            call(fn_ident, args).at("body"),
+                            call_target(&target, args).at("body"),
                         ],
                     );
                     call(scoped(&["Box", "new"]), vec![closure])
@@ -1970,7 +1979,7 @@ impl<'a> Lowerer<'a> {
                         vec![
                             tok("move"),
                             S::node("closure_parameters", params).at("parameters"),
-                            call(fn_ident, args).at("body"),
+                            call_target(&target, args).at("body"),
                         ],
                     );
                     call(scoped(&["Box", "new"]), vec![closure])

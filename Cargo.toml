@@ -24,6 +24,7 @@ members = [
     "crates/uast-asm",
     "crates/uast-deps",
     "crates/uast-build",
+    "crates/uast-translate",
     "crates/uast-gn",
     "crates/uast-chumsky",
     "crates/uast-cfb",
@@ -97,6 +98,7 @@ object = { version = "0.39", default-features = false, features = ["std", "read"
 anyhow = "1"
 uast-deps = { path = "crates/uast-deps", version = "0.1.5" }
 uast-build = { path = "crates/uast-build", version = "0.1.5" }
+uast-translate = { path = "crates/uast-translate", version = "0.1.5" }
 uast-gn = { path = "crates/uast-gn", version = "0.1.5" }
 chumsky = "0.13"
 syn = { version = "3.0.6", features = ["extra-traits", "full"] }
@@ -182,6 +184,7 @@ sqlparser = "0.64"
 [features]
 deps = ["dep:uast-deps"]
 build = ["dep:uast-build"]
+translate = ["dep:uast-translate"]
 gn = ["dep:uast-gn", "build"]
 semantic = ["dep:uast-semantic"]
 eval = ["semantic", "dep:uast-eval"]
@@ -247,6 +250,7 @@ uast-machine = { workspace = true, optional = true }
 uast-object = { workspace = true, optional = true }
 uast-deps = { workspace = true, optional = true }
 uast-build = { workspace = true, optional = true }
+uast-translate = { workspace = true, optional = true }
 uast-gn = { workspace = true, optional = true }
 uast-semantic = { workspace = true, optional = true }
 uast-eval = { workspace = true, optional = true }

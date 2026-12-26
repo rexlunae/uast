@@ -1,0 +1,20 @@
+[package]
+name = "uast-translate"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Translate source trees into Rust crates through pluggable language frontends and build loaders"
+keywords = ["transpiler", "cargo", "uast", "build-graph", "translation"]
+categories = ["compilers", "development-tools::build-utils"]
+
+[dependencies]
+uast-build.workspace = true
+uast-core.workspace = true
+uast-rustgen.workspace = true
+uast-semantic.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
+uast-treesitter.workspace = true
