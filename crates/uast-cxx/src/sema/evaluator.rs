@@ -242,7 +242,7 @@ impl Evaluator<'_> {
         }
         let found = self.sema.lookup(name, self.ctx.scope);
         let mut candidates = functions(self.sema, found);
-        for f in self.sema.adl(name, &typed) {
+        for f in self.sema.adl(name, &typed, None) {
             if !candidates.contains(&f) {
                 candidates.push(f);
             }

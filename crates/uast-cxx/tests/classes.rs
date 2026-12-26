@@ -3627,6 +3627,27 @@ fn other_character_strings_compare_by_their_values() {
     );
 }
 
+/// An operator declared after the expression that uses it is not a
+/// candidate, even through argument-dependent lookup in the operand's
+/// namespace: the built-in operator is used, as the C++ compilers do.
+#[test]
+fn an_operator_declared_later_is_not_called_through_adl() {
+    evaluated_both(
+        "adl_later_global_operator",
+        "struct Arg { operator int() const { return 4; } };\n\
+         int f() { return Arg{} + 1; }\n\
+         char operator+(Arg, int) { return 9; }\n\
+         int main() { return f(); }\n",
+    );
+    evaluated_both(
+        "adl_later_namespace_operator",
+        "namespace N { struct Arg { operator int() const { return 4; } }; }\n\
+         int f() { return N::Arg{} + 1; }\n\
+         namespace N { char operator+(Arg, int) { return 9; } }\n\
+         int main() { return f(); }\n",
+    );
+}
+
 /// A named `std::initializer_list` whose elements are computed with
 /// temporaries keeps only the elements; one of static duration, whose
 /// array a frame would free, is refused by name.

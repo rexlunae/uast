@@ -466,8 +466,15 @@ impl Sema {
     }
 
     /// The functions a call `name(args)` may call that argument-dependent
-    /// lookup finds.
-    pub(crate) fn adl(&mut self, name: &str, args: &[Typed]) -> Vec<EntityId> {
+    /// lookup finds, as seen from token `before`: namespace-scope
+    /// declarations written after it are not found, while friends defined
+    /// in associated classes are.
+    pub(crate) fn adl(
+        &mut self,
+        name: &str,
+        args: &[Typed],
+        before: Option<usize>,
+    ) -> Vec<EntityId> {
         let mut scopes = vec![];
         for (t, _) in args {
             self.associated(*t, &mut scopes);
@@ -488,13 +495,12 @@ impl Sema {
                 }
                 continue;
             }
-            if !matches!(
-                self.entity(s).kind,
-                EntityKind::Namespace { .. } | EntityKind::Unit
-            ) {
-                continue;
-            }
-            for f in self.lookup_in(s, name) {
+            let first = match &self.entity(s).kind {
+                EntityKind::Namespace { first, .. } => *first,
+                EntityKind::Unit => EntityId::UNIT,
+                _ => continue,
+            };
+            for f in self.lookup_namespace_before(first, name, before) {
                 for f in self.follow(f) {
                     if matches!(self.entity(f).kind, EntityKind::Function(_)) && !out.contains(&f) {
                         out.push(f);
@@ -2134,6 +2140,9 @@ impl Typer<'_> {
             }
         }
         let scope = self.ev.ctx.scope;
+        // An instantiation's ADL sees declarations made between its
+        // template's definition and its instantiation.
+        let before = (!self.ev.ctx.instantiating()).then_some(at);
         let s = self.sema();
         let mut candidates: Vec<EntityId> = vec![];
         for f in s.lookup_before(name, scope, Some(at)) {
@@ -2151,7 +2160,7 @@ impl Typer<'_> {
                 }
             }
         }
-        for f in s.adl(name, operands) {
+        for f in s.adl(name, operands, before) {
             if !candidates.contains(&f) && !members.contains(&f) {
                 candidates.push(f);
             }
@@ -2511,7 +2520,7 @@ impl Typer<'_> {
                             name,
                         } => {
                             if let Some(name) = name {
-                                for f in self.sema().adl(&name, &args) {
+                                for f in self.sema().adl(&name, &args, None) {
                                     if !candidates.contains(&f) {
                                         candidates.push(f);
                                     }
