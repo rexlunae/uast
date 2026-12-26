@@ -467,8 +467,8 @@ impl Sema {
 
     /// The functions a call `name(args)` may call that argument-dependent
     /// lookup finds, as seen from token `before`: namespace-scope
-    /// declarations written after it are not found, while friends defined
-    /// in associated classes are.
+    /// declarations written after it are not found, while friends declared
+    /// or defined in associated classes are.
     pub(crate) fn adl(
         &mut self,
         name: &str,
@@ -481,7 +481,7 @@ impl Sema {
         }
         let mut out = vec![];
         for s in scopes {
-            // An associated class's friends defined in it.
+            // An associated class's friends declared or defined in it.
             if self.record(s).is_some() {
                 let def = self.definition(s).unwrap_or(s);
                 self.instantiate_members(def);
@@ -493,6 +493,15 @@ impl Sema {
                         out.push(f);
                     }
                 }
+                for f in self
+                    .record(def)
+                    .map(|r| r.friend_declarations.clone())
+                    .unwrap_or_default()
+                {
+                    if *self.entity(f).name == *name && !out.contains(&f) {
+                        out.push(f);
+                    }
+                }
                 continue;
             }
             let first = match &self.entity(s).kind {
@@ -500,7 +509,7 @@ impl Sema {
                 EntityKind::Unit => EntityId::UNIT,
                 _ => continue,
             };
-            for f in self.lookup_namespace_before(first, name, before) {
+            for f in self.lookup_namespace_adl(first, name, before) {
                 for f in self.follow(f) {
                     if matches!(self.entity(f).kind, EntityKind::Function(_)) && !out.contains(&f) {
                         out.push(f);
@@ -511,8 +520,8 @@ impl Sema {
         out
     }
 
-    /// Whether a function is a friend defined in its class, or made from
-    /// one.
+    /// Whether a function is a friend declared or defined in its class,
+    /// or made from one.
     pub(crate) fn is_hidden_friend(&self, f: EntityId) -> bool {
         let mut e = Some(f);
         while let Some(x) = e {

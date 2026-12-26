@@ -268,6 +268,19 @@ impl Sema {
         out
     }
 
+    /// [`lookup_namespace_before`](Self::lookup_namespace_before) for
+    /// argument-dependent lookup, which ignores using-directives in
+    /// associated namespaces ([basic.lookup.argdep]/4.1).
+    pub(crate) fn lookup_namespace_adl(
+        &self,
+        first: EntityId,
+        name: &str,
+        before: Option<usize>,
+    ) -> Vec<EntityId> {
+        let mut seen = vec![];
+        self.namespace_members(first, name, &mut seen, false, before)
+    }
+
     fn namespace_members(
         &self,
         first: EntityId,

@@ -115,8 +115,8 @@ pub struct Sema {
     /// latest last: a requires-expression's parameters, and the locals of
     /// the body being lowered, each tagged with the lexical scope that owns it.
     pub(crate) named_types: Vec<(EntityId, Rc<str>, TypeId)>,
-    /// Friend functions defined in their classes: kept with the class,
-    /// found only by argument-dependent lookup.
+    /// Friend functions declared or defined in their classes: kept with
+    /// the class, found only by argument-dependent lookup.
     pub(crate) hidden_friends: std::collections::HashSet<EntityId>,
     /// Lambdas' closure classes, by the lambda's `[`, the scope it is read
     /// in and its template arguments spelled.

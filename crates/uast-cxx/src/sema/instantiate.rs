@@ -204,6 +204,7 @@ impl Sema {
                 instantiated: false,
                 first: id,
                 final_: pr.final_,
+                friend_declarations: vec![],
             })),
             name: self.entity(template).name.clone(),
             parent: self.entity(template).parent,
@@ -268,6 +269,7 @@ impl Sema {
                 instantiated: true,
                 first: id,
                 final_: pr.final_,
+                friend_declarations: vec![],
             })),
             name: self.entity(template).name.clone(),
             parent: self.entity(template).parent,
@@ -909,6 +911,17 @@ impl Sema {
                 }
             }
         }
+        let friends = self
+            .record(pattern)
+            .map(|r| r.friend_declarations.clone())
+            .unwrap_or_default();
+        let friends = friends
+            .into_iter()
+            .filter_map(|f| made.get(&f).copied())
+            .collect();
+        if let Some(r) = self.record_mut(record) {
+            r.friend_declarations = friends;
+        }
     }
 
     fn instantiate_member(
@@ -926,6 +939,7 @@ impl Sema {
         let mut enumerators = vec![];
         match &mut e.kind {
             EntityKind::Record(r) => {
+                r.friend_declarations.clear();
                 if r.parameters.is_some() && r.written_arguments.is_none() {
                     // A member template: the same template, a member of
                     // this specialization.

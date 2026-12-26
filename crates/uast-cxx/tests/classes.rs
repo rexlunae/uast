@@ -3648,6 +3648,48 @@ fn an_operator_declared_later_is_not_called_through_adl() {
     );
 }
 
+/// A friend operator declared in its class is found by argument-dependent
+/// lookup where it is used and takes the body of the namespace-scope
+/// definition written later, as the C++ compilers accept it.
+#[test]
+fn a_friend_operator_declared_before_its_definition_is_called() {
+    evaluated_as(
+        "adl_friend_declared_before_defined_later",
+        "struct A{int x; friend int operator+(A,int);};\n\
+         int f(){A a{1}; return a+2;}\n\
+         int operator+(A a,int b){return a.x+b;}\n\
+         int main(){return f();}\n",
+        3,
+    );
+}
+
+/// Argument-dependent lookup ignores using-directives in an associated
+/// namespace ([basic.lookup.argdep]/4.1): `using namespace U` in `N` does
+/// not make `U::operator+` a candidate for `N::Arg{} + 1`, so the
+/// built-in operator applies through the conversion to `int`.
+#[test]
+fn adl_ignores_using_directives_in_associated_namespaces() {
+    evaluated_as(
+        "adl_ignores_using_directive",
+        "namespace N { struct Arg { operator int() const { return 1; } }; }\n\
+         namespace U { char operator+(N::Arg, int) { return 'x'; } }\n\
+         namespace N { using namespace U; }\n\
+         int f() { return N::Arg{} + 1; }\n\
+         int main() { return f(); }\n",
+        2,
+    );
+    evaluated_as(
+        "adl_ignores_using_directive_type",
+        "namespace N { struct Arg { operator int() const { return 1; } }; }\n\
+         namespace U { char operator+(N::Arg, int) { return 'x'; } }\n\
+         namespace N { using namespace U; }\n\
+         template <class T, class V> struct same { static constexpr bool value = false; };\n\
+         template <class T> struct same<T, T> { static constexpr bool value = true; };\n\
+         int main() { return same<decltype(N::Arg{} + 1), int>::value ? 1 : 0; }\n",
+        1,
+    );
+}
+
 /// A named `std::initializer_list` whose elements are computed with
 /// temporaries keeps only the elements; one of static duration, whose
 /// array a frame would free, is refused by name.

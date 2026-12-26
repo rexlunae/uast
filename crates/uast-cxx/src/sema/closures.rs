@@ -56,6 +56,7 @@ impl Sema {
                 instantiated: true,
                 first: id,
                 final_: false,
+                friend_declarations: vec![],
             })),
             name: Rc::from(""),
             parent: Some(ctx.scope),
