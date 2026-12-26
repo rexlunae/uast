@@ -200,6 +200,17 @@ impl Sema {
     /// prints it: inline namespaces left out, specializations with their
     /// arguments.
     pub fn qualified_spelling(&mut self, e: EntityId) -> String {
+        self.qualified_spelling_with(e, false)
+    }
+
+    /// The fully qualified name of a declaration with every enclosing
+    /// namespace named, inline ones included: what declarations in
+    /// different units link by.
+    pub fn linkage_spelling(&mut self, e: EntityId) -> String {
+        self.qualified_spelling_with(e, true)
+    }
+
+    fn qualified_spelling_with(&mut self, e: EntityId, inline_namespaces: bool) -> String {
         let mut parts = vec![];
         let mut current = Some(e);
         while let Some(c) = current {
@@ -212,7 +223,7 @@ impl Sema {
                 EntityKind::Namespace { inline, .. } => {
                     if entity.name.is_empty() {
                         parts.push("(anonymous namespace)".to_string());
-                    } else if !*inline {
+                    } else if inline_namespaces || !*inline {
                         parts.push(entity.name.to_string());
                     }
                 }
@@ -256,10 +267,10 @@ impl Sema {
     /// `N::A::operator+`, where the linker finds it.
     pub fn friend_spelling(&mut self, e: EntityId) -> String {
         let Some(namespace) = self.enclosing_namespace(e) else {
-            return self.qualified_spelling(e);
+            return self.linkage_spelling(e);
         };
         let name = self.entity(e).name.to_string();
-        let namespace = self.qualified_spelling(namespace);
+        let namespace = self.linkage_spelling(namespace);
         if namespace.is_empty() {
             name
         } else {

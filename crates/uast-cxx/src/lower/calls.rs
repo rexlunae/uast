@@ -83,7 +83,7 @@ impl Body<'_, '_> {
         if let Some(n) = &unqualified
             && object.is_none()
         {
-            for f in self.p.sema.adl(n, &typed, None) {
+            for f in self.p.sema.adl(n, &typed, None, None) {
                 if !candidates.contains(&f) {
                     candidates.push(f);
                 }
@@ -966,7 +966,11 @@ impl Body<'_, '_> {
             typed.push(self.typed(o, at)?);
         }
         let before = (!self.ctx.instantiating()).then_some(at);
-        Ok(!self.p.sema.adl(function, &typed, before).is_empty())
+        Ok(!self
+            .p
+            .sema
+            .adl(function, &typed, before, Some(scope))
+            .is_empty())
     }
 
     pub(crate) fn try_overloaded(
@@ -1014,7 +1018,7 @@ impl Body<'_, '_> {
             }
         }
         let before = (!self.ctx.instantiating()).then_some(at);
-        for f in self.p.sema.adl(function, &typed, before) {
+        for f in self.p.sema.adl(function, &typed, before, Some(scope)) {
             if !candidates.contains(&f) && !members.contains(&f) {
                 candidates.push(f);
             }

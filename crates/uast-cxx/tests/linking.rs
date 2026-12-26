@@ -328,6 +328,53 @@ fn a_friend_function_links_to_another_units_definition() {
 }
 
 #[test]
+fn a_friend_in_an_inline_namespace_links_with_its_own_namespace() {
+    const MAIN: &str = r#"
+namespace N { inline namespace I {
+struct A { int x; friend int operator+(A, int); };
+} }
+int main() { N::A a{0}; return a + 1; }
+"#;
+    const BOTH: &str = r#"
+namespace N { inline namespace I { struct A { int x; }; } }
+namespace N { int operator+(I::A, int) { return 9; } }
+namespace N { inline namespace I { int operator+(A, int) { return 3; } } }
+"#;
+    const OUTER_ONLY: &str = r#"
+namespace N { inline namespace I { struct A { int x; }; } }
+namespace N { int operator+(I::A, int) { return 9; } }
+"#;
+    same(
+        "friend_inline_namespace_across_units",
+        &[("main.cc", MAIN), ("other.cc", BOTH)],
+    );
+    let only_outer = evaluated(&[("main.cc", MAIN), ("other.cc", OUTER_ONLY)]);
+    assert!(
+        only_outer.is_err(),
+        "a friend in N::I must not link to N::operator+: {only_outer:?}"
+    );
+}
+
+#[test]
+fn an_out_of_line_definition_in_an_inline_namespace_keeps_its_namespace() {
+    same(
+        "inline_namespace_out_of_line_definition",
+        &[
+            (
+                "main.cc",
+                "namespace N { inline namespace I { int f(); } }\n\
+                 int main() { return N::f(); }\n",
+            ),
+            (
+                "other.cc",
+                "namespace N { inline namespace I { int f(); } }\n\
+                 int N::f() { return 3; }\n",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn an_undefined_call_names_what_a_unit_must_define() {
     let mut units = units_of(&[("shared.h", SHARED), ("main.cc", MAIN)]);
     let e = uast_cxx::lower::lower_units(&mut units, "main").unwrap_err();

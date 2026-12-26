@@ -140,18 +140,28 @@ impl Sema {
             let owner = self.entity(def).parent.expect("a scope");
             let name = self.entity(def).name.clone();
             let key = self.scope_key(owner);
-            let declared: Vec<EntityId> = self
-                .scopes
-                .get(&key)
-                .and_then(|t| t.names.get(&name))
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|g| match &self.entity(*g).kind {
-                    EntityKind::Function(f) => !matches!(f.definition, Definition::Body(_)),
-                    _ => false,
-                })
-                .collect();
+            let namespace = match &self.entity(owner).kind {
+                EntityKind::Namespace { first, .. } => Some(*first),
+                EntityKind::Unit => Some(EntityId::UNIT),
+                _ => None,
+            };
+            let declared: Vec<EntityId> = match namespace {
+                // A qualified definition in a namespace finds a declaration
+                // in its inline namespaces too.
+                Some(first) => self.lookup_namespace_adl(first, &name, None),
+                None => self
+                    .scopes
+                    .get(&key)
+                    .and_then(|t| t.names.get(&name))
+                    .cloned()
+                    .unwrap_or_default(),
+            }
+            .into_iter()
+            .filter(|g| match &self.entity(*g).kind {
+                EntityKind::Function(f) => !matches!(f.definition, Definition::Body(_)),
+                _ => false,
+            })
+            .collect();
             let signature = self.signature(def);
             let mut found = None;
             for g in &declared {

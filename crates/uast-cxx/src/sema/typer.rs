@@ -466,14 +466,16 @@ impl Sema {
     }
 
     /// The functions a call `name(args)` may call that argument-dependent
-    /// lookup finds, as seen from token `before`: namespace-scope
+    /// lookup finds, as seen from token `before` in `scope`: namespace-scope
     /// declarations and associated-class friends written after it are not
-    /// found.
+    /// found, except for a friend of a class whose complete-class context
+    /// `scope` is in.
     pub(crate) fn adl(
         &mut self,
         name: &str,
         args: &[Typed],
         before: Option<usize>,
+        scope: Option<EntityId>,
     ) -> Vec<EntityId> {
         let mut scopes = vec![];
         for (t, _) in args {
@@ -488,7 +490,7 @@ impl Sema {
                 for f in self.entity(def).children.clone() {
                     if self.is_hidden_friend(f)
                         && *self.entity(f).name == *name
-                        && self.visible_before(f, before)
+                        && self.friend_visible(f, before, scope)
                     {
                         let f = self.friend_definition_of(f);
                         if !out.contains(&f) {
@@ -501,7 +503,7 @@ impl Sema {
                     .map(|r| r.friend_declarations.clone())
                     .unwrap_or_default()
                 {
-                    if *self.entity(f).name == *name && self.visible_before(f, before) {
+                    if *self.entity(f).name == *name && self.friend_visible(f, before, scope) {
                         let f = self.friend_definition_of(f);
                         if !out.contains(&f) {
                             out.push(f);
@@ -533,6 +535,40 @@ impl Sema {
             (Some(before), Some(at)) => at < before,
             _ => true,
         }
+    }
+
+    /// Whether friend `f` is visible to lookup at token `before` in
+    /// `scope`: it is before the lookup, or `scope` is in the complete-class
+    /// context of the class that declares it, where a later member is
+    /// visible.
+    fn friend_visible(&self, f: EntityId, before: Option<usize>, scope: Option<EntityId>) -> bool {
+        self.visible_before(f, before) || self.in_complete_class_of(f, scope)
+    }
+
+    /// Whether `scope` lies in the complete-class context of the class that
+    /// declares friend `f`: a member body or other member declaration
+    /// written inside the class, where a friend declared later is visible.
+    fn in_complete_class_of(&self, f: EntityId, scope: Option<EntityId>) -> bool {
+        let Some(class) = self.entity(f).parent else {
+            return false;
+        };
+        let Some(def) = self.definition(class) else {
+            return false;
+        };
+        if self.record(def).is_none() {
+            return false;
+        }
+        let mut current = scope;
+        while let Some(c) = current {
+            if c == def || c == class {
+                return true;
+            }
+            if self.record(c).is_some() && self.definition(c) == Some(def) {
+                return true;
+            }
+            current = self.entity(c).parent;
+        }
+        false
     }
 
     /// Whether a function is a friend declared or defined in its class,
@@ -2184,7 +2220,7 @@ impl Typer<'_> {
                 }
             }
         }
-        for f in s.adl(name, operands, before) {
+        for f in s.adl(name, operands, before, Some(scope)) {
             if !candidates.contains(&f) && !members.contains(&f) {
                 candidates.push(f);
             }
@@ -2544,7 +2580,7 @@ impl Typer<'_> {
                             name,
                         } => {
                             if let Some(name) = name {
-                                for f in self.sema().adl(&name, &args, None) {
+                                for f in self.sema().adl(&name, &args, None, None) {
                                     if !candidates.contains(&f) {
                                         candidates.push(f);
                                     }

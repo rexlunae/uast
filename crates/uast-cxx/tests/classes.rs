@@ -3729,6 +3729,17 @@ fn a_friend_of_a_class_defined_later_is_not_found() {
     );
 }
 
+/// A friend declared later in a class is visible in an inline member
+/// body's complete-class context.
+#[test]
+fn a_later_friend_is_visible_in_an_inline_member_body() {
+    evaluated_both(
+        "friend_declared_later_in_class",
+        "struct A{int x; int f(){return *this+1;} friend int operator+(A a,int b){return a.x+b;}};\n\
+         int main(){A a{3}; return a.f();}\n",
+    );
+}
+
 /// Argument-dependent lookup ignores using-directives in an associated
 /// namespace ([basic.lookup.argdep]/4.1): `using namespace U` in `N` does
 /// not make `U::operator+` a candidate for `N::Arg{} + 1`, so the

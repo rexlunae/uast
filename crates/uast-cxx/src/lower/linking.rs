@@ -114,7 +114,7 @@ impl ProgramLowering<'_> {
         let spelling = if self.sema.is_hidden_friend(f) {
             self.sema.friend_spelling(f)
         } else {
-            self.sema.qualified_spelling(f)
+            self.sema.linkage_spelling(f)
         };
         let signature = self.sema.signature(f)?;
         Some(format!("fn {spelling} {signature:?}"))
@@ -158,7 +158,7 @@ impl ProgramLowering<'_> {
         let spelling = if self.sema.is_hidden_friend(f) {
             self.sema.friend_spelling(f)
         } else {
-            self.sema.qualified_spelling(f)
+            self.sema.linkage_spelling(f)
         };
         Some(format!("tpl {spelling} {identity}"))
     }

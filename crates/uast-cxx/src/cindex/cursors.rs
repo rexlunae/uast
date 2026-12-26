@@ -594,6 +594,19 @@ impl TranslationUnit {
                 ) {
                     return Some(c);
                 }
+                let linked = self.sema.friend_definition_of(e);
+                if linked != e
+                    && matches!(
+                        &self.sema.entity(linked).kind,
+                        EntityKind::Function(h)
+                            if matches!(
+                                h.definition,
+                                Definition::Body(_) | Definition::Default | Definition::Delete
+                            )
+                    )
+                {
+                    return Some(Cursor::Entity(linked));
+                }
                 let key = self.sema.signature(e);
                 let candidates = self.sema.overloads(e);
                 candidates
