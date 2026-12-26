@@ -3489,11 +3489,12 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Lowers [`Statement::Select`] over channel arms: each arm's channel is
-    /// bound once in arm order, then the first ready arm runs and stops the
-    /// select. A send arm checks a bounded channel's vacancy before evaluating
-    /// its payload, so a payload side effect runs only when the arm is chosen;
-    /// with no ready arm the default runs, and with no default the select does
-    /// nothing, as uast-eval does.
+    /// evaluated and bound once, in arm order, only when no earlier arm was
+    /// ready; the first ready arm runs and stops the select. A send arm checks
+    /// a bounded channel's vacancy before evaluating its payload, so a payload
+    /// side effect runs only when the arm is chosen; with no ready arm the
+    /// default runs, and with no default the select does nothing, as uast-eval
+    /// does.
     fn lower_select(
         &mut self,
         arms: &[uast_semantic::SelectArm],
@@ -3502,7 +3503,6 @@ impl<'a> Lowerer<'a> {
         let id = self.try_counter.get();
         self.try_counter.set(id + 1);
         let done_name = format!("__uast_select_done_{id}");
-        let mut channels = vec![];
         let mut checks = vec![];
         for (index, arm) in arms.iter().enumerate() {
             let cty = self.type_of(&arm.channel)?;
@@ -3516,12 +3516,11 @@ impl<'a> Lowerer<'a> {
                 _ => bail!("{cty:?} is not a Channel"),
             };
             let channel_name = format!("__uast_select_channel_{id}_{index}");
-            let channel_expr = self.expression(&arm.channel)?;
-            channels.push(let_decl_typed(
+            let channel_decl = let_decl_typed(
                 &channel_name,
                 None,
-                shared_ref(channel_expr),
-            ));
+                shared_ref(self.expression(&arm.channel)?),
+            );
             let channel = ident(&channel_name);
             let recv_name = format!("__uast_select_recv_{id}_{index}");
             self.push_scope();
@@ -3641,14 +3640,15 @@ impl<'a> Lowerer<'a> {
                     )),
                 ]
             };
-            checks.push(statement(if_expr(not_done, block(arm_block), None)));
+            let mut guarded = vec![channel_decl];
+            guarded.extend(arm_block);
+            checks.push(statement(if_expr(not_done, block(guarded), None)));
         }
-        let mut statements = channels;
-        statements.push(let_decl_typed(
+        let mut statements = vec![let_decl_typed(
             &done_name,
             None,
             S::node("boolean_literal", vec![tok("false")]),
-        ));
+        )];
         statements.extend(checks);
         if let Some(default) = default_body {
             let body = self.statements(default)?;

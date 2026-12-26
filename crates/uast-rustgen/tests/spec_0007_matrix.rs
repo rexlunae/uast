@@ -3304,3 +3304,118 @@ fn select_send_payload_does_not_run_when_other_arm_is_chosen() {
     let bump = text.rfind("bump ( )").unwrap();
     assert!(load < bump, "{text}");
 }
+
+#[test]
+fn select_ready_arm_stops_before_later_channel_and_payload_side_effects() {
+    let ready_ty = ValueType::Aggregate(TypeId(0));
+    let other_ty = ValueType::Aggregate(TypeId(1));
+    let program = Program {
+        types: vec![
+            TypeDefinition::Channel {
+                element: I32,
+                capacity: None,
+            },
+            TypeDefinition::Channel {
+                element: I32,
+                capacity: None,
+            },
+        ],
+        globals: vec![Global {
+            name: "CALLS".into(),
+            value_type: I32,
+            value: i32_lit(0),
+            span: Span::EMPTY,
+            constant: false,
+        }],
+        functions: vec![
+            Function {
+                name: "bump".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    assign("CALLS", add(name("CALLS"), i32_lit(1))),
+                    ret(name("CALLS")),
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "bump_channel".into(),
+                parameters: vec![Parameter::new("c", other_ty, Span::EMPTY)],
+                return_type: other_ty,
+                body: vec![
+                    assign("CALLS", add(name("CALLS"), i32_lit(1))),
+                    ret(name("c")),
+                ],
+                span: Span::EMPTY,
+            },
+            Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    bind(
+                        "ready",
+                        ready_ty,
+                        e(ExpressionKind::ChannelNew {
+                            value_type: ready_ty,
+                        }),
+                    ),
+                    bind(
+                        "other",
+                        other_ty,
+                        e(ExpressionKind::ChannelNew {
+                            value_type: other_ty,
+                        }),
+                    ),
+                    bind(
+                        "spare",
+                        other_ty,
+                        e(ExpressionKind::ChannelNew {
+                            value_type: other_ty,
+                        }),
+                    ),
+                    bind("result", I32, i32_lit(0)),
+                    Statement::Select {
+                        arms: vec![
+                            SelectArm {
+                                channel: name("ready"),
+                                binding: None,
+                                send_value: Some(i32_lit(7)),
+                                body: vec![assign("result", i32_lit(1))],
+                            },
+                            SelectArm {
+                                channel: call("bump_channel", vec![name("other")]),
+                                binding: Some("msg".into()),
+                                send_value: None,
+                                body: vec![assign("result", name("msg"))],
+                            },
+                            SelectArm {
+                                channel: name("spare"),
+                                binding: None,
+                                send_value: Some(call("bump", vec![])),
+                                body: vec![assign("result", i32_lit(3))],
+                            },
+                        ],
+                        default_body: Some(vec![assign("result", i32_lit(9))]),
+                    },
+                    ret(add(name("result"), mul(name("CALLS"), i32_lit(100)))),
+                ],
+                span: Span::EMPTY,
+            },
+        ],
+        ..Program::default()
+    };
+    let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+    let lib = cargo_test(
+        &program,
+        "spec_0007_select_ready_arm_stops",
+        &exported,
+        "assert_eq!(run(), 1);",
+    );
+    let text = normalized(&lib);
+    let done = text.find("__uast_select_done_").unwrap();
+    let channel = text.find("__uast_select_channel_").unwrap();
+    let bump_channel = text.find("bump_channel ( other )").unwrap();
+    assert!(done < channel, "{text}");
+    assert!(channel < bump_channel, "{text}");
+}

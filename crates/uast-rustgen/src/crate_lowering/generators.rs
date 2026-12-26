@@ -3,6 +3,20 @@ use super::lowerer::{ident, if_expr, match_arm, match_expression, option_type};
 use super::*;
 use uast_semantic::{CaptureKind, Function, TypeDefinition as T};
 
+/// `&**boxed` or `&mut **boxed`: a reference to the callable a boxed callable
+/// reference points to, not to the field holding the box. Overwriting the
+/// field through a pointer then leaves the bound callee valid.
+fn boxed_callable_reference(boxed: S, mutable: bool) -> S {
+    let deref = |value: S| S::node("unary_expression", vec![tok("*"), value]);
+    let double = deref(deref(operand(boxed)));
+    let mut children = vec![tok("&")];
+    if mutable {
+        children.push(S::leaf("mutable_specifier", "mut"));
+    }
+    children.push(double.at("value"));
+    S::node("reference_expression", children)
+}
+
 /// `self.<field>`.
 fn self_field(field: &str) -> S {
     S::node(
@@ -162,9 +176,10 @@ impl Lowerer<'_> {
 
     /// The callee of a generator's `Option`-wrapped callable field, read
     /// without cloning: a plain function pointer is copied out, an `Fn`
-    /// field is called through a shared reference, an `FnMut` field through
-    /// a mutable reference, and an `FnOnce` field by taking it. `None` where
-    /// `callee` is not such a field.
+    /// field is read through a shared reference to the boxed callable, an
+    /// `FnMut` field through a mutable reference to the boxed callable, and
+    /// an `FnOnce` field by taking it. `None` where `callee` is not such a
+    /// field.
     pub(crate) fn generator_callable_callee(&self, callee: &Expression) -> Result<Option<S>> {
         let K::Name(name) = &callee.kind else {
             return Ok(None);
@@ -178,10 +193,14 @@ impl Lowerer<'_> {
         let field = self.local(name)?;
         Ok(Some(match capture {
             CaptureKind::None => method(field, "unwrap", vec![]),
-            CaptureKind::Immutable | CaptureKind::Shared => {
-                method(method(field, "as_ref", vec![]), "unwrap", vec![])
-            }
-            CaptureKind::Mutable => method(method(field, "as_mut", vec![]), "unwrap", vec![]),
+            CaptureKind::Immutable | CaptureKind::Shared => boxed_callable_reference(
+                method(method(field, "as_ref", vec![]), "unwrap", vec![]),
+                false,
+            ),
+            CaptureKind::Mutable => boxed_callable_reference(
+                method(method(field, "as_mut", vec![]), "unwrap", vec![]),
+                true,
+            ),
             CaptureKind::Once => method(method(field, "take", vec![]), "unwrap", vec![]),
         }))
     }
@@ -739,5 +758,274 @@ impl Lowerer<'_> {
         }
         items.push(constructor);
         Ok(items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::SimdBackend;
+    use crate::crate_lowering::{Shape, lower};
+    use std::collections::{BTreeMap, HashSet};
+    use std::process::Command;
+    use uast_core::{ByteOrder, Span};
+    use uast_semantic::{
+        BinaryOp, CallingConvention, CaptureKind, Expression, ExpressionKind, Function,
+        FunctionEffects, FunctionMeta, Global, Literal, Parameter, Place, Program, Signedness,
+        Statement, TypeDefinition, TypeId, ValueType,
+    };
+
+    const I32: ValueType = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+
+    fn e(kind: ExpressionKind) -> Expression {
+        Expression::new(kind, Span::EMPTY)
+    }
+
+    fn lit(v: i32) -> Expression {
+        e(ExpressionKind::Literal(Literal::Fixed {
+            value: v.to_string(),
+            bits: 32,
+            signedness: Signedness::Signed,
+        }))
+    }
+
+    fn name(n: &str) -> Expression {
+        e(ExpressionKind::Name(n.into()))
+    }
+
+    fn call(function: &str, arguments: Vec<Expression>) -> Expression {
+        e(ExpressionKind::Call {
+            function: function.into(),
+            arguments,
+        })
+    }
+
+    fn add(a: Expression, b: Expression) -> Expression {
+        e(ExpressionKind::Binary {
+            op: BinaryOp::Add,
+            left: Box::new(a),
+            right: Box::new(b),
+        })
+    }
+
+    fn bind(n: &str, ty: ValueType, value: Expression) -> Statement {
+        Statement::Let {
+            name: n.into(),
+            value_type: Some(ty),
+            value,
+            span: Span::EMPTY,
+        }
+    }
+
+    fn assign(n: &str, value: Expression) -> Statement {
+        Statement::Assign {
+            name: n.into(),
+            value,
+            span: Span::EMPTY,
+        }
+    }
+
+    fn ret(value: Expression) -> Statement {
+        Statement::Return { value }
+    }
+
+    fn run_generated(program: &Program, package: &str, body: &str) -> String {
+        let exported: HashSet<String> = ["run".to_string()].into_iter().collect();
+        let krate = lower(
+            program,
+            &Shape {
+                exported: &exported,
+                entry: None,
+                simd: SimdBackend::default(),
+                positions: None,
+            },
+            package,
+        )
+        .expect("lowering succeeds");
+        let tree = krate.tree().expect("crate tree");
+        let files = crate::render_crate(&tree).expect("render_crate round-trips");
+        let lib = files
+            .iter()
+            .find(|(path, _)| path == "src/lib.rs")
+            .map(|(_, contents)| contents.clone())
+            .expect("src/lib.rs emitted");
+        let manifest = files
+            .iter()
+            .find(|(path, _)| path == "Cargo.toml")
+            .map(|(_, contents)| contents.clone())
+            .expect("Cargo.toml emitted");
+        let dir =
+            std::env::temp_dir().join(format!("uast_rustgen_{package}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).expect("create src");
+        std::fs::create_dir_all(dir.join("tests")).expect("create tests");
+        std::fs::write(dir.join("Cargo.toml"), format!("{manifest}\n[workspace]\n"))
+            .expect("write manifest");
+        std::fs::write(dir.join("src/lib.rs"), &lib).expect("write lib.rs");
+        let crate_name = package.replace('-', "_");
+        std::fs::write(
+            dir.join("tests/run.rs"),
+            format!("use {crate_name}::run;\n\n#[test]\nfn spec() {{\n{body}\n}}\n"),
+        )
+        .expect("write test");
+        let output = Command::new(env!("CARGO"))
+            .args(["test", "--quiet", "--offline"])
+            .current_dir(&dir)
+            .env("CARGO_TARGET_DIR", dir.join("target"))
+            .output()
+            .expect("run cargo test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "cargo test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}\n--- src/lib.rs ---\n{lib}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        lib
+    }
+
+    /// The semantic checker gives boxed callables no layout, so it rejects the
+    /// raw-pointer overwrite too; lowering is exercised directly so the
+    /// generated Rust still proves the callee was retained before the argument.
+    #[test]
+    fn boxed_generator_callee_is_invoked_after_argument_overwrites_field() {
+        let gen_ty = ValueType::Aggregate(TypeId(0));
+        let callable_ty = ValueType::Aggregate(TypeId(1));
+        let mut function_meta = BTreeMap::new();
+        function_meta.insert(
+            "gen".to_string(),
+            FunctionMeta {
+                effects: FunctionEffects {
+                    is_generator: true,
+                    yield_type: Some(I32),
+                    ..FunctionEffects::default()
+                },
+                ..FunctionMeta::default()
+            },
+        );
+        let program = Program {
+            types: vec![
+                TypeDefinition::Generator {
+                    yielded: I32,
+                    returned: ValueType::Unit,
+                },
+                TypeDefinition::Function {
+                    parameters: vec![I32],
+                    return_type: I32,
+                    capture: CaptureKind::Immutable,
+                    calling_convention: CallingConvention::Default,
+                    variadic: false,
+                },
+            ],
+            globals: vec![Global {
+                name: "PTR".into(),
+                value_type: ValueType::Pointer,
+                value: e(ExpressionKind::Zero(ValueType::Pointer)),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            function_meta,
+            functions: vec![
+                Function {
+                    name: "old".into(),
+                    parameters: vec![Parameter::new("x", I32, Span::EMPTY)],
+                    return_type: I32,
+                    body: vec![ret(add(name("x"), lit(1)))],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "new".into(),
+                    parameters: vec![Parameter::new("x", I32, Span::EMPTY)],
+                    return_type: I32,
+                    body: vec![ret(add(name("x"), lit(100)))],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "swap".into(),
+                    parameters: vec![],
+                    return_type: I32,
+                    body: vec![
+                        Statement::Store {
+                            address: name("PTR"),
+                            value: e(ExpressionKind::Closure {
+                                function: "new".into(),
+                                value_type: callable_ty,
+                                captures: vec![],
+                            }),
+                            order: Some(ByteOrder::Little),
+                        },
+                        ret(lit(0)),
+                    ],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "gen".into(),
+                    parameters: vec![Parameter::new("cb", callable_ty, Span::EMPTY)],
+                    return_type: gen_ty,
+                    body: vec![
+                        assign(
+                            "PTR",
+                            e(ExpressionKind::Address(Place {
+                                root: "cb".into(),
+                                path: vec![],
+                            })),
+                        ),
+                        bind(
+                            "v",
+                            I32,
+                            e(ExpressionKind::CallValue {
+                                callee: Box::new(name("cb")),
+                                arguments: vec![call("swap", vec![])],
+                            }),
+                        ),
+                        Statement::Evaluate {
+                            value: e(ExpressionKind::Yield {
+                                value: Box::new(name("v")),
+                            }),
+                        },
+                    ],
+                    span: Span::EMPTY,
+                },
+                Function {
+                    name: "run".into(),
+                    parameters: vec![],
+                    return_type: I32,
+                    body: vec![
+                        bind("got", I32, lit(0)),
+                        Statement::ForEach {
+                            name: "x".into(),
+                            iterable: call(
+                                "gen",
+                                vec![e(ExpressionKind::Closure {
+                                    function: "old".into(),
+                                    value_type: callable_ty,
+                                    captures: vec![],
+                                })],
+                            ),
+                            body: vec![assign("got", name("x")), Statement::Break { label: None }],
+                            label: None,
+                        },
+                        ret(name("got")),
+                    ],
+                    span: Span::EMPTY,
+                },
+            ],
+            ..Program::default()
+        };
+        let lib = run_generated(
+            &program,
+            "spec_0007_generator_boxed_callee",
+            "assert_eq!(run(), 1);",
+        );
+        let text = lib.split_whitespace().collect::<Vec<_>>().join(" ");
+        let callee = text.find("__uast_call_callee_").unwrap();
+        let argument = text.find("__uast_call_arg_").unwrap();
+        assert!(callee < argument, "{text}");
+        assert!(
+            text.contains("& * * self . cb . as_ref ( ) . unwrap ( ) ;"),
+            "{text}"
+        );
     }
 }
