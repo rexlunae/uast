@@ -549,7 +549,9 @@ impl Sema {
     /// declares friend `f`: a member body, default argument, noexcept
     /// specifier or default member initializer written inside the class,
     /// where a friend declared later is visible. A class-scope alias or
-    /// other member declaration is not such a context.
+    /// other member declaration is not such a context, but a member of a
+    /// local class is: the local class is defined inside a function body,
+    /// which is in the complete-class context of that function's class.
     fn in_complete_class_of(&self, f: EntityId, scope: Option<EntityId>) -> bool {
         let Some(class) = self.entity(f).parent else {
             return false;
@@ -579,11 +581,27 @@ impl Sema {
                 if target(parent) {
                     return complete;
                 }
-                if !complete {
+                if !complete && !self.inside_function_body(parent) {
                     return false;
                 }
             }
             current = Some(parent);
+        }
+        false
+    }
+
+    /// Whether `e` is a local class, or a class nested in one: its
+    /// enclosing scopes reach a function body before a namespace or the
+    /// translation unit, so its member declarations are written inside
+    /// that function body.
+    fn inside_function_body(&self, e: EntityId) -> bool {
+        let mut current = self.entity(e).parent;
+        while let Some(p) = current {
+            match self.entity(p).kind {
+                EntityKind::Function(_) => return true,
+                EntityKind::Namespace { .. } | EntityKind::Unit => return false,
+                _ => current = self.entity(p).parent,
+            }
         }
         false
     }

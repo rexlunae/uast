@@ -3748,6 +3748,39 @@ fn a_friend_of_a_class_defined_later_is_not_found() {
     );
 }
 
+/// A local class inside a member function's body is in the complete-class
+/// context of its enclosing class: an alias in it sees a hidden friend
+/// declared later, so `decltype(A{} + 1)` is `long` (8 bytes), not `int`
+/// (4 bytes), as g++ and clang give.
+#[test]
+fn a_local_class_alias_sees_a_later_hidden_friend() {
+    evaluated_both(
+        "local_class_alias_later_friend",
+        "struct A{\n\
+         operator int()const{return 1;}\n\
+         int f(){struct Local{using T=decltype(A{}+1);}; return sizeof(Local::T);}\n\
+         friend long operator+(A,int){return 5;}\n\
+         };\n\
+         int main(){A a;return a.f();}\n",
+    );
+}
+
+/// A function template instantiated for two classes in different inline
+/// namespaces of `N` lowers a body for each, though both classes spell
+/// `N::X` without their inline namespaces: the template cache keeps the
+/// linkage spelling, so `N::I::X::v` (1) and `N::J::X::v` (2) are distinct.
+#[test]
+fn a_template_for_inline_namespace_classes_lowers_each_body() {
+    evaluated_both(
+        "inline_namespace_template_instantiations",
+        "template<class T> int value(){return T::v;}\n\
+         namespace N{inline namespace I{}}\n\
+         namespace N{namespace I{struct X{static constexpr int v=1;};}}\n\
+         namespace N{inline namespace J{struct X{static constexpr int v=2;};}}\n\
+         int main(){return value<N::I::X>()*10+value<N::J::X>();}\n",
+    );
+}
+
 /// A friend declared later in a class is visible in an inline member
 /// body's complete-class context.
 #[test]
