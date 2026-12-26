@@ -775,8 +775,9 @@ impl Program {
 
     /// Normalizes lexical captures into explicit leading parameters for closure
     /// targets whose capture of `from` binds a local that shadows the global.
-    /// Mutable callables keep lexical lowering, since moving their captures to
-    /// parameters would give every call a fresh copy and lose mutations.
+    /// Mutable callables that write a capture keep lexical lowering, since
+    /// moving their captures to parameters would give every call a fresh copy
+    /// and lose mutations. A read-only mutable body lifts like any other.
     /// Iterated to a fixed point so nested closures see the capture parameters
     /// their enclosing target gained. Returns `false`, leaving the program
     /// unchanged, when any target cannot be lifted safely.
@@ -1033,6 +1034,8 @@ fn liftable_target(
     if uses.is_empty() {
         return false;
     }
+    let captures: HashSet<&str> = params.iter().map(|param| param.name.as_str()).collect();
+    let body_writes_capture = writes_capture(&function.body, &captures);
     let mut every_use_consumes_once = true;
     for (param_count, capture_params, liftable_modes, capture_kind) in uses {
         if !*liftable_modes || *param_count != Some(explicit_len) {
@@ -1047,10 +1050,12 @@ fn liftable_target(
         if *capture_kind != Some(CaptureKind::Once) {
             every_use_consumes_once = false;
         }
-        // A mutable callable keeps its captured values in the closure itself.
-        // Lifting moves each capture to a leading parameter, so every call
-        // would start from a fresh copy and lose the previous call's writes.
-        if !already_lifted && *capture_kind == Some(CaptureKind::Mutable) {
+        // A mutable callable that writes a capture keeps its state in the
+        // closure itself. Lifting moves each capture to a leading parameter,
+        // so every call would start from a fresh copy and lose the previous
+        // call's writes. A body that only reads its captures loses no state
+        // when lifted.
+        if !already_lifted && *capture_kind == Some(CaptureKind::Mutable) && body_writes_capture {
             return false;
         }
     }
@@ -1067,8 +1072,7 @@ fn liftable_target(
     {
         return false;
     }
-    let captures: HashSet<&str> = params.iter().map(|param| param.name.as_str()).collect();
-    !writes_capture(&function.body, &captures)
+    !body_writes_capture
 }
 
 /// Whether a lifted capture of `ty` is copied into the closure wrapper on
@@ -1660,7 +1664,7 @@ mod tests {
     }
 
     #[test]
-    fn rename_global_keeps_mutable_closure_captures_lexical() {
+    fn rename_global_lifts_read_only_mutable_closure_capture() {
         let mut program = Program {
             types: vec![TypeDefinition::Function {
                 parameters: vec![I32],
@@ -1698,11 +1702,17 @@ mod tests {
         };
 
         assert!(
-            !program.rename_global("x", "x__0"),
-            "a mutable closure must keep its captured state lexical"
+            program.rename_global("x", "x__0"),
+            "a read-only mutable closure loses no captured state when lifted"
         );
-        assert_eq!(program.globals[0].name, "x");
-        assert_eq!(program.functions[0].parameters.len(), 1);
+        assert_eq!(program.globals[0].name, "x__0");
+        let parameters: Vec<&str> = program.functions[0]
+            .parameters
+            .iter()
+            .map(|parameter| parameter.name.as_str())
+            .collect();
+        assert_eq!(parameters, ["x", "y"]);
+        assert_eq!(returned_binary_left(&program.functions[0].body[0]), "x");
         let Statement::Let { value, .. } = &program.functions[1].body[1] else {
             panic!("expected closure binding");
         };

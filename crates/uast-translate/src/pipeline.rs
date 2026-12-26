@@ -5506,6 +5506,85 @@ impl u32x4 {
         );
     }
 
+    fn other_internal_x_unit_program() -> Program {
+        let mut program = Program {
+            globals: vec![Global {
+                name: "x".into(),
+                value_type: I32,
+                value: literal("100"),
+                span: Span::EMPTY,
+                constant: false,
+            }],
+            functions: vec![Function {
+                name: "other_x".into(),
+                parameters: Vec::new(),
+                return_type: I32,
+                body: vec![Statement::Return { value: named("x") }],
+                span: Span::EMPTY,
+            }],
+            ..Program::default()
+        };
+        program.global_meta.insert(
+            "x".into(),
+            GlobalMeta {
+                linkage: Linkage::Internal,
+                ..GlobalMeta::default()
+            },
+        );
+        program
+    }
+
+    #[test]
+    fn file_local_global_rename_lifts_read_only_mutable_closure_capture_across_units() {
+        let mut shadow = closure_shadow_program();
+        let TypeDefinition::Function { capture, .. } = &mut shadow.types[0] else {
+            panic!("expected function type");
+        };
+        *capture = CaptureKind::Mutable;
+        let (merged, _, _) = merge_units(&[
+            unit("first.syn", shadow),
+            unit("second.syn", other_internal_x_unit_program()),
+        ])
+        .expect("a read-only FnMut closure capture may be lifted");
+
+        let names: Vec<&str> = merged
+            .globals
+            .iter()
+            .map(|global| global.name.as_str())
+            .collect();
+        assert_eq!(names.len(), 2);
+        assert_ne!(names[0], names[1]);
+        assert!(
+            names.iter().all(|name| name.starts_with("x__")),
+            "both file-local x globals must be unit-qualified: {names:?}"
+        );
+        let add_x = merged
+            .functions
+            .iter()
+            .find(|function| function.name == "add_x")
+            .expect("add_x merged");
+        assert_eq!(
+            add_x
+                .parameters
+                .iter()
+                .map(|parameter| parameter.name.as_str())
+                .collect::<Vec<_>>(),
+            ["x", "y"],
+            "a read-only FnMut capture must lift into a leading parameter"
+        );
+        assert!(
+            merged.check().is_ok(),
+            "merged program must check: {:?}",
+            merged.check()
+        );
+        let main_rs = rendered_main(&merged, "run", "mutable_read_only_shadow");
+        assert_eq!(
+            run_rust(&main_rs, "mutable-read-only-shadow"),
+            20,
+            "captured x = 15 plus y = 5 must be 20, not global x = 100 plus y = 5\n{main_rs}"
+        );
+    }
+
     #[test]
     fn file_local_global_rename_skips_target_with_direct_call() {
         let program = direct_call_closure_program();
