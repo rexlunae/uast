@@ -9,8 +9,10 @@ use uast_build::{
 };
 use uast_core::{ByteOrder, ProgressMark, ProgressPhase, ProgressSink, Span, TaskGuard};
 use uast_semantic::{
-    BinaryOp, Declaration, DeclarationKind, Expression, ExpressionKind, Function, Literal,
-    Parameter, Place, Program, Signedness, Statement, TypeDefinition, TypeId, ValueType,
+    BinaryOp, Declaration, DeclarationKind, Expression, ExpressionKind, Field, Function, Global,
+    GlobalInit, GlobalMeta, Hold, Implementation, InterfaceMethod, Literal, Member, MemberRole,
+    Module, ModuleId, Parameter, Place, Program, Signedness, Statement, TypeDefinition, TypeId,
+    TypeMeta, ValueType, Visibility,
 };
 use uast_translate::{
     BuildLoaderRegistry, Frontend, FrontendError, FrontendInput, FrontendRegistry, LanguageId,
@@ -120,6 +122,38 @@ fn assign(bound: &str, value: Expression) -> Statement {
 
 fn ret(value: Expression) -> Statement {
     Statement::Return { value }
+}
+
+fn field_of(value: Expression, field: &str) -> Expression {
+    expression(ExpressionKind::Field {
+        value: Box::new(value),
+        field: field.into(),
+    })
+}
+
+fn record(name: &str, fields: &[&str]) -> TypeDefinition {
+    TypeDefinition::Record {
+        name: name.into(),
+        fields: fields
+            .iter()
+            .map(|field| Field {
+                name: (*field).into(),
+                value_type: I32,
+            })
+            .collect(),
+        overlapping: false,
+        span: Span::EMPTY,
+    }
+}
+
+fn tuple_field(value_type: ValueType, fields: &[(&str, i64)]) -> Expression {
+    expression(ExpressionKind::Record {
+        value_type,
+        fields: fields
+            .iter()
+            .map(|(field, value)| ((*field).into(), int(*value, 32)))
+            .collect(),
+    })
 }
 
 fn function(
@@ -360,6 +394,255 @@ fn library_program(marker: &str) -> Result<LoweredUnit, FrontendError> {
             )
             .with_exported(HashSet::from(["b_public".to_string()])))
         }
+        "member_api" => {
+            let widget = ValueType::Aggregate(TypeId(0));
+            let program = Program {
+                types: vec![record("Widget", &["value"])],
+                functions: vec![
+                    function(
+                        "widget_init",
+                        &[],
+                        widget,
+                        vec![ret(tuple_field(widget, &[("value", 8)]))],
+                    ),
+                    function(
+                        "widget_get",
+                        &[("w", widget)],
+                        I32,
+                        vec![ret(field_of(name("w"), "value"))],
+                    ),
+                ],
+                members: vec![
+                    Member {
+                        of: TypeId(0),
+                        function: "widget_init".into(),
+                        name: "create".into(),
+                        role: MemberRole::Associated,
+                    },
+                    Member {
+                        of: TypeId(0),
+                        function: "widget_get".into(),
+                        name: "value_of".into(),
+                        role: MemberRole::Associated,
+                    },
+                ],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from([
+                "widget_init".to_string(),
+                "widget_get".to_string(),
+            ])))
+        }
+        "member_app" => {
+            let widget = ValueType::Aggregate(TypeId(0));
+            let program = Program {
+                types: vec![record("Widget", &["value"])],
+                functions: vec![
+                    function("widget_extra", &[], I32, vec![ret(int(2, 32))]),
+                    function(
+                        "app_main",
+                        &[],
+                        I32,
+                        vec![
+                            bind("w", widget, call("widget_init", vec![])),
+                            bind("v", I32, call("widget_get", vec![name("w")])),
+                            bind("e", I32, call("widget_extra", vec![])),
+                            ret(binary(BinaryOp::Add, name("v"), name("e"))),
+                        ],
+                    ),
+                ],
+                members: vec![Member {
+                    of: TypeId(0),
+                    function: "widget_extra".into(),
+                    name: "extra".into(),
+                    role: MemberRole::Associated,
+                }],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("app_main"))
+        }
+        "trait_app" => {
+            let request = ValueType::Aggregate(TypeId(0));
+            let request_ref = ValueType::Reference(TypeId(1));
+            let program = Program {
+                types: vec![
+                    record("Request", &["value"]),
+                    TypeDefinition::Access {
+                        target: request,
+                        hold: Hold::Borrowed { mutable: false },
+                        nullable: false,
+                    },
+                ],
+                functions: vec![function(
+                    "request_handle",
+                    &[("r", request_ref)],
+                    I32,
+                    vec![ret(field_of(
+                        expression(ExpressionKind::Target {
+                            reference: Box::new(name("r")),
+                        }),
+                        "value",
+                    ))],
+                )],
+                members: vec![Member {
+                    of: TypeId(0),
+                    function: "request_handle".into(),
+                    name: "handle".into(),
+                    role: MemberRole::Method,
+                }],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            ))
+        }
+        "trait_api" => {
+            let handler = ValueType::Aggregate(TypeId(1));
+            let handler_ref = ValueType::Reference(TypeId(2));
+            let program = Program {
+                types: vec![
+                    record("Request", &["value"]),
+                    TypeDefinition::Interface {
+                        name: "Handler".into(),
+                        methods: vec![InterfaceMethod {
+                            name: "handle".into(),
+                            function: "handler_handle".into(),
+                            parameters: vec![Parameter::new("h", handler_ref, Span::EMPTY)],
+                            return_type: I32,
+                        }],
+                        span: Span::EMPTY,
+                    },
+                    TypeDefinition::Access {
+                        target: handler,
+                        hold: Hold::Borrowed { mutable: false },
+                        nullable: false,
+                    },
+                ],
+                functions: vec![function(
+                    "api_run",
+                    &[("h", handler_ref)],
+                    I32,
+                    vec![ret(call("handler_handle", vec![name("h")]))],
+                )],
+                implementations: vec![Implementation {
+                    interface: TypeId(1),
+                    of: TypeId(0),
+                    functions: vec!["request_handle".into()],
+                }],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["api_run".to_string()])))
+        }
+        "module_lib" => {
+            let program = Program {
+                modules: vec![Module {
+                    name: "inner".into(),
+                    parent: None,
+                    visibility: Visibility::Private,
+                    imports: vec![],
+                }],
+                types: vec![record("Shared", &["value"])],
+                type_meta: BTreeMap::from([(
+                    TypeId(0),
+                    TypeMeta {
+                        module: Some(ModuleId(0)),
+                        visibility: Visibility::Private,
+                        ..TypeMeta::default()
+                    },
+                )]),
+                globals: vec![Global {
+                    name: "answer".into(),
+                    value_type: I32,
+                    value: int(7, 32),
+                    span: Span::EMPTY,
+                    constant: false,
+                }],
+                global_meta: BTreeMap::from([(
+                    "answer".into(),
+                    GlobalMeta {
+                        module: Some(ModuleId(0)),
+                        visibility: Visibility::Private,
+                        linkage: uast_semantic::Linkage::External,
+                        init_order: GlobalInit::Runtime { priority: 1 },
+                        ..GlobalMeta::default()
+                    },
+                )]),
+                functions: vec![function("inner_value", &[], I32, vec![ret(name("answer"))])],
+                function_meta: BTreeMap::from([(
+                    "inner_value".into(),
+                    uast_semantic::FunctionMeta {
+                        module: Some(ModuleId(0)),
+                        visibility: Visibility::Private,
+                        ..uast_semantic::FunctionMeta::default()
+                    },
+                )]),
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["inner_value".to_string()])))
+        }
+        "module_app" => {
+            let shared = ValueType::Aggregate(TypeId(0));
+            let program = Program {
+                types: vec![record("Shared", &["value"])],
+                functions: vec![function(
+                    "app_run",
+                    &[],
+                    I32,
+                    vec![
+                        bind("shared", shared, tuple_field(shared, &[("value", 3)])),
+                        bind("a", I32, field_of(name("shared"), "value")),
+                        bind("b", I32, call("inner_value", vec![])),
+                        bind("ans", I32, name("answer")),
+                        ret(binary(
+                            BinaryOp::Add,
+                            binary(BinaryOp::Add, name("a"), name("b")),
+                            name("ans"),
+                        )),
+                    ],
+                )],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("app_run"))
+        }
+        "module_tools" => {
+            let program = Program {
+                functions: vec![function("tools_run", &[], I32, vec![ret(int(1, 32))])],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["tools_run".to_string()])))
+        }
         _ => Err(FrontendError::new("unknown library source")),
     }
 }
@@ -431,6 +714,70 @@ fn run_cargo_check(output: &Path, name: &str, workspace: bool) {
     assert!(
         result.status.success(),
         "cargo check failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+fn scratch_package(output: &Path, name: &str) -> PathBuf {
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "workspace-topology-run-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&scratch);
+    copy_tree(output, &scratch.join("package"));
+    scratch
+}
+
+fn run_cargo_binary(output: &Path, name: &str, package: &str, expected: i32) {
+    let scratch = scratch_package(output, name);
+    let manifest = scratch.join("package").join("Cargo.toml");
+    let mut command = Command::new(env!("CARGO"));
+    command
+        .args([
+            "run",
+            "--quiet",
+            "--offline",
+            "-p",
+            package,
+            "--manifest-path",
+        ])
+        .arg(&manifest);
+    command.env("CARGO_TARGET_DIR", scratch.join("target"));
+    let result = command.output().expect("run cargo binary");
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert_eq!(
+        result.status.code(),
+        Some(expected),
+        "cargo run failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+fn run_cargo_test_workspace(output: &Path, name: &str, extra: &[(&str, &str)]) {
+    let scratch = scratch_package(output, name);
+    let package = scratch.join("package");
+    for (relative, contents) in extra {
+        write(&package, relative, contents);
+    }
+    let manifest = package.join("Cargo.toml");
+    let mut command = Command::new(env!("CARGO"));
+    command
+        .args([
+            "test",
+            "--workspace",
+            "--quiet",
+            "--offline",
+            "--manifest-path",
+        ])
+        .arg(&manifest);
+    command.env("CARGO_TARGET_DIR", scratch.join("target"));
+    let result = command.output().expect("run cargo test");
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert!(
+        result.status.success(),
+        "cargo test failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
@@ -609,6 +956,215 @@ fn whole_workspace_infer_references_narrows_internal_calls_while_freezing_public
     );
 
     run_cargo_check(&output, "workspace", true);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn cross_crate_member_calls_compile_and_run() {
+    let root = temp_dir("member-root");
+    let output = temp_dir("member-out");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+    std::fs::create_dir_all(&root).unwrap();
+    write(&root, "synthetic.build", "");
+    write(&root, "a_widgets.syn", "member_api");
+    write(&root, "b_member_app.syn", "member_app");
+
+    let graph = build_graph(
+        vec![
+            (
+                "//:member_api",
+                TargetKind::StaticLibrary,
+                &["a_widgets.syn"],
+                &[],
+            ),
+            (
+                "//:member_app",
+                TargetKind::Executable,
+                &["b_member_app.syn"],
+                &["//:member_api"],
+            ),
+        ],
+        &["//:member_app"],
+    );
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(LibraryFrontend));
+    let mut loaders = BuildLoaderRegistry::empty();
+    loaders.register(Box::new(GraphLoader {
+        graph: graph.clone(),
+    }));
+    let request = TranslateRequest::new(&root, &output, "member");
+    let capture = Capture::default();
+    let outcome = translate(&request, &frontends, &loaders, &capture)
+        .expect("the member workspace translates");
+
+    let api = outcome
+        .contents("member_api/src/lib.rs")
+        .expect("member_api/src/lib.rs emitted");
+    assert!(api.contains("pub fn create ( )"), "{api}");
+    assert!(api.contains("pub fn value_of ( mut w : Widget )"), "{api}");
+    assert!(api.contains("pub fn extra ( )"), "{api}");
+
+    let app = outcome
+        .contents("member_app/src/main.rs")
+        .expect("member_app/src/main.rs emitted");
+    assert!(
+        app.contains("member_api :: Widget :: create ( )"),
+        "a cross-crate associated member is called through its type:\n{app}"
+    );
+    assert!(
+        app.contains("member_api :: Widget :: value_of ( w )"),
+        "a cross-crate associated member taking its type resolves through it:\n{app}"
+    );
+    assert!(
+        app.contains("member_api :: Widget :: extra ( )"),
+        "a member of a type in another crate stays on its type:\n{app}"
+    );
+
+    run_cargo_binary(&output, "member", "member_app", 10);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn cross_crate_trait_impl_compiles_and_dispatches() {
+    let root = temp_dir("trait-root");
+    let output = temp_dir("trait-out");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+    std::fs::create_dir_all(&root).unwrap();
+    write(&root, "synthetic.build", "");
+    write(&root, "a_app.syn", "trait_app");
+    write(&root, "b_api.syn", "trait_api");
+
+    let graph = build_graph(
+        vec![
+            (
+                "//:trait_api",
+                TargetKind::StaticLibrary,
+                &["b_api.syn"],
+                &[],
+            ),
+            (
+                "//:trait_app",
+                TargetKind::StaticLibrary,
+                &["a_app.syn"],
+                &["//:trait_api"],
+            ),
+        ],
+        &["//:trait_app"],
+    );
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(LibraryFrontend));
+    let mut loaders = BuildLoaderRegistry::empty();
+    loaders.register(Box::new(GraphLoader {
+        graph: graph.clone(),
+    }));
+    let request = TranslateRequest::new(&root, &output, "traits");
+    let capture = Capture::default();
+    let outcome = translate(&request, &frontends, &loaders, &capture)
+        .expect("the trait workspace translates");
+
+    let app = outcome
+        .contents("trait_app/src/lib.rs")
+        .expect("trait_app/src/lib.rs emitted");
+    assert!(
+        app.contains("impl trait_api :: Handler for Request"),
+        "the record's crate implements the external trait:\n{app}"
+    );
+    assert!(
+        app.contains("fn handle ( & self ) -> i32"),
+        "the implementation carries the trait method:\n{app}"
+    );
+    let api = outcome
+        .contents("trait_api/src/lib.rs")
+        .expect("trait_api/src/lib.rs emitted");
+    assert!(api.contains("pub trait Handler"), "{api}");
+    assert!(!api.contains("impl trait_api :: Handler"), "{api}");
+
+    run_cargo_test_workspace(
+        &output,
+        "trait",
+        &[(
+            "trait_app/tests/dispatch.rs",
+            "#[test]\nfn cross_crate_trait_impl_dispatches() {\n    let request = trait_app::Request { value: 9 };\n    assert_eq!(trait_api::api_run(&request), 9);\n}\n",
+        )],
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn module_scoped_external_items_and_globals_resolve() {
+    let root = temp_dir("module-root");
+    let output = temp_dir("module-out");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+    std::fs::create_dir_all(&root).unwrap();
+    write(&root, "synthetic.build", "");
+    write(&root, "a_lib.syn", "module_lib");
+    write(&root, "b_app.syn", "module_app");
+    write(&root, "c_tools.syn", "module_tools");
+
+    let graph = build_graph(
+        vec![
+            (
+                "//:provider",
+                TargetKind::StaticLibrary,
+                &["a_lib.syn"],
+                &[],
+            ),
+            (
+                "//:consumer",
+                TargetKind::Executable,
+                &["b_app.syn"],
+                &["//:provider"],
+            ),
+            ("//:tools", TargetKind::StaticLibrary, &["c_tools.syn"], &[]),
+        ],
+        &["//:consumer", "//:tools"],
+    );
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(LibraryFrontend));
+    let mut loaders = BuildLoaderRegistry::empty();
+    loaders.register(Box::new(GraphLoader {
+        graph: graph.clone(),
+    }));
+    let request = TranslateRequest::new(&root, &output, "modules");
+    let capture = Capture::default();
+    let outcome = translate(&request, &frontends, &loaders, &capture)
+        .expect("the module workspace translates");
+
+    let provider = outcome
+        .contents("provider/src/lib.rs")
+        .expect("provider/src/lib.rs emitted");
+    assert!(provider.contains("pub mod inner"), "{provider}");
+    let consumer = outcome
+        .contents("consumer/src/main.rs")
+        .expect("consumer/src/main.rs emitted");
+    assert!(
+        consumer.contains("provider :: inner :: Shared"),
+        "a module-scoped external type resolves through its public module:\n{consumer}"
+    );
+    assert!(
+        consumer.contains("provider :: inner :: inner_value ( )"),
+        "a module-scoped external function resolves:\n{consumer}"
+    );
+    assert!(
+        consumer.contains("provider :: inner :: answer"),
+        "a module-scoped external global resolves:\n{consumer}"
+    );
+    let tools = outcome
+        .contents("tools/src/lib.rs")
+        .expect("tools/src/lib.rs emitted");
+    assert!(
+        !tools.contains("answer"),
+        "an unrelated crate does not force another crate's runtime global:\n{tools}"
+    );
+
+    run_cargo_check(&output, "modules", true);
+    run_cargo_binary(&output, "modules", "consumer", 17);
     std::fs::remove_dir_all(&root).unwrap();
     std::fs::remove_dir_all(&output).unwrap();
 }

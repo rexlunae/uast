@@ -117,6 +117,16 @@ impl ProgramLinker {
             .map(|krate| krate.name.clone())
             .collect();
         let count = names.len();
+        let type_crate: Vec<Option<usize>> = (0..program.types.len())
+            .map(|index| {
+                owners
+                    .types
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .and_then(|unit| unit_crates.get(unit).copied())
+            })
+            .collect();
         let mut function_crate: HashMap<String, usize> = HashMap::new();
         for (name, unit) in &owners.functions {
             if let Some(&crate_index) = unit_crates.get(*unit) {
@@ -124,16 +134,12 @@ impl ProgramLinker {
             }
         }
         for member in &program.members {
-            if let Some(unit) = owners.types.get(member.of.0 as usize).copied().flatten()
-                && let Some(&crate_index) = unit_crates.get(unit)
-            {
+            if let Some(Some(crate_index)) = type_crate.get(member.of.0 as usize).copied() {
                 function_crate.insert(member.function.clone(), crate_index);
             }
         }
         for (name, (interface, _)) in program.interface_methods() {
-            if let Some(unit) = owners.types.get(interface.0 as usize).copied().flatten()
-                && let Some(&crate_index) = unit_crates.get(unit)
-            {
+            if let Some(Some(crate_index)) = type_crate.get(interface.0 as usize).copied() {
                 function_crate.insert(name.to_string(), crate_index);
             }
         }
@@ -149,16 +155,6 @@ impl ProgramLinker {
             let crate_index = type_prefix_crate(&name, program, owners, unit_crates).unwrap_or(0);
             function_crate.insert(name, crate_index);
         }
-        let type_crate: Vec<Option<usize>> = (0..program.types.len())
-            .map(|index| {
-                owners
-                    .types
-                    .get(index)
-                    .copied()
-                    .flatten()
-                    .and_then(|unit| unit_crates.get(unit).copied())
-            })
-            .collect();
         let mut global_crate: HashMap<String, usize> = HashMap::new();
         for (name, unit) in &owners.globals {
             if let Some(&crate_index) = unit_crates.get(*unit) {
@@ -194,6 +190,12 @@ impl ProgramLinker {
                         .then_some(statement)
                 })
                 .collect();
+            // Other crates reach module-scoped items through
+            // `alias::module::item`, so the modules of a member crate are
+            // public wherever they are emitted.
+            for module in &mut sub.modules {
+                module.visibility = Visibility::Public;
+            }
             let mut externals = ExternalCrates::default();
             for (index, owner) in type_crate.iter().enumerate() {
                 match owner {
@@ -233,20 +235,26 @@ impl ProgramLinker {
                     owned_functions.insert(function.name.clone());
                 }
             }
+            // An implementation belongs to the crate that owns the record
+            // (`of`), wherever the interface is defined: a local record may
+            // implement an interface of another crate through its external
+            // type path. Member metadata stays in every crate so calls of a
+            // foreign member resolve through its owning type.
             sub.implementations.retain(|implementation| {
-                type_crate
-                    .get(implementation.interface.0 as usize)
+                match type_crate
+                    .get(implementation.of.0 as usize)
                     .copied()
                     .flatten()
-                    == Some(crate_index)
-                    && type_crate
-                        .get(implementation.of.0 as usize)
-                        .copied()
-                        .flatten()
-                        == Some(crate_index)
-            });
-            sub.members.retain(|member| {
-                function_crate.get(&member.function).copied() == Some(crate_index)
+                {
+                    Some(owner) => owner == crate_index,
+                    None => {
+                        type_crate
+                            .get(implementation.interface.0 as usize)
+                            .copied()
+                            .flatten()
+                            == Some(crate_index)
+                    }
+                }
             });
             let entry = entries[crate_index].as_deref();
             let mut krate =

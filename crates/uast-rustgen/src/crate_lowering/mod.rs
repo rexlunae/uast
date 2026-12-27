@@ -338,6 +338,8 @@ fn startup_static_item(name: &str) -> S {
 }
 
 /// A module-local `pub(crate) fn` forcing a private runtime global's lock.
+/// The helper is emitted in the global's own module, so the global's name
+/// resolves there directly.
 fn force_helper_item(name: &str, global_rust: &str) -> S {
     let guard = S::node(
         "reference_expression",
@@ -701,7 +703,12 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
     let mut runtime_order: Vec<String> = program
         .globals
         .iter()
-        .filter(|g| runtime_globals.contains(&g.name))
+        .filter(|g| {
+            runtime_globals.contains(&g.name)
+                && !shape
+                    .externals
+                    .is_some_and(|externals| externals.globals.contains_key(&g.name))
+        })
         .map(|g| g.name.clone())
         .collect();
     runtime_order.sort_by_key(|name| {

@@ -313,6 +313,11 @@ impl<'a> Lowerer<'a> {
     /// The path that names `function`: its own item when this program
     /// defines it, else the system's.
     pub(crate) fn callee(&self, function: &str) -> Result<S> {
+        // A member is named through the type it belongs to, in this crate or
+        // another (`alias::Type::method`), never as a free function.
+        if let Some(path) = self.member_path(function)? {
+            return Ok(path);
+        }
         if let Some(externals) = self.externals
             && let Some(alias) = externals.functions.get(function)
         {
@@ -325,9 +330,6 @@ impl<'a> Lowerer<'a> {
             }
             path.push(rust.as_str());
             return Ok(scoped(&path));
-        }
-        if let Some(path) = self.member_path(function)? {
-            return Ok(path);
         }
         Ok(if self.signatures.contains_key(function) {
             if self.function_module(function).is_some() {
