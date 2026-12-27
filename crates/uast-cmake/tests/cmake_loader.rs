@@ -257,6 +257,31 @@ endif()
 }
 
 #[test]
+fn compile_definitions_with_dollar_parenthesis_stay_whole() {
+    let root = temp_dir("dollar-parenthesis");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+add_library(core STATIC core.c)
+target_compile_definitions(core PRIVATE $(NAME))
+"#,
+    );
+    write(&root, "core.c", "");
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("CMakeLists with $(NAME) definition loads");
+    let core = &graph.targets["//:core"];
+    assert_eq!(core.defines, ["$(NAME)"]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn namespaced_alias_keeps_its_targets_dependencies_and_includes() {
     let root = temp_dir("namespaced-alias");
     let _ = std::fs::remove_dir_all(&root);

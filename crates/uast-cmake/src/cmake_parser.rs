@@ -111,6 +111,30 @@ fn parse_arguments(
                     }
                 }
                 '(' | ')' => {
+                    if character == '(' && argument.ends_with('$') {
+                        let mut nested = 0usize;
+                        while *index < chars.len() {
+                            let fragment = chars[*index];
+                            argument.push(fragment);
+                            *index += 1;
+                            match fragment {
+                                '(' => nested += 1,
+                                ')' => {
+                                    nested -= 1;
+                                    if nested == 0 {
+                                        break;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        if nested != 0 {
+                            return Err(BuildError::new(format!(
+                                "CMakeLists.txt: command {command} has an unterminated $( fragment"
+                            )));
+                        }
+                        continue;
+                    }
                     if character == '(' {
                         depth += 1;
                     } else {
@@ -227,6 +251,17 @@ endif()
             .map(|argument| argument.text.as_str())
             .collect();
         assert_eq!(arguments, ["(", "A", "OR", "B", ")", "AND", "C"]);
+    }
+
+    #[test]
+    fn unquoted_dollar_parenthesis_arguments_stay_whole() {
+        let commands = parse_commands("f($(NAME))\n").unwrap();
+        let arguments: Vec<(&str, bool)> = commands[0]
+            .arguments
+            .iter()
+            .map(|argument| (argument.text.as_str(), argument.quoted))
+            .collect();
+        assert_eq!(arguments, [("$(NAME)", false)]);
     }
 
     #[test]
