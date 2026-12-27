@@ -1,3 +1,4 @@
+use crate::cmake_argument::CmakeArgument;
 use crate::cmake_command::CmakeCommand;
 use uast_build::BuildError;
 
@@ -49,7 +50,7 @@ fn parse_arguments(
     chars: &[char],
     index: &mut usize,
     command: &str,
-) -> Result<Vec<String>, BuildError> {
+) -> Result<Vec<CmakeArgument>, BuildError> {
     let mut arguments = Vec::new();
     let mut depth = 1usize;
     loop {
@@ -65,6 +66,7 @@ fn parse_arguments(
         }
         let mut argument = String::new();
         let mut started = false;
+        let mut was_quoted = false;
         while *index < chars.len() {
             let character = chars[*index];
             if character.is_whitespace() || character == '#' {
@@ -76,6 +78,7 @@ fn parse_arguments(
             match character {
                 '"' => {
                     started = true;
+                    was_quoted = true;
                     *index += 1;
                     while *index < chars.len() {
                         let quoted = chars[*index];
@@ -115,6 +118,7 @@ fn parse_arguments(
                 }
                 ')' => {
                     depth = depth.saturating_sub(1);
+                    started = true;
                     argument.push(character);
                     *index += 1;
                 }
@@ -126,7 +130,10 @@ fn parse_arguments(
             }
         }
         if started {
-            arguments.push(argument);
+            arguments.push(CmakeArgument {
+                text: argument,
+                quoted: was_quoted,
+            });
         } else if *index < chars.len() && chars[*index] == ')' && depth == 1 {
             *index += 1;
             return Ok(arguments);
@@ -176,8 +183,44 @@ endif()
             ]
         );
         let set = &commands[2];
-        assert_eq!(set.arguments, ["SOURCES", "a b.cpp", "c.cpp"]);
+        let set_arguments: Vec<&str> = set
+            .arguments
+            .iter()
+            .map(|argument| argument.text.as_str())
+            .collect();
+        assert_eq!(set_arguments, ["SOURCES", "a b.cpp", "c.cpp"]);
+        assert!(set.arguments[1].quoted);
+        assert!(!set.arguments[0].quoted);
         let library = &commands[3];
-        assert_eq!(library.arguments, ["core", "STATIC", "${SOURCES}"]);
+        let library_arguments: Vec<&str> = library
+            .arguments
+            .iter()
+            .map(|argument| argument.text.as_str())
+            .collect();
+        assert_eq!(library_arguments, ["core", "STATIC", "${SOURCES}"]);
+    }
+
+    #[test]
+    fn quoted_and_empty_condition_arguments_keep_their_kind() {
+        let commands = parse_commands("if(\"${VALUE}\" STREQUAL \"\")\nendif()\n").unwrap();
+        let arguments = &commands[0].arguments;
+        assert_eq!(arguments.len(), 3);
+        assert_eq!(arguments[0].text, "${VALUE}");
+        assert!(arguments[0].quoted);
+        assert_eq!(arguments[1].text, "STREQUAL");
+        assert!(!arguments[1].quoted);
+        assert_eq!(arguments[2].text, "");
+        assert!(arguments[2].quoted);
+    }
+
+    #[test]
+    fn nested_parenthesis_arguments_keep_the_closing_parenthesis() {
+        let commands = parse_commands("if( ( A OR B ) AND C )\nendif()\n").unwrap();
+        let arguments: Vec<&str> = commands[0]
+            .arguments
+            .iter()
+            .map(|argument| argument.text.as_str())
+            .collect();
+        assert_eq!(arguments, ["(", "A", "OR", "B", ")", "AND", "C"]);
     }
 }

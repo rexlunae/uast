@@ -10,6 +10,7 @@
 //! defines and include directories of `compile_commands.json` when it is
 //! present. Nothing is run: no `cmake`, no compiler and no generator.
 
+mod cmake_argument;
 mod cmake_command;
 mod cmake_conditional;
 mod cmake_extractor;

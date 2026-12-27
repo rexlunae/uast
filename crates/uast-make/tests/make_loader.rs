@@ -318,3 +318,27 @@ fn compile_commands_enriches_a_make_target_and_refuses_in_tree_compilers() {
     assert!(error.message().contains("evil-cc"), "{error}");
     std::fs::remove_dir_all(&evil).unwrap();
 }
+
+#[test]
+fn recursive_pattern_rule_does_not_overflow_the_loader() {
+    let root = temp_dir("pattern-recursion");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "Makefile",
+        "app: main.o\n\
+\t$(CC) -o app main.o\n\
+\n\
+%: %.in\n\
+\t$(CC) -o $@ $<\n",
+    );
+    write(&root, "main.c", "int main(void) { return 0; }\n");
+
+    let loader = MakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("a self-chaining pattern rule does not overflow");
+    assert!(graph.targets.contains_key("//:app"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}

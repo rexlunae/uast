@@ -452,32 +452,44 @@ impl<'a> GraphBuilder<'a> {
     fn match_pattern_inner(
         &self,
         key: &str,
-        visiting: &mut Vec<String>,
+        active: &mut Vec<(usize, String)>,
     ) -> Option<(MakeRule, String)> {
-        if visiting.iter().any(|active| active == key) {
-            return None;
-        }
-        visiting.push(key.to_string());
         let mut matched = None;
-        'rules: for rule in &self.patterns {
+        'rules: for (rule_index, rule) in self.patterns.iter().enumerate() {
+            // Make does not apply the same pattern rule twice in one
+            // prerequisite chain, and a chain may not return to a target it
+            // is already resolving.
+            if active
+                .iter()
+                .any(|(active_rule, _)| *active_rule == rule_index)
+            {
+                continue;
+            }
             for pattern in &rule.targets {
                 let Some(stem) = match_pattern_word(pattern, key) else {
                     continue;
                 };
+                active.push((rule_index, key.to_string()));
                 let applicable = rule.prerequisites.iter().all(|prerequisite| {
                     let substituted = rule_target_with_stem(prerequisite, &stem);
-                    self.root.join(&substituted).is_file()
+                    if self.root.join(&substituted).is_file()
                         || self.rules.contains_key(&substituted)
                         || self.emitted.contains(&substituted)
-                        || self.match_pattern_inner(&substituted, visiting).is_some()
+                    {
+                        return true;
+                    }
+                    if active.iter().any(|(_, target)| target == &substituted) {
+                        return false;
+                    }
+                    self.match_pattern_inner(&substituted, active).is_some()
                 });
+                active.pop();
                 if applicable {
                     matched = Some((rule.clone(), stem));
                     break 'rules;
                 }
             }
         }
-        visiting.pop();
         matched
     }
 

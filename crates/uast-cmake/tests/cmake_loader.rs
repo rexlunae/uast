@@ -314,3 +314,254 @@ fn a_compiler_inside_the_tree_is_refused() {
 
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn quoted_and_empty_if_operands_keep_cmake_semantics() {
+    let root = temp_dir("if-quoting");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+set(VALUE "")
+if("${VALUE}" STREQUAL "")
+  add_executable(empty_matches empty_matches.c)
+else()
+  add_executable(empty_wrong empty_wrong.c)
+endif()
+set(T A)
+if("T" STREQUAL A)
+  add_executable(quoted_deref quoted_deref.c)
+else()
+  add_executable(quoted_literal quoted_literal.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("quoted and empty if operands load");
+    assert!(graph.targets.contains_key("//:empty_matches"));
+    assert!(!graph.targets.contains_key("//:empty_wrong"));
+    assert!(!graph.targets.contains_key("//:quoted_deref"));
+    assert!(graph.targets.contains_key("//:quoted_literal"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn and_or_operators_evaluate_left_to_right() {
+    let root = temp_dir("if-and-or");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+if(TRUE OR FALSE AND FALSE)
+  add_executable(or_precedence or_precedence.c)
+else()
+  add_executable(left_to_right left_to_right.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("AND/OR condition loads");
+    assert!(graph.targets.contains_key("//:left_to_right"));
+    assert!(!graph.targets.contains_key("//:or_precedence"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn platform_variables_guard_targets() {
+    let root = temp_dir("if-platform");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+if(UNIX)
+  add_executable(unix_only unix_only.c)
+endif()
+if(WIN32)
+  add_executable(win_only win_only.c)
+endif()
+if(APPLE)
+  add_executable(apple_only apple_only.c)
+endif()
+if(MSVC)
+  add_executable(msvc_only msvc_only.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("platform-guarded targets load");
+    assert_eq!(
+        graph.targets.contains_key("//:unix_only"),
+        cfg!(unix),
+        "UNIX"
+    );
+    assert_eq!(
+        graph.targets.contains_key("//:win_only"),
+        cfg!(windows),
+        "WIN32"
+    );
+    assert_eq!(
+        graph.targets.contains_key("//:apple_only"),
+        cfg!(target_vendor = "apple"),
+        "APPLE"
+    );
+    assert_eq!(
+        graph.targets.contains_key("//:msvc_only"),
+        cfg!(target_env = "msvc"),
+        "MSVC"
+    );
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn version_matches_and_in_list_guards_do_not_abort() {
+    let root = temp_dir("if-extra-operators");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+if(3.1 VERSION_LESS 3.2)
+  add_executable(version_true version_true.c)
+else()
+  add_executable(version_wrong version_wrong.c)
+endif()
+set(ITEMS alpha beta)
+if("beta" IN_LIST ITEMS)
+  add_executable(list_true list_true.c)
+else()
+  add_executable(list_wrong list_wrong.c)
+endif()
+if("alpha" MATCHES "^a")
+  add_executable(matches_true matches_true.c)
+else()
+  add_executable(matches_false matches_false.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("version, IN_LIST and MATCHES guards load");
+    assert!(graph.targets.contains_key("//:version_true"));
+    assert!(!graph.targets.contains_key("//:version_wrong"));
+    assert!(graph.targets.contains_key("//:list_true"));
+    assert!(!graph.targets.contains_key("//:list_wrong"));
+    assert_ne!(
+        graph.targets.contains_key("//:matches_true"),
+        graph.targets.contains_key("//:matches_false")
+    );
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn nonnumeric_numeric_comparisons_are_false() {
+    let root = temp_dir("if-nonnumeric");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+if(MSVC AND MSVC_VERSION LESS 1900)
+  add_executable(old_msvc old_msvc.c)
+else()
+  add_executable(modern modern.c)
+endif()
+if(UNSET_VALUE LESS 10)
+  add_executable(nonnumeric_true nonnumeric_true.c)
+else()
+  add_executable(nonnumeric_false nonnumeric_false.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("nonnumeric comparisons do not abort");
+    assert!(graph.targets.contains_key("//:modern"));
+    assert!(!graph.targets.contains_key("//:old_msvc"));
+    assert!(graph.targets.contains_key("//:nonnumeric_false"));
+    assert!(!graph.targets.contains_key("//:nonnumeric_true"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn nested_parentheses_in_if_conditions_load() {
+    let root = temp_dir("if-parentheses");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+set(A OFF)
+set(B ON)
+set(C ON)
+if( ( A OR B ) AND C )
+  add_executable(taken taken.c)
+else()
+  add_executable(not_taken not_taken.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("parenthesized if condition loads");
+    assert!(graph.targets.contains_key("//:taken"));
+    assert!(!graph.targets.contains_key("//:not_taken"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn command_guard_recognizes_builtin_target_link_options() {
+    let root = temp_dir("if-command-guard");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+if(COMMAND target_link_options)
+  add_executable(guarded guarded.c)
+endif()
+if(COMMAND definitely_not_a_cmake_command)
+  add_executable(phantom phantom.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("COMMAND guard loads");
+    assert!(graph.targets.contains_key("//:guarded"));
+    assert!(!graph.targets.contains_key("//:phantom"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}

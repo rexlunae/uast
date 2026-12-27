@@ -1,4 +1,4 @@
-use crate::cmake_command::CmakeCommand;
+use crate::cmake_argument::CmakeArgument;
 use crate::cmake_conditional::CmakeConditional;
 use crate::cmake_library_kind::CmakeLibraryKind;
 use crate::cmake_parser::parse_commands;
@@ -66,6 +66,18 @@ impl CmakeExtractor {
             "PROJECT_BINARY_DIR".into(),
             extractor.build_dir.display().to_string(),
         );
+        if cfg!(unix) {
+            extractor.vars.insert("UNIX".into(), "1".into());
+        }
+        if cfg!(windows) {
+            extractor.vars.insert("WIN32".into(), "1".into());
+        }
+        if cfg!(target_vendor = "apple") {
+            extractor.vars.insert("APPLE".into(), "1".into());
+        }
+        if cfg!(target_env = "msvc") {
+            extractor.vars.insert("MSVC".into(), "1".into());
+        }
         extractor.parse_dir(PathBuf::new())?;
         extractor.finalize()
     }
@@ -156,10 +168,7 @@ impl CmakeExtractor {
                 continue;
             }
             let arguments = self.expand_arguments(&command.arguments)?;
-            self.execute(CmakeCommand {
-                name: command.name,
-                arguments,
-            })?;
+            self.execute(command.name, arguments)?;
         }
         if !conditionals.is_empty() {
             return Err(BuildError::new(format!(
@@ -172,11 +181,14 @@ impl CmakeExtractor {
         Ok(())
     }
 
-    fn expand_arguments(&self, arguments: &[String]) -> Result<Vec<String>, BuildError> {
+    fn expand_arguments(&self, arguments: &[CmakeArgument]) -> Result<Vec<String>, BuildError> {
         let mut expanded = Vec::new();
         for argument in arguments {
-            let value = self.expand(argument)?;
+            let value = self.expand(&argument.text)?;
             if value.is_empty() {
+                if argument.quoted {
+                    expanded.push(String::new());
+                }
                 continue;
             }
             for part in value.split(';') {
@@ -276,76 +288,74 @@ impl CmakeExtractor {
         Ok(expanded)
     }
 
-    fn evaluate_condition(&self, arguments: &[String]) -> Result<bool, BuildError> {
+    fn evaluate_condition(&self, arguments: &[CmakeArgument]) -> Result<bool, BuildError> {
         let mut tokens = Vec::new();
         for argument in arguments {
-            let expanded = self.expand(argument)?;
-            push_condition_tokens(&mut tokens, &expanded);
+            let expanded = self.expand(&argument.text)?;
+            push_condition_tokens(&mut tokens, argument.quoted, &expanded);
         }
         if tokens.is_empty() {
             return Ok(false);
         }
         let mut position = 0;
-        let value = self.evaluate_condition_or(&tokens, &mut position)?;
+        let value = self.evaluate_condition_binary(&tokens, &mut position)?;
         if position != tokens.len() {
+            let spelled: Vec<&str> = arguments
+                .iter()
+                .map(|argument| argument.text.as_str())
+                .collect();
             return Err(BuildError::new(format!(
                 "CMakeLists.txt: cannot read if condition: {}",
-                arguments.join(" ")
+                spelled.join(" ")
             )));
         }
         Ok(value)
     }
 
-    fn evaluate_condition_or(
+    fn evaluate_condition_binary(
         &self,
-        tokens: &[String],
-        position: &mut usize,
-    ) -> Result<bool, BuildError> {
-        let mut value = self.evaluate_condition_and(tokens, position)?;
-        while tokens
-            .get(*position)
-            .is_some_and(|token| token.eq_ignore_ascii_case("OR"))
-        {
-            *position += 1;
-            let right = self.evaluate_condition_and(tokens, position)?;
-            value = value || right;
-        }
-        Ok(value)
-    }
-
-    fn evaluate_condition_and(
-        &self,
-        tokens: &[String],
+        tokens: &[CmakeArgument],
         position: &mut usize,
     ) -> Result<bool, BuildError> {
         let mut value = self.evaluate_condition_unary(tokens, position)?;
-        while tokens
-            .get(*position)
-            .is_some_and(|token| token.eq_ignore_ascii_case("AND"))
-        {
-            *position += 1;
-            let right = self.evaluate_condition_unary(tokens, position)?;
-            value = value && right;
+        while let Some(token) = tokens.get(*position) {
+            if token.quoted {
+                break;
+            }
+            if token.text.eq_ignore_ascii_case("AND") {
+                *position += 1;
+                let right = self.evaluate_condition_unary(tokens, position)?;
+                value = value && right;
+            } else if token.text.eq_ignore_ascii_case("OR") {
+                *position += 1;
+                let right = self.evaluate_condition_unary(tokens, position)?;
+                value = value || right;
+            } else {
+                break;
+            }
         }
         Ok(value)
     }
 
     fn evaluate_condition_unary(
         &self,
-        tokens: &[String],
+        tokens: &[CmakeArgument],
         position: &mut usize,
     ) -> Result<bool, BuildError> {
         let Some(token) = tokens.get(*position).cloned() else {
             return Err(BuildError::new("CMakeLists.txt: incomplete if condition"));
         };
-        if token.eq_ignore_ascii_case("NOT") {
+        if !token.quoted && token.text.eq_ignore_ascii_case("NOT") {
             *position += 1;
             return Ok(!self.evaluate_condition_unary(tokens, position)?);
         }
-        if token == "(" {
+        if !token.quoted && token.text == "(" {
             *position += 1;
-            let value = self.evaluate_condition_or(tokens, position)?;
-            if tokens.get(*position).map(String::as_str) != Some(")") {
+            let value = self.evaluate_condition_binary(tokens, position)?;
+            let closed = tokens
+                .get(*position)
+                .is_some_and(|token| !token.quoted && token.text == ")");
+            if !closed {
                 return Err(BuildError::new(
                     "CMakeLists.txt: unclosed '(' in if condition",
                 ));
@@ -353,57 +363,61 @@ impl CmakeExtractor {
             *position += 1;
             return Ok(value);
         }
-        if token.eq_ignore_ascii_case("DEFINED") {
+        if !token.quoted && token.text.eq_ignore_ascii_case("DEFINED") {
             *position += 1;
-            let name = condition_argument(tokens, position)?;
-            return Ok(self.vars.contains_key(&name));
+            let argument = condition_argument(tokens, position)?;
+            return Ok(self.vars.contains_key(&argument.text));
         }
-        if token.eq_ignore_ascii_case("EXISTS") {
+        if !token.quoted && token.text.eq_ignore_ascii_case("EXISTS") {
             *position += 1;
-            let path = condition_argument(tokens, position)?;
+            let argument = condition_argument(tokens, position)?;
             let base = self.root.join(&self.current_dir);
-            return Ok(absolute_from(&base, Path::new(&path)).exists());
+            return Ok(absolute_from(&base, Path::new(&argument.text)).exists());
         }
-        if token.eq_ignore_ascii_case("TARGET") {
+        if !token.quoted && token.text.eq_ignore_ascii_case("TARGET") {
             *position += 1;
-            let name = condition_argument(tokens, position)?;
-            return Ok(self.names.contains_key(&name) || self.aliases.contains_key(&name));
+            let argument = condition_argument(tokens, position)?;
+            return Ok(self.names.contains_key(&argument.text)
+                || self.aliases.contains_key(&argument.text));
         }
-        if token.eq_ignore_ascii_case("COMMAND") {
+        if !token.quoted && token.text.eq_ignore_ascii_case("COMMAND") {
             *position += 1;
-            let name = condition_argument(tokens, position)?;
-            return Ok(is_known_command(&name));
+            let argument = condition_argument(tokens, position)?;
+            return Ok(is_known_command(&argument.text));
         }
         self.evaluate_condition_comparison(tokens, position)
     }
 
     fn evaluate_condition_comparison(
         &self,
-        tokens: &[String],
+        tokens: &[CmakeArgument],
         position: &mut usize,
     ) -> Result<bool, BuildError> {
         let left_token = condition_argument(tokens, position)?;
-        if let Some(operator) = tokens.get(*position).cloned()
-            && is_comparison_operator(&operator)
-        {
+        let operator = tokens
+            .get(*position)
+            .filter(|token| !token.quoted && is_comparison_operator(&token.text))
+            .map(|token| token.text.to_ascii_uppercase());
+        if let Some(operator) = operator {
             *position += 1;
             let right_token = condition_argument(tokens, position)?;
-            let left = self.condition_value(&left_token);
-            let right = self.condition_value(&right_token);
-            return compare_condition(&operator.to_ascii_uppercase(), &left, &right);
+            return Ok(self.compare_condition(&operator, &left_token, &right_token));
         }
         Ok(self.condition_truthy(&left_token))
     }
 
-    fn condition_value(&self, token: &str) -> String {
+    fn condition_value(&self, token: &CmakeArgument) -> String {
+        if token.quoted {
+            return token.text.clone();
+        }
         self.vars
-            .get(token)
+            .get(&token.text)
             .cloned()
-            .unwrap_or_else(|| token.to_string())
+            .unwrap_or_else(|| token.text.clone())
     }
 
-    fn condition_truthy(&self, token: &str) -> bool {
-        let trimmed = token.trim();
+    fn condition_truthy(&self, token: &CmakeArgument) -> bool {
+        let trimmed = token.text.trim();
         let upper = trimmed.to_ascii_uppercase();
         if matches!(upper.as_str(), "1" | "ON" | "YES" | "TRUE" | "Y") {
             return true;
@@ -418,15 +432,63 @@ impl CmakeExtractor {
         if let Ok(number) = trimmed.parse::<f64>() {
             return number != 0.0;
         }
-        if let Some(value) = self.vars.get(token) {
+        if token.quoted {
+            return false;
+        }
+        if let Some(value) = self.vars.get(&token.text) {
             return condition_value_truthy(value);
         }
         false
     }
 
-    fn execute(&mut self, command: CmakeCommand) -> Result<(), BuildError> {
-        let name = command.name.to_ascii_lowercase();
-        let args = command.arguments;
+    fn compare_condition(
+        &self,
+        operator: &str,
+        left_token: &CmakeArgument,
+        right_token: &CmakeArgument,
+    ) -> bool {
+        let left = self.condition_value(left_token);
+        if operator == "IN_LIST" {
+            let Some(list) = self.vars.get(&right_token.text) else {
+                return false;
+            };
+            return list.split(';').any(|item| item == left);
+        }
+        let right = self.condition_value(right_token);
+        match operator {
+            "STREQUAL" => left.trim() == right.trim(),
+            "STRLESS" => left.trim() < right.trim(),
+            "STRGREATER" => left.trim() > right.trim(),
+            "STRLESS_EQUAL" => left.trim() <= right.trim(),
+            "STRGREATER_EQUAL" => left.trim() >= right.trim(),
+            "VERSION_EQUAL" => compare_versions(&left, &right).is_eq(),
+            "VERSION_LESS" => compare_versions(&left, &right).is_lt(),
+            "VERSION_GREATER" => compare_versions(&left, &right).is_gt(),
+            "VERSION_LESS_EQUAL" => compare_versions(&left, &right).is_le(),
+            "VERSION_GREATER_EQUAL" => compare_versions(&left, &right).is_ge(),
+            // Regular expressions and file timestamps are not interpreted;
+            // the guard degrades to false instead of aborting the load.
+            "MATCHES" | "PATH_EQUAL" | "IS_NEWER_THAN" => false,
+            _ => {
+                let (Ok(left_number), Ok(right_number)) =
+                    (left.trim().parse::<f64>(), right.trim().parse::<f64>())
+                else {
+                    return false;
+                };
+                match operator {
+                    "EQUAL" => left_number == right_number,
+                    "LESS" => left_number < right_number,
+                    "GREATER" => left_number > right_number,
+                    "LESS_EQUAL" => left_number <= right_number,
+                    "GREATER_EQUAL" => left_number >= right_number,
+                    _ => false,
+                }
+            }
+        }
+    }
+
+    fn execute(&mut self, command: String, args: Vec<String>) -> Result<(), BuildError> {
+        let name = command.to_ascii_lowercase();
         match name.as_str() {
             "set" => {
                 let Some(variable) = args.first() else {
@@ -946,28 +1008,35 @@ fn braced_prefix(text: &str) -> Result<(String, usize), BuildError> {
     }
 }
 
-fn push_condition_tokens(tokens: &mut Vec<String>, text: &str) {
+fn push_condition_tokens(tokens: &mut Vec<CmakeArgument>, quoted: bool, text: &str) {
+    if quoted {
+        tokens.push(CmakeArgument::quoted(text.to_string()));
+        return;
+    }
     let mut current = String::new();
     for character in text.chars() {
         if character == '(' || character == ')' {
             if !current.is_empty() {
-                tokens.push(std::mem::take(&mut current));
+                tokens.push(CmakeArgument::unquoted(std::mem::take(&mut current)));
             }
-            tokens.push(character.to_string());
+            tokens.push(CmakeArgument::unquoted(character.to_string()));
         } else if character.is_whitespace() {
             if !current.is_empty() {
-                tokens.push(std::mem::take(&mut current));
+                tokens.push(CmakeArgument::unquoted(std::mem::take(&mut current)));
             }
         } else {
             current.push(character);
         }
     }
     if !current.is_empty() {
-        tokens.push(current);
+        tokens.push(CmakeArgument::unquoted(current));
     }
 }
 
-fn condition_argument(tokens: &[String], position: &mut usize) -> Result<String, BuildError> {
+fn condition_argument(
+    tokens: &[CmakeArgument],
+    position: &mut usize,
+) -> Result<CmakeArgument, BuildError> {
     let Some(token) = tokens.get(*position) else {
         return Err(BuildError::new("CMakeLists.txt: incomplete if condition"));
     };
@@ -1007,54 +1076,179 @@ fn is_comparison_operator(token: &str) -> bool {
             | "STRGREATER"
             | "STRLESS_EQUAL"
             | "STRGREATER_EQUAL"
+            | "VERSION_EQUAL"
+            | "VERSION_LESS"
+            | "VERSION_GREATER"
+            | "VERSION_LESS_EQUAL"
+            | "VERSION_GREATER_EQUAL"
+            | "IN_LIST"
+            | "MATCHES"
+            | "PATH_EQUAL"
+            | "IS_NEWER_THAN"
     )
 }
 
-fn compare_condition(operator: &str, left: &str, right: &str) -> Result<bool, BuildError> {
-    match operator {
-        "STREQUAL" => Ok(left.trim() == right.trim()),
-        "STRLESS" => Ok(left.trim() < right.trim()),
-        "STRGREATER" => Ok(left.trim() > right.trim()),
-        "STRLESS_EQUAL" => Ok(left.trim() <= right.trim()),
-        "STRGREATER_EQUAL" => Ok(left.trim() >= right.trim()),
-        _ => {
-            let left_number = left.trim().parse::<f64>().map_err(|_| {
-                BuildError::new(format!(
-                    "CMakeLists.txt: if {operator} operand is not a number: {left}"
-                ))
-            })?;
-            let right_number = right.trim().parse::<f64>().map_err(|_| {
-                BuildError::new(format!(
-                    "CMakeLists.txt: if {operator} operand is not a number: {right}"
-                ))
-            })?;
-            Ok(match operator {
-                "EQUAL" => left_number == right_number,
-                "LESS" => left_number < right_number,
-                "GREATER" => left_number > right_number,
-                "LESS_EQUAL" => left_number <= right_number,
-                "GREATER_EQUAL" => left_number >= right_number,
-                _ => false,
-            })
+fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
+    let left_parts = version_parts(left);
+    let right_parts = version_parts(right);
+    let length = left_parts.len().max(right_parts.len());
+    for index in 0..length {
+        let left_part = left_parts.get(index).copied().unwrap_or(0);
+        let right_part = right_parts.get(index).copied().unwrap_or(0);
+        match left_part.cmp(&right_part) {
+            std::cmp::Ordering::Equal => {}
+            ordering => return ordering,
         }
     }
+    std::cmp::Ordering::Equal
+}
+
+fn version_parts(version: &str) -> Vec<u64> {
+    version
+        .trim()
+        .split('.')
+        .map(|part| {
+            let digits: String = part
+                .chars()
+                .take_while(|character| character.is_ascii_digit())
+                .collect();
+            digits.parse().unwrap_or(0)
+        })
+        .collect()
 }
 
 fn is_known_command(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "set"
-            | "unset"
-            | "project"
-            | "option"
-            | "list"
-            | "add_subdirectory"
-            | "add_library"
+        "add_compile_definitions"
+            | "add_compile_options"
+            | "add_custom_command"
+            | "add_custom_target"
+            | "add_definitions"
+            | "add_dependencies"
             | "add_executable"
-            | "target_sources"
-            | "target_include_directories"
+            | "add_library"
+            | "add_link_options"
+            | "add_subdirectory"
+            | "add_test"
+            | "aux_source_directory"
+            | "block"
+            | "break"
+            | "build_command"
+            | "build_name"
+            | "cmake_file_api"
+            | "cmake_host_system_information"
+            | "cmake_instrumentation"
+            | "cmake_language"
+            | "cmake_minimum_required"
+            | "cmake_parse_arguments"
+            | "cmake_path"
+            | "cmake_pkg_config"
+            | "cmake_policy"
+            | "configure_file"
+            | "continue"
+            | "create_test_sourcelist"
+            | "ctest_build"
+            | "ctest_configure"
+            | "ctest_coverage"
+            | "ctest_empty_binary_directory"
+            | "ctest_memcheck"
+            | "ctest_read_custom_files"
+            | "ctest_run_script"
+            | "ctest_sleep"
+            | "ctest_start"
+            | "ctest_submit"
+            | "ctest_test"
+            | "ctest_update"
+            | "ctest_upload"
+            | "define_property"
+            | "else"
+            | "elseif"
+            | "enable_language"
+            | "enable_testing"
+            | "endblock"
+            | "endforeach"
+            | "endfunction"
+            | "endif"
+            | "endmacro"
+            | "endwhile"
+            | "exec_program"
+            | "execute_process"
+            | "export"
+            | "export_library_dependencies"
+            | "file"
+            | "find_file"
+            | "find_library"
+            | "find_package"
+            | "find_path"
+            | "find_program"
+            | "fltk_wrap_ui"
+            | "foreach"
+            | "function"
+            | "get_cmake_property"
+            | "get_directory_property"
+            | "get_filename_component"
+            | "get_property"
+            | "get_source_file_property"
+            | "get_target_property"
+            | "get_test_property"
+            | "if"
+            | "include"
+            | "include_directories"
+            | "include_external_msproject"
+            | "include_guard"
+            | "include_regular_expression"
+            | "install"
+            | "install_files"
+            | "install_programs"
+            | "install_targets"
+            | "link_directories"
+            | "link_libraries"
+            | "list"
+            | "load_cache"
+            | "load_command"
+            | "macro"
+            | "make_directory"
+            | "mark_as_advanced"
+            | "math"
+            | "message"
+            | "option"
+            | "output_required_files"
+            | "project"
+            | "qt_wrap_cpp"
+            | "qt_wrap_ui"
+            | "remove"
+            | "remove_definitions"
+            | "return"
+            | "separate_arguments"
+            | "set"
+            | "set_directory_properties"
+            | "set_property"
+            | "set_source_files_properties"
+            | "set_target_properties"
+            | "set_tests_properties"
+            | "site_name"
+            | "source_group"
+            | "string"
+            | "subdir_depends"
+            | "subdirs"
             | "target_compile_definitions"
+            | "target_compile_features"
             | "target_compile_options"
+            | "target_include_directories"
+            | "target_link_directories"
             | "target_link_libraries"
+            | "target_link_options"
+            | "target_precompile_headers"
+            | "target_sources"
+            | "try_compile"
+            | "try_run"
+            | "unset"
+            | "use_mangled_mesa"
+            | "utility_source"
+            | "variable_requires"
+            | "variable_watch"
+            | "while"
+            | "write_file"
     )
 }
