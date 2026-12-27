@@ -2,6 +2,7 @@ use crate::{
     EmittedFile, FileContext, FileRole, Frontend, FrontendError, FrontendInput, LanguageId,
     LoweredUnit, LoweringMode, MigrationNote, TranslateOptions, UastSource,
 };
+use std::collections::HashSet;
 use std::path::Path;
 use uast_core::ProgressSink;
 use uast_python::ModuleInfo;
@@ -39,8 +40,9 @@ impl Frontend for PythonFrontend {
             )
         })?;
         let static_info = module_info(input, true);
-        match uast_python::lower_static(&tree, input.source, &static_info) {
-            Ok(program) => {
+        let standalone = is_standalone_script(input);
+        match uast_python::lower_static_with_entry(&tree, input.source, &static_info, standalone) {
+            Ok((program, _init)) => {
                 let has_entry = program
                     .functions
                     .iter()
@@ -163,6 +165,67 @@ fn package_name(path: &Path) -> String {
                 .join(".")
         })
         .unwrap_or_default()
+}
+
+/// Whether `input` is a standalone script: a top-level Python file that no
+/// other selected Python file imports, and that is the only such script.
+fn is_standalone_script(input: &FrontendInput<'_>) -> bool {
+    let path = input.path;
+    if path.extension().and_then(|extension| extension.to_str()) != Some("py") {
+        return false;
+    }
+    if path
+        .parent()
+        .is_some_and(|parent| !parent.as_os_str().is_empty())
+    {
+        return false;
+    }
+    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        return false;
+    };
+    if matches!(stem, "__init__" | "main" | "__main__") {
+        return false;
+    }
+    let python_paths: Vec<_> = input
+        .context
+        .sources
+        .iter()
+        .filter(|source| source.extension().and_then(|extension| extension.to_str()) == Some("py"))
+        .collect();
+    if python_paths.iter().any(|source| {
+        matches!(
+            source.file_stem().and_then(|stem| stem.to_str()),
+            Some("main" | "__main__")
+        )
+    }) {
+        return false;
+    }
+    let mut imported = HashSet::new();
+    for source in &python_paths {
+        let Ok(text) = std::fs::read_to_string(input.context.root.join(source)) else {
+            continue;
+        };
+        let Ok(tree) = uast_python::parse(&text) else {
+            continue;
+        };
+        imported.extend(uast_python::imported_module_names(&tree, &text));
+    }
+    let unimported_roots = python_paths
+        .iter()
+        .filter(|source| {
+            if source
+                .parent()
+                .is_some_and(|parent| !parent.as_os_str().is_empty())
+            {
+                return false;
+            }
+            let Some(stem) = source.file_stem().and_then(|stem| stem.to_str()) else {
+                return false;
+            };
+            !matches!(stem, "__init__" | "main" | "__main__") && !imported.contains(stem)
+        })
+        .count();
+    unimported_roots == 1 && !imported.contains(stem)
 }
 
 fn module_info(input: &FrontendInput<'_>, absolute_file: bool) -> ModuleInfo {

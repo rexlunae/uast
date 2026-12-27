@@ -30,7 +30,7 @@ pub use library::{
 };
 pub use lowering::lower;
 pub use module_info::ModuleInfo;
-pub use static_lowering::lower_static;
+pub use static_lowering::{imported_module_names, lower_static, lower_static_with_entry};
 pub use syntax::{LANGUAGE, parse};
 
 // The README's examples are compiled and run as doctests.

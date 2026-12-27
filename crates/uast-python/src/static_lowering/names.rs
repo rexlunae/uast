@@ -89,6 +89,11 @@ impl Names {
     pub(crate) fn init(&self) -> String {
         format!("py_init_{}", Self::encode(&self.module))
     }
+
+    /// The run-once flag guarding the module's initializer.
+    pub(crate) fn init_guard(&self) -> String {
+        format!("py_init_guard_{}", Self::encode(&self.module))
+    }
 }
 
 /// A module key: the module's full dotted path, so same-named modules in

@@ -479,3 +479,80 @@ fn python_static_print_formats_floats_like_python() {
         "main.py",
     );
 }
+
+#[test]
+fn python_static_nested_script_import_resolves_from_script_directory() {
+    let main = "from helper import value\nprint(value())\n";
+    let root_helper = "def value() -> int:\n    return 111\n";
+    let scripts_helper = "def value() -> int:\n    return 222\n";
+    let outcome = assert_fixture_matches_python(
+        "nested-script-import",
+        &[
+            ("scripts/main.py", main),
+            ("helper.py", root_helper),
+            ("scripts/helper.py", scripts_helper),
+        ],
+        strict_static_options(),
+        "scripts/main.py",
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        !manifest.contains("uast-eval"),
+        "the fixture stays static:\n{manifest}"
+    );
+}
+
+#[test]
+fn python_static_builtin_use_before_later_definition_keeps_builtin() {
+    let main = "print(1)\n\ndef print(x: int) -> int:\n    return 0\n\nprint(2)\n";
+    let outcome = assert_fixture_matches_python(
+        "binding-order",
+        &[("main.py", main)],
+        strict_static_options(),
+        "main.py",
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        !manifest.contains("uast-eval"),
+        "the fixture stays static:\n{manifest}"
+    );
+}
+
+#[test]
+fn python_static_diamond_import_runs_shared_initializer_once() {
+    let main = "import a\nimport b\nprint(\"main\")\n";
+    let a = "import c\nprint(\"a\")\n";
+    let b = "import c\nprint(\"b\")\n";
+    let c = "print(\"c\")\n";
+    assert_fixture_matches_python(
+        "diamond-init",
+        &[("main.py", main), ("a.py", a), ("b.py", b), ("c.py", c)],
+        strict_static_options(),
+        "main.py",
+    );
+}
+
+#[test]
+fn python_static_standalone_script_is_entry() {
+    let hello = "print(\"hello\")\nif __name__ == \"__main__\":\n    print(\"main\")\n";
+    let outcome = assert_fixture_matches_python(
+        "standalone-script",
+        &[("hello.py", hello)],
+        strict_static_options(),
+        "hello.py",
+    );
+    assert!(
+        outcome.contents("src/main.rs").is_some(),
+        "a standalone script emits a binary entry: {:?}",
+        outcome
+            .emitted
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>()
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        !manifest.contains("uast-eval"),
+        "the fixture stays static:\n{manifest}"
+    );
+}

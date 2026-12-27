@@ -5,11 +5,11 @@ use crate::source_tree::SourceTree;
 use crate::strings;
 use crate::{Error, ModuleInfo};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use uast_core::{NodeId, Span, Tree};
 use uast_semantic::{
     BinaryOp, Declaration, DeclarationKind, Expression, ExpressionKind as K, Field, Function,
-    Literal, Parameter, Place, Program, Projection, Statement, TypeDefinition, TypeId,
+    Global, Literal, Parameter, Place, Program, Projection, Statement, TypeDefinition, TypeId,
     TypedHandler, UnaryOp, ValueType,
 };
 
@@ -34,6 +34,11 @@ pub(crate) struct StaticLowerer<'a> {
     pub(crate) function_imports: HashMap<String, ImportedFunction>,
     pub(crate) module_imports: HashMap<String, HashMap<String, ImportedFunction>>,
     pub(crate) local_functions: HashMap<String, (String, Vec<ValueType>, ValueType)>,
+    pub(crate) function_positions: HashMap<String, usize>,
+    pub(crate) class_positions: HashMap<String, usize>,
+    pub(crate) function_import_positions: HashMap<String, usize>,
+    pub(crate) module_import_positions: HashMap<String, usize>,
+    pub(crate) position: Option<usize>,
     pub(crate) exception_classes: HashMap<String, TypeId>,
     pub(crate) exception_types: HashSet<TypeId>,
     pub(crate) returns: Option<ValueType>,
@@ -63,6 +68,11 @@ impl<'a> StaticLowerer<'a> {
             function_imports: HashMap::new(),
             module_imports: HashMap::new(),
             local_functions: HashMap::new(),
+            function_positions: HashMap::new(),
+            class_positions: HashMap::new(),
+            function_import_positions: HashMap::new(),
+            module_import_positions: HashMap::new(),
+            position: None,
             exception_classes: HashMap::new(),
             exception_types: HashSet::new(),
             returns: None,
@@ -214,6 +224,7 @@ impl<'a> StaticLowerer<'a> {
             true
         });
         let mut init = None;
+        let mut globals = vec![];
         if self.is_entry {
             let mut body = self.module_body(&statements, &import_inits)?;
             body.push(Statement::Return {
@@ -236,18 +247,45 @@ impl<'a> StaticLowerer<'a> {
         } else if has_code {
             let name = self.names.init();
             let body = self.module_body(&statements, &import_inits)?;
+            let span = self.span(module);
+            let guard = self.names.init_guard();
+            let condition = Expression::new(
+                K::Unary {
+                    op: UnaryOp::Not,
+                    operand: Box::new(Expression::new(K::Name(guard.clone()), span)),
+                },
+                span,
+            );
+            let mut then_body = body;
+            then_body.push(Statement::Assign {
+                name: guard.clone(),
+                value: Expression::new(K::Literal(Literal::Boolean(true)), span),
+                span,
+            });
             lowered.push(Function {
                 name: name.clone(),
                 parameters: vec![],
                 return_type: ValueType::Unit,
-                body,
-                span: self.span(module),
+                body: vec![Statement::If {
+                    condition,
+                    then_body,
+                    else_body: vec![],
+                }],
+                span,
             });
             init = Some(name);
+            globals.push(Global {
+                name: guard,
+                value_type: ValueType::Boolean,
+                value: Expression::new(K::Literal(Literal::Boolean(false)), span),
+                span,
+                constant: false,
+            });
         }
         let exports = self.exports();
         let program = Program {
             functions: lowered,
+            globals,
             body: vec![],
             types: std::mem::take(&mut self.types),
             declarations: std::mem::take(&mut self.declarations),
@@ -291,8 +329,10 @@ impl<'a> StaticLowerer<'a> {
             if self.kind(statement) == "pass_statement" {
                 continue;
             }
+            self.position = Some(self.span(statement).start as usize);
             body.extend(self.statement(statement)?);
         }
+        self.position = None;
         self.scopes = vec![];
         Ok(body)
     }
@@ -391,6 +431,8 @@ impl<'a> StaticLowerer<'a> {
                     if let Some(init) = init {
                         inits.push(init);
                     }
+                    self.module_import_positions
+                        .insert(alias.clone(), self.span(n).start as usize);
                     self.module_imports.insert(alias, exports);
                 }
             }
@@ -426,6 +468,8 @@ impl<'a> StaticLowerer<'a> {
                             ),
                         ));
                     };
+                    self.function_import_positions
+                        .insert(alias.clone(), self.span(n).start as usize);
                     self.function_imports.insert(alias, imported);
                 }
             }
@@ -482,8 +526,23 @@ impl<'a> StaticLowerer<'a> {
         root
     }
 
+    /// Where absolute imports of this module resolve from. A script run as
+    /// `__main__` has its own directory first on `sys.path`, not the root of
+    /// the tree that contains it.
+    fn import_base(&self) -> PathBuf {
+        if self.info.name == "__main__" {
+            return self
+                .module_path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf();
+        }
+        self.package_root()
+    }
+
     fn resolve_module_path(&self, module: &str) -> Option<PathBuf> {
-        let base = self.package_root();
+        let base = self.import_base();
         let relative = module.replace('.', "/");
         let direct = base.join(format!("{relative}.py"));
         if direct.is_file() {
@@ -491,6 +550,27 @@ impl<'a> StaticLowerer<'a> {
         }
         let package = base.join(&relative).join("__init__.py");
         package.is_file().then_some(package)
+    }
+
+    /// The package part of `path`'s module key, as the frontends derive it
+    /// from the tree root.
+    fn path_package(&self, path: &Path) -> String {
+        let root = self.package_root();
+        let relative = if root == Path::new(".") {
+            path.to_path_buf()
+        } else {
+            path.strip_prefix(&root).unwrap_or(path).to_path_buf()
+        };
+        relative
+            .parent()
+            .into_iter()
+            .flat_map(|parent| parent.components())
+            .filter_map(|component| match component {
+                Component::Normal(name) => name.to_str(),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(".")
     }
 }
 
@@ -517,15 +597,7 @@ impl<'a> StaticLowerer<'a> {
             .map_err(|error| self.at(node, &format!("cannot read module {module:?}: {error}")))?;
         let tree = crate::parse(&source)
             .map_err(|error| self.at(node, &format!("cannot parse module {module:?}: {error}")))?;
-        let is_package = path.file_name().and_then(|name| name.to_str()) == Some("__init__.py");
-        let package = if is_package {
-            module.to_string()
-        } else {
-            module
-                .rsplit_once('.')
-                .map(|(prefix, _)| prefix.to_string())
-                .unwrap_or_default()
-        };
+        let package = self.path_package(&path);
         let info = ModuleInfo {
             name: module.to_string(),
             file: path.to_string_lossy().into_owned(),
@@ -704,6 +776,8 @@ impl<'a> StaticLowerer<'a> {
                 fields: vec![],
                 span: self.span(node),
             });
+            self.class_positions
+                .insert(name.clone(), self.span(node).start as usize);
             self.classes.push(Class {
                 name,
                 type_id: id,
@@ -724,6 +798,8 @@ impl<'a> StaticLowerer<'a> {
                 let qualified = self.names.function(&name);
                 self.signatures
                     .insert(qualified.clone(), (parameters.clone(), returns));
+                self.function_positions
+                    .insert(name.clone(), self.span(node).start as usize);
                 self.local_functions
                     .insert(name, (qualified, parameters, returns));
                 continue;
@@ -1058,8 +1134,14 @@ impl<'a> StaticLowerer<'a> {
                 let child = children[0];
                 match self.kind(child) {
                     "assignment" | "augmented_assignment" => vec![self.assignment(child)?],
-                    "call" if self.is_named_call(child, "print") && !self.user_bound("print") => {
-                        vec![self.print_statement(child)?]
+                    "call" if self.is_named_call(child, "print") => {
+                        if self.user_bound("print", child)? {
+                            vec![Statement::Evaluate {
+                                value: self.expression(child)?,
+                            }]
+                        } else {
+                            vec![self.print_statement(child)?]
+                        }
                     }
                     "call" if self.is_append(child)? => self.append_statements(child)?,
                     _ => vec![Statement::Evaluate {
@@ -1176,14 +1258,83 @@ impl<'a> StaticLowerer<'a> {
         })
     }
 
+    fn visible_at(&self, at: Option<usize>) -> bool {
+        match self.position {
+            Some(current) => at.is_some_and(|at| at < current),
+            None => at.is_some(),
+        }
+    }
+
+    fn binding_before(&self, name: &str, position: usize) -> bool {
+        self.function_positions
+            .get(name)
+            .is_some_and(|&at| at < position)
+            || self
+                .class_positions
+                .get(name)
+                .is_some_and(|&at| at < position)
+            || self
+                .function_import_positions
+                .get(name)
+                .is_some_and(|&at| at < position)
+            || self
+                .module_import_positions
+                .get(name)
+                .is_some_and(|&at| at < position)
+    }
+
+    fn active_function_import(&self, name: &str) -> Option<&ImportedFunction> {
+        let imported = self.function_imports.get(name)?;
+        self.visible_at(self.function_import_positions.get(name).copied())
+            .then_some(imported)
+    }
+
+    fn active_module_import(&self, name: &str) -> Option<&HashMap<String, ImportedFunction>> {
+        let imported = self.module_imports.get(name)?;
+        self.visible_at(self.module_import_positions.get(name).copied())
+            .then_some(imported)
+    }
+
+    fn active_local_function(&self, name: &str) -> Option<&(String, Vec<ValueType>, ValueType)> {
+        let function = self.local_functions.get(name)?;
+        self.visible_at(self.function_positions.get(name).copied())
+            .then_some(function)
+    }
+
+    fn active_class(&self, name: &str) -> Option<&Class> {
+        let class = self.class(name)?;
+        self.visible_at(self.class_positions.get(name).copied())
+            .then_some(class)
+    }
+
     /// Whether `name` names something the program binds itself, so a builtin
-    /// of the same spelling must not take its place.
-    fn user_bound(&self, name: &str) -> bool {
-        self.local_functions.contains_key(name)
+    /// of the same spelling must not take its place. At module level only
+    /// bindings reached before the use count; inside a function body the
+    /// order is unknown, so a name that could also be a builtin is declined.
+    fn user_bound(&self, name: &str, node: NodeId) -> Result<bool, Error> {
+        if self.lookup(&self.names.variable(name)).is_some() {
+            return Ok(true);
+        }
+        let bound = self.local_functions.contains_key(name)
             || self.function_imports.contains_key(name)
             || self.module_imports.contains_key(name)
-            || self.classes.iter().any(|class| class.name == name)
-            || self.lookup(&self.names.variable(name)).is_some()
+            || self.class(name).is_some();
+        if !bound {
+            return Ok(false);
+        }
+        if let Some(position) = self.position {
+            return Ok(self.binding_before(name, position));
+        }
+        if is_builtin_name(name) {
+            return Err(self.at(
+                node,
+                &format!(
+                    "{name} is both a builtin and bound by this module; the order of its uses \
+                     is not known to the static subset"
+                ),
+            ));
+        }
+        Ok(true)
     }
 
     fn is_append(&self, call: NodeId) -> Result<bool, Error> {
@@ -1641,7 +1792,7 @@ impl<'a> StaticLowerer<'a> {
             "attribute" => {
                 let object = self.required(n, "object")?;
                 if self.kind(object) == "identifier"
-                    && self.module_imports.contains_key(self.text(object))
+                    && self.active_module_import(self.text(object)).is_some()
                 {
                     return Err(self.at(
                         n,
@@ -1918,15 +2069,16 @@ impl<'a> StaticLowerer<'a> {
         match self.kind(function) {
             "identifier" => {
                 let name = self.text(function).to_string();
-                if let Some(imported) = self.function_imports.get(&name).cloned() {
+                let user_bound = self.user_bound(&name, function)?;
+                if let Some(imported) = self.active_function_import(&name).cloned() {
                     return self.call_imported(n, &imported, &arguments);
                 }
                 if let Some((qualified, parameters, _returns)) =
-                    self.local_functions.get(&name).cloned()
+                    self.active_local_function(&name).cloned()
                 {
                     return self.call_known(n, &qualified, &parameters, &arguments);
                 }
-                if let Some(class) = self.class(&name) {
+                if let Some(class) = self.active_class(&name) {
                     let class_name = class.name.clone();
                     let constructor = self.names.constructor(&class_name);
                     if let Some((parameters, _returns)) = self.signatures.get(&constructor).cloned()
@@ -1934,7 +2086,7 @@ impl<'a> StaticLowerer<'a> {
                         return self.call_known(n, &constructor, &parameters, &arguments);
                     }
                 }
-                if !self.user_bound(&name) {
+                if !user_bound {
                     if name == "len" {
                         return self.len_call(n, &arguments);
                     }
@@ -1954,22 +2106,17 @@ impl<'a> StaticLowerer<'a> {
                 let object_node = self.required(function, "object")?;
                 let method = self.identifier_text(self.required(function, "attribute")?)?;
                 if self.kind(object_node) == "identifier"
-                    && self.module_imports.contains_key(self.text(object_node))
+                    && let Some(imports) = self.active_module_import(self.text(object_node))
                 {
                     let module = self.text(object_node).to_string();
-                    let imported = self
-                        .module_imports
-                        .get(&module)
-                        .and_then(|exports| exports.get(&method))
-                        .cloned()
-                        .ok_or_else(|| {
-                            self.at(
-                                function,
-                                &format!(
-                                    "module {module:?} has no statically typed function {method:?}"
-                                ),
-                            )
-                        })?;
+                    let imported = imports.get(&method).cloned().ok_or_else(|| {
+                        self.at(
+                            function,
+                            &format!(
+                                "module {module:?} has no statically typed function {method:?}"
+                            ),
+                        )
+                    })?;
                     return self.call_imported(n, &imported, &arguments);
                 }
                 let object = self.expression(object_node)?;
@@ -2165,6 +2312,10 @@ fn is_exception_name(name: &str) -> bool {
     name.ends_with("Error") || name.ends_with("Exception")
 }
 
+fn is_builtin_name(name: &str) -> bool {
+    matches!(name, "print" | "len" | "str" | "range") || is_exception_name(name)
+}
+
 /// Whether `name` is a Python exception base class with subclasses. The
 /// static subset gives each exception class its own payload type and matches
 /// handlers exactly, so catching a base class would miss its subclasses.
@@ -2347,7 +2498,7 @@ impl<'a> StaticLowerer<'a> {
         };
         let is_range = self.kind(iterable) == "call"
             && self.is_named_call(iterable, "range")
-            && !self.user_bound("range");
+            && !self.user_bound("range", iterable)?;
         let (condition, element, element_type) = if is_range {
             let args = self.children(self.required(iterable, "arguments")?);
             let (start, stop) = match args.as_slice() {

@@ -48,10 +48,12 @@ pub fn translate(
     let mut messages = Vec::new();
     let mut unsupported = Vec::new();
 
+    let source_paths: Vec<PathBuf> = files.iter().map(|(path, _)| path.clone()).collect();
     for (path, target) in &files {
         let label = path.display().to_string();
         let task = sink.task_start(ProgressPhase::Translate, &label);
-        let context = FileContext::new(&request.root, graph.as_ref(), *target);
+        let context =
+            FileContext::new(&request.root, graph.as_ref(), *target).with_sources(&source_paths);
         let Some((frontend, role)) = frontends.resolve(path, &context) else {
             unsupported.push(path.clone());
             coverage.record(path.clone(), Disposition::Unsupported);
