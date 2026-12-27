@@ -138,6 +138,24 @@ impl WorkspacePlan {
                 out.into_iter().collect()
             })
             .collect();
+        let code_edges: Vec<Vec<usize>> = labels
+            .iter()
+            .map(|label| {
+                let target = &graph.targets[label];
+                let mut out = BTreeSet::new();
+                for dep in target
+                    .public_deps
+                    .iter()
+                    .chain(&target.deps)
+                    .chain(&target.gen_deps)
+                {
+                    if let Some(&index) = index_of.get(dep.as_str()) {
+                        out.insert(index);
+                    }
+                }
+                out.into_iter().collect()
+            })
+            .collect();
         let components = strongly_connected(&edges);
         let component_of = component_index(&components, labels.len());
         let count = components.len();
@@ -153,6 +171,7 @@ impl WorkspacePlan {
             })
             .collect();
         let mut incoming = vec![false; count];
+        let mut incoming_code = vec![false; count];
         for (from, component) in components.iter().enumerate() {
             if !compilable[from] {
                 continue;
@@ -164,22 +183,14 @@ impl WorkspacePlan {
                         incoming[to] = true;
                     }
                 }
+                for &next in &code_edges[node] {
+                    let to = component_of[next];
+                    if to != from && compilable[to] {
+                        incoming_code[to] = true;
+                    }
+                }
             }
         }
-        let is_root: Vec<bool> = (0..count)
-            .map(|component| {
-                if !compilable[component] {
-                    return false;
-                }
-                let has_library = components[component].iter().any(|&node| {
-                    graph
-                        .targets
-                        .get(&labels[node])
-                        .is_some_and(|target| is_library(target.kind))
-                });
-                has_library || !incoming[component]
-            })
-            .collect();
         let mut component_edges: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); count];
         for (from, component) in components.iter().enumerate() {
             for &node in component {
@@ -191,43 +202,117 @@ impl WorkspacePlan {
                 }
             }
         }
-        let roots: Vec<usize> = (0..count).filter(|&component| is_root[component]).collect();
-        let mut roots_reaching: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); count];
-        let mut root_reaches: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-        for &root in &roots {
-            let reachable = reachable_from(root, &component_edges);
-            for &component in &reachable {
-                roots_reaching[component].insert(root);
+        let mut component_consumers: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); count];
+        for (from, targets) in component_edges.iter().enumerate() {
+            for &to in targets {
+                component_consumers[to].insert(from);
             }
-            root_reaches.insert(
-                root,
-                reachable
-                    .into_iter()
-                    .filter(|&component| is_root[component] && component != root)
-                    .collect(),
-            );
         }
-        let mut owner: Vec<Option<usize>> = vec![None; count];
-        for component in 0..count {
-            if !compilable[component] {
-                continue;
+        let is_executable = |component: usize| {
+            components[component].iter().any(|&node| {
+                graph
+                    .targets
+                    .get(&labels[node])
+                    .is_some_and(|target| matches!(target.kind, TargetKind::Executable))
+            })
+        };
+        // Libraries and executables are roots because they emit a target of
+        // their own. A component nothing depends on is a root as well.
+        let mut is_root: Vec<bool> = (0..count)
+            .map(|component| {
+                if !compilable[component] {
+                    return false;
+                }
+                let has_library = components[component].iter().any(|&node| {
+                    graph
+                        .targets
+                        .get(&labels[node])
+                        .is_some_and(|target| is_library(target.kind))
+                });
+                has_library
+                    || !incoming[component]
+                    || is_executable(component) && !incoming_code[component]
+            })
+            .collect();
+        let mut roots: Vec<usize>;
+        let mut roots_reaching: Vec<BTreeSet<usize>>;
+        let mut root_reaches: BTreeMap<usize, BTreeSet<usize>>;
+        let owner: Vec<Option<usize>>;
+        loop {
+            roots = (0..count).filter(|&component| is_root[component]).collect();
+            roots_reaching = vec![BTreeSet::new(); count];
+            root_reaches = BTreeMap::new();
+            for &root in &roots {
+                let reachable = reachable_from(root, &component_edges);
+                for &component in &reachable {
+                    roots_reaching[component].insert(root);
+                }
+                root_reaches.insert(
+                    root,
+                    reachable
+                        .into_iter()
+                        .filter(|&component| is_root[component] && component != root)
+                        .collect(),
+                );
             }
-            if is_root[component] {
-                owner[component] = Some(component);
-                continue;
+            let mut owners: Vec<Option<usize>> = vec![None; count];
+            for component in 0..count {
+                if !compilable[component] {
+                    continue;
+                }
+                if is_root[component] {
+                    owners[component] = Some(component);
+                    continue;
+                }
+                let candidates = &roots_reaching[component];
+                let chosen = candidates.iter().copied().find(|root| {
+                    candidates.iter().all(|other| {
+                        other == root
+                            || !root_reaches
+                                .get(root)
+                                .is_some_and(|reaches| reaches.contains(other))
+                    })
+                });
+                owners[component] = chosen
+                    .or_else(|| candidates.iter().next().copied())
+                    .or(Some(component));
             }
-            let candidates = &roots_reaching[component];
-            let chosen = candidates.iter().copied().find(|root| {
-                candidates.iter().all(|other| {
-                    other == root
-                        || !root_reaches
-                            .get(root)
-                            .is_some_and(|reaches| reaches.contains(other))
-                })
-            });
-            owner[component] = chosen
-                .or_else(|| candidates.iter().next().copied())
-                .or(Some(component));
+            // A non-root component whose compilable consumers end up in more
+            // than one crate cannot be folded into any one of them: the other
+            // crates would have to import its items from a crate that may not
+            // even be a library. Promote it to a library crate of its own.
+            let mut promoted = Vec::new();
+            for component in 0..count {
+                if !compilable[component] || is_root[component] {
+                    continue;
+                }
+                let mut consumer_crates = BTreeSet::new();
+                let mut pending: Vec<usize> =
+                    component_consumers[component].iter().copied().collect();
+                let mut seen = BTreeSet::new();
+                while let Some(from) = pending.pop() {
+                    if !seen.insert(from) {
+                        continue;
+                    }
+                    if compilable[from] {
+                        if let Some(root) = owners[from] {
+                            consumer_crates.insert(root);
+                        }
+                    } else {
+                        pending.extend(component_consumers[from].iter().copied());
+                    }
+                }
+                if consumer_crates.len() > 1 {
+                    promoted.push(component);
+                }
+            }
+            if promoted.is_empty() {
+                owner = owners;
+                break;
+            }
+            for component in promoted {
+                is_root[component] = true;
+            }
         }
         let mut names: BTreeMap<usize, String> = BTreeMap::new();
         let mut taken: BTreeSet<String> = BTreeSet::new();
@@ -330,6 +415,11 @@ impl WorkspacePlan {
                     .or_insert_with(|| crate_name.clone());
             }
         }
+        let binary_crates: BTreeSet<String> = crates
+            .values()
+            .filter(|krate| krate.binary)
+            .map(|krate| krate.name.clone())
+            .collect();
         for (node, label) in labels.iter().enumerate() {
             let Some(from_crate) = target_crates.get(label).cloned() else {
                 continue;
@@ -341,15 +431,17 @@ impl WorkspacePlan {
                 if !seen.insert(next) {
                     continue;
                 }
-                if let Some(to_crate) = target_crates.get(&labels[next]) {
-                    if to_crate != &from_crate {
-                        dependencies.insert(to_crate.clone());
-                    } else {
-                        stack.extend(edges[next].iter().copied());
-                    }
-                } else {
-                    stack.extend(edges[next].iter().copied());
+                if let Some(to_crate) = target_crates.get(&labels[next])
+                    && to_crate != &from_crate
+                    && !binary_crates.contains(to_crate)
+                {
+                    // Cross-crate references are emitted by their defining
+                    // crate's name, so every crate reached through the
+                    // dependency graph must appear in `Cargo.toml`, not only
+                    // the first one met on each path.
+                    dependencies.insert(to_crate.clone());
                 }
+                stack.extend(edges[next].iter().copied());
             }
             if let Some(krate) = crates.get_mut(&from_crate) {
                 for dep in dependencies {

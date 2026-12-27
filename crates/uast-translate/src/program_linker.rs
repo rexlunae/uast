@@ -1,9 +1,12 @@
 use crate::pipeline::merge_units_tracked;
 use crate::unit_ownership::UnitOwnership;
 use crate::{LinkedWorkspace, LoweredUnit, TranslateError, WorkspacePlan};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use uast_core::Span;
-use uast_rustgen::{ExternalCrates, FileContent, RustCrate, compile_program_crate};
+use uast_rustgen::{
+    ExceptionReport, ExternalCrates, FileContent, RustCrate, compile_program_crate,
+    compile_program_crate_report,
+};
 use uast_semantic::{
     Argument, Expression, ExpressionKind, Function, Hold, Literal, Place, Program, Projection,
     Statement, TypeDefinition, TypeId, ValueType, Visibility,
@@ -39,7 +42,8 @@ impl ProgramLinker {
                 "the workspace plan has no crates for the lowered units",
             ));
         }
-        let (mut program, exported, entry, owners) = merge_units_tracked(units)?;
+        let unit_ranks = self.unit_ranks(units);
+        let (mut program, exported, entry, owners) = merge_units_tracked(units, &unit_ranks)?;
         // Whole-workspace linking freezes only the public/external entry points
         // the frontends stated; every other function is internal to the
         // workspace and its pointers may narrow.
@@ -79,6 +83,20 @@ impl ProgramLinker {
             });
         }
         self.split_crates(&program, &owners, &unit_crates)
+    }
+
+    /// The planned crate dependency rank of each unit, upstream crates first.
+    fn unit_ranks(&self, units: &[LoweredUnit]) -> Vec<usize> {
+        let ranks = crate_dependency_ranks(&self.plan);
+        units
+            .iter()
+            .map(|unit| {
+                self.plan
+                    .crate_for_source(&unit.path)
+                    .and_then(|name| ranks.get(name).copied())
+                    .unwrap_or(usize::MAX)
+            })
+            .collect()
     }
 
     /// The planned crate index each unit belongs to.
@@ -177,7 +195,7 @@ impl ProgramLinker {
             .map(|crate_index| crate_entry(owners, unit_crates, crate_index))
             .collect();
 
-        let mut crates = Vec::with_capacity(count);
+        let mut prepared = Vec::with_capacity(count);
         for crate_index in 0..count {
             let crate_name = &names[crate_index];
             let mut sub = program.clone();
@@ -196,7 +214,15 @@ impl ProgramLinker {
             for module in &mut sub.modules {
                 module.visibility = Visibility::Public;
             }
-            let mut externals = ExternalCrates::default();
+            let mut externals = ExternalCrates {
+                crate_name: Some(crate_name.clone()),
+                dependencies: self.plan.crates[crate_index]
+                    .dependencies
+                    .iter()
+                    .cloned()
+                    .collect(),
+                ..ExternalCrates::default()
+            };
             for (index, owner) in type_crate.iter().enumerate() {
                 match owner {
                     Some(owner) if *owner != crate_index => {
@@ -256,15 +282,72 @@ impl ProgramLinker {
                     }
                 }
             });
+            prepared.push((sub, owned_functions, externals));
+        }
+
+        // First pass: learn each crate's implicit exception payloads and the
+        // foreign exception enums it nests, so every crate can describe the
+        // others when it is lowered for real.
+        let mut reports: Vec<ExceptionReport> = Vec::with_capacity(count);
+        for crate_index in 0..count {
+            let crate_name = &names[crate_index];
+            let (sub, owned_functions, externals) = &prepared[crate_index];
+            let entry = entries[crate_index].as_deref();
+            let (_, report) =
+                compile_program_crate_report(sub, owned_functions, entry, crate_name, externals)
+                    .map_err(|error| TranslateError::new(format!("{crate_name}: {error}")))?;
+            reports.push(report);
+        }
+        let exception_types: HashMap<String, Vec<uast_semantic::ValueType>> = reports
+            .iter()
+            .enumerate()
+            .map(|(index, report)| (names[index].clone(), report.types.clone()))
+            .collect();
+        let exception_children: HashMap<String, BTreeSet<String>> = reports
+            .iter()
+            .enumerate()
+            .map(|(index, report)| (names[index].clone(), report.foreign.clone()))
+            .collect();
+
+        let mut crates = Vec::with_capacity(count);
+        for crate_index in 0..count {
+            let crate_name = &names[crate_index];
+            let (sub, owned_functions, externals) = &mut prepared[crate_index];
+            externals.exception_types = exception_types.clone();
+            externals.exception_children = exception_children.clone();
             let entry = entries[crate_index].as_deref();
             let mut krate =
-                compile_program_crate(&sub, &owned_functions, entry, crate_name, &externals)
+                compile_program_crate(sub, owned_functions, entry, crate_name, externals)
                     .map_err(|error| TranslateError::new(format!("{crate_name}: {error}")))?;
             add_cargo_dependencies(&mut krate, &self.plan.crates[crate_index].dependencies)?;
             crates.push(krate);
         }
         Ok(LinkedWorkspace { crates })
     }
+}
+
+/// Each planned crate's dependency rank: a crate that another depends on is
+/// ranked below it, so upstream crates come first.
+fn crate_dependency_ranks(plan: &WorkspacePlan) -> HashMap<String, usize> {
+    let mut ranks: HashMap<String, usize> = plan
+        .crates
+        .iter()
+        .map(|krate| (krate.name.clone(), 0))
+        .collect();
+    for _ in 0..plan.crates.len() {
+        let mut next = ranks.clone();
+        for krate in &plan.crates {
+            let mut rank = 0usize;
+            for dependency in &krate.dependencies {
+                if let Some(&dependency_rank) = ranks.get(dependency) {
+                    rank = rank.max(dependency_rank.saturating_add(1));
+                }
+            }
+            next.insert(krate.name.clone(), rank);
+        }
+        ranks = next;
+    }
+    ranks
 }
 
 fn crate_entry(
@@ -780,7 +863,74 @@ fn parameter_reassigned(statements: &[Statement], name: &str) -> bool {
     })
 }
 
-fn walk_program_expressions(program: &mut Program, visit: &mut impl FnMut(&mut Expression)) {
+pub(crate) fn walk_program_statements(program: &mut Program, visit: &mut impl FnMut(&Statement)) {
+    walk_statements(&mut program.body, visit);
+    for function in &mut program.functions {
+        walk_statements(&mut function.body, visit);
+    }
+}
+
+fn walk_statements(statements: &mut [Statement], visit: &mut impl FnMut(&Statement)) {
+    for statement in statements {
+        visit(statement);
+        match statement {
+            Statement::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                walk_statements(then_body, visit);
+                walk_statements(else_body, visit);
+            }
+            Statement::While { body, .. }
+            | Statement::ForEach { body, .. }
+            | Statement::Defer { body } => walk_statements(body, visit),
+            Statement::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                walk_statements(body, visit);
+                for handler in handlers {
+                    walk_statements(&mut handler.body, visit);
+                }
+                walk_statements(else_body, visit);
+                walk_statements(finally_body, visit);
+            }
+            Statement::TypedTry {
+                body,
+                handlers,
+                finally_body,
+            } => {
+                walk_statements(body, visit);
+                for handler in handlers {
+                    walk_statements(&mut handler.body, visit);
+                }
+                walk_statements(finally_body, visit);
+            }
+            Statement::Match { arms, .. } => {
+                for arm in arms {
+                    walk_statements(&mut arm.body, visit);
+                }
+            }
+            Statement::Select { arms, default_body } => {
+                for arm in arms {
+                    walk_statements(&mut arm.body, visit);
+                }
+                if let Some(default_body) = default_body {
+                    walk_statements(default_body, visit);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(crate) fn walk_program_expressions(
+    program: &mut Program,
+    visit: &mut impl FnMut(&mut Expression),
+) {
     walk_statements_expressions(&mut program.body, visit);
     for global in &mut program.globals {
         walk_expression(&mut global.value, visit);

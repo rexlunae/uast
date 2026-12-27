@@ -19,6 +19,7 @@ use uast_semantic::{
 
 mod addressed;
 mod aggregates;
+mod exception_report;
 mod external_crates;
 mod generators;
 mod interfaces;
@@ -31,8 +32,9 @@ mod references;
 mod shape;
 mod vectors;
 
+pub use exception_report::ExceptionReport;
 pub use external_crates::ExternalCrates;
-use lowerer::{Lowerer, if_expr};
+use lowerer::{Lowerer, exception_variant_name, foreign_exception_variant, if_expr};
 pub use positions::Positions;
 pub use shape::Shape;
 
@@ -643,6 +645,16 @@ fn allow_attribute() -> S {
 
 /// The crate for a program: a binary when it has an entry point, else a library.
 pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crate> {
+    Ok(lower_report(program, shape, package)?.0)
+}
+
+/// [`lower`] that also reports the implicit exception payload types and
+/// nested foreign exceptions of the crate it lowered.
+pub fn lower_report(
+    program: &Program,
+    shape: &Shape<'_>,
+    package: &str,
+) -> Result<(Crate, ExceptionReport)> {
     // A function defined elsewhere is called through `extern "C"`, which
     // Rust cannot check: every call to one is unsafe.
     let mut unsafe_functions: HashSet<String> = program
@@ -705,9 +717,13 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         .iter()
         .filter(|g| {
             runtime_globals.contains(&g.name)
-                && !shape
-                    .externals
-                    .is_some_and(|externals| externals.globals.contains_key(&g.name))
+                && match shape.externals {
+                    Some(externals) => match externals.globals.get(&g.name) {
+                        Some(owner) => externals.dependencies.contains(owner),
+                        None => true,
+                    },
+                    None => true,
+                }
         })
         .map(|g| g.name.clone())
         .collect();
@@ -748,6 +764,14 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             break;
         }
     }
+    let foreign_exceptions = shape
+        .externals
+        .and_then(|externals| {
+            let crate_name = externals.crate_name.as_deref()?;
+            externals.exception_children.get(crate_name)
+        })
+        .cloned()
+        .unwrap_or_default();
     let mut lowerer = Lowerer {
         program,
         names,
@@ -776,6 +800,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         current_declared_throws: None,
         result_functions,
         exception_types: std::cell::RefCell::new(vec![]),
+        foreign_exceptions: std::cell::RefCell::new(foreign_exceptions),
         module_paths,
         thread_managed,
         promoted: HashSet::new(),
@@ -915,7 +940,10 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         ))];
         for (index, name) in runtime_order.iter().enumerate() {
             let (rust, _) = &lowerer.names.globals[name];
-            if let Some(module) = lowerer.global_module(name) {
+            let foreign = lowerer
+                .externals
+                .is_some_and(|externals| externals.globals.contains_key(name));
+            if !foreign && let Some(module) = lowerer.global_module(name) {
                 let helper = unique_internal_name(program, &format!("__uast_force_global_{index}"));
                 let helper_item = force_helper_item(&helper, rust);
                 by_module.entry(Some(module)).or_default().push(helper_item);
@@ -996,34 +1024,52 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
             items.insert(1, vectors::prelude_import());
         }
     }
-    Ok(Crate {
-        name: package.into(),
-        files: vec![
-            ("Cargo.toml".into(), FileContent::Text(manifest)),
-            (
-                root.into(),
-                FileContent::Rust(S::node("source_file", items)),
-            ),
-        ],
-    })
+    let report = ExceptionReport {
+        types: lowerer.exception_types.borrow().clone(),
+        foreign: lowerer.foreign_exceptions.borrow().clone(),
+    };
+    Ok((
+        Crate {
+            name: package.into(),
+            files: vec![
+                ("Cargo.toml".into(), FileContent::Text(manifest)),
+                (
+                    root.into(),
+                    FileContent::Rust(S::node("source_file", items)),
+                ),
+            ],
+        },
+        report,
+    ))
 }
 
 /// The crate-level exception enum carrying every payload type that can be
-/// raised by a function without a declared `throws` type.
+/// raised by a function without a declared `throws` type, and every foreign
+/// crate's exception enum this crate propagates.
 fn exception_enum_item(lowerer: &Lowerer<'_>) -> Result<Option<S>> {
-    let types = lowerer.exception_types.borrow();
-    if types.is_empty() {
+    let types = lowerer.exception_types.borrow().clone();
+    let foreign = lowerer.foreign_exceptions.borrow().clone();
+    if types.is_empty() && foreign.is_empty() {
         return Ok(None);
     }
+    let mut specs: Vec<(String, S)> = Vec::new();
+    for ty in &types {
+        specs.push((exception_variant_name(*ty), lowerer.ty(*ty)?));
+    }
+    for alias in &foreign {
+        let path = [alias.as_str(), "__UastException"];
+        specs.push((foreign_exception_variant(alias), scoped_type(&path)));
+    }
+    specs.sort_by(|left, right| left.0.cmp(&right.0));
     let mut variants = vec![tok("{")];
-    for (index, ty) in types.iter().enumerate() {
+    for (index, (name, ty)) in specs.iter().enumerate() {
         if index > 0 {
             variants.push(tok(","));
         }
         variants.push(S::node(
             "enum_variant",
             vec![
-                S::leaf("identifier", format!("E{index}")).at("name"),
+                S::leaf("identifier", name.clone()).at("name"),
                 S::node(
                     "field_declaration_list",
                     vec![
@@ -1033,7 +1079,7 @@ fn exception_enum_item(lowerer: &Lowerer<'_>) -> Result<Option<S>> {
                             vec![
                                 S::leaf("field_identifier", "value").at("name"),
                                 tok(":"),
-                                lowerer.ty(*ty)?.at("type"),
+                                ty.clone().at("type"),
                             ],
                         ),
                         tok("}"),

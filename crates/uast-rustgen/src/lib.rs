@@ -32,6 +32,7 @@ pub use c::CConstant;
 pub use c::SourceFile as CSource;
 pub use c::SourceSet as CSourceSet;
 pub use c_options::COptions;
+pub use crate_lowering::ExceptionReport;
 pub use crate_lowering::ExternalCrates;
 pub use error::Error;
 pub use rust_crate::{
@@ -230,11 +231,24 @@ pub fn compile_program_crate(
     package: &str,
     externals: &ExternalCrates,
 ) -> Result<RustCrate, Error> {
+    Ok(compile_program_crate_report(program, exported, entry, package, externals)?.0)
+}
+
+/// [`compile_program_crate`] that also reports the crate's implicit exception
+/// payload types and nested foreign exceptions, so the workspace linker can
+/// lower the other member crates with a matching description.
+pub fn compile_program_crate_report(
+    program: &uast_semantic::Program,
+    exported: &std::collections::HashSet<String>,
+    entry: Option<&str>,
+    package: &str,
+    externals: &ExternalCrates,
+) -> Result<(RustCrate, ExceptionReport), Error> {
     if let Err(errors) = program.check() {
         let messages: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
         return Err(Error::Lowering(messages.join("; ")));
     }
-    crate_lowering::lower(
+    crate_lowering::lower_report(
         program,
         &crate_lowering::Shape {
             exported,

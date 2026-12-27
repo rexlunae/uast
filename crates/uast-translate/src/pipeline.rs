@@ -467,6 +467,210 @@ fn walk_tree(root: &Path, output: &Path) -> Result<Vec<PathBuf>, TranslateError>
     Ok(files)
 }
 
+/// Whether `program`'s emitted items reference the type `target`.
+fn unit_uses_type(program: &Program, target: TypeId) -> bool {
+    for function in &program.functions {
+        if function.parameters.iter().any(|parameter| {
+            value_type_uses(program, target, parameter.value_type, &mut HashSet::new())
+        }) {
+            return true;
+        }
+        if value_type_uses(program, target, function.return_type, &mut HashSet::new()) {
+            return true;
+        }
+    }
+    for global in &program.globals {
+        if value_type_uses(program, target, global.value_type, &mut HashSet::new()) {
+            return true;
+        }
+    }
+    for (index, definition) in program.types.iter().enumerate() {
+        if TypeId(index as u32) == target {
+            continue;
+        }
+        if type_definition_uses(program, target, definition, &mut HashSet::new()) {
+            return true;
+        }
+    }
+    let mut copy = program.clone();
+    let mut found = false;
+    crate::program_linker::walk_program_expressions(&mut copy, &mut |expression| {
+        if !found && expression_uses_type(expression, program, target) {
+            found = true;
+        }
+    });
+    crate::program_linker::walk_program_statements(&mut copy, &mut |statement| {
+        if !found
+            && let Statement::Let {
+                value_type: Some(value_type),
+                ..
+            } = statement
+            && value_type_uses(program, target, *value_type, &mut HashSet::new())
+        {
+            found = true;
+        }
+    });
+    found
+}
+
+fn value_type_uses(
+    program: &Program,
+    target: TypeId,
+    ty: ValueType,
+    seen: &mut HashSet<TypeId>,
+) -> bool {
+    let id = match ty {
+        ValueType::Aggregate(id) | ValueType::Reference(id) => id,
+        _ => return false,
+    };
+    if id == target {
+        return true;
+    }
+    if !seen.insert(id) {
+        return false;
+    }
+    program
+        .definition(id)
+        .is_some_and(|definition| type_definition_uses(program, target, definition, seen))
+}
+
+fn type_definition_uses(
+    program: &Program,
+    target: TypeId,
+    definition: &TypeDefinition,
+    seen: &mut HashSet<TypeId>,
+) -> bool {
+    match definition {
+        TypeDefinition::Record { fields, .. } | TypeDefinition::Object { fields, .. } => fields
+            .iter()
+            .any(|field| value_type_uses(program, target, field.value_type, seen)),
+        TypeDefinition::Array { element, .. }
+        | TypeDefinition::List { element }
+        | TypeDefinition::Run { element, .. }
+        | TypeDefinition::Set { element, .. }
+        | TypeDefinition::Channel { element, .. } => {
+            value_type_uses(program, target, *element, seen)
+        }
+        TypeDefinition::Access { target: value, .. } => {
+            value_type_uses(program, target, *value, seen)
+        }
+        TypeDefinition::Interface { methods, .. } => methods.iter().any(|method| {
+            method
+                .parameters
+                .iter()
+                .any(|parameter| value_type_uses(program, target, parameter.value_type, seen))
+                || value_type_uses(program, target, method.return_type, seen)
+        }),
+        TypeDefinition::Enum {
+            variants,
+            discriminant,
+            ..
+        } => {
+            if let Some(ty) = discriminant
+                && value_type_uses(program, target, *ty, seen)
+            {
+                return true;
+            }
+            variants.iter().any(|variant| {
+                variant
+                    .fields
+                    .iter()
+                    .any(|field| value_type_uses(program, target, field.value_type, seen))
+            })
+        }
+        TypeDefinition::Optional { value } => value_type_uses(program, target, *value, seen),
+        TypeDefinition::Tuple { elements } => elements
+            .iter()
+            .any(|element| value_type_uses(program, target, *element, seen)),
+        TypeDefinition::Mapping { key, value, .. } => {
+            value_type_uses(program, target, *key, seen)
+                || value_type_uses(program, target, *value, seen)
+        }
+        TypeDefinition::Function {
+            parameters,
+            return_type,
+            ..
+        } => {
+            parameters
+                .iter()
+                .any(|parameter| value_type_uses(program, target, *parameter, seen))
+                || value_type_uses(program, target, *return_type, seen)
+        }
+        TypeDefinition::Cell { inner, .. } => value_type_uses(program, target, *inner, seen),
+        TypeDefinition::Future { output } => value_type_uses(program, target, *output, seen),
+        TypeDefinition::Generator { yielded, returned } => {
+            value_type_uses(program, target, *yielded, seen)
+                || value_type_uses(program, target, *returned, seen)
+        }
+        TypeDefinition::ThreadHandle { result } => value_type_uses(program, target, *result, seen),
+        TypeDefinition::GenericInstance { base, arguments } => {
+            *base == target
+                || arguments
+                    .iter()
+                    .any(|argument| value_type_uses(program, target, *argument, seen))
+        }
+    }
+}
+
+fn expression_uses_type(expression: &Expression, program: &Program, target: TypeId) -> bool {
+    let mut types: Vec<ValueType> = vec![];
+    match &expression.kind {
+        ExpressionKind::Convert { to, .. } => types.push(*to),
+        ExpressionKind::Load { value_type, .. }
+        | ExpressionKind::VolatileLoad { value_type, .. }
+        | ExpressionKind::Record { value_type, .. }
+        | ExpressionKind::Array { value_type, .. }
+        | ExpressionKind::Variant { value_type, .. }
+        | ExpressionKind::Some { value_type, .. }
+        | ExpressionKind::None { value_type }
+        | ExpressionKind::Closure { value_type, .. }
+        | ExpressionKind::Share { value_type, .. }
+        | ExpressionKind::Downgrade { value_type, .. }
+        | ExpressionKind::Upgrade { value_type, .. }
+        | ExpressionKind::CellNew { value_type, .. }
+        | ExpressionKind::Atomic { value_type, .. }
+        | ExpressionKind::ChannelNew { value_type }
+        | ExpressionKind::TypedTuple { value_type, .. }
+        | ExpressionKind::TypedMap { value_type, .. }
+        | ExpressionKind::SetLiteral { value_type, .. }
+        | ExpressionKind::ContainerLen { value_type, .. }
+        | ExpressionKind::Length { value_type, .. }
+        | ExpressionKind::Text { value_type, .. }
+        | ExpressionKind::Measure { value_type, .. }
+        | ExpressionKind::Count { value_type, .. }
+        | ExpressionKind::Duplicate { value_type, .. }
+        | ExpressionKind::Borrow { value_type, .. }
+        | ExpressionKind::Own { value_type, .. }
+        | ExpressionKind::Repeat { value_type, .. }
+        | ExpressionKind::New { value_type, .. }
+        | ExpressionKind::Sequence { value_type, .. }
+        | ExpressionKind::Zero(value_type) => types.push(*value_type),
+        ExpressionKind::IsInstance { target: value, .. } => types.push(*value),
+        ExpressionKind::Downcast {
+            target: value,
+            result_type,
+            ..
+        } => {
+            types.push(*value);
+            types.push(*result_type);
+        }
+        ExpressionKind::CallAddress { return_type, .. } => types.push(*return_type),
+        ExpressionKind::Spawn { result_type, .. }
+        | ExpressionKind::Receive { result_type, .. }
+        | ExpressionKind::MapGet { result_type, .. } => types.push(*result_type),
+        ExpressionKind::CheckedBinary { result_type, .. }
+        | ExpressionKind::CheckedUnary { result_type, .. } => {
+            if let Some(ty) = result_type {
+                types.push(*ty);
+            }
+        }
+        _ => {}
+    }
+    types
+        .into_iter()
+        .any(|ty| value_type_uses(program, target, ty, &mut HashSet::new()))
+}
+
 /// Combines the lowered units into one semantic program, its exported
 /// functions and its entry point.
 ///
@@ -481,14 +685,20 @@ fn walk_tree(root: &Path, output: &Path) -> Result<Vec<PathBuf>, TranslateError>
 fn merge_units(
     units: &[LoweredUnit],
 ) -> Result<(Program, HashSet<String>, Option<String>), TranslateError> {
-    let (program, exported, entry, _) = merge_units_tracked(units)?;
+    let ranks: Vec<usize> = (0..units.len()).collect();
+    let (program, exported, entry, _) = merge_units_tracked(units, &ranks)?;
     Ok((program, exported, entry))
 }
 
 /// [`merge_units`] that also reports which unit each merged item came from, so
 /// the workspace linker can split the linked program back into member crates.
+///
+/// `unit_ranks` orders units by crate dependency, upstream crates first. When
+/// two units define the same named type, the upstream one owns it so that the
+/// downstream crate can import it through its Cargo dependency.
 pub(crate) fn merge_units_tracked(
     units: &[LoweredUnit],
+    unit_ranks: &[usize],
 ) -> Result<(Program, HashSet<String>, Option<String>, UnitOwnership), TranslateError> {
     let mut program = Program::default();
     let mut exported = HashSet::new();
@@ -497,7 +707,7 @@ pub(crate) fn merge_units_tracked(
         entries: vec![None; units.len()],
         ..UnitOwnership::default()
     };
-    let mut type_names: HashMap<String, (TypeId, PathBuf)> = HashMap::new();
+    let mut type_names: HashMap<String, (TypeId, usize, PathBuf)> = HashMap::new();
     let mut taken_names: HashSet<String> = units
         .iter()
         .flat_map(|unit| unit.program.bound_names())
@@ -526,21 +736,35 @@ pub(crate) fn merge_units_tracked(
         let mut type_map: Vec<u32> = Vec::with_capacity(unit.program.types.len());
         let mut new_type_count = 0usize;
 
-        for definition in &unit.program.types {
+        for (type_index, definition) in unit.program.types.iter().enumerate() {
             let id = u32::try_from(start_types + new_type_count)
                 .map_err(|_| TranslateError::new("too many lowered types to merge"))?;
             if let Some(name) = type_definition_name(definition) {
-                if let Some((existing, owner)) = type_names.get(name) {
-                    if owner == &unit.path {
+                if let Some((existing, owner_unit, owner_path)) = type_names.get(name).cloned() {
+                    if owner_path == unit.path {
                         return Err(TranslateError::new(format!(
                             "type name {name:?} is defined twice in {}",
                             unit.path.display()
                         )));
                     }
                     type_map.push(existing.0);
+                    let owner_rank = unit_ranks.get(owner_unit).copied().unwrap_or(usize::MAX);
+                    let current_rank = unit_ranks.get(unit_index).copied().unwrap_or(usize::MAX);
+                    if current_rank < owner_rank
+                        && unit_uses_type(&unit.program, TypeId(type_index as u32))
+                    {
+                        if let Some(slot) = ownership.types.get_mut(existing.0 as usize) {
+                            *slot = Some(unit_index);
+                        }
+                        type_names
+                            .insert(name.to_string(), (existing, unit_index, unit.path.clone()));
+                    }
                     continue;
                 }
-                type_names.insert(name.to_string(), (TypeId(id), unit.path.clone()));
+                type_names.insert(
+                    name.to_string(),
+                    (TypeId(id), unit_index, unit.path.clone()),
+                );
             }
             type_map.push(id);
             new_type_count += 1;

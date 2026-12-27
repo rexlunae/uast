@@ -12,7 +12,7 @@ use uast_semantic::{
     BinaryOp, Declaration, DeclarationKind, Expression, ExpressionKind, Field, Function, Global,
     GlobalInit, GlobalMeta, Hold, Implementation, InterfaceMethod, Literal, Member, MemberRole,
     Module, ModuleId, Parameter, Place, Program, Signedness, Statement, TypeDefinition, TypeId,
-    TypeMeta, ValueType, Visibility,
+    TypeMeta, TypedHandler, ValueType, Visibility,
 };
 use uast_translate::{
     BuildLoaderRegistry, Frontend, FrontendError, FrontendInput, FrontendRegistry, LanguageId,
@@ -643,6 +643,318 @@ fn library_program(marker: &str) -> Result<LoweredUnit, FrontendError> {
             )
             .with_exported(HashSet::from(["tools_run".to_string()])))
         }
+        "base_lib" => {
+            let program = Program {
+                functions: vec![function("base_value", &[], I32, vec![ret(int(7, 32))])],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["base_value".to_string()])))
+        }
+        "mid_lib" => {
+            let program = Program {
+                functions: vec![function("mid_value", &[], I32, vec![ret(int(1, 32))])],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["mid_value".to_string()])))
+        }
+        "transitive_app" => {
+            let program = Program {
+                functions: vec![function(
+                    "transitive_main",
+                    &[],
+                    I32,
+                    vec![ret(call("base_value", vec![]))],
+                )],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("transitive_main"))
+        }
+        "shared_source" => {
+            let program = Program {
+                functions: vec![function("shared_value", &[], I32, vec![ret(int(4, 32))])],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["shared_value".to_string()])))
+        }
+        "one_app" => {
+            let program = Program {
+                functions: vec![function(
+                    "one_main",
+                    &[],
+                    I32,
+                    vec![ret(call("shared_value", vec![]))],
+                )],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("one_main"))
+        }
+        "two_app" => {
+            let program = Program {
+                functions: vec![function(
+                    "two_main",
+                    &[],
+                    I32,
+                    vec![ret(call("shared_value", vec![]))],
+                )],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("two_main"))
+        }
+        "tool_app" => {
+            let program = Program {
+                functions: vec![function("tool_main", &[], I32, vec![ret(int(3, 32))])],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("tool_main"))
+        }
+        "data_app" => {
+            let program = Program {
+                functions: vec![function("data_main", &[], I32, vec![ret(int(5, 32))])],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("data_main"))
+        }
+        "exc_provider" => {
+            let program = Program {
+                functions: vec![function(
+                    "provider_raise",
+                    &[("x", I32)],
+                    I32,
+                    vec![
+                        Statement::If {
+                            condition: binary(BinaryOp::Equal, name("x"), int(0, 32)),
+                            then_body: vec![Statement::TypedRaise { value: int(7, 32) }],
+                            else_body: vec![],
+                        },
+                        ret(name("x")),
+                    ],
+                )],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["provider_raise".to_string()])))
+        }
+        "exc_consumer" => {
+            let program = Program {
+                functions: vec![
+                    function(
+                        "consumer_wrap",
+                        &[],
+                        I32,
+                        vec![ret(call("provider_raise", vec![int(0, 32)]))],
+                    ),
+                    function(
+                        "consumer_main",
+                        &[],
+                        I32,
+                        vec![
+                            Statement::TypedTry {
+                                body: vec![
+                                    bind("v", I32, call("consumer_wrap", vec![])),
+                                    ret(name("v")),
+                                ],
+                                handlers: vec![TypedHandler {
+                                    exception_type: Some(I32),
+                                    name: Some("e".into()),
+                                    body: vec![ret(name("e"))],
+                                }],
+                                finally_body: vec![],
+                            },
+                            ret(int(0, 32)),
+                        ],
+                    ),
+                ],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("consumer_main"))
+        }
+        "shared_type_provider" => {
+            let shared = ValueType::Aggregate(TypeId(0));
+            let program = Program {
+                types: vec![record("SharedThing", &["value"])],
+                functions: vec![function(
+                    "make_shared",
+                    &[],
+                    shared,
+                    vec![ret(tuple_field(shared, &[("value", 9)]))],
+                )],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["make_shared".to_string()])))
+        }
+        "shared_type_consumer" => {
+            let shared = ValueType::Aggregate(TypeId(0));
+            let program = Program {
+                types: vec![record("SharedThing", &["value"])],
+                functions: vec![function(
+                    "shared_main",
+                    &[],
+                    I32,
+                    vec![
+                        bind("thing", shared, call("make_shared", vec![])),
+                        ret(field_of(name("thing"), "value")),
+                    ],
+                )],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("shared_main"))
+        }
+        "runtime_base" => {
+            let program = Program {
+                globals: vec![Global {
+                    name: "log".into(),
+                    value_type: I32,
+                    value: int(0, 32),
+                    span: Span::EMPTY,
+                    constant: false,
+                }],
+                functions: vec![
+                    function(
+                        "record",
+                        &[("digit", I32)],
+                        I32,
+                        vec![
+                            assign(
+                                "log",
+                                binary(
+                                    BinaryOp::Add,
+                                    binary(BinaryOp::Multiply, name("log"), int(10, 32)),
+                                    name("digit"),
+                                ),
+                            ),
+                            ret(name("log")),
+                        ],
+                    ),
+                    function("read_log", &[], I32, vec![ret(name("log"))]),
+                ],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from([
+                "record".to_string(),
+                "read_log".to_string(),
+            ])))
+        }
+        "runtime_provider" => {
+            let program = Program {
+                globals: vec![Global {
+                    name: "P".into(),
+                    value_type: I32,
+                    value: call("record", vec![int(1, 32)]),
+                    span: Span::EMPTY,
+                    constant: false,
+                }],
+                global_meta: BTreeMap::from([(
+                    "P".into(),
+                    GlobalMeta {
+                        init_order: GlobalInit::Runtime { priority: 1 },
+                        ..GlobalMeta::default()
+                    },
+                )]),
+                functions: vec![function("provider_ping", &[], I32, vec![ret(int(0, 32))])],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["provider_ping".to_string()])))
+        }
+        "runtime_consumer" => {
+            let program = Program {
+                globals: vec![Global {
+                    name: "C".into(),
+                    value_type: I32,
+                    value: call("record", vec![int(2, 32)]),
+                    span: Span::EMPTY,
+                    constant: false,
+                }],
+                global_meta: BTreeMap::from([(
+                    "C".into(),
+                    GlobalMeta {
+                        init_order: GlobalInit::Runtime { priority: 2 },
+                        ..GlobalMeta::default()
+                    },
+                )]),
+                functions: vec![function(
+                    "runtime_main",
+                    &[],
+                    I32,
+                    vec![ret(call("read_log", vec![]))],
+                )],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("runtime_main"))
+        }
         _ => Err(FrontendError::new("unknown library source")),
     }
 }
@@ -781,6 +1093,33 @@ fn run_cargo_test_workspace(output: &Path, name: &str, extra: &[(&str, &str)]) {
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+fn translate_graph(
+    root: &Path,
+    output: &Path,
+    graph: &BuildGraph,
+    name: &str,
+) -> uast_translate::TranslationOutcome {
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(LibraryFrontend));
+    let mut loaders = BuildLoaderRegistry::empty();
+    loaders.register(Box::new(GraphLoader {
+        graph: graph.clone(),
+    }));
+    let request = TranslateRequest::new(root, output, name);
+    let capture = Capture::default();
+    translate(&request, &frontends, &loaders, &capture).expect("the workspace translates")
+}
+
+fn prepare_workspace(root: &Path, output: &Path, files: &[(&str, &str)]) {
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(output);
+    std::fs::create_dir_all(root).unwrap();
+    write(root, "synthetic.build", "");
+    for (path, marker) in files {
+        write(root, path, marker);
+    }
 }
 
 #[test]
@@ -1165,6 +1504,330 @@ fn module_scoped_external_items_and_globals_resolve() {
 
     run_cargo_check(&output, "modules", true);
     run_cargo_binary(&output, "modules", "consumer", 17);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn transitive_public_deps_reach_cargo_manifest() {
+    let root = temp_dir("transitive-root");
+    let output = temp_dir("transitive-out");
+    prepare_workspace(
+        &root,
+        &output,
+        &[
+            ("base.syn", "base_lib"),
+            ("mid.syn", "mid_lib"),
+            ("app.syn", "transitive_app"),
+        ],
+    );
+    let mut graph = build_graph(
+        vec![
+            ("//:base", TargetKind::StaticLibrary, &["base.syn"], &[]),
+            ("//:mid", TargetKind::StaticLibrary, &["mid.syn"], &[]),
+            ("//:app", TargetKind::Executable, &["app.syn"], &["//:mid"]),
+        ],
+        &["//:app"],
+    );
+    graph
+        .targets
+        .get_mut("//:mid")
+        .unwrap()
+        .public_deps
+        .push("//:base".into());
+
+    let outcome = translate_graph(&root, &output, &graph, "transitive");
+    let manifest: toml::Value = toml::from_str(
+        outcome
+            .contents("app/Cargo.toml")
+            .expect("app Cargo.toml emitted"),
+    )
+    .expect("app Cargo.toml is TOML");
+    assert_eq!(
+        manifest["dependencies"]["base"]["path"].as_str(),
+        Some("../base"),
+        "a crate reachable only through public_deps is in the manifest: {manifest}"
+    );
+    let main = outcome
+        .contents("app/src/main.rs")
+        .expect("app/src/main.rs emitted");
+    assert!(
+        main.contains("base :: base_value"),
+        "the app calls the transitively reached crate:\n{main}"
+    );
+    run_cargo_check(&output, "transitive", true);
+    run_cargo_binary(&output, "transitive", "app", 7);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn shared_source_set_becomes_importable_library_crate() {
+    let root = temp_dir("shared-set-root");
+    let output = temp_dir("shared-set-out");
+    prepare_workspace(
+        &root,
+        &output,
+        &[
+            ("shared.syn", "shared_source"),
+            ("one.syn", "one_app"),
+            ("two.syn", "two_app"),
+        ],
+    );
+    let graph = build_graph(
+        vec![
+            ("//:shared", TargetKind::SourceSet, &["shared.syn"], &[]),
+            (
+                "//:one",
+                TargetKind::Executable,
+                &["one.syn"],
+                &["//:shared"],
+            ),
+            (
+                "//:two",
+                TargetKind::Executable,
+                &["two.syn"],
+                &["//:shared"],
+            ),
+        ],
+        &["//:one", "//:two"],
+    );
+
+    let outcome = translate_graph(&root, &output, &graph, "shared_set");
+    let shared = outcome
+        .contents("shared/src/lib.rs")
+        .expect("the shared source set emits a library crate");
+    assert!(shared.contains("pub fn shared_value"), "{shared}");
+    for name in ["one", "two"] {
+        let main = outcome
+            .contents(&format!("{name}/src/main.rs"))
+            .unwrap_or_else(|| panic!("{name}/src/main.rs emitted"));
+        assert!(main.contains("shared :: shared_value"), "{main}");
+        let manifest: toml::Value = toml::from_str(
+            outcome
+                .contents(&format!("{name}/Cargo.toml"))
+                .expect("executable manifest emitted"),
+        )
+        .expect("executable manifest is TOML");
+        assert_eq!(
+            manifest["dependencies"]["shared"]["path"].as_str(),
+            Some("../shared"),
+            "{manifest}"
+        );
+    }
+    run_cargo_check(&output, "shared_set", true);
+    run_cargo_binary(&output, "shared-set-one", "one", 4);
+    run_cargo_binary(&output, "shared-set-two", "two", 4);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn executable_data_deps_stays_a_binary_root() {
+    let root = temp_dir("data-deps-root");
+    let output = temp_dir("data-deps-out");
+    prepare_workspace(
+        &root,
+        &output,
+        &[("tool.syn", "tool_app"), ("data_app.syn", "data_app")],
+    );
+    let mut graph = build_graph(
+        vec![
+            ("//:tool", TargetKind::Executable, &["tool.syn"], &[]),
+            (
+                "//:data_app",
+                TargetKind::Executable,
+                &["data_app.syn"],
+                &[],
+            ),
+        ],
+        &["//:data_app"],
+    );
+    graph
+        .targets
+        .get_mut("//:data_app")
+        .unwrap()
+        .data_deps
+        .push("//:tool".into());
+
+    let outcome = translate_graph(&root, &output, &graph, "data_deps");
+    assert!(outcome.contents("tool/src/main.rs").is_some());
+    assert!(outcome.contents("data_app/src/main.rs").is_some());
+    let manifest: toml::Value = toml::from_str(
+        outcome
+            .contents("data_app/Cargo.toml")
+            .expect("data_app manifest emitted"),
+    )
+    .expect("data_app manifest is TOML");
+    assert!(
+        manifest
+            .get("dependencies")
+            .and_then(|dependencies| dependencies.get("tool"))
+            .is_none(),
+        "a data dependency on an executable is not a Cargo dependency: {manifest}"
+    );
+    run_cargo_check(&output, "data_deps", true);
+    run_cargo_binary(&output, "data-deps-tool", "tool", 3);
+    run_cargo_binary(&output, "data-deps-app", "data_app", 5);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn cross_crate_implicit_exception_propagates_and_is_caught() {
+    let root = temp_dir("exception-root");
+    let output = temp_dir("exception-out");
+    prepare_workspace(
+        &root,
+        &output,
+        &[
+            ("a_provider.syn", "exc_provider"),
+            ("b_consumer.syn", "exc_consumer"),
+        ],
+    );
+    let graph = build_graph(
+        vec![
+            (
+                "//:exc_provider",
+                TargetKind::StaticLibrary,
+                &["a_provider.syn"],
+                &[],
+            ),
+            (
+                "//:exc_consumer",
+                TargetKind::Executable,
+                &["b_consumer.syn"],
+                &["//:exc_provider"],
+            ),
+        ],
+        &["//:exc_consumer"],
+    );
+
+    let outcome = translate_graph(&root, &output, &graph, "exceptions");
+    let provider = outcome
+        .contents("exc_provider/src/lib.rs")
+        .expect("exc_provider/src/lib.rs emitted");
+    assert!(provider.contains("pub enum __UastException"), "{provider}");
+    assert!(provider.contains("pub fn provider_raise"), "{provider}");
+    let consumer = outcome
+        .contents("exc_consumer/src/main.rs")
+        .expect("exc_consumer/src/main.rs emitted");
+    assert!(
+        consumer.contains("Foreign_exc_provider"),
+        "the consumer nests the provider's exception type:\n{consumer}"
+    );
+    assert!(
+        consumer.contains("exc_provider :: __UastException"),
+        "the consumer names the provider's exception enum:\n{consumer}"
+    );
+    run_cargo_check(&output, "exceptions", true);
+    run_cargo_binary(&output, "exception", "exc_consumer", 7);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn shared_type_owner_follows_dependency_order() {
+    let root = temp_dir("shared-type-root");
+    let output = temp_dir("shared-type-out");
+    prepare_workspace(
+        &root,
+        &output,
+        &[
+            ("a_consumer.syn", "shared_type_consumer"),
+            ("z_provider.syn", "shared_type_provider"),
+        ],
+    );
+    let graph = build_graph(
+        vec![
+            (
+                "//:provider",
+                TargetKind::StaticLibrary,
+                &["z_provider.syn"],
+                &[],
+            ),
+            (
+                "//:consumer",
+                TargetKind::Executable,
+                &["a_consumer.syn"],
+                &["//:provider"],
+            ),
+        ],
+        &["//:consumer"],
+    );
+
+    let outcome = translate_graph(&root, &output, &graph, "shared_type");
+    let provider = outcome
+        .contents("provider/src/lib.rs")
+        .expect("provider/src/lib.rs emitted");
+    assert!(
+        provider.contains("pub struct SharedThing"),
+        "the provider owns the shared type:\n{provider}"
+    );
+    assert!(provider.contains("pub fn make_shared"), "{provider}");
+    let consumer = outcome
+        .contents("consumer/src/main.rs")
+        .expect("consumer/src/main.rs emitted");
+    assert!(
+        consumer.contains("provider :: SharedThing"),
+        "the consumer reaches the type through its dependency:\n{consumer}"
+    );
+    assert!(
+        !provider.contains("consumer :: SharedThing"),
+        "the provider does not reach back into its consumer:\n{provider}"
+    );
+    run_cargo_check(&output, "shared_type", true);
+    run_cargo_binary(&output, "shared-type", "consumer", 9);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn dependency_runtime_globals_start_in_priority_order() {
+    let root = temp_dir("runtime-deps-root");
+    let output = temp_dir("runtime-deps-out");
+    prepare_workspace(
+        &root,
+        &output,
+        &[
+            ("c_base.syn", "runtime_base"),
+            ("p_provider.syn", "runtime_provider"),
+            ("a_consumer.syn", "runtime_consumer"),
+        ],
+    );
+    let graph = build_graph(
+        vec![
+            ("//:base", TargetKind::StaticLibrary, &["c_base.syn"], &[]),
+            (
+                "//:provider",
+                TargetKind::StaticLibrary,
+                &["p_provider.syn"],
+                &["//:base"],
+            ),
+            (
+                "//:consumer",
+                TargetKind::Executable,
+                &["a_consumer.syn"],
+                &["//:provider"],
+            ),
+        ],
+        &["//:consumer"],
+    );
+
+    let outcome = translate_graph(&root, &output, &graph, "runtime_deps");
+    let consumer = outcome
+        .contents("consumer/src/main.rs")
+        .expect("consumer/src/main.rs emitted");
+    assert!(
+        consumer.contains("provider :: P"),
+        "the consumer startup forces the dependency's runtime global:\n{consumer}"
+    );
+    let base = outcome
+        .contents("base/src/lib.rs")
+        .expect("base/src/lib.rs emitted");
+    assert!(base.contains("pub fn record"), "{base}");
+    run_cargo_check(&output, "runtime_deps", true);
+    run_cargo_binary(&output, "runtime-deps", "consumer", 12);
     std::fs::remove_dir_all(&root).unwrap();
     std::fs::remove_dir_all(&output).unwrap();
 }

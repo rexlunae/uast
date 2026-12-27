@@ -1,5 +1,5 @@
-use std::collections::HashMap;
-use uast_semantic::TypeId;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use uast_semantic::{TypeId, ValueType};
 
 /// The items of a multi-crate workspace that live in another crate, by the
 /// crate identifier each is reached through.
@@ -15,4 +15,14 @@ pub struct ExternalCrates {
     pub types: HashMap<TypeId, String>,
     /// Global name to the crate identifier that defines it.
     pub globals: HashMap<String, String>,
+    /// Crate identifiers this crate's Cargo dependencies include.
+    pub dependencies: HashSet<String>,
+    /// The crate identifier being lowered, when it is a workspace member.
+    pub crate_name: Option<String>,
+    /// The implicit exception payload types each crate's `__UastException`
+    /// enum can carry, by crate identifier.
+    pub exception_types: HashMap<String, Vec<ValueType>>,
+    /// The foreign crates each crate's `__UastException` nests, by crate
+    /// identifier.
+    pub exception_children: HashMap<String, BTreeSet<String>>,
 }
