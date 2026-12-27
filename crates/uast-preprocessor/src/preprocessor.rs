@@ -30,6 +30,10 @@ pub(crate) struct Preprocessor<'c, 'f> {
     /// expanded on its own).
     pub(crate) isolated: usize,
     pub(crate) read: Vec<(PathBuf, Rc<[u8]>)>,
+    /// The spelling each file in [`Self::read`] was found by, in that
+    /// order: what `__FILE__` and `__FILE_NAME__` expand to, while the
+    /// read table holds the host's canonical identity.
+    pub(crate) spellings: Vec<PathBuf>,
     pub(crate) once: HashSet<PathBuf>,
     /// Identifiers `#pragma GCC poison` forbids from here on.
     pub(crate) poisoned: HashSet<Rc<str>>,
@@ -791,7 +795,7 @@ impl Preprocessor<'_, '_> {
             "__FILE__" => {
                 let path = match self.presumed_of(t).and_then(|p| p.1) {
                     Some(name) => name.to_string(),
-                    None => self.read[t.origin.file as usize].0.display().to_string(),
+                    None => self.spellings[t.origin.file as usize].display().to_string(),
                 };
                 (Kind::Str, quote(&path))
             }
@@ -799,7 +803,7 @@ impl Preprocessor<'_, '_> {
             "__FILE_NAME__" => {
                 let path = match self.presumed_of(t).and_then(|p| p.1) {
                     Some(name) => PathBuf::from(&*name),
-                    None => self.read[t.origin.file as usize].0.clone(),
+                    None => self.spellings[t.origin.file as usize].clone(),
                 };
                 let name = path
                     .file_name()
@@ -1668,26 +1672,31 @@ impl Preprocessor<'_, '_> {
             && Path::new(header).is_relative()
             && let Some((file, found_in)) = current
         {
-            let dir = self.read[file as usize]
-                .0
+            let dir = self.spellings[file as usize]
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_default();
-            let path = self.canonical(normalize(&dir.join(header)));
-            if self.exists(&path)? {
+            let spelling = normalize(&dir.join(header));
+            if self.exists(&spelling)? {
+                let path = self.canonical(spelling);
                 return Ok(Some((path, found_in)));
             }
         }
         if Path::new(header).is_absolute() {
-            let path = self.canonical(normalize(Path::new(header)));
-            return Ok(self.exists(&path)?.then_some((path, None)));
+            let spelling = normalize(Path::new(header));
+            if !self.exists(&spelling)? {
+                return Ok(None);
+            }
+            let path = self.canonical(spelling);
+            return Ok(Some((path, None)));
         }
         for (index, dir) in dirs.iter().enumerate().skip(start) {
             if angled && index < config.quote_dirs.len() {
                 continue;
             }
-            let path = self.canonical(normalize(&dir.join(header)));
-            if self.exists(&path)? {
+            let spelling = normalize(&dir.join(header));
+            if self.exists(&spelling)? {
+                let path = self.canonical(spelling);
                 return Ok(Some((path, Some(index))));
             }
         }
@@ -1722,6 +1731,7 @@ impl Preprocessor<'_, '_> {
                 model.text().to_string()
             };
             self.read.push((path.clone(), Rc::from(text.as_bytes())));
+            self.spellings.push(path.clone());
         }
         (path, Some(searched))
     }
@@ -1732,7 +1742,11 @@ impl Preprocessor<'_, '_> {
         self.files.canonical(&path)
     }
 
+    /// Reads the file at `path` unless it is already read, keeping `path`'s
+    /// spelling for `__FILE__` and the host's canonical identity for the
+    /// table and `#pragma once`. Whether the file exists.
     pub(crate) fn exists(&mut self, path: &Path) -> Result<bool, Error> {
+        let spelling = path.to_path_buf();
         let path = self.files.canonical(path);
         if self.read.iter().any(|(p, _)| *p == path) {
             return Ok(true);
@@ -1746,6 +1760,7 @@ impl Preprocessor<'_, '_> {
         Ok(match bytes {
             Some(bytes) => {
                 self.read.push((path, Rc::from(bytes)));
+                self.spellings.push(spelling);
                 true
             }
             None => false,
@@ -1758,14 +1773,14 @@ impl Preprocessor<'_, '_> {
         path: PathBuf,
         found_in: Option<usize>,
     ) -> Result<Option<()>, Error> {
-        let path = self.files.canonical(&path);
-        if self.once.contains(&path) {
+        let identity = self.files.canonical(&path);
+        if self.once.contains(&identity) {
             return Ok(Some(()));
         }
         if !self.exists(&path)? {
             return Ok(None);
         }
-        let index = self.read.iter().position(|(p, _)| *p == path).unwrap();
+        let index = self.read.iter().position(|(p, _)| *p == identity).unwrap();
         self.open(index, found_in)?;
         Ok(Some(()))
     }

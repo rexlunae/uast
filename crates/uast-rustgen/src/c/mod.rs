@@ -128,6 +128,10 @@ pub fn lower_with<S: SourceSet + ?Sized>(
             Lowering::new(file, bases[index], &mut unit).declarations()
         })?;
     }
+    // Whether a definition is exported can depend on a `static` prototype in
+    // a header included from another input file, which every file has now
+    // been declared for.
+    unit.finish_declarations();
     // Function bodies are lowered again while they take the address of a
     // global not yet known to need one, so every access to such a global goes
     // through memory.

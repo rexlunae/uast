@@ -2,8 +2,8 @@
 //! library's functions are emitted public.
 use uast_core::NullProgress;
 use uast_translate::{
-    BuildLoaderRegistry, FrontendRegistry, TranslateOptions, TranslateRequest, TranslationOutcome,
-    translate,
+    BuildLoaderRegistry, CxxFrontend, FileContext, Frontend, FrontendInput, FrontendRegistry,
+    TranslateOptions, TranslateRequest, TranslationOutcome, translate,
 };
 
 fn translate_tree_result(
@@ -124,6 +124,27 @@ fn a_c_library_function_is_emitted_public() {
     );
     let lib_rs = outcome.contents("src/lib.rs").expect("src/lib.rs emitted");
     assert!(lib_rs.contains("pub fn answer"), "{lib_rs}");
+}
+
+#[test]
+fn a_cpp_library_lowers_when_its_path_begins_with_dot_slash() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "int answer() { return 42; }\n";
+    std::fs::write(root.join("lib.cpp"), source).unwrap();
+    let context = FileContext::whole_tree(root);
+    let options = TranslateOptions::default();
+    let input = FrontendInput::new(
+        std::path::Path::new("./lib.cpp"),
+        source,
+        &context,
+        &options,
+    );
+    let unit = CxxFrontend
+        .lower(&input, &NullProgress)
+        .expect("a ./lib.cpp library lowers");
+    assert!(unit.entry.is_none(), "a library has no entry");
+    assert!(unit.exported.contains("answer"), "{:?}", unit.exported);
 }
 
 #[test]

@@ -202,6 +202,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
 
     pub(crate) fn declarations(&mut self) -> Result<()> {
         let items = self.top_level()?;
+        self.unit.file_paths.push(self.file.path.to_string());
         self.declare_items(&items)?;
         self.unit.next_file += 1;
         Ok(())
@@ -226,9 +227,22 @@ impl<'f, 'u> Lowering<'f, 'u> {
                                 "an include of a system header other than stdint.h, stddef.h or stdbool.h",
                             );
                         }
+                    } else if self.kind(path) == "string_literal" {
+                        // A quoted include names a file that must be part of
+                        // the input; its declarations are read from that file,
+                        // and its `static` declarations reach the units that
+                        // include it.
+                        let text = self.text(path);
+                        let name = text
+                            .strip_prefix('"')
+                            .and_then(|rest| rest.strip_suffix('"'))
+                            .unwrap_or(text);
+                        self.unit
+                            .quoted_includes
+                            .entry(self.file_index)
+                            .or_default()
+                            .push(name.to_string());
                     }
-                    // A quoted include names a file that must be part of the
-                    // input; its declarations are read from that file.
                 }
                 "type_definition" => self.typedef(item)?,
                 "declaration" => self.prototype(item)?,
@@ -393,9 +407,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     ),
                 ));
             }
-            if !is_static {
-                self.unit.exported.insert(name.into());
-            }
+            self.unit
+                .definitions
+                .push((self.file_index, name.to_string(), is_static));
         }
         Ok(())
     }

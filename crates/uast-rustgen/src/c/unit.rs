@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Default)]
 pub(crate) struct Unit {
@@ -21,6 +22,16 @@ pub(crate) struct Unit {
     /// linkage (C11 6.2.2p4-p5), and one file's `static` does not reach
     /// another.
     pub(crate) static_functions: HashMap<usize, HashSet<String>>,
+    /// Each input file's path, by file index, so a quoted include can be
+    /// matched to the file the input supplies separately.
+    pub(crate) file_paths: Vec<String>,
+    /// Quoted headers each file includes, by file index.
+    pub(crate) quoted_includes: HashMap<usize, Vec<String>>,
+    /// Function definitions seen, by file index, name and whether the
+    /// definition's own file makes them `static`. Whether an included
+    /// header declares the function `static` is decided once every file
+    /// has been declared.
+    pub(crate) definitions: Vec<(usize, String, bool)>,
     /// What each pointer variable a function declares is declared to point
     /// at, by the function's C name and the variable's.
     pub(crate) local_targets: BTreeMap<String, BTreeMap<String, ValueType>>,
@@ -119,4 +130,87 @@ impl Unit {
             }
         }
     }
+
+    /// Resolves the quoted headers each file writes to input files, marks
+    /// a definition internal when a file it includes (directly or through
+    /// other headers) declares that function `static` (C11 6.2.2p5), and
+    /// exports the rest. A `static` in one file's own text does not reach
+    /// another file that does not include it.
+    pub(crate) fn finish_declarations(&mut self) {
+        let mut includes: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (&file, names) in &self.quoted_includes {
+            let dir = self
+                .file_paths
+                .get(file)
+                .and_then(|path| Path::new(path).parent())
+                .map(Path::to_path_buf)
+                .unwrap_or_default();
+            for name in names {
+                let name = normalize_input_path(Path::new(name));
+                let beside = normalize_input_path(&dir.join(name.as_path()));
+                if let Some(target) = self.file_paths.iter().position(|path| {
+                    let path = normalize_input_path(Path::new(path));
+                    path == name || path == beside
+                }) {
+                    includes.entry(file).or_default().push(target);
+                }
+            }
+        }
+        let definitions = std::mem::take(&mut self.definitions);
+        let mut exported = vec![];
+        for (file, name, is_static) in definitions {
+            if !is_static && !self.inherits_static(file, &includes, &name) {
+                exported.push(name);
+            }
+        }
+        self.exported.extend(exported);
+    }
+
+    /// Whether a file reachable from `file` through its quoted includes
+    /// declares `name` `static`.
+    fn inherits_static(
+        &self,
+        file: usize,
+        includes: &HashMap<usize, Vec<usize>>,
+        name: &str,
+    ) -> bool {
+        let mut seen = HashSet::from([file]);
+        let mut pending: Vec<usize> = includes.get(&file).cloned().unwrap_or_default();
+        while let Some(target) = pending.pop() {
+            if !seen.insert(target) {
+                continue;
+            }
+            if self
+                .static_functions
+                .get(&target)
+                .is_some_and(|names| names.contains(name))
+            {
+                return true;
+            }
+            if let Some(next) = includes.get(&target) {
+                pending.extend(next.iter().copied());
+            }
+        }
+        false
+    }
+}
+
+/// `path` with `.` and `..` resolved lexically, for matching a quoted
+/// include's spelling to the files the input supplies.
+fn normalize_input_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else {
+                    out.push("..");
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }

@@ -122,6 +122,60 @@ fn includes_search_the_directories_in_order() {
     );
 }
 
+/// A host like the translator's: a file's canonical identity is relative
+/// to the root, while the spelling the include wrote is what `__FILE__`
+/// reports.
+struct Rooted {
+    root: PathBuf,
+    files: HashMap<PathBuf, &'static str>,
+}
+
+impl Rooted {
+    fn relative(&self, path: &Path) -> PathBuf {
+        path.strip_prefix(&self.root).unwrap_or(path).to_path_buf()
+    }
+}
+
+impl Files for Rooted {
+    fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        let key = self.relative(path);
+        Ok(self.files.get(&key).map(|s| s.as_bytes().to_vec()))
+    }
+
+    fn canonical(&self, path: &Path) -> PathBuf {
+        self.relative(path)
+    }
+}
+
+#[test]
+fn the_file_macro_keeps_the_spelling_of_an_absolute_in_tree_include() {
+    let root = PathBuf::from("/work/project");
+    let files = HashMap::from([
+        (
+            PathBuf::from("main.c"),
+            "#include \"/work/project/pkg/location.h\"\n\
+             #include \"pkg/location.h\"\n\
+             after __FILE__\n",
+        ),
+        (
+            PathBuf::from("pkg/location.h"),
+            "#pragma once\nlocation __FILE__\n",
+        ),
+    ]);
+    let mut host = Rooted { root, files };
+    let unit = preprocess(Path::new("main.c"), &Config::default(), &mut host).unwrap();
+    assert_eq!(
+        unit.text,
+        "location \"/work/project/pkg/location.h\"\nafter \"main.c\""
+    );
+    assert_eq!(unit.paths().count(), 3, "{:?}", unit.files);
+    assert!(
+        unit.paths().any(|path| path == Path::new("pkg/location.h")),
+        "{:?}",
+        unit.files
+    );
+}
+
 #[test]
 fn predefined_macros_and_queries() {
     let config = Config {

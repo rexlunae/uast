@@ -325,6 +325,53 @@ fn a_static_prototype_does_not_hide_another_files_external_function() {
     assert!(lib.contains("pub fn h"), "{lib}");
 }
 
+/// A `static` prototype in a header supplied as its own input tree keeps
+/// the definition in a file that includes it internal, though the
+/// definition omits `static`, and does not hide an unrelated file's
+/// external function.
+#[test]
+fn a_header_static_prototype_keeps_the_including_files_definition_private() {
+    let files = compile(
+        &[
+            ("api.h", "static int helper(void);\n"),
+            (
+                "lib.c",
+                "#include \"api.h\"\nint helper(void) { return 1; }\nint api(void) { return helper(); }\n",
+            ),
+        ],
+        "header-static",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn api"), "{lib}");
+    assert!(!lib.contains("pub fn helper"), "{lib}");
+    assert!(lib.contains("fn helper"), "{lib}");
+
+    let files = compile(
+        &[
+            ("scope.h", "static int hidden(void);\n"),
+            (
+                "lib.c",
+                "#include \"scope.h\"\nint public_fn(void) { return 0; }\n",
+            ),
+            ("other.c", "int hidden(void) { return 2; }\n"),
+        ],
+        "header-static-scope",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn hidden"), "{lib}");
+    assert!(lib.contains("pub fn public_fn"), "{lib}");
+}
+
 /// A header read into several preprocessed units repeats its inline
 /// functions and constants word for word; each is kept once. The same name
 /// defined differently in two files is still refused.

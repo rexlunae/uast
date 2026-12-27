@@ -429,7 +429,7 @@ fn an_absolute_include_inside_the_root_is_read() {
     let root = base.join("root");
     std::fs::create_dir_all(root.join("config")).unwrap();
     let header = root.join("config/in-tree.h");
-    std::fs::write(&header, "#define IN_TREE 1\n").unwrap();
+    std::fs::write(&header, "#define IN_TREE 1\nchar where[] = __FILE__;\n").unwrap();
     let source = format!(
         "#include \"{}\"\n#ifdef IN_TREE\nint included() {{ return IN_TREE; }}\n#else\nint missing() {{ return 0; }}\n#endif\n",
         header.display()
@@ -439,6 +439,11 @@ fn an_absolute_include_inside_the_root_is_read() {
     let unit = units.preprocess("main.c").unwrap();
     assert!(unit.text.contains("int included()"), "{}", unit.text);
     assert!(!unit.text.contains("int missing()"), "{}", unit.text);
+    assert!(
+        unit.text.contains(&format!("\"{}\"", header.display())),
+        "{}",
+        unit.text
+    );
     assert!(
         units.read().contains("config/in-tree.h"),
         "{:?}",
