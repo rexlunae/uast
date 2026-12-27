@@ -196,6 +196,17 @@ impl Names {
     pub(crate) fn ident(&self, name: &str) -> Result<S> {
         Ok(S::leaf("identifier", self.identifier(name)?))
     }
+
+    /// `base` with `_` appended until it is not the Rust name of any global,
+    /// for a parameter or pattern binding the lowering writes for itself
+    /// (Rust does not let a local binding shadow a `static` or `const`).
+    pub(crate) fn fresh_local(&self, base: &str) -> String {
+        let mut name = base.to_string();
+        while self.globals.values().any(|(rust, _)| *rust == name) {
+            name.push('_');
+        }
+        name
+    }
 }
 
 /// Every name `program` gives anything: its types, fields, interfaces and

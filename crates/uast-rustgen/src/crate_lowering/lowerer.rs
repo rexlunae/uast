@@ -3336,8 +3336,8 @@ impl<'a> Lowerer<'a> {
         };
         let id = self.try_counter.get();
         self.try_counter.set(id + 1);
-        let ok = format!("__uast_ok_{id}");
-        let err = format!("__uast_err_{id}");
+        let ok = self.names.fresh_local(&format!("__uast_ok_{id}"));
+        let err = self.names.fresh_local(&format!("__uast_err_{id}"));
         let ok_arm = match_arm(
             tuple_struct_pattern("Ok", bind_pattern(&ok)),
             block(vec![S::leaf("identifier", ok)]),
@@ -3414,8 +3414,8 @@ impl<'a> Lowerer<'a> {
         }
         let id = self.try_counter.get();
         self.try_counter.set(id + 1);
-        let body_name = format!("__uast_try_body_{id}");
-        let resume_name = format!("__uast_try_resume_{id}");
+        let body_name = self.names.fresh_local(&format!("__uast_try_body_{id}"));
+        let resume_name = self.names.fresh_local(&format!("__uast_try_resume_{id}"));
         let ret_ty = if self.current_return_type == ValueType::Unit {
             unit_type()
         } else {
@@ -3459,8 +3459,8 @@ impl<'a> Lowerer<'a> {
         }
 
         // Resume the pending return or unmatched error.
-        let ret_bind = format!("__uast_ret_{id}");
-        let err_bind = format!("__uast_err_{id}");
+        let ret_bind = self.names.fresh_local(&format!("__uast_ret_{id}"));
+        let err_bind = self.names.fresh_local(&format!("__uast_err_{id}"));
         let returned = if outer_in_try {
             call(
                 S::leaf("identifier", "Ok"),
@@ -3522,8 +3522,8 @@ impl<'a> Lowerer<'a> {
     ) -> Result<S> {
         let id = self.try_counter.get();
         self.try_counter.set(id + 1);
-        let ok = format!("__uast_hok_{id}");
-        let err = format!("__uast_herr_{id}");
+        let ok = self.names.fresh_local(&format!("__uast_hok_{id}"));
+        let err = self.names.fresh_local(&format!("__uast_herr_{id}"));
         let ok_arm = match_arm(
             tuple_struct_pattern("Ok", bind_pattern(&ok)),
             block(vec![ok_ident(ident(&ok))]),
@@ -3659,7 +3659,7 @@ impl<'a> Lowerer<'a> {
                     if let Some(catch_all) = catch_all {
                         arms.push(match_arm(tok("_"), block(catch_all)));
                     } else {
-                        let other = format!("__uast_other_{id}");
+                        let other = self.names.fresh_local(&format!("__uast_other_{id}"));
                         arms.push(match_arm(
                             bind_pattern(&other),
                             block(vec![err_ident(ident(&other))]),
@@ -3717,6 +3717,12 @@ impl<'a> Lowerer<'a> {
             let index = crate_index.get(crate_name).copied().unwrap_or(0);
             format!("__uast_find_{id}_{index}_{handler_index}")
         };
+        let value_name = self.names.fresh_local("value");
+        let found_name = self.names.fresh_local("found");
+        let hop_name = self.names.fresh_local("hop");
+        let other_name = self.names.fresh_local("other");
+        let hit_name = |index: usize| self.names.fresh_local(&format!("__uast_hit_{id}_{index}"));
+        let rest_name = |index: usize| self.names.fresh_local(&format!("__uast_rest_{id}_{index}"));
         let mut helpers = Vec::new();
         for crate_name in &crate_list {
             let alias = (crate_name != current_alias).then_some(crate_name.as_str());
@@ -3745,24 +3751,27 @@ impl<'a> Lowerer<'a> {
                 if direct {
                     let variant = exception_variant_name(*ex_ty);
                     let pattern =
-                        exception_variant_pattern_in(alias, &variant, bind_pattern("found"));
-                    arms.push(match_arm(pattern, block(vec![ok_ident(ident("found"))])));
+                        exception_variant_pattern_in(alias, &variant, bind_pattern(&found_name));
+                    arms.push(match_arm(
+                        pattern,
+                        block(vec![ok_ident(ident(&found_name))]),
+                    ));
                 }
                 for child in &children {
                     let child_helper = helper_name(child, handler_index);
-                    let child_call = call(ident(&child_helper), vec![ident("hop")]);
+                    let child_call = call(ident(&child_helper), vec![ident(&hop_name)]);
                     let wrapped = exception_variant_expr_in(
                         alias,
                         &foreign_exception_variant(child),
-                        ident("hop"),
+                        ident(&hop_name),
                     );
                     let nested_arms = vec![
                         match_arm(
-                            tuple_struct_pattern("Ok", bind_pattern("found")),
-                            block(vec![ok_ident(ident("found"))]),
+                            tuple_struct_pattern("Ok", bind_pattern(&found_name)),
+                            block(vec![ok_ident(ident(&found_name))]),
                         ),
                         match_arm(
-                            tuple_struct_pattern("Err", bind_pattern("hop")),
+                            tuple_struct_pattern("Err", bind_pattern(&hop_name)),
                             block(vec![err_ident(wrapped)]),
                         ),
                     ];
@@ -3770,15 +3779,15 @@ impl<'a> Lowerer<'a> {
                     let pattern = exception_variant_pattern_in(
                         alias,
                         &foreign_exception_variant(child),
-                        bind_pattern("hop"),
+                        bind_pattern(&hop_name),
                     );
                     arms.push(match_arm(pattern, body));
                 }
                 arms.push(match_arm(
-                    bind_pattern("other"),
-                    block(vec![err_ident(ident("other"))]),
+                    bind_pattern(&other_name),
+                    block(vec![err_ident(ident(&other_name))]),
                 ));
-                let body = block(vec![statement(match_expression(ident("value"), arms))]);
+                let body = block(vec![statement(match_expression(ident(&value_name), arms))]);
                 let parameters = S::node(
                     "parameters",
                     vec![
@@ -3786,7 +3795,7 @@ impl<'a> Lowerer<'a> {
                         S::node(
                             "parameter",
                             vec![
-                                ident("value").at("pattern"),
+                                ident(&value_name).at("pattern"),
                                 tok(":"),
                                 error_type.clone().at("type"),
                             ],
@@ -3813,12 +3822,12 @@ impl<'a> Lowerer<'a> {
             let input = if index == 0 {
                 ident(err)
             } else {
-                ident(&format!("__uast_rest_{id}_{}", index - 1))
+                ident(&rest_name(index - 1))
             };
             let helper = helper_name(current_alias, index);
             let call = call(ident(&helper), vec![input]);
-            let hit = format!("__uast_hit_{id}_{index}");
-            let rest = format!("__uast_rest_{id}_{index}");
+            let hit = hit_name(index);
+            let rest = rest_name(index);
             let mut ok_stmts = vec![];
             let ok_pattern = match binding {
                 Some(binding) => {
@@ -5829,4 +5838,181 @@ pub(crate) fn calls_any(body: &[Statement], names: &HashSet<String>) -> bool {
         }
     });
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exception_variant_name;
+    use crate::SimdBackend;
+    use crate::crate_lowering::{ExternalCrates, Shape, lower_report};
+    use std::collections::{BTreeSet, HashMap, HashSet};
+    use std::process::Command;
+    use uast_core::Span;
+    use uast_semantic::{
+        Expression, ExpressionKind, Function, Global, Literal, Signedness, Statement, TypedHandler,
+        ValueType,
+    };
+
+    const I32: ValueType = ValueType::Fixed {
+        bits: 32,
+        signedness: Signedness::Signed,
+    };
+
+    fn literal(value: i32) -> Expression {
+        Expression::new(
+            ExpressionKind::Literal(Literal::Fixed {
+                value: value.to_string(),
+                bits: 32,
+                signedness: Signedness::Signed,
+            }),
+            Span::EMPTY,
+        )
+    }
+
+    fn name(value: &str) -> Expression {
+        Expression::new(ExpressionKind::Name(value.into()), Span::EMPTY)
+    }
+
+    fn call(function: &str) -> Expression {
+        Expression::new(
+            ExpressionKind::Call {
+                function: function.into(),
+                arguments: vec![],
+            },
+            Span::EMPTY,
+        )
+    }
+
+    /// A typed catch of a foreign exception in a crate that has statics named
+    /// like the lowercase names the extractor helpers used to bind must still
+    /// generate Rust that compiles: a parameter or pattern binding cannot
+    /// shadow a `static`.
+    #[test]
+    fn foreign_exception_dispatch_compiles_with_statics_named_like_helpers() {
+        let globals = ["value", "found", "hop", "other"]
+            .into_iter()
+            .map(|global| Global {
+                name: global.into(),
+                value_type: I32,
+                value: literal(0),
+                span: Span::EMPTY,
+                constant: false,
+            })
+            .collect();
+        let provider_raise = Function {
+            name: "provider_raise".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![Statement::TypedRaise { value: literal(7) }],
+            span: Span::EMPTY,
+        };
+        let consumer_run = Function {
+            name: "consumer_run".into(),
+            parameters: vec![],
+            return_type: I32,
+            body: vec![
+                Statement::TypedTry {
+                    body: vec![Statement::Return {
+                        value: call("provider_raise"),
+                    }],
+                    handlers: vec![TypedHandler {
+                        exception_type: Some(I32),
+                        name: Some("caught".into()),
+                        body: vec![Statement::Return {
+                            value: name("caught"),
+                        }],
+                    }],
+                    finally_body: vec![],
+                },
+                Statement::Return { value: literal(0) },
+            ],
+            span: Span::EMPTY,
+        };
+        let program = uast_semantic::Program {
+            globals,
+            functions: vec![provider_raise, consumer_run],
+            ..uast_semantic::Program::default()
+        };
+        let exported: HashSet<String> = HashSet::from(["consumer_run".to_string()]);
+        let externals = ExternalCrates {
+            functions: HashMap::from([("provider_raise".to_string(), "provider".to_string())]),
+            dependencies: HashSet::from(["provider".to_string()]),
+            crate_name: Some("consumer".to_string()),
+            exception_types: HashMap::from([("provider".to_string(), vec![I32])]),
+            exception_children: HashMap::from([(
+                "consumer".to_string(),
+                BTreeSet::from(["provider".to_string()]),
+            )]),
+            ..ExternalCrates::default()
+        };
+        let (krate, _) = lower_report(
+            &program,
+            &Shape {
+                exported: &exported,
+                entry: None,
+                simd: SimdBackend::default(),
+                positions: None,
+                externals: Some(&externals),
+            },
+            "consumer",
+        )
+        .expect("lowering succeeds");
+        let tree = krate.tree().expect("crate tree");
+        let files = crate::render_crate(&tree).expect("render_crate round-trips");
+        let lib = files
+            .iter()
+            .find(|(path, _)| path == "src/lib.rs")
+            .map(|(_, contents)| contents.clone())
+            .expect("src/lib.rs emitted");
+        assert!(lib.contains("static mut value"), "{lib}");
+        assert!(
+            lib.contains("( value_ : __UastException )"),
+            "the extractor parameter is renamed away from the `value` static:\n{lib}"
+        );
+
+        let dir =
+            std::env::temp_dir().join(format!("uast-rustgen-foreign-catch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("consumer/src")).unwrap();
+        std::fs::create_dir_all(dir.join("provider/src")).unwrap();
+        for (path, contents) in &files {
+            let target = dir.join("consumer").join(path);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            let contents = if path == "Cargo.toml" {
+                format!("{contents}provider = {{ path = \"../provider\" }}\n[workspace]\n")
+            } else {
+                contents.clone()
+            };
+            std::fs::write(target, contents).unwrap();
+        }
+        let variant = exception_variant_name(I32);
+        std::fs::write(
+            dir.join("provider/Cargo.toml"),
+            "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("provider/src/lib.rs"),
+            format!(
+                "pub enum __UastException {{\n    {variant} {{ value: i32 }},\n}}\n\n\
+                 pub fn provider_raise() -> Result<i32, __UastException> {{\n    \
+                 Err(__UastException::{variant} {{ value: 7 }})\n}}\n"
+            ),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO"))
+            .args(["check", "--quiet", "--offline", "--manifest-path"])
+            .arg(dir.join("consumer/Cargo.toml"))
+            .env("CARGO_TARGET_DIR", dir.join("target"))
+            .output()
+            .expect("run cargo check");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            output.status.success(),
+            "generated crate failed to compile:\n{}\n--- src/lib.rs ---\n{lib}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

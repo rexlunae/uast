@@ -699,8 +699,10 @@ fn merge_units(
 ///
 /// `unit_dependencies` is, for each unit, the set of units whose crates its
 /// crate transitively depends on. When two units define the same named type,
-/// ownership moves only to a unit its current owner depends on, so that the
-/// owner is always a crate every consumer can import through Cargo.
+/// ownership moves to an upstream unit its current owner depends on, and from
+/// an unrelated first declarer to the upstream provider of a chain that uses
+/// the type, so that the owner is always a crate every consumer can import
+/// through Cargo.
 pub(crate) fn merge_units_tracked(
     units: &[LoweredUnit],
     unit_dependencies: &[BTreeSet<usize>],
@@ -712,6 +714,7 @@ pub(crate) fn merge_units_tracked(
         entries: vec![None; units.len()],
         ..UnitOwnership::default()
     };
+    let type_providers = type_providers(units, unit_dependencies);
     let mut type_names: HashMap<String, (TypeId, usize, PathBuf)> = HashMap::new();
     let mut taken_names: HashSet<String> = units
         .iter()
@@ -753,17 +756,25 @@ pub(crate) fn merge_units_tracked(
                         )));
                     }
                     type_map.push(existing.0);
-                    // Ownership moves only along a crate dependency: the
-                    // current owner's crate must transitively depend on the
-                    // candidate's crate, so the candidate is upstream and
-                    // every consumer that depends on the owner also depends
-                    // on the candidate. An unrelated lower-ranked crate never
-                    // steals a type it has no Cargo path to.
+                    let candidate_uses_type =
+                        unit_uses_type(&unit.program, TypeId(type_index as u32));
                     let owner_depends_on_candidate = unit_dependencies
                         .get(owner_unit)
                         .is_some_and(|dependencies| dependencies.contains(&unit_index));
-                    if owner_depends_on_candidate
-                        && unit_uses_type(&unit.program, TypeId(type_index as u32))
+                    let owner_unrelated = !owner_depends_on_candidate
+                        && !unit_dependencies
+                            .get(unit_index)
+                            .is_some_and(|dependencies| dependencies.contains(&owner_unit));
+                    let candidate_is_provider = type_providers
+                        .get(name)
+                        .is_some_and(|providers| providers.contains(&unit_index));
+                    // Ownership moves to an upstream candidate the current
+                    // owner's crate depends on, or from an unrelated first
+                    // declarer to the upstream provider of a crate chain that
+                    // uses the type.
+                    if candidate_uses_type
+                        && (owner_depends_on_candidate
+                            || (owner_unrelated && candidate_is_provider))
                     {
                         if let Some(slot) = ownership.types.get_mut(existing.0 as usize) {
                             *slot = Some(unit_index);
@@ -1119,6 +1130,44 @@ pub(crate) fn merge_units_tracked(
         });
     }
     Ok((program, exported, entry, ownership))
+}
+
+/// For each named type, the units that define and use it and that some other
+/// unit defining and using the same type depends on: the upstream providers
+/// of cross-crate uses of the type.
+fn type_providers(
+    units: &[LoweredUnit],
+    unit_dependencies: &[BTreeSet<usize>],
+) -> HashMap<String, HashSet<usize>> {
+    let mut defining: HashMap<String, Vec<usize>> = HashMap::new();
+    for (unit_index, unit) in units.iter().enumerate() {
+        for (type_index, definition) in unit.program.types.iter().enumerate() {
+            if !unit_uses_type(&unit.program, TypeId(type_index as u32)) {
+                continue;
+            }
+            if let Some(name) = type_definition_name(definition) {
+                let definers = defining.entry(name.to_string()).or_default();
+                if !definers.contains(&unit_index) {
+                    definers.push(unit_index);
+                }
+            }
+        }
+    }
+    let mut providers: HashMap<String, HashSet<usize>> = HashMap::new();
+    for (name, definers) in defining {
+        for &candidate in &definers {
+            let upstream = definers.iter().any(|&other| {
+                other != candidate
+                    && unit_dependencies
+                        .get(other)
+                        .is_some_and(|dependencies| dependencies.contains(&candidate))
+            });
+            if upstream {
+                providers.entry(name.clone()).or_default().insert(candidate);
+            }
+        }
+    }
+    providers
 }
 
 /// A name for the file-local item `base` of the unit at `unit` that no binding

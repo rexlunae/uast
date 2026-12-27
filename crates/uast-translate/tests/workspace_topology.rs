@@ -2357,3 +2357,67 @@ fn diamond_exception_dispatch_is_linear_in_crates() {
     std::fs::remove_dir_all(&root).unwrap();
     std::fs::remove_dir_all(&output).unwrap();
 }
+
+#[test]
+fn shared_type_owner_ignores_an_unrelated_first_declaration() {
+    let root = temp_dir("shared-first-root");
+    let output = temp_dir("shared-first-out");
+    prepare_workspace(
+        &root,
+        &output,
+        &[
+            ("a_other.syn", "shared_owner_other"),
+            ("m_provider.syn", "shared_type_provider"),
+            ("z_consumer.syn", "shared_type_consumer"),
+        ],
+    );
+    let graph = build_graph(
+        vec![
+            (
+                "//:provider",
+                TargetKind::StaticLibrary,
+                &["m_provider.syn"],
+                &[],
+            ),
+            (
+                "//:consumer",
+                TargetKind::Executable,
+                &["z_consumer.syn"],
+                &["//:provider"],
+            ),
+            ("//:other", TargetKind::StaticLibrary, &["a_other.syn"], &[]),
+        ],
+        &["//:consumer", "//:other"],
+    );
+
+    let outcome = translate_graph(&root, &output, &graph, "shared_first");
+    let provider = outcome
+        .contents("provider/src/lib.rs")
+        .expect("provider lib.rs emitted");
+    assert!(
+        provider.contains("pub struct SharedThing"),
+        "the provider owns the shared record even after an unrelated declaration:\n{provider}"
+    );
+    let consumer = outcome
+        .contents("consumer/src/main.rs")
+        .expect("consumer main.rs emitted");
+    assert!(
+        consumer.contains("provider :: SharedThing"),
+        "the consumer reaches the provider's record through its dependency:\n{consumer}"
+    );
+    assert!(
+        !consumer.contains("struct SharedThing"),
+        "the consumer does not emit a second local record definition:\n{consumer}"
+    );
+    let other = outcome
+        .contents("other/src/lib.rs")
+        .expect("unrelated lib.rs emitted");
+    assert!(
+        other.contains("pub struct SharedThing"),
+        "the unrelated crate keeps its own local definition:\n{other}"
+    );
+    run_cargo_check(&output, "shared_first", true);
+    run_cargo_binary(&output, "shared-first", "consumer", 9);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
