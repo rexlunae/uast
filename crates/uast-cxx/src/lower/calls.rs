@@ -459,6 +459,7 @@ impl Body<'_, '_> {
                 .or_default();
             if let Some(linkage_key) = linkage_key {
                 meta.linkage_key = Some(linkage_key);
+                meta.linkage = uast_semantic::Linkage::External;
             }
             meta.calling_convention = uast_semantic::CallingConvention::Cxx;
             self.p.unresolved_declarations.insert(key, name.clone());
@@ -522,6 +523,7 @@ impl Body<'_, '_> {
             .or_default();
         if let Some(linkage_key) = linkage_key {
             meta.linkage_key = Some(linkage_key);
+            meta.linkage = uast_semantic::Linkage::External;
         }
         meta.calling_convention = uast_semantic::CallingConvention::Cxx;
         self.p.unresolved_declarations.insert(key, name.clone());
@@ -699,12 +701,14 @@ impl Body<'_, '_> {
         if !self.p.reserved_externals.contains(&name) && !self.p.names.insert(name.clone()) {
             self.p.collided_externals.insert(name.clone());
         }
-        self.p
+        let meta = self
+            .p
             .program
             .declaration_meta
             .entry(name.clone())
-            .or_default()
-            .calling_convention = uast_semantic::CallingConvention::C;
+            .or_default();
+        meta.linkage = uast_semantic::Linkage::External;
+        meta.calling_convention = uast_semantic::CallingConvention::C;
         self.p
             .program
             .declarations

@@ -600,6 +600,9 @@ impl<'s> ProgramLowering<'s> {
                     .or_default();
                 if let Some(linkage_key) = linkage_key {
                     meta.linkage_key = Some(linkage_key);
+                    // A function with external linkage keeps its symbol
+                    // across translation units, as C's does.
+                    meta.linkage = uast_semantic::Linkage::External;
                 }
                 meta.calling_convention = if c_abi {
                     CallingConvention::C

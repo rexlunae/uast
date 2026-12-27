@@ -358,6 +358,47 @@ fn probe_refuses_flags_that_load_or_run_checkout_code() {
 }
 
 #[test]
+fn finite_math_only_reaches_the_probe_and_the_preprocessor() {
+    let source = "#ifdef __FINITE_MATH_ONLY__\n\
+                  #if __FINITE_MATH_ONLY__\n\
+                  int finite_only() { return 1; }\n\
+                  #else\n\
+                  int not_finite_only() { return 0; }\n\
+                  #endif\n\
+                  #else\n\
+                  int undefined_finite() { return 0; }\n\
+                  #endif\n";
+    for flag in ["-ffinite-math-only", "-ffast-math"] {
+        let (dir, graph) = tree(
+            &[("pkg/Math.c", source)],
+            "gcc -I{{include_dirs}} {{cflags}} -c {{source}}",
+            "pkg/Math.c",
+        );
+        let graph = with_target(&graph, |target| {
+            target.cflags = vec![flag.into()];
+        });
+        let root = dir.path().canonicalize().unwrap();
+        let mut units = Units::new(&root, graph);
+        let unit = units.preprocess("pkg/Math.c").unwrap();
+        assert!(
+            unit.text.contains("int finite_only()"),
+            "{flag}: {}",
+            unit.text
+        );
+        assert!(
+            !unit.text.contains("int not_finite_only()"),
+            "{flag}: {}",
+            unit.text
+        );
+        assert!(
+            !unit.text.contains("int undefined_finite()"),
+            "{flag}: {}",
+            unit.text
+        );
+    }
+}
+
+#[test]
 fn an_absolute_include_outside_the_root_is_not_read() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();

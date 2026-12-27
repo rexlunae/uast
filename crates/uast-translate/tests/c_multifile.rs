@@ -286,6 +286,88 @@ fn cross_file_c_linkage_definition_still_matches_its_declaration() {
 }
 
 #[test]
+fn an_undefined_extern_c_global_is_refused_not_emitted_as_libc() {
+    let error = translate_tree_result(
+        "c-undefined-extern-global",
+        &[(
+            "main.c",
+            "extern int ext_lib_global;\n\
+             int main(void) { ext_lib_global += 1; return ext_lib_global; }\n",
+        )],
+        "c-undefined-extern-global",
+    )
+    .expect_err("an extern global defined in no translated unit must be refused");
+    assert!(error.contains("ext_lib_global"), "{error}");
+    assert!(!error.contains("pub use libc"), "{error}");
+}
+
+#[test]
+fn mixed_c_and_cpp_units_link_across_languages_in_both_orders() {
+    let c_main_declaring_cpp = (
+        "a_main.c",
+        "int both(int value);\nint main(void) { return both(21); }\n",
+    );
+    let cpp_defining = (
+        "z_lib.cpp",
+        "extern \"C\" int both(int value) { return value * 2; }\n",
+    );
+    let cpp_main_declaring_c = (
+        "a_main.cpp",
+        "extern \"C\" int from_c(int value);\nint main() { return from_c(21); }\n",
+    );
+    let c_defining = ("z_lib.c", "int from_c(int value) { return value * 2; }\n");
+    let cpp_add_main = (
+        "a_main.cpp",
+        "int cpp_add(int a, int b);\nextern \"C\" int c_double(int value);\n\
+         int main() { return cpp_add(c_double(10), 22); }\n",
+    );
+    let cpp_add_defining = ("z_add.cpp", "int cpp_add(int a, int b) { return a + b; }\n");
+    let c_double_defining = (
+        "m_double.c",
+        "int c_double(int value) { return value * 2; }\n",
+    );
+    let cpp_add_defining_first = ("a_add.cpp", "int cpp_add(int a, int b) { return a + b; }\n");
+    let cpp_add_main_late = (
+        "z_main.cpp",
+        "int cpp_add(int a, int b);\nextern \"C\" int c_double(int value);\n\
+         int main() { return cpp_add(c_double(10), 22); }\n",
+    );
+    let cases: [(&str, Vec<(&str, &str)>); 6] = [
+        (
+            "mixed-cpp-definition-after-c-declaration",
+            vec![c_main_declaring_cpp, cpp_defining],
+        ),
+        (
+            "mixed-cpp-definition-before-c-declaration",
+            vec![cpp_defining, c_main_declaring_cpp],
+        ),
+        (
+            "mixed-c-definition-after-cpp-declaration",
+            vec![cpp_main_declaring_c, c_defining],
+        ),
+        (
+            "mixed-c-definition-before-cpp-declaration",
+            vec![c_defining, cpp_main_declaring_c],
+        ),
+        (
+            "mixed-cpp-declaration-before-cpp-definition",
+            vec![cpp_add_main, c_double_defining, cpp_add_defining],
+        ),
+        (
+            "mixed-cpp-definition-before-cpp-declaration",
+            vec![cpp_add_defining_first, c_double_defining, cpp_add_main_late],
+        ),
+    ];
+    for (name, files) in cases {
+        let outcome = translate_tree(name, &files, name);
+        let main_rs = outcome
+            .contents("src/main.rs")
+            .expect("src/main.rs emitted");
+        assert_eq!(run_main_rs(name, main_rs), 42, "{name}: {main_rs}");
+    }
+}
+
+#[test]
 fn multi_file_c_shared_extern_global_lowers_and_runs() {
     let outcome = translate_tree(
         "c-global",

@@ -210,6 +210,13 @@ impl<'a> Lowerer<'a> {
             .iter()
             .filter(|d| !d.kind.is_function())
         {
+            if d.kind == DeclarationKind::MutableGlobal {
+                bail!(
+                    "`{}` is an external mutable global defined in no translated unit and has no \
+                     verified Rust form",
+                    d.name
+                );
+            }
             let rust = self.names.identifier(&d.name)?;
             let kept = rust == d.name || rust == format!("r#{}", d.name);
             let path = S::node(

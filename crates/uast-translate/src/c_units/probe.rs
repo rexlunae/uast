@@ -278,6 +278,8 @@ fn preprocess_f_flag(flag: &str) -> bool {
         "-fshort-enums",
         "-ffast-math",
         "-fno-fast-math",
+        "-ffinite-math-only",
+        "-fno-finite-math-only",
         "-fms-extensions",
         "-fms-compatibility",
         "-fgnu89-inline",

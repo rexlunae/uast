@@ -768,14 +768,31 @@ pub(crate) fn merge_units_tracked(
             .functions
             .iter()
             .filter(|function| {
-                unit.program
-                    .function_meta
-                    .get(&function.name)
-                    .map_or_else(Linkage::default, |meta| meta.linkage)
-                    == Linkage::Internal
-                    && function_owners
-                        .get(&function.name)
-                        .is_some_and(|owners| owners.len() > 1)
+                let Some(owners) = function_owners.get(&function.name) else {
+                    return false;
+                };
+                if owners.len() <= 1 {
+                    return false;
+                }
+                let meta = unit.program.function_meta.get(&function.name);
+                let linkage = meta.map_or_else(Linkage::default, |meta| meta.linkage);
+                if linkage == Linkage::Internal {
+                    return true;
+                }
+                // A C++ function with external linkage may share its lowered
+                // name with another unit's function (an overload, or a C
+                // function of the same name): give each a unit-qualified name,
+                // except a C symbol, whose name every unit's declarations
+                // match.
+                let Some(key) = meta.and_then(|meta| meta.linkage_key.as_deref()) else {
+                    return false;
+                };
+                if key.starts_with("c ") {
+                    return false;
+                }
+                owners.iter().any(|&other| {
+                    other != unit_index && unit_has_external_function(&units[other], &function.name)
+                })
             })
             .map(|function| {
                 (
@@ -1189,8 +1206,16 @@ pub(crate) fn merge_units_tracked(
     // called through the C ABI, whose symbol is the function's own name.
     // C++-linkage functions have mangled symbols a C declaration cannot
     // name, so their calls are refused rather than silently emitted as
-    // `extern "C"`.
+    // `extern "C"`. An external mutable global has no verified Rust
+    // form either: it is refused rather than emitted as a library constant.
     for declaration in &program.declarations {
+        if declaration.kind == DeclarationKind::MutableGlobal {
+            return Err(TranslateError::new(format!(
+                "`{}` is an external mutable global that no translated unit defines; \
+                 it cannot be emitted without the library that provides it",
+                declaration.name
+            )));
+        }
         if !declaration.kind.is_function() {
             continue;
         }
@@ -1245,6 +1270,19 @@ fn type_providers(
         }
     }
     providers
+}
+
+/// Whether `unit` defines a function named `name` with external linkage.
+fn unit_has_external_function(unit: &LoweredUnit, name: &str) -> bool {
+    unit.program.functions.iter().any(|function| {
+        function.name == name
+            && unit
+                .program
+                .function_meta
+                .get(&function.name)
+                .map_or_else(Linkage::default, |meta| meta.linkage)
+                != Linkage::Internal
+    })
 }
 
 /// A name for the file-local item `base` of the unit at `unit` that no binding
