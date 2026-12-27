@@ -434,10 +434,12 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 .static_functions
                 .entry(self.file_index)
                 .or_default();
-            if !functions
-                .iter()
-                .any(|function| function.name.as_str() == name && function.signature == signature)
-            {
+            if !functions.iter().any(|function| {
+                function.name.as_str() == name
+                    && function.signature == signature
+                    && function.namespace == namespace
+                    && function.absolute == absolute
+            }) {
                 functions.push(StaticFunction {
                     name: name.into(),
                     signature: signature.clone(),

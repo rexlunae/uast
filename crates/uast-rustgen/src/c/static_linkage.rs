@@ -1,6 +1,10 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// One expansion state of a header: the file, the namespace it expands in,
+/// and the record tags visible at that include site.
+type VisitState = (usize, Vec<String>, Vec<(String, TypeId)>);
+
 /// Resolves which `static` declarations one translation unit reaches through
 /// its quoted includes, in the namespace each include expands in, respecting
 /// include guards.
@@ -13,7 +17,7 @@ pub(crate) struct StaticLinkage<'a> {
     tag_order: &'a HashMap<String, usize>,
     types: &'a [TypeDefinition],
     defined_guards: HashSet<String>,
-    visited: HashSet<(usize, Vec<String>)>,
+    visited: HashSet<VisitState>,
     path: Vec<usize>,
     found: Vec<(String, Signature)>,
     /// Every visit attempted, so a regression can check the search stays
@@ -81,10 +85,14 @@ impl<'a> StaticLinkage<'a> {
         {
             return;
         }
-        // Reaching the same file in the same namespace again cannot find a
-        // declaration the first expansion missed: guards only accumulate, so
-        // the first visit expands at least everything a later one would.
-        if !self.visited.insert((target, namespace.to_vec())) {
+        // Reaching the same file in the same namespace again only repeats the
+        // expansion when the declarations visible at the include are the
+        // same: a later include after a namespace declares its own tag binds
+        // the header's prototypes to that tag instead.
+        if !self
+            .visited
+            .insert((target, namespace.to_vec(), self.visible_tags(order)))
+        {
             return;
         }
         if let Some(declared) = guards.get(&target) {
@@ -214,6 +222,24 @@ impl<'a> StaticLinkage<'a> {
             }
         }
         id
+    }
+
+    /// The record tags visible at declaration `order`, by name and type, so
+    /// two includes of the same file into the same namespace are one state
+    /// only when they see the same declarations.
+    fn visible_tags(&self, order: usize) -> Vec<(String, TypeId)> {
+        let mut visible: Vec<(String, TypeId)> = self
+            .tags
+            .iter()
+            .filter(|(name, _)| {
+                self.tag_order
+                    .get(*name)
+                    .is_none_or(|&declared| declared <= order)
+            })
+            .map(|(name, &id)| (name.clone(), id))
+            .collect();
+        visible.sort();
+        visible
     }
 }
 

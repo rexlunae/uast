@@ -366,6 +366,60 @@ fn a_later_namespace_record_does_not_capture_an_earlier_static_prototype() {
     assert!(lib.contains("pub fn detail__answer"), "{lib}");
 }
 
+/// A header that declares `::T*` before `T*` keeps both static prototypes:
+/// they bind to the same tag in the header's own pass, but inside a
+/// namespace with its own `T` the second prototype names the local tag and
+/// keeps the matching definition private.
+#[test]
+fn a_global_qualified_static_prototype_before_local_keeps_the_local_overload_private() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            (
+                "impl.h",
+                "static int answer(::T*);\nstatic int answer(T*);\n",
+            ),
+            (
+                "lib.cc",
+                "namespace detail {\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "namespaced-include-global-before-local",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+}
+
+/// An unguarded header included again after a namespace declares its own `T`
+/// expands again: its prototype now names the local tag, so the matching
+/// definition keeps internal linkage.
+#[test]
+fn a_repeated_unguarded_include_after_a_local_tag_keeps_the_definition_private() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            ("impl.h", "static int answer(T*);\n"),
+            (
+                "lib.cc",
+                "#include \"base.h\"\nnamespace detail {\n#include \"impl.h\"\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "unguarded-repeated-include-local-tag",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+}
+
 #[test]
 fn names_outside_the_supported_subset_are_refused() {
     let undeclared = compile(
