@@ -9,7 +9,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(0);
@@ -40,6 +40,9 @@ impl ScratchRepo {
             &script_contents,
         );
         repo.write_executable(&repo.bin.join("cargo"), "#!/usr/bin/env bash\nexit 0\n");
+        for tool in ["cargo-audit", "gitleaks"] {
+            repo.write_executable(&repo.bin.join(tool), "#!/usr/bin/env bash\nexit 0\n");
+        }
         fs::write(repo.root.join("notes.txt"), "clean line\n").expect("write notes");
 
         repo.git(&["init", "-q"]);
@@ -78,10 +81,10 @@ impl ScratchRepo {
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
-    fn run_gate(&self) -> Output {
+    fn run_gate_with_args(&self, args: &[&str]) -> Output {
         let path = format!("{}:/usr/bin:/bin", self.bin.display());
         Command::new(self.root.join("scripts/pre-push-check.sh"))
-            .arg("--fast")
+            .args(args)
             .current_dir(&self.root)
             .env("PATH", path)
             .env("TMPDIR", &self.tmp)
@@ -90,6 +93,38 @@ impl ScratchRepo {
             .env_remove("PRE_PUSH_FAST")
             .output()
             .expect("run pre-push script")
+    }
+
+    fn run_gate(&self) -> Output {
+        self.run_gate_with_args(&[])
+    }
+
+    fn run_fast_gate(&self) -> Output {
+        self.run_gate_with_args(&["--fast"])
+    }
+
+    fn run_hook(&self, envs: &[(&str, &str)]) -> Output {
+        let hook = self.root.join(".githooks/pre-push");
+        fs::create_dir_all(hook.parent().expect("hook parent")).expect("create hooks dir");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(".githooks/pre-push");
+        let contents = fs::read_to_string(source).expect("read pre-push hook");
+        self.write_executable(&hook, &contents);
+        let path = format!("{}:/usr/bin:/bin", self.bin.display());
+        let mut command = Command::new(&hook);
+        command
+            .current_dir(&self.root)
+            .env("PATH", path)
+            .env("TMPDIR", &self.tmp)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("PRE_PUSH_FAST")
+            .env_remove("PRE_PUSH_FULL")
+            .env_remove("SPEC_FOLLOW_PRE_PUSH_HOOK")
+            .stdin(Stdio::null());
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        command.output().expect("run pre-push hook")
     }
 
     fn write_trailing_whitespace(&self) {
@@ -175,5 +210,118 @@ fn clean_repository_passes_the_diff_step() {
     assert!(
         text.contains("Pre-push check: PASSED"),
         "summary should report success:\n{text}"
+    );
+}
+
+#[test]
+fn committed_whitespace_fails_when_tracking_a_published_upstream_branch() {
+    let repo = ScratchRepo::new("upstream");
+    let remote = repo.tmp.join("origin.git");
+    let remote_str = remote.to_str().expect("remote path is utf8");
+    repo.git(&["init", "-q", "--bare", remote_str]);
+    repo.git(&["remote", "add", "origin", remote_str]);
+    repo.git(&["push", "-q", "origin", "main"]);
+
+    repo.write_trailing_whitespace();
+    repo.git(&["add", "notes.txt"]);
+    repo.git(&["commit", "-q", "-m", "trailing whitespace"]);
+    repo.git(&["push", "-q", "-u", "origin", "feature"]);
+    repo.git(&["fetch", "-q", "origin"]);
+
+    assert_eq!(
+        repo.git(&["rev-parse", "--abbrev-ref", "@{upstream}"])
+            .trim(),
+        "origin/feature"
+    );
+    // The published upstream sits at HEAD, so diffing against it sees nothing;
+    // the gate must still compare against origin/main and catch the commit.
+    assert!(
+        repo.git(&["diff", "--check", "origin/feature", "HEAD"])
+            .trim()
+            .is_empty()
+    );
+    assert_diff_step_fails(&repo.run_gate());
+}
+
+#[test]
+fn fast_mode_skips_cargo_audit_and_other_late_steps() {
+    let repo = ScratchRepo::new("fast-only");
+    for tool in ["cargo-audit", "gitleaks"] {
+        repo.write_executable(&repo.bin.join(tool), "#!/usr/bin/env bash\nexit 1\n");
+    }
+    // Trailing whitespace would fail the diff step in full mode; fast mode
+    // must not run it either.
+    repo.write_trailing_whitespace();
+    let output = repo.run_fast_gate();
+    let text = report(&output);
+    assert!(
+        output.status.success(),
+        "fast gate should pass despite failing late steps:\n{text}"
+    );
+    assert!(
+        text.contains("PASS  cargo fmt --all -- --check"),
+        "fast gate should run fmt:\n{text}"
+    );
+    assert!(
+        text.contains("PASS  cargo clippy --workspace --all-targets -- -D warnings"),
+        "fast gate should run clippy:\n{text}"
+    );
+    for skipped in [
+        "cargo test --workspace",
+        "cargo audit",
+        "gitleaks secret scan",
+        "accessibility scan",
+        "git diff --check",
+    ] {
+        assert!(
+            text.contains(&format!("SKIP  {skipped}")),
+            "fast gate should skip {skipped}:\n{text}"
+        );
+        assert!(
+            !text.contains(&format!("FAIL  {skipped}")),
+            "fast gate must not fail {skipped}:\n{text}"
+        );
+    }
+    assert!(
+        !text.contains("FAIL "),
+        "fast gate should have no failures:\n{text}"
+    );
+    assert!(
+        text.contains("Pre-push check: PASSED"),
+        "fast summary should report success:\n{text}"
+    );
+}
+
+#[test]
+fn full_hook_does_not_inherit_fast_mode() {
+    let repo = ScratchRepo::new("full-hook");
+    let output = repo.run_hook(&[("PRE_PUSH_FAST", "1"), ("PRE_PUSH_FULL", "1")]);
+    let text = report(&output);
+    assert!(output.status.success(), "full hook should pass:\n{text}");
+    assert!(
+        text.contains("PASS  cargo test --workspace"),
+        "full hook must run the workspace tests:\n{text}"
+    );
+    assert!(
+        !text.contains("SKIP  cargo test --workspace"),
+        "full hook must not skip the workspace tests:\n{text}"
+    );
+    assert!(
+        text.contains("PASS  git diff --check"),
+        "full hook must run the diff check:\n{text}"
+    );
+}
+
+#[test]
+fn missing_merge_base_fails_the_diff_step() {
+    let repo = ScratchRepo::new("orphan");
+    repo.git(&["checkout", "-q", "--orphan", "unrelated"]);
+    repo.git(&["commit", "-q", "-m", "unrelated root"]);
+    let output = repo.run_gate();
+    let text = report(&output);
+    assert_diff_step_fails(&output);
+    assert!(
+        text.contains("no merge base between main and HEAD"),
+        "diff step should explain the missing merge base:\n{text}"
     );
 }

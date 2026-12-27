@@ -4,12 +4,15 @@
 # Runs, in order:
 #   1. cargo fmt --all -- --check
 #   2. cargo clippy --workspace --all-targets -- -D warnings
-#   3. cargo test --workspace            (skipped with --fast / PRE_PUSH_FAST=1)
+#   3. cargo test --workspace
 #   4. cargo audit                       (when cargo-audit is on PATH, else SKIP)
 #   5. gitleaks secret scan              (when gitleaks is on PATH, else SKIP)
 #   6. accessibility scan                (SKIP: no web/UI surface in this repo)
 #   7. git diff --check                  (whitespace errors in working, staged,
 #                                          and committed changes since the base)
+#
+# With --fast (or PRE_PUSH_FAST=1), only steps 1 and 2 run; steps 3-7 are
+# reported as SKIP.
 #
 # Usage:
 #   scripts/pre-push-check.sh [--fast]
@@ -29,7 +32,7 @@ usage() {
     cat <<'EOF'
 Usage: scripts/pre-push-check.sh [--fast]
 
-  --fast   skip the slow workspace test step (fmt + clippy only)
+  --fast   run fmt + clippy only (skip tests, audit, gitleaks, accessibility, diff)
   -h, --help
 
 Set PRE_PUSH_FAST=1 for the same effect as --fast.
@@ -109,73 +112,81 @@ run_step "cargo clippy --workspace --all-targets -- -D warnings" \
 
 if [ "$FAST" = "1" ]; then
     skip_step "cargo test --workspace" "--fast / PRE_PUSH_FAST=1"
+    skip_step "cargo audit" "--fast / PRE_PUSH_FAST=1"
+    skip_step "gitleaks secret scan" "--fast / PRE_PUSH_FAST=1"
+    skip_step "accessibility scan" "--fast / PRE_PUSH_FAST=1"
+    skip_step "git diff --check" "--fast / PRE_PUSH_FAST=1"
 else
     run_step "cargo test --workspace" cargo test --workspace
-fi
 
-if command -v cargo-audit >/dev/null 2>&1; then
-    run_step "cargo audit" cargo audit
-else
-    skip_step "cargo audit" "cargo-audit not installed (non-fatal)"
-fi
-
-if command -v gitleaks >/dev/null 2>&1; then
-    run_step "gitleaks secret scan" \
-        gitleaks detect --source "$ROOT" --no-banner --redact
-else
-    skip_step "gitleaks secret scan" "gitleaks not installed (non-fatal)"
-fi
-
-# This repository has no web/UI surface: no tracked HTML/JS/TS/JSX/TSX/Vue/
-# Svelte assets and no package.json. Do not run a scanner against nothing; if a
-# UI surface is ever added, this step fails until a scanner is wired in.
-UI_ASSETS="$(git ls-files | grep -Ei '(^|/)(package\.json|[^/]+\.(html?|jsx?|tsx?|vue|svelte))$' || true)"
-if [ -z "$UI_ASSETS" ]; then
-    skip_step "accessibility scan" "no web/UI surface in repository (no HTML/JS/TS/JSX/TSX assets or package.json)"
-else
-    echo "==> accessibility scan"
-    echo "    web/UI assets detected:" >&2
-    printf '%s\n' "$UI_ASSETS" | sed 's/^/      /' >&2
-    echo "    error: add an accessibility scanner (e.g. @axe-core/playwright, pa11y, eslint-plugin-jsx-a11y) to scripts/pre-push-check.sh" >&2
-    record "accessibility scan" "FAIL" "UI assets detected but no scanner configured"
-fi
-
-# Pick a base ref to compare HEAD against so committed whitespace errors are
-# caught even on a clean tree. Prefer the branch's upstream, then common remote
-# default branches, then a local main/master branch.
-diff_base_ref() {
-    local upstream candidate
-    upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
-    if [ -n "$upstream" ] && git rev-parse --verify --quiet "$upstream" >/dev/null 2>&1; then
-        printf '%s\n' "$upstream"
-        return 0
+    if command -v cargo-audit >/dev/null 2>&1; then
+        run_step "cargo audit" cargo audit
+    else
+        skip_step "cargo audit" "cargo-audit not installed (non-fatal)"
     fi
-    for candidate in origin/main origin/master upstream/main upstream/master main master; do
-        if git rev-parse --verify --quiet "$candidate" >/dev/null 2>&1; then
-            printf '%s\n' "$candidate"
+
+    if command -v gitleaks >/dev/null 2>&1; then
+        run_step "gitleaks secret scan" \
+            gitleaks detect --source "$ROOT" --no-banner --redact
+    else
+        skip_step "gitleaks secret scan" "gitleaks not installed (non-fatal)"
+    fi
+
+    # This repository has no web/UI surface: no tracked HTML/JS/TS/JSX/TSX/Vue/
+    # Svelte assets and no package.json. Do not run a scanner against nothing; if a
+    # UI surface is ever added, this step fails until a scanner is wired in.
+    UI_ASSETS="$(git ls-files | grep -Ei '(^|/)(package\.json|[^/]+\.(html?|jsx?|tsx?|vue|svelte))$' || true)"
+    if [ -z "$UI_ASSETS" ]; then
+        skip_step "accessibility scan" "no web/UI surface in repository (no HTML/JS/TS/JSX/TSX assets or package.json)"
+    else
+        echo "==> accessibility scan"
+        echo "    web/UI assets detected:" >&2
+        printf '%s\n' "$UI_ASSETS" | sed 's/^/      /' >&2
+        echo "    error: add an accessibility scanner (e.g. @axe-core/playwright, pa11y, eslint-plugin-jsx-a11y) to scripts/pre-push-check.sh" >&2
+        record "accessibility scan" "FAIL" "UI assets detected but no scanner configured"
+    fi
+
+    # Pick a base ref to compare HEAD against so committed whitespace errors are
+    # caught even on a clean tree. Prefer the remote default branch (origin/main)
+    # over the branch's upstream: a branch tracking its own published feature
+    # branch would otherwise hide commits not yet on main. Fall back to local
+    # main/master, then the upstream.
+    diff_base_ref() {
+        local candidate upstream
+        for candidate in origin/main origin/master upstream/main upstream/master main master; do
+            if git rev-parse --verify --quiet "$candidate" >/dev/null 2>&1; then
+                printf '%s\n' "$candidate"
+                return 0
+            fi
+        done
+        upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
+        if [ -n "$upstream" ] && git rev-parse --verify --quiet "$upstream" >/dev/null 2>&1; then
+            printf '%s\n' "$upstream"
             return 0
         fi
-    done
-    return 1
-}
+        return 1
+    }
 
-# Aggregate every diff check's status explicitly. This function runs as an `if`
-# condition under run_step, where bash disables `set -e`.
-check_diff() {
-    local status=0 base merge_base
-    git diff --check || status=$?
-    git diff --cached --check || status=$?
-    if base="$(diff_base_ref)"; then
-        merge_base="$(git merge-base "$base" HEAD 2>/dev/null || true)"
-        if [ -n "$merge_base" ]; then
-            git diff --check "$merge_base" HEAD || status=$?
+    # Aggregate every diff check's status explicitly. This function runs as an `if`
+    # condition under run_step, where bash disables `set -e`.
+    check_diff() {
+        local status=0 base merge_base
+        git diff --check || status=$?
+        git diff --cached --check || status=$?
+        if base="$(diff_base_ref)"; then
+            if merge_base="$(git merge-base "$base" HEAD 2>/dev/null)" && [ -n "$merge_base" ]; then
+                git diff --check "$merge_base" HEAD || status=$?
+            else
+                echo "error: no merge base between $base and HEAD; cannot check committed diff" >&2
+                status=1
+            fi
+        elif git rev-parse --verify --quiet HEAD^ >/dev/null 2>&1; then
+            git diff --check HEAD^ HEAD || status=$?
         fi
-    elif git rev-parse --verify --quiet HEAD^ >/dev/null 2>&1; then
-        git diff --check HEAD^ HEAD || status=$?
-    fi
-    return "$status"
-}
-run_step "git diff --check" check_diff
+        return "$status"
+    }
+    run_step "git diff --check" check_diff
+fi
 
 ELAPSED=$((SECONDS - START_SECONDS))
 echo

@@ -724,7 +724,7 @@ just check-fast       # fmt + clippy only (skips workspace tests)
 
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
-3. `cargo test --workspace` (skipped by `--fast` / `PRE_PUSH_FAST=1`)
+3. `cargo test --workspace` (steps 3-7 are skipped by `--fast` / `PRE_PUSH_FAST=1`)
 4. `cargo audit` when `cargo-audit` is on `PATH`, otherwise a non-fatal SKIP
 5. `gitleaks detect` for committed secrets when `gitleaks` is on `PATH`,
    otherwise a non-fatal SKIP

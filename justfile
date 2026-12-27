@@ -3,9 +3,10 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # Run the full local pre-push gate (fmt, clippy, tests, cargo audit/gitleaks if
 # installed, accessibility scan, git diff --check).
 check:
-    scripts/pre-push-check.sh
+    PRE_PUSH_FAST=0 scripts/pre-push-check.sh
 
-# Run fmt and clippy only, skipping workspace tests.
+# Run fmt and clippy only, skipping workspace tests, audit, gitleaks,
+# accessibility, and git diff --check.
 check-fast:
     PRE_PUSH_FAST=1 scripts/pre-push-check.sh
 

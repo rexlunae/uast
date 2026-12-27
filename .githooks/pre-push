@@ -34,7 +34,7 @@ STATUS=0
 
 echo "==> pre-push quality gate"
 if [ "${PRE_PUSH_FULL:-0}" = "1" ]; then
-    "$ROOT/scripts/pre-push-check.sh" || STATUS=$?
+    PRE_PUSH_FAST=0 "$ROOT/scripts/pre-push-check.sh" || STATUS=$?
 else
     PRE_PUSH_FAST=1 "$ROOT/scripts/pre-push-check.sh" || STATUS=$?
 fi
