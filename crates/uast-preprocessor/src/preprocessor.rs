@@ -1673,20 +1673,20 @@ impl Preprocessor<'_, '_> {
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_default();
-            let path = normalize(&dir.join(header));
+            let path = self.canonical(normalize(&dir.join(header)));
             if self.exists(&path)? {
                 return Ok(Some((path, found_in)));
             }
         }
         if Path::new(header).is_absolute() {
-            let path = normalize(Path::new(header));
+            let path = self.canonical(normalize(Path::new(header)));
             return Ok(self.exists(&path)?.then_some((path, None)));
         }
         for (index, dir) in dirs.iter().enumerate().skip(start) {
             if angled && index < config.quote_dirs.len() {
                 continue;
             }
-            let path = normalize(&dir.join(header));
+            let path = self.canonical(normalize(&dir.join(header)));
             if self.exists(&path)? {
                 return Ok(Some((path, Some(index))));
             }
@@ -1726,11 +1726,18 @@ impl Preprocessor<'_, '_> {
         (path, Some(searched))
     }
 
+    /// The identity the host gives `path`, so one file named two ways is
+    /// read and kept once.
+    fn canonical(&mut self, path: PathBuf) -> PathBuf {
+        self.files.canonical(&path)
+    }
+
     pub(crate) fn exists(&mut self, path: &Path) -> Result<bool, Error> {
-        if self.read.iter().any(|(p, _)| p == path) {
+        let path = self.files.canonical(path);
+        if self.read.iter().any(|(p, _)| *p == path) {
             return Ok(true);
         }
-        let bytes = self.files.read(path).map_err(|e| Error {
+        let bytes = self.files.read(&path).map_err(|e| Error {
             path: path.display().to_string(),
             line: 0,
             column: 0,
@@ -1738,7 +1745,7 @@ impl Preprocessor<'_, '_> {
         })?;
         Ok(match bytes {
             Some(bytes) => {
-                self.read.push((path.to_path_buf(), Rc::from(bytes)));
+                self.read.push((path, Rc::from(bytes)));
                 true
             }
             None => false,
@@ -1751,6 +1758,7 @@ impl Preprocessor<'_, '_> {
         path: PathBuf,
         found_in: Option<usize>,
     ) -> Result<Option<()>, Error> {
+        let path = self.files.canonical(&path);
         if self.once.contains(&path) {
             return Ok(Some(()));
         }

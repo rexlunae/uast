@@ -305,6 +305,26 @@ fn globals_are_shared_across_files() {
     assert!(lib.contains("static mut limits"), "{lib}");
 }
 
+/// A `static` prototype in one file does not make another file's external
+/// function of the same name internal.
+#[test]
+fn a_static_prototype_does_not_hide_another_files_external_function() {
+    let files = compile(
+        &[
+            ("a.c", "static int h(int);\nint a(void) { return 1; }\n"),
+            ("b.c", "int h(int x) { return x + 1; }\n"),
+        ],
+        "static-prototype-scope",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn h"), "{lib}");
+}
+
 /// A header read into several preprocessed units repeats its inline
 /// functions and constants word for word; each is kept once. The same name
 /// defined differently in two files is still refused.

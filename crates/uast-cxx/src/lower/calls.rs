@@ -273,7 +273,7 @@ impl Body<'_, '_> {
                 let new = is_new(&self.p.sema.entity(f).name);
                 return self.allocation_call(new, args, at, out);
             }
-            None if self.c_linkage(f) || self.c_asm_label(f).is_some() => (f, true, false),
+            None if self.p.c_abi(f) => (f, true, false),
             // A function Rust defines for a cxx bridge: the one lowered
             // from the bridge's file, which whatever runs the program
             // gives the name it is declared under.
@@ -633,7 +633,6 @@ impl Body<'_, '_> {
         }
     }
 
-    /// Whether `f` is declared in an `extern "C"` block or declaration.
     /// The [`BridgeTarget::symbol`](uast_semantic::bridge::BridgeTarget::symbol)
     /// of `f` when it is a function Rust defines for a cxx bridge.
     fn bridge_target(&self, f: EntityId) -> Option<String> {
@@ -644,10 +643,6 @@ impl Body<'_, '_> {
             .iter()
             .find(|a| a.namespace.as_deref() == Some(crate::parser::BRIDGE_TARGET))
             .map(|a| a.name.to_string())
-    }
-
-    fn c_linkage(&self, f: EntityId) -> bool {
-        self.p.sema.c_linkage(f)
     }
 
     /// The unmangled C `asm("...")` symbol label of namespace-scope

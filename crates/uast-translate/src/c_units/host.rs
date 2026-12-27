@@ -29,6 +29,10 @@ impl Files for Host<'_> {
         uast_preprocessor::FileSystem.read(&resolved)
     }
 
+    fn canonical(&self, path: &Path) -> PathBuf {
+        within_root(self.root, path).unwrap_or_else(|| path.to_path_buf())
+    }
+
     fn query(&mut self, key: &str) -> std::io::Result<Option<i64>> {
         if let Some(&value) = self.probe.answers.get(key) {
             return Ok(Some(value));

@@ -466,6 +466,69 @@ int N::f(J::A a) { return 9; }
     same("out_of_line_inline_signature", &files);
 }
 
+/// A redeclaration outside `extern "C"` keeps the C language linkage of the
+/// declaration it redeclares: an unresolved call is a C symbol with the C
+/// calling convention, and a C-linkage definition satisfies it.
+#[test]
+fn a_redeclaration_inherits_c_linkage_and_calling_convention() {
+    let mut units = units_of(&[(
+        "main.cc",
+        "extern \"C\" int f(int);\nint f(int x = 5);\nint main() { return f(); }\n",
+    )]);
+    let lowered = uast_cxx::lower::lower_units(&mut units, "main").unwrap();
+    let declaration = lowered
+        .program
+        .declarations
+        .iter()
+        .find(|d| d.name == "f")
+        .unwrap_or_else(|| {
+            panic!(
+                "no C declaration for f: {:#?}",
+                lowered.program.declarations
+            )
+        });
+    let meta = lowered
+        .program
+        .declaration_meta
+        .get(&declaration.name)
+        .expect("declaration metadata");
+    assert_eq!(
+        meta.calling_convention,
+        uast_semantic::CallingConvention::C,
+        "{meta:?}"
+    );
+    let files = [
+        (
+            "main.cc",
+            "extern \"C\" int f(int);\nint f(int x = 5);\nint main() { return f(); }\n",
+        ),
+        ("def.cc", "extern \"C\" int f(int x) { return x + 10; }\n"),
+    ];
+    assert_eq!(evaluated(&files), Ok(15));
+    same("redeclared_c_linkage", &files);
+    // A definition that omits `extern "C"` after the C-linkage declaration
+    // keeps the C calling convention too.
+    let defined = [(
+        "main.cc",
+        "extern \"C\" int f(int);\nint f(int x = 5) { return x + 20; }\n\
+         int main() { return f(); }\n",
+    )];
+    let mut units = units_of(&defined);
+    let lowered = uast_cxx::lower::lower_units(&mut units, "main").unwrap();
+    let meta = lowered
+        .program
+        .function_meta
+        .get("f")
+        .expect("function metadata");
+    assert_eq!(
+        meta.calling_convention,
+        uast_semantic::CallingConvention::C,
+        "{meta:?}"
+    );
+    assert_eq!(evaluated(&defined), Ok(25));
+    same("redeclared_c_definition", &defined);
+}
+
 #[test]
 fn an_undefined_call_becomes_a_declaration_while_undefined_globals_are_refused() {
     let mut units = units_of(&[

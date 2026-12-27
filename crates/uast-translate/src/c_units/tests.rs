@@ -447,6 +447,34 @@ fn an_absolute_include_inside_the_root_is_read() {
 }
 
 #[test]
+fn a_pragma_once_header_included_relative_and_absolute_expands_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = base.join("root");
+    std::fs::create_dir_all(root.join("pkg")).unwrap();
+    let header = root.join("pkg/shared.h");
+    std::fs::write(
+        &header,
+        "#pragma once\nint shared_fn(int x) { return x + 1; }\n",
+    )
+    .unwrap();
+    let source = format!(
+        "#include \"pkg/shared.h\"\n#include \"{}\"\nint caller(void) {{ return shared_fn(1); }}\n",
+        header.display()
+    );
+    std::fs::write(root.join("main.c"), source).unwrap();
+    let mut units = Units::new(&root, source_graph("main.c"));
+    let unit = units.preprocess("main.c").unwrap();
+    assert_eq!(
+        unit.text.matches("int shared_fn(").count(),
+        1,
+        "{}",
+        unit.text
+    );
+    assert!(units.read().contains("pkg/shared.h"), "{:?}", units.read());
+}
+
+#[test]
 fn a_parent_escaping_include_is_not_read() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();

@@ -368,6 +368,29 @@ fn mixed_c_and_cpp_units_link_across_languages_in_both_orders() {
 }
 
 #[test]
+fn a_redeclaration_outside_extern_c_links_to_a_c_definition() {
+    let outcome = translate_tree(
+        "cpp-redeclaration-c-definition",
+        &[
+            (
+                "main.cpp",
+                "extern \"C\" int f(int);\nint f(int x = 5);\nint main() { return f(); }\n",
+            ),
+            ("lib.c", "int f(int x) { return x + 10; }\n"),
+        ],
+        "cpp-redeclaration-c-definition",
+    );
+    let main_rs = outcome
+        .contents("src/main.rs")
+        .expect("src/main.rs emitted");
+    assert_eq!(
+        run_main_rs("cpp-redeclaration-c-definition", main_rs),
+        15,
+        "{main_rs}"
+    );
+}
+
+#[test]
 fn multi_file_c_shared_extern_global_lowers_and_runs() {
     let outcome = translate_tree(
         "c-global",
