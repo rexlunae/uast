@@ -260,9 +260,9 @@ fn unsupported_constructs_are_errors_with_their_location() {
         error.contains("p.c:1:26: cannot translate a variadic function"),
         "{error}"
     );
-    let error = refusal("u.c", "int g(int);\nint f(void) { return g(1); }\n");
+    let error = refusal("u.c", "int f(void) { return g(1); }\n");
     assert!(
-        error.contains("u.c:2:22: calls `g`, which the input declares but does not define"),
+        error.contains("u.c:1:22: calls `g`, which is not declared in the input"),
         "{error}"
     );
     let error = refusal("t.c", "int f(int a, int b) { return a && (b ? 1 : 2); }\n");
@@ -303,6 +303,174 @@ fn globals_are_shared_across_files() {
         .1;
     assert_eq!(lib.matches("static mut shared").count(), 1, "{lib}");
     assert!(lib.contains("static mut limits"), "{lib}");
+}
+
+/// A `static` prototype in one file does not make another file's external
+/// function of the same name internal.
+#[test]
+fn a_static_prototype_does_not_hide_another_files_external_function() {
+    let files = compile(
+        &[
+            ("a.c", "static int h(int);\nint a(void) { return 1; }\n"),
+            ("b.c", "int h(int x) { return x + 1; }\n"),
+        ],
+        "static-prototype-scope",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn h"), "{lib}");
+}
+
+/// A `static` prototype in a header supplied as its own input tree keeps
+/// the definition in a file that includes it internal, though the
+/// definition omits `static`, and does not hide an unrelated file's
+/// external function.
+#[test]
+fn a_header_static_prototype_keeps_the_including_files_definition_private() {
+    let files = compile(
+        &[
+            ("api.h", "static int helper(void);\n"),
+            (
+                "lib.c",
+                "#include \"api.h\"\nint helper(void) { return 1; }\nint api(void) { return helper(); }\n",
+            ),
+        ],
+        "header-static",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn api"), "{lib}");
+    assert!(!lib.contains("pub fn helper"), "{lib}");
+    assert!(lib.contains("fn helper"), "{lib}");
+
+    let files = compile(
+        &[
+            ("scope.h", "static int hidden(void);\n"),
+            (
+                "lib.c",
+                "#include \"scope.h\"\nint public_fn(void) { return 0; }\n",
+            ),
+            ("other.c", "int hidden(void) { return 2; }\n"),
+        ],
+        "header-static-scope",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn hidden"), "{lib}");
+    assert!(lib.contains("pub fn public_fn"), "{lib}");
+}
+
+/// A quoted include resolves beside the including source before the input
+/// root, whichever file was supplied first: a root header's `static`
+/// prototype cannot hide the sibling header's public function.
+#[test]
+fn a_quoted_include_prefers_the_header_beside_the_source() {
+    let cases = [
+        (
+            "sibling-first",
+            [
+                ("src/api.h", "int answer(void);\n"),
+                ("api.h", "static int answer(void);\n"),
+                (
+                    "src/lib.c",
+                    "#include \"api.h\"\nint answer(void) { return 42; }\n",
+                ),
+            ],
+        ),
+        (
+            "root-first",
+            [
+                ("api.h", "static int answer(void);\n"),
+                ("src/api.h", "int answer(void);\n"),
+                (
+                    "src/lib.c",
+                    "#include \"api.h\"\nint answer(void) { return 42; }\n",
+                ),
+            ],
+        ),
+    ];
+    for (name, sources) in cases {
+        let files = compile(&sources, name).unwrap();
+        let lib = &files
+            .iter()
+            .find(|(path, _)| path == "src/lib.rs")
+            .unwrap()
+            .1;
+        assert!(lib.contains("pub fn answer"), "{name}: {lib}");
+    }
+}
+
+/// An identical body that is private in one file and public in another keeps
+/// the public export, whichever file is supplied first. Linkage differs by
+/// the file's own `static` or by a header it includes.
+#[test]
+fn identical_definitions_keep_each_files_linkage() {
+    let body = "int answer(void) { return 42; }\n";
+    let cases = [
+        (
+            "header-private-first",
+            vec![
+                ("private.h", "static int answer(void);\n"),
+                (
+                    "a.c",
+                    "#include \"private.h\"\nint answer(void) { return 42; }\n",
+                ),
+                ("b.c", body),
+            ],
+        ),
+        (
+            "header-public-first",
+            vec![
+                ("private.h", "static int answer(void);\n"),
+                ("b.c", body),
+                (
+                    "a.c",
+                    "#include \"private.h\"\nint answer(void) { return 42; }\n",
+                ),
+            ],
+        ),
+        (
+            "static-private-first",
+            vec![
+                (
+                    "a.c",
+                    "static int answer(void);\nint answer(void) { return 42; }\n",
+                ),
+                ("b.c", body),
+            ],
+        ),
+        (
+            "static-public-first",
+            vec![
+                ("b.c", body),
+                (
+                    "a.c",
+                    "static int answer(void);\nint answer(void) { return 42; }\n",
+                ),
+            ],
+        ),
+    ];
+    for (name, sources) in cases {
+        let files = compile(&sources, name).unwrap();
+        let lib = &files
+            .iter()
+            .find(|(path, _)| path == "src/lib.rs")
+            .unwrap()
+            .1;
+        assert!(lib.contains("pub fn answer"), "{name}: {lib}");
+    }
 }
 
 /// A header read into several preprocessed units repeats its inline
@@ -362,6 +530,7 @@ fn compile_with_externs(
         .collect();
     let options = uast_rustgen::COptions {
         externs_from_use: true,
+        separate_units: false,
     };
     uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), name, &options)
         .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
@@ -564,6 +733,7 @@ int main(void) {
     }];
     let options = uast_rustgen::COptions {
         externs_from_use: true,
+        separate_units: false,
     };
     let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
         .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
@@ -662,6 +832,7 @@ int main(void) {
     ];
     let options = uast_rustgen::COptions {
         externs_from_use: true,
+        separate_units: false,
     };
     let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
         .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
@@ -740,6 +911,7 @@ int main(void) {
         };
         let options = uast_rustgen::COptions {
             externs_from_use: true,
+            separate_units: false,
         };
         let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
             .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
@@ -801,6 +973,7 @@ fn a_definition_repeated_with_other_constant_values_is_not_a_repeat() {
     ];
     let options = uast_rustgen::COptions {
         externs_from_use: true,
+        separate_units: false,
     };
     let error = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
         .map(|_| ())

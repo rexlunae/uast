@@ -140,6 +140,520 @@ fn unnamed_namespaces_are_private_to_their_file() {
     assert!(lib.contains("fn unnamed__1__helper"), "{lib}");
 }
 
+/// A header included inside a C++ namespace keeps its `static` prototype in
+/// that namespace: it does not hide an unrelated global function, and it
+/// still keeps a definition of the same namespaced name private.
+#[test]
+fn a_namespaced_include_scopes_its_static_prototypes() {
+    let files = compile(
+        &[
+            ("impl.h", "static int answer();\n"),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\n}\nint answer() { return 42; }\n",
+            ),
+        ],
+        "namespaced-include-global",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn answer"), "{lib}");
+
+    let files = compile(
+        &[
+            ("impl.h", "static int answer();\n"),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\nint answer() { return 42; }\n}\nint other() { return 1; }\n",
+            ),
+        ],
+        "namespaced-include-scoped",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+    assert!(lib.contains("pub fn other"), "{lib}");
+
+    // The namespace scope carries through transitive includes.
+    let files = compile(
+        &[
+            ("inner.h", "static int answer();\n"),
+            ("outer.h", "namespace wrap {\n#include \"inner.h\"\n}\n"),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"outer.h\"\n}\nint answer() { return 42; }\n",
+            ),
+        ],
+        "namespaced-include-transitive",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn answer"), "{lib}");
+}
+
+/// A guarded header expands only on its first include in a translation unit.
+/// A second include inside a namespace is skipped, so its `static`
+/// prototype does not hide the namespaced function. The same holds in either
+/// include order.
+#[test]
+fn a_guarded_header_included_twice_applies_static_only_to_its_first_expansion() {
+    let header = "#ifndef IMPL_H\n#define IMPL_H\nstatic int answer();\n#endif\n";
+    let files = compile(
+        &[
+            ("impl.h", header),
+            (
+                "lib.cc",
+                "#include \"impl.h\"\nnamespace detail {\n#include \"impl.h\"\nint answer() { return 42; }\n}\n",
+            ),
+        ],
+        "guarded-include-global-first",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+
+    let files = compile(
+        &[
+            ("impl.h", header),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\nint answer() { return 42; }\n}\n#include \"impl.h\"\nint answer() { return 7; }\n",
+            ),
+        ],
+        "guarded-include-detail-first",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+    assert!(lib.contains("pub fn answer"), "{lib}");
+}
+
+/// A namespaced include's `static` declaration only hides the definition
+/// with the same signature; a same-named overload with other parameters
+/// keeps external linkage.
+#[test]
+fn a_namespaced_static_overload_does_not_hide_a_public_overload() {
+    let header = "static int answer(int);\n";
+    let files = compile(
+        &[
+            ("impl.h", header),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\nint answer() { return 42; }\n}\n",
+            ),
+        ],
+        "namespaced-include-overload",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+
+    let files = compile(
+        &[
+            ("impl.h", header),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\nint answer(int value) { return value + 1; }\n}\n",
+            ),
+        ],
+        "namespaced-include-matching-signature",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+}
+
+/// A namespaced include resolves its `static` prototype's types in the
+/// including namespace too: a tag that binds to the namespace's own type
+/// matches the definition there, so the definition keeps internal linkage.
+#[test]
+fn a_namespaced_include_resolves_static_prototype_types_in_its_namespace() {
+    let files = compile(
+        &[
+            ("impl.h", "struct T;\nstatic int answer(T*);\n"),
+            (
+                "lib.cc",
+                "namespace detail {\nstruct T { int x; };\n#include \"impl.h\"\nint answer(T* p) { return p->x; }\n}\n",
+            ),
+        ],
+        "namespaced-include-type-scope",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("fn detail__answer"), "{lib}");
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+}
+
+/// A `::T*` in a static prototype keeps the global tag even when included in
+/// a namespace with its own `T`, so the overload taking the namespace's `T*`
+/// keeps external linkage.
+#[test]
+fn a_global_qualified_static_prototype_keeps_the_global_type() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            ("impl.h", "static int answer(::T*);\n"),
+            (
+                "lib.cc",
+                "namespace detail {\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "namespaced-include-global-qualified",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+}
+
+/// A namespace that includes a static prototype using an outer `T` and then
+/// declares its own `T` resolves the prototype to the outer `T` visible at
+/// the include, so the overload taking the namespace's `T*` stays public.
+#[test]
+fn a_later_namespace_record_does_not_capture_an_earlier_static_prototype() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            ("impl.h", "static int answer(T*);\n"),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\nstruct T { int y; };\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "namespaced-include-later-record",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+}
+
+/// A header that declares `::T*` before `T*` keeps both static prototypes:
+/// they bind to the same tag in the header's own pass, but inside a
+/// namespace with its own `T` the second prototype names the local tag and
+/// keeps the matching definition private.
+#[test]
+fn a_global_qualified_static_prototype_before_local_keeps_the_local_overload_private() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            (
+                "impl.h",
+                "static int answer(::T*);\nstatic int answer(T*);\n",
+            ),
+            (
+                "lib.cc",
+                "namespace detail {\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "namespaced-include-global-before-local",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+}
+
+/// An unguarded header included again after a namespace declares its own `T`
+/// expands again: its prototype now names the local tag, so the matching
+/// definition keeps internal linkage.
+#[test]
+fn a_repeated_unguarded_include_after_a_local_tag_keeps_the_definition_private() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            ("impl.h", "static int answer(T*);\n"),
+            (
+                "lib.cc",
+                "#include \"base.h\"\nnamespace detail {\n#include \"impl.h\"\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "unguarded-repeated-include-local-tag",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+}
+
+/// A typedef binds its underlying record where the typedef is declared: an
+/// include inside a namespace with its own `T` keeps a typedef parameter on
+/// the global record, so the static overload written through the typedef
+/// does not hide the namespace's public overload.
+#[test]
+fn a_typedef_static_prototype_keeps_the_record_bound_at_its_declaration() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\ntypedef T Alias;\n"),
+            (
+                "impl.h",
+                "static int answer(::T*);\nstatic int answer(Alias*);\n",
+            ),
+            (
+                "lib.cc",
+                "#include \"base.h\"\nnamespace detail {\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "namespaced-include-typedef",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+}
+
+/// A typedef a header declares itself moves with the header when the header
+/// is included in a namespace that shadows the record's tag: the header's
+/// static prototype binds to the namespace's record, so the matching
+/// definition keeps internal linkage, while a public function in the same
+/// header taking that same record stays exported.
+#[test]
+fn a_header_typedef_static_prototype_rebinds_with_its_header() {
+    let sources = [
+        ("base.h", "struct T { int x; };\n"),
+        (
+            "impl.h",
+            "typedef T Alias;\nstatic int answer(Alias*);\nint kept(Alias*);\n",
+        ),
+        (
+            "lib.cc",
+            "#include \"base.h\"\nnamespace detail {\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\nint kept(T* p) { return p->y; }\n}\n",
+        ),
+    ];
+    let files = compile(&sources, "namespaced-include-header-typedef").unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+    assert!(lib.contains("fn detail__answer"), "{lib}");
+    assert!(lib.contains("pub fn detail__kept"), "{lib}");
+
+    // The C++ compiler keeps the static definition local and the public one
+    // exported; `nm` reports local text as lowercase and global text as upper.
+    let dir = scratch("namespaced-include-header-typedef");
+    for (path, source) in sources {
+        fs::write(dir.join(path), source).unwrap();
+    }
+    let object = dir.join("lib.o");
+    assert!(
+        Command::new("c++")
+            .args(["-std=c++17", "-O0", "-c", "lib.cc", "-o"])
+            .arg(&object)
+            .current_dir(&dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let symbols = Command::new("nm")
+        .args(["--defined-only", "-C"])
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(symbols.status.success());
+    let symbols = String::from_utf8_lossy(&symbols.stdout);
+    let kind = |symbol: &str| {
+        symbols
+            .lines()
+            .find(|line| line.contains(symbol))
+            .unwrap_or_else(|| panic!("{symbol} not in `{symbols}`"))
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(kind("detail::answer("), "t", "{symbols}");
+    assert_eq!(kind("detail::kept("), "T", "{symbols}");
+}
+
+/// `typedef struct ::T Alias` binds the global tag even when the header is
+/// included in a namespace with its own `T`: the static prototype keeps the
+/// global tag, so the overload taking the namespace's `T` stays exported.
+#[test]
+fn a_global_struct_typedef_keeps_the_global_tag() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            (
+                "impl.h",
+                "typedef struct ::T Alias;\nstatic int answer(Alias*);\n",
+            ),
+            (
+                "lib.cc",
+                "#include \"base.h\"\nnamespace detail {\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "namespaced-include-global-struct-typedef",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+}
+
+/// A typedef declared in an enclosing namespace binds its underlying tag name
+/// from that namespace, not from a nested prototype's namespace: a shadowing
+/// tag in the nested namespace cannot capture the static prototype and hide
+/// the unrelated overload taking it.
+#[test]
+fn a_nested_typedef_prototype_binds_from_the_typedefs_namespace() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            (
+                "impl.h",
+                "namespace outer {\ntypedef T Alias;\nnamespace inner {\nstatic int answer(Alias*);\n}\n}\n",
+            ),
+            (
+                "lib.cc",
+                "#include \"base.h\"\nnamespace detail {\nnamespace outer { namespace inner { struct T { int z; }; } }\n#include \"impl.h\"\nnamespace outer { namespace inner {\nint answer(T* p) { return p->z; }\n} }\n}\n",
+            ),
+        ],
+        "namespaced-include-nested-typedef",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__outer__inner__answer"), "{lib}");
+}
+
+/// A chained typedef across namespaces retains the tag its first alias
+/// resolved: a tag shadowing only the last alias's namespace cannot make the
+/// static prototype match the wrong overload and hide the public one, and the
+/// definition matching the static prototype keeps internal linkage.
+#[test]
+fn chained_typedefs_across_namespaces_keep_the_tag_scope() {
+    const BASE: &str = "struct T { int x; };\n";
+    const IMPL: &str = "namespace outer {\ntypedef T Alias;\nnamespace inner {\ntypedef Alias Second;\nstatic int answer(Second*);\n}\n}\n";
+    let prefix = "#include \"base.h\"\nnamespace detail {\nnamespace outer {\nstruct T { int y; };\nnamespace inner {\nstruct T { int z; };\n}\n}\n#include \"impl.h\"\n";
+    // The definition takes the inner shadow tag, a different overload from
+    // the static prototype (which binds the outer tag): it stays public.
+    let public = format!(
+        "{prefix}namespace outer {{ namespace inner {{\nint answer(T* p) {{ return p->z; }}\n}} }}\n}}\n"
+    );
+    let files = compile(
+        &[
+            ("base.h", BASE),
+            ("impl.h", IMPL),
+            ("lib.cc", public.as_str()),
+        ],
+        "chained-typedef-public-overload",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__outer__inner__answer"), "{lib}");
+
+    // The definition takes the outer tag the static prototype binds: it
+    // keeps internal linkage, matching the C++ compiler.
+    let private = format!(
+        "{prefix}namespace outer {{ namespace inner {{\nint answer(outer::T* p) {{ return p->y; }}\n}} }}\n}}\n"
+    );
+    let files = compile(
+        &[
+            ("base.h", BASE),
+            ("impl.h", IMPL),
+            ("lib.cc", private.as_str()),
+        ],
+        "chained-typedef-static-overload",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(
+        !lib.contains("pub fn detail__outer__inner__answer"),
+        "{lib}"
+    );
+    assert!(lib.contains("fn detail__outer__inner__answer"), "{lib}");
+}
+
+/// An anonymous struct typedef's emitted name is not a C++ tag: an enclosing
+/// namespace tag with the same spelling cannot capture the static prototype
+/// and hide the unrelated overload taking that tag.
+#[test]
+fn an_anonymous_struct_typedef_does_not_bind_an_outer_tag() {
+    let files = compile(
+        &[
+            (
+                "impl.h",
+                "typedef struct { int v; } Alias;\nstatic int answer(Alias*);\n",
+            ),
+            (
+                "lib.cc",
+                "namespace detail {\nstruct Alias { int z; };\nnamespace inner {\n#include \"impl.h\"\nint answer(detail::Alias* p) { return p->z; }\n}\n}\n",
+            ),
+        ],
+        "namespaced-include-anonymous-typedef",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__inner__answer"), "{lib}");
+}
+
 #[test]
 fn names_outside_the_supported_subset_are_refused() {
     let undeclared = compile(

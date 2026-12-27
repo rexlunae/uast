@@ -158,7 +158,7 @@ pub fn compile_c_set_crate_encoded<S: CSourceSet + ?Sized>(
     options: &COptions,
     text: &TextEncodings,
 ) -> Result<RustCrate, Error> {
-    let mut lowered = c::lower_with(files, options.externs_from_use)?;
+    let mut lowered = c::lower_with(files, options.externs_from_use, options.separate_units)?;
     lowered.program.claims.text = text.clone();
     // The pointers the program uses as references to one value become
     // references; the rest stay addresses.
@@ -299,6 +299,22 @@ pub fn lower_c_set_with<S: CSourceSet + ?Sized>(
     lower_c_set_encoded(files, options, &TextEncodings::default())
 }
 
+/// [`lower_c_set_with`], with the functions C gives external linkage as
+/// well: what the crate it makes exports.
+pub fn lower_c_set_with_exports<S: CSourceSet + ?Sized>(
+    files: &mut S,
+    options: &COptions,
+) -> Result<
+    (
+        uast_semantic::Program,
+        std::collections::HashSet<String>,
+        Option<String>,
+    ),
+    Error,
+> {
+    lower_c_set_parts(files, options, &TextEncodings::default())
+}
+
 /// [`lower_c_set_with`], with the program's text taken as `text` says,
 /// as [`compile_c_set_crate_encoded`] takes it.
 pub fn lower_c_set_encoded<S: CSourceSet + ?Sized>(
@@ -306,10 +322,26 @@ pub fn lower_c_set_encoded<S: CSourceSet + ?Sized>(
     options: &COptions,
     text: &TextEncodings,
 ) -> Result<(uast_semantic::Program, Option<String>), Error> {
-    let mut lowered = c::lower_with(files, options.externs_from_use)?;
+    let (program, _exported, entry) = lower_c_set_parts(files, options, text)?;
+    Ok((program, entry))
+}
+
+fn lower_c_set_parts<S: CSourceSet + ?Sized>(
+    files: &mut S,
+    options: &COptions,
+    text: &TextEncodings,
+) -> Result<
+    (
+        uast_semantic::Program,
+        std::collections::HashSet<String>,
+        Option<String>,
+    ),
+    Error,
+> {
+    let mut lowered = c::lower_with(files, options.externs_from_use, options.separate_units)?;
     lowered.program.claims.text = text.clone();
     lowered.program.infer_references();
-    Ok((lowered.program, lowered.entry))
+    Ok((lowered.program, lowered.exported, lowered.entry))
 }
 
 // The README's examples are compiled and run as doctests.

@@ -2317,6 +2317,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "uast-mozilla"
+version = "0.1.5"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uast-build",
+ "uast-core",
+]
+
+[[package]]
 name = "uast-natural-language"
 version = "0.1.5"
 dependencies = [
@@ -2489,9 +2501,17 @@ dependencies = [
 name = "uast-translate"
 version = "0.1.5"
 dependencies = [
+ "anyhow",
+ "tempfile",
  "toml",
+ "tree-sitter",
+ "tree-sitter-c",
+ "uast-asm",
  "uast-build",
  "uast-core",
+ "uast-cxx",
+ "uast-mozilla",
+ "uast-preprocessor",
  "uast-rustgen",
  "uast-semantic",
  "uast-treesitter",

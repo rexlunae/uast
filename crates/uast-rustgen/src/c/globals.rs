@@ -6,7 +6,13 @@ impl Lowering<'_, '_> {
     /// A file-scope variable declaration. Without `extern` or with an
     /// initializer it defines the variable; a definition without an
     /// initializer starts it at zero.
-    pub(crate) fn global(&mut self, d: NodeId, base: CType, is_extern: bool) -> Result<()> {
+    pub(crate) fn global(
+        &mut self,
+        d: NodeId,
+        base: CType,
+        is_extern: bool,
+        is_static: bool,
+    ) -> Result<()> {
         let (declarator, value) = if self.kind(d) == "init_declarator" {
             (
                 self.required(d, "declarator")?,
@@ -86,6 +92,9 @@ impl Lowering<'_, '_> {
         let value = self.constant_initializer(d, &ty, value)?;
         if initialized {
             self.unit.initialized.insert(name.clone());
+        }
+        if !is_static && !self.internal {
+            self.unit.external_globals.insert(name.clone());
         }
         self.unit.set_global(Global {
             name,

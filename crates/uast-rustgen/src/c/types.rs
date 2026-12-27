@@ -48,7 +48,9 @@ impl Lowering<'_, '_> {
                 None => {
                     self.reserved(n, tag)?;
                     let id = self.placeholder(n, tag.clone(), union);
+                    let order = self.unit.next_declaration_order();
                     self.unit.tags.insert(tag.clone(), id);
+                    self.unit.tag_order.insert(tag.clone(), order);
                     id
                 }
             },

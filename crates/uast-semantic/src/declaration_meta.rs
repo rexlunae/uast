@@ -15,4 +15,10 @@ pub struct DeclarationMeta {
     pub calling_convention: CallingConvention,
     #[serde(default)]
     pub effects: FunctionEffects,
+    /// The key naming the external symbol this declaration refers to,
+    /// independent of the local name a unit gave it: equal keys in two
+    /// units name the same function, so a merge can match a declaration
+    /// with its definition by signature rather than by name.
+    #[serde(default)]
+    pub linkage_key: Option<String>,
 }

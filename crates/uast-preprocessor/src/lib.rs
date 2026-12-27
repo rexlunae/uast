@@ -132,6 +132,7 @@ fn preprocess_keeping(
         pending: VecDeque::new(),
         isolated: 0,
         read: vec![],
+        spellings: vec![],
         once: HashSet::new(),
         poisoned: HashSet::new(),
         counter: 0,
@@ -165,6 +166,7 @@ fn preprocess_keeping(
         PathBuf::from("<command line>"),
         Rc::from(command_line.as_bytes()),
     ));
+    p.spellings.push(PathBuf::from("<command line>"));
     p.open(0, None)?;
     if p.source_token()?.is_some() {
         return Err(p.error(
@@ -209,10 +211,11 @@ fn preprocess_keeping(
         column: 1,
         message: "no such file".into(),
     })?;
+    let main_identity = p.files.canonical(main);
     let main_file = p
         .read
         .iter()
-        .position(|(path, _)| path == main)
+        .position(|(path, _)| *path == main_identity)
         .unwrap_or(0);
     while let Some(token) = p.next_token()? {
         p.emit(token);

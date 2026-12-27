@@ -12,14 +12,15 @@ use crate::{Error, bail};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uast_core::{AttributeValue, ByteOrder, NodeId, Span, Tree};
 use uast_semantic::{
-    BinaryOp, Declaration, DeclarationKind, Expression, ExpressionKind as K, Function, Global,
-    Layout, Literal, Parameter, Place, Program, Projection, Signedness, Statement, TypeDefinition,
-    TypeId, UnaryOp, ValueType,
+    BinaryOp, CallingConvention, Declaration, DeclarationKind, DeclarationMeta, Expression,
+    ExpressionKind as K, Function, Global, Layout, Linkage, Literal, Parameter, Place, Program,
+    Projection, Signedness, Statement, TypeDefinition, TypeId, UnaryOp, ValueType,
 };
 
 mod c_constant;
 mod c_record;
 mod c_type;
+mod definition;
 mod designator;
 mod extern_use;
 mod externs;
@@ -33,11 +34,17 @@ mod named_constant;
 mod named_constants;
 mod namespaces;
 mod places;
+mod quoted_include;
 mod runtime_prototypes;
 mod signature;
 mod source_file;
 mod source_set;
+mod static_function;
+mod static_linkage;
 mod target;
+mod type_binding;
+mod type_bindings;
+mod typedef;
 mod types;
 mod unit;
 mod variable;
@@ -45,6 +52,7 @@ mod variable;
 pub use c_constant::CConstant;
 use c_record::CRecord;
 pub use c_type::CType;
+use definition::Definition;
 use designator::Designator;
 use extern_use::ExternUse;
 use lossless::Lossless;
@@ -52,15 +60,28 @@ pub use lowered::Lowered;
 use lowering::Lowering;
 use lvalue::{Local, Lvalue};
 use named_constant::NamedConstant;
+use quoted_include::QuotedInclude;
 use signature::Signature;
 pub use source_file::SourceFile;
 pub use source_set::SourceSet;
+use static_function::StaticFunction;
+use static_linkage::StaticLinkage;
 use target::Target;
+use type_binding::TypeBinding;
+use type_bindings::TypeBindings;
+use typedef::Typedef;
 use unit::Unit;
 use variable::{Storage, Variable};
 
 /// Byte order of the target, stated on every multi-byte load and store.
 const ORDER: ByteOrder = ByteOrder::Little;
+
+/// A quoted include resolved to an input file: the target file, the C++
+/// namespace the include sits in, and its declaration order.
+type IncludeEdge = (usize, Vec<String>, usize);
+
+/// Each file's resolved quoted includes.
+type IncludeEdges = HashMap<usize, Vec<IncludeEdge>>;
 
 /// Name `main` is lowered to, so the Rust `main` can call it.
 pub const ENTRY: &str = "c_main";
@@ -94,17 +115,24 @@ fn position(source: &str, offset: u64) -> (usize, usize) {
 /// one when it is visited and drop it after; no syntax tree is kept between
 /// visits.
 pub fn lower<S: SourceSet + ?Sized>(files: &mut S) -> Result<Lowered> {
-    lower_with(files, false)
+    lower_with(files, false, false)
 }
 
 /// [`lower`], where with `externs_from_use` a function or value the input
 /// uses but declares nowhere is the system's, from a header the input does
 /// not have: a function is declared as its calls use it, and a value is
 /// the system's constant of that name (`DeclarationKind`). Without it,
-/// such a use is an error.
-pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) -> Result<Lowered> {
+/// such a use is an error. With `separate_units`, a global the input
+/// declares `extern` but does not define is declared for the merge to
+/// reconcile with the unit that defines it, instead of an error.
+pub fn lower_with<S: SourceSet + ?Sized>(
+    files: &mut S,
+    externs_from_use: bool,
+    separate_units: bool,
+) -> Result<Lowered> {
     let mut unit = Unit {
         externs_from_use,
+        separate_units,
         ..Unit::default()
     };
     // Spans of file k are moved by bases[k], so a diagnostic from the checker
@@ -121,6 +149,10 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
             Lowering::new(file, bases[index], &mut unit).declarations()
         })?;
     }
+    // Whether a definition is exported can depend on a `static` prototype in
+    // a header included from another input file, which every file has now
+    // been declared for.
+    unit.finish_declarations();
     // Function bodies are lowered again while they take the address of a
     // global not yet known to need one, so every access to such a global goes
     // through memory.
@@ -140,35 +172,23 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
         }
     }
     // Spans recorded from a file's own tree, so not moved by its base.
-    let undefined = unit
-        .used_globals
-        .iter()
-        .find(|(name, _)| !unit.global_index.contains_key(*name))
-        .map(|(name, (file, span))| {
-            (
-                *file,
-                span.start,
-                format!(
-                    "uses the global `{name}`, which the input declares but does not define; \
-                     add the file that defines it to the input"
-                ),
-            )
-        })
-        .or_else(|| {
-            unit.called
-                .iter()
-                .find(|(name, _)| !unit.defined.contains(*name))
-                .map(|(name, (file, span))| {
-                    (
-                        *file,
-                        span.start,
-                        format!(
-                            "calls `{name}`, which the input declares but does not define; \
-                             add the file that defines it to the input"
-                        ),
-                    )
-                })
-        });
+    let undefined = if unit.separate_units {
+        None
+    } else {
+        unit.used_globals
+            .iter()
+            .find(|(name, _)| !unit.global_index.contains_key(*name))
+            .map(|(name, (file, span))| {
+                (
+                    *file,
+                    span.start,
+                    format!(
+                        "uses the global `{name}`, which the input declares but does not define; \
+                         add the file that defines it to the input"
+                    ),
+                )
+            })
+    };
     if let Some(diagnostic) = undefined {
         let mut located = locate(files, vec![diagnostic])?;
         let (path, line, column, message) = located.remove(0);
@@ -215,6 +235,58 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
             kind: DeclarationKind::Constant,
         });
     }
+    // A function the input declares and calls but does not define in this
+    // file is another file's: declare it as the program's, so merging the
+    // units reconciles it with its definition (or leaves it as the system's).
+    for (name, call_at) in &unit.called {
+        if unit.defined.contains(name) || unit.externs.contains_key(name) {
+            continue;
+        }
+        let Some(signature) = unit.signatures.get(name) else {
+            continue;
+        };
+        let (file, span) = unit.declared_at.get(name).copied().unwrap_or(*call_at);
+        let span = Span {
+            start: bases[file] + span.start,
+            end: bases[file] + span.end,
+        };
+        declarations.push(Declaration {
+            name: name.clone(),
+            parameters: signature
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(i, t)| Parameter::new(format!("a{i}"), t.value_type(), span))
+                .collect(),
+            return_type: signature.ret.value_type(),
+            span,
+            kind: DeclarationKind::Function,
+        });
+    }
+    // A global this file declares `extern` and uses but does not define is
+    // another unit's: declare it as the program's, so merging the units
+    // reconciles it with its definition.
+    if unit.separate_units {
+        for (name, (file, span)) in &unit.used_globals {
+            if unit.global_index.contains_key(name) {
+                continue;
+            }
+            let Some(ty) = unit.global_types.get(name) else {
+                continue;
+            };
+            let span = Span {
+                start: bases[*file] + span.start,
+                end: bases[*file] + span.end,
+            };
+            declarations.push(Declaration {
+                name: name.clone(),
+                parameters: vec![],
+                return_type: ty.value_type(),
+                span,
+                kind: DeclarationKind::MutableGlobal,
+            });
+        }
+    }
     let mut program = Program {
         claims: uast_semantic::Claims::default(),
         members: vec![],
@@ -235,6 +307,46 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
         },
         ..Program::default()
     };
+    // C functions and globals that are not `static` have external linkage;
+    // the pipeline merge needs that to keep them under one name across
+    // units and to match declarations with definitions.
+    for name in program
+        .declarations
+        .iter()
+        .map(|d| d.name.clone())
+        .collect::<Vec<_>>()
+    {
+        program.declaration_meta.insert(
+            name,
+            DeclarationMeta {
+                linkage: Linkage::External,
+                calling_convention: CallingConvention::C,
+                ..DeclarationMeta::default()
+            },
+        );
+    }
+    for name in program
+        .functions
+        .iter()
+        .map(|f| f.name.clone())
+        .collect::<Vec<_>>()
+    {
+        if unit.exported.contains(&name) {
+            let meta = program.function_meta.entry(name).or_default();
+            meta.linkage = Linkage::External;
+            meta.calling_convention = CallingConvention::C;
+        }
+    }
+    for name in program
+        .globals
+        .iter()
+        .map(|g| g.name.clone())
+        .collect::<Vec<_>>()
+    {
+        if unit.external_globals.contains(&name) {
+            program.global_meta.entry(name).or_default().linkage = Linkage::External;
+        }
+    }
     if let Err(errors) = program.check() {
         let diagnostics = errors
             .iter()

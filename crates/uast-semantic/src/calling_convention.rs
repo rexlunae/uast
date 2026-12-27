@@ -8,6 +8,8 @@ pub enum CallingConvention {
     Default,
     /// Platform C ABI (`extern "C"`).
     C,
+    /// C++ ABI (mangled symbol, as for a C++-linkage function).
+    Cxx,
     /// Platform system ABI (`extern "system"`, `stdcall` on Win32 / C elsewhere).
     System,
     /// x86 `stdcall`.

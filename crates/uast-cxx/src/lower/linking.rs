@@ -120,6 +120,63 @@ impl ProgramLowering<'_> {
         Some(format!("fn {spelling} {signature:?}"))
     }
 
+    /// Whether function `f`'s symbol is C's: it has C linkage (on it or on
+    /// a same-signature redeclaration) or an explicit C `asm("...")` label.
+    pub(crate) fn c_abi(&mut self, f: EntityId) -> bool {
+        if self.sema.c_linkage(f) {
+            return true;
+        }
+        if self.at_namespace_scope(f)
+            && let Some(signature) = self.sema.signature(f)
+        {
+            for g in self.namespace_redeclarations(f) {
+                if self.sema.c_linkage(g) && self.sema.signature(g).as_ref() == Some(&signature) {
+                    return true;
+                }
+            }
+        }
+        self.c_asm_label(f).is_some()
+    }
+
+    /// The unmangled C `asm("...")` symbol label of namespace-scope
+    /// declaration `f` or any matching same-signature redeclaration in the
+    /// same namespace (as glibc's `<string.h>` and `<wchar.h>` write for their
+    /// `extern "C++"` overloads of `strrchr`, `memchr`, etc.).
+    pub(crate) fn c_asm_label(&mut self, f: EntityId) -> Option<String> {
+        let asm_of = |sema: &crate::sema::Sema, e: EntityId| -> Option<String> {
+            let entity = sema.entity(e);
+            let at_ns = entity.parent.is_some_and(|p| {
+                matches!(
+                    sema.entity(p).kind,
+                    EntityKind::Namespace { .. } | EntityKind::Unit | EntityKind::Linkage(_)
+                )
+            });
+            if !at_ns {
+                return None;
+            }
+            match &entity.kind {
+                EntityKind::Function(func) => func
+                    .asm_label
+                    .as_deref()
+                    .filter(|s| !s.is_empty() && !s.starts_with("_Z") && !s.starts_with('?'))
+                    .map(str::to_string),
+                _ => None,
+            }
+        };
+        if let Some(label) = asm_of(self.sema, f) {
+            return Some(label);
+        }
+        let sig = self.sema.signature(f)?;
+        for g in self.namespace_redeclarations(f) {
+            if let Some(label) = asm_of(self.sema, g)
+                && self.sema.signature(g).as_ref() == Some(&sig)
+            {
+                return Some(label);
+            }
+        }
+        None
+    }
+
     /// The spelling another unit's declaration of function template `f`
     /// matches by (for explicitly instantiated templates defined in another
     /// translation unit), when `f` has external linkage and is not inside a

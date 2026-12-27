@@ -10,11 +10,19 @@ keywords = ["transpiler", "cargo", "uast", "build-graph", "translation"]
 categories = ["compilers", "development-tools::build-utils"]
 
 [dependencies]
+anyhow.workspace = true
+tree-sitter.workspace = true
+tree-sitter-c.workspace = true
+uast-asm.workspace = true
 uast-build.workspace = true
 uast-core.workspace = true
+uast-cxx.workspace = true
+uast-mozilla.workspace = true
+uast-preprocessor.workspace = true
 uast-rustgen.workspace = true
 uast-semantic.workspace = true
+uast-treesitter.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 toml.workspace = true
-uast-treesitter.workspace = true

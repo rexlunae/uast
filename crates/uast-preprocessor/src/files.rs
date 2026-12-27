@@ -1,5 +1,8 @@
 use crate::CFamilyLanguage;
-use std::{path::Path, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 use uast_core::Tree;
 
 /// Where the preprocessor reads files from, and who answers the compiler
@@ -8,6 +11,14 @@ pub trait Files {
     /// The bytes of the file at `path`, or `None` when there is no such
     /// file (the next directory is then tried).
     fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>>;
+
+    /// The path the host identifies a file by for `#pragma once` and for
+    /// reading it again: `path` itself unless the host names files by
+    /// another identity, such as a root-relative path for an absolute
+    /// include inside the root. By default a path is its own identity.
+    fn canonical(&self, path: &Path) -> PathBuf {
+        path.to_path_buf()
+    }
 
     /// The value of a compiler query (see [`Config::queries`]), such as the
     /// answer of the compiler being stood in for. By default none is known:

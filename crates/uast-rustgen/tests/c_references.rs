@@ -23,6 +23,7 @@ impl KindMapper for Lossless {
 // the C library's are when its headers are left out.
 const OPTIONS: uast_rustgen::COptions = uast_rustgen::COptions {
     externs_from_use: true,
+    separate_units: false,
 };
 
 fn parsed(source: &str) -> Tree {

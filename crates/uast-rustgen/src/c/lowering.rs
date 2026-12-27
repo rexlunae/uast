@@ -2,6 +2,10 @@ use super::*;
 #[allow(unused_imports)]
 use uast_core::AttributeKey;
 
+/// A parameter's optional name, type, declaration node, and how its type
+/// binds when an included header expands inside a namespace.
+type ParameterInfo = (Option<String>, CType, NodeId, TypeBinding);
+
 pub(crate) struct Lowering<'f, 'u> {
     pub(crate) file: &'f SourceFile<'f>,
     pub(crate) file_index: usize,
@@ -147,7 +151,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
 
     // ---- top level ----
 
-    pub(crate) fn top_level(&self) -> Result<Vec<NodeId>> {
+    pub(crate) fn top_level(&self) -> Result<(Vec<NodeId>, Vec<String>)> {
         let root = self.file.tree.body().context("C syntax tree has no body")?;
         let unit = if self.kind(root) == "translation_unit" {
             root
@@ -158,13 +162,19 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 .context("C syntax tree has no translation unit")?
         };
         let mut items = vec![];
-        self.flatten_guards(unit, &mut items)?;
-        Ok(items)
+        let mut guards = vec![];
+        self.flatten_guards(unit, &mut items, &mut guards)?;
+        Ok((items, guards))
     }
 
-    /// Top-level items, looking through include guards. Any other
-    /// preprocessor conditional is an error.
-    fn flatten_guards(&self, n: NodeId, out: &mut Vec<NodeId>) -> Result<()> {
+    /// Top-level items, looking through include guards and recording the
+    /// guard macros. Any other preprocessor conditional is an error.
+    fn flatten_guards(
+        &self,
+        n: NodeId,
+        out: &mut Vec<NodeId>,
+        guards: &mut Vec<String>,
+    ) -> Result<()> {
         for item in self.children(n) {
             if self.kind(item) == "preproc_ifdef" {
                 let guard = self.required(item, "name")?;
@@ -190,6 +200,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         "a preprocessor conditional other than an include guard",
                     );
                 }
+                guards.push(self.text(guard).trim().to_string());
                 for &child in &body[1..] {
                     out.push(child);
                 }
@@ -201,7 +212,11 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     pub(crate) fn declarations(&mut self) -> Result<()> {
-        let items = self.top_level()?;
+        let (items, guards) = self.top_level()?;
+        self.unit.file_paths.push(self.file.path.to_string());
+        if !guards.is_empty() {
+            self.unit.file_guards.insert(self.file_index, guards);
+        }
         self.declare_items(&items)?;
         self.unit.next_file += 1;
         Ok(())
@@ -226,9 +241,28 @@ impl<'f, 'u> Lowering<'f, 'u> {
                                 "an include of a system header other than stdint.h, stddef.h or stdbool.h",
                             );
                         }
+                    } else if self.kind(path) == "string_literal" {
+                        // A quoted include names a file that must be part of
+                        // the input; its declarations are read from that file,
+                        // and its `static` declarations reach the units that
+                        // include it.
+                        let text = self.text(path);
+                        let name = text
+                            .strip_prefix('"')
+                            .and_then(|rest| rest.strip_suffix('"'))
+                            .unwrap_or(text);
+                        let namespace = self.namespace.clone();
+                        let order = self.unit.next_declaration_order();
+                        self.unit
+                            .quoted_includes
+                            .entry(self.file_index)
+                            .or_default()
+                            .push(QuotedInclude {
+                                name: name.to_string(),
+                                namespace,
+                                order,
+                            });
                     }
-                    // A quoted include names a file that must be part of the
-                    // input; its declarations are read from that file.
                 }
                 "type_definition" => self.typedef(item)?,
                 "declaration" => self.prototype(item)?,
@@ -237,17 +271,33 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         Some(inner) => Some(std::mem::replace(&mut self.namespace, inner)),
                         None => None,
                     };
+                    let declaration_namespace = self.namespace.clone();
                     let signature = self.function_signature(item);
                     if let Some(outer) = outer {
                         self.namespace = outer;
                     }
-                    let (name, signature, is_static) = signature?;
+                    let (name, signature, is_static, absolute) = signature?;
                     if self.repeats_earlier_file(item) {
-                        // Its signature still has to agree.
-                        self.declare_signature(item, &name, signature)?;
+                        // Its signature still has to agree, and its linkage
+                        // still has to count: an identical body can be
+                        // private in one file and public in another.
+                        self.declare_signature(item, &name, &signature)?;
+                        self.unit.definitions.push(Definition {
+                            file: self.file_index,
+                            name,
+                            signature,
+                            is_static,
+                        });
                         continue;
                     }
-                    self.declare(item, &name, signature, is_static)?;
+                    self.declare(
+                        item,
+                        &name,
+                        signature,
+                        is_static,
+                        declaration_namespace,
+                        absolute,
+                    )?;
                 }
                 "comment" => {}
                 "preproc_def" | "preproc_function_def" => {
@@ -270,7 +320,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     pub(crate) fn definitions(&mut self) -> Result<()> {
-        let items = self.top_level()?;
+        let (items, _) = self.top_level()?;
         self.define_items(&items)?;
         self.unit.next_file += 1;
         Ok(())
@@ -374,8 +424,30 @@ impl<'f, 'u> Lowering<'f, 'u> {
         name: &str,
         signature: Signature,
         is_static: bool,
+        namespace: Vec<String>,
+        bindings: TypeBindings,
     ) -> Result<()> {
-        self.declare_signature(n, name, signature)?;
+        self.declare_signature(n, name, &signature)?;
+        if is_static {
+            let functions = self
+                .unit
+                .static_functions
+                .entry(self.file_index)
+                .or_default();
+            if !functions.iter().any(|function| {
+                function.name.as_str() == name
+                    && function.signature == signature
+                    && function.namespace == namespace
+                    && function.bindings == bindings
+            }) {
+                functions.push(StaticFunction {
+                    name: name.into(),
+                    signature: signature.clone(),
+                    namespace,
+                    bindings,
+                });
+            }
+        }
         if self.kind(n) == "function_definition" {
             if !self.unit.defined.insert(name.into()) {
                 return Err(self.error_at(
@@ -386,16 +458,19 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     ),
                 ));
             }
-            if !is_static {
-                self.unit.exported.insert(name.into());
-            }
+            self.unit.definitions.push(Definition {
+                file: self.file_index,
+                name: name.to_string(),
+                signature,
+                is_static,
+            });
         }
         Ok(())
     }
 
-    fn declare_signature(&mut self, n: NodeId, name: &str, signature: Signature) -> Result<()> {
+    fn declare_signature(&mut self, n: NodeId, name: &str, signature: &Signature) -> Result<()> {
         if let Some(existing) = self.unit.signatures.get(name) {
-            if *existing != signature {
+            if existing != signature {
                 return Err(self.error_at(
                     n,
                     &format!("`{name}` is declared again with a different type"),
@@ -403,7 +478,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             }
         } else {
             self.displace_constant(name);
-            self.unit.signatures.insert(name.into(), signature);
+            self.unit.signatures.insert(name.into(), signature.clone());
             self.unit
                 .declared_at
                 .insert(name.into(), (self.file_index, self.span(n)));
@@ -437,6 +512,15 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     fn typedef(&mut self, n: NodeId) -> Result<()> {
+        let fixed = self.type_absolute(n)? || self.type_is_fixed_typedef(n)?;
+        // A typedef keeps the tag scope its underlying type resolved in: an
+        // alias of another movable typedef inherits that typedef's tag scope
+        // instead of adopting this declaration's namespace, so a tag
+        // shadowing only this namespace cannot capture the alias later.
+        let namespace = match self.written_typedef(n)? {
+            Some(typedef) => typedef.namespace.clone(),
+            None => self.namespace.clone(),
+        };
         let base = self.base_type(n)?;
         for declarator in self.children(n) {
             if self.field(n, "declarator").is_none() {
@@ -456,15 +540,26 @@ impl<'f, 'u> Lowering<'f, 'u> {
             let name = name.ok_or_else(|| self.error_at(declarator, "typedef without a name"))?;
             let name = self.qualified(&name);
             self.name_anonymous(&ty, &name);
-            if let Some(existing) = self.unit.typedefs.get(&name)
-                && *existing != ty
-            {
-                return Err(self.error_at(
-                    n,
-                    &format!("typedef `{name}` is defined twice with different types"),
-                ));
+            match self.unit.typedefs.get(&name) {
+                Some(existing) if existing.ty != ty => {
+                    return Err(self.error_at(
+                        n,
+                        &format!("typedef `{name}` is defined twice with different types"),
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    self.unit.typedefs.insert(
+                        name,
+                        Typedef {
+                            ty,
+                            file: self.file_index,
+                            namespace: namespace.clone(),
+                            fixed,
+                        },
+                    );
+                }
             }
-            self.unit.typedefs.insert(name, ty);
         }
         Ok(())
     }
@@ -489,6 +584,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         }
         let is_static = is_static || self.internal;
         let base = self.base_type(n)?;
+        let ret_binding = self.type_binding(n)?;
         let declarators: Vec<_> = self
             .children(n)
             .into_iter()
@@ -510,7 +606,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 {
                     return self.unsupported(n, "an inline variable");
                 }
-                self.global(declarator, base.clone(), is_extern)?;
+                self.global(declarator, base.clone(), is_extern, is_static)?;
                 continue;
             };
             let ret = self.wrap_pointers(declarator, function, base.clone())?;
@@ -519,8 +615,25 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 return self.unsupported(name_node, "this function name");
             }
             let name = self.qualified(self.text(name_node));
-            let parameters = self.parameter_types(self.required(function, "parameters")?)?;
-            self.declare(n, &name, Signature { parameters, ret }, is_static)?;
+            let (parameters, pinned_parameters) =
+                self.parameter_types(self.required(function, "parameters")?)?;
+            let signature = Signature { parameters, ret };
+            let is_static = is_static
+                || self
+                    .unit
+                    .is_static_declaration(self.file_index, &name, &signature);
+            let namespace = self.namespace.clone();
+            self.declare(
+                n,
+                &name,
+                signature,
+                is_static,
+                namespace,
+                TypeBindings {
+                    ret: ret_binding.clone(),
+                    parameters: pinned_parameters,
+                },
+            )?;
         }
         Ok(())
     }
@@ -568,9 +681,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
         Ok(())
     }
 
-    fn function_signature(&mut self, n: NodeId) -> Result<(String, Signature, bool)> {
-        let is_static = self.storage(n)? || self.internal;
+    fn function_signature(&mut self, n: NodeId) -> Result<(String, Signature, bool, TypeBindings)> {
         let base = self.base_type(n)?;
+        let ret_binding = self.type_binding(n)?;
         let declarator = self.required(n, "declarator")?;
         let function = self.function_declarator(declarator).ok_or_else(|| {
             self.error_at(
@@ -580,25 +693,41 @@ impl<'f, 'u> Lowering<'f, 'u> {
         })?;
         let ret = self.wrap_pointers(declarator, function, base)?;
         let name = self.function_name(function)?;
-        let parameters = self.parameter_types(self.required(function, "parameters")?)?;
+        let declared_static = self.storage(n)? || self.internal;
+        let (parameters, pinned_parameters) =
+            self.parameter_types(self.required(function, "parameters")?)?;
+        let signature = Signature { parameters, ret };
+        let is_static = declared_static
+            || self
+                .unit
+                .is_static_declaration(self.file_index, &name, &signature);
         if name == "main" {
-            if !parameters.is_empty() {
+            if !signature.parameters.is_empty() {
                 return self.unsupported(n, "`main` with arguments");
             }
-            if ret != CType::INT {
+            if signature.ret != CType::INT {
                 return self.unsupported(n, "`main` that does not return int");
             }
         }
-        Ok((name, Signature { parameters, ret }, is_static))
+        Ok((
+            name,
+            signature,
+            is_static,
+            TypeBindings {
+                ret: ret_binding,
+                parameters: pinned_parameters,
+            },
+        ))
     }
 
-    fn parameter_list(&mut self, n: NodeId) -> Result<Vec<(Option<String>, CType, NodeId)>> {
+    fn parameter_list(&mut self, n: NodeId) -> Result<Vec<ParameterInfo>> {
         let mut out = vec![];
         let items = self.children(n);
         for &p in &items {
             match self.kind(p) {
                 "parameter_declaration" => {
                     self.storage(p)?;
+                    let binding = self.type_binding(p)?;
                     let base = self.base_type(p)?;
                     match self.field(p, "declarator") {
                         Some(d) => {
@@ -610,9 +739,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
                                 }
                                 ty => ty,
                             };
-                            out.push((name, ty, p));
+                            out.push((name, ty, p, binding));
                         }
-                        None => out.push((None, base, p)),
+                        None => out.push((None, base, p, binding)),
                     }
                 }
                 "variadic_parameter" => return self.unsupported(p, "a variadic function"),
@@ -628,7 +757,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         if items.is_empty() {
             return Ok(vec![]);
         }
-        for (_, ty, p) in &out {
+        for (_, ty, p, _) in &out {
             if *ty == CType::Void {
                 return self.unsupported(*p, "a void parameter");
             }
@@ -643,15 +772,86 @@ impl<'f, 'u> Lowering<'f, 'u> {
         Ok(out)
     }
 
-    fn parameter_types(&mut self, n: NodeId) -> Result<Vec<CType>> {
-        Ok(self
-            .parameter_list(n)?
-            .into_iter()
-            .map(|(_, t, _)| t)
-            .collect())
+    fn parameter_types(&mut self, n: NodeId) -> Result<(Vec<CType>, Vec<TypeBinding>)> {
+        let mut types = vec![];
+        let mut bindings = vec![];
+        for (_, ty, _, binding) in self.parameter_list(n)? {
+            types.push(ty);
+            bindings.push(binding);
+        }
+        Ok((types, bindings))
     }
 
     // ---- types ----
+
+    /// Whether a declaration's type is written with a leading `::`, naming a
+    /// global tag rather than one looked up in an including namespace. A
+    /// struct or union specifier carries the written name inside it, as in
+    /// `struct ::T`.
+    fn type_absolute(&self, n: NodeId) -> Result<bool> {
+        let ty = self.required(n, "type")?;
+        let name = match self.kind(ty) {
+            "type_identifier" | "qualified_identifier" => ty,
+            "struct_specifier" | "union_specifier" => match self.field(ty, "name") {
+                Some(name)
+                    if matches!(self.kind(name), "type_identifier" | "qualified_identifier") =>
+                {
+                    name
+                }
+                _ => return Ok(false),
+            },
+            _ => return Ok(false),
+        };
+        self.is_absolute(name)
+    }
+
+    /// The typedef a declaration's type is written through, if it names one.
+    fn written_typedef(&self, n: NodeId) -> Result<Option<&Typedef>> {
+        let ty = self.required(n, "type")?;
+        if !matches!(self.kind(ty), "type_identifier" | "qualified_identifier") {
+            return Ok(None);
+        }
+        let Some(name) = self.resolve(ty, |unit, name| {
+            unit.typedefs.contains_key(name) || unit.tags.contains_key(name)
+        })?
+        else {
+            return Ok(None);
+        };
+        Ok(self.unit.typedefs.get(&name))
+    }
+
+    /// Whether a declaration's type is written through a typedef whose
+    /// binding stays where it was declared instead of moving with the file
+    /// when an included header expands inside a namespace: a typedef the
+    /// current file did not declare, or one whose underlying type is itself
+    /// fixed. A typedef a header declares itself moves with the header, so
+    /// the record it aliases rebinds in the including namespace.
+    fn type_is_fixed_typedef(&self, n: NodeId) -> Result<bool> {
+        Ok(self
+            .written_typedef(n)?
+            .is_some_and(|typedef| typedef.file != self.file_index || typedef.fixed))
+    }
+
+    /// How a declaration's type binds when an included header expands inside
+    /// a namespace: pinned where written, or rebound from the namespace its
+    /// written name binds in — the declaration's own namespace for a tag, or
+    /// the declaration namespace of a movable typedef written there.
+    fn type_binding(&self, n: NodeId) -> Result<TypeBinding> {
+        if self.type_absolute(n)? {
+            return Ok(TypeBinding::Pinned);
+        }
+        match self.written_typedef(n)? {
+            Some(typedef) if typedef.file != self.file_index || typedef.fixed => {
+                Ok(TypeBinding::Pinned)
+            }
+            Some(typedef) => Ok(TypeBinding::Rebind {
+                namespace: typedef.namespace.clone(),
+            }),
+            None => Ok(TypeBinding::Rebind {
+                namespace: self.namespace.clone(),
+            }),
+        }
+    }
 
     /// The type named by a declaration's specifiers (`type` field and qualifiers).
     pub(crate) fn base_type(&mut self, n: NodeId) -> Result<CType> {
@@ -713,7 +913,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     unit.typedefs.contains_key(name) || unit.tags.contains_key(name)
                 })? {
                     Some(name) => Ok(match self.unit.typedefs.get(&name) {
-                        Some(t) => t.clone(),
+                        Some(t) => t.ty.clone(),
                         None => CType::Record(self.unit.tags[&name]),
                     }),
                     None => self.unsupported(
@@ -812,7 +1012,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     fn function_once(&mut self, n: NodeId) -> Result<Function> {
-        let (name, signature, _) = self.function_signature(n)?;
+        let (name, signature, _, _) = self.function_signature(n)?;
         if let CType::Record(_) = signature.ret
             && self.unit.layout(&signature.ret).is_none()
         {
@@ -832,7 +1032,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         self.function_name = name.clone();
         let mut parameters = vec![];
         let mut body = vec![];
-        for (param_name, ty, p) in list {
+        for (param_name, ty, p, _) in list {
             let param_name =
                 param_name.ok_or_else(|| self.error_at(p, "parameter without a name"))?;
             let storage = self.storage_for(p, &param_name, &mut body);

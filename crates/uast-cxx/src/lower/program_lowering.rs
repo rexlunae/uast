@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use uast_core::Span;
-use uast_semantic::{Program, Signedness, ValueType};
+use uast_semantic::{CallingConvention, Program, Signedness, ValueType};
 
 use super::initial::Initial;
 use super::{Body, FunctionKey, LowerError, Lowered, Pending, PendingKind};
@@ -41,6 +41,10 @@ pub(crate) struct ProgramLowering<'s> {
     pub(crate) program: Program,
     /// Each function's name, by what it is lowered from.
     functions: HashMap<FunctionKey, String>,
+    /// The name a call uses for a function this unit declares and no unit
+    /// linked with it defines, by its unit and declaration: the program
+    /// declares it as the system's.
+    pub(crate) unresolved_declarations: HashMap<(usize, EntityId), String>,
     /// Functions named and not yet lowered.
     queue: Vec<Pending>,
     /// The program's arrays, by element and length: among them the array
@@ -183,6 +187,7 @@ impl<'s> ProgramLowering<'s> {
             linked_globals: HashMap::new(),
             program: Program::default(),
             functions: HashMap::new(),
+            unresolved_declarations: HashMap::new(),
             queue: vec![],
             arrays: HashMap::new(),
             globals: HashMap::new(),
@@ -575,11 +580,35 @@ impl<'s> ProgramLowering<'s> {
         // again when making them reached more functions or classes.
         loop {
             while let Some(pending) = self.queue.pop() {
-                let function = self.in_unit(pending.unit, |p| {
+                let (function, linkage_key, c_abi) = self.in_unit(pending.unit, |p| {
                     let function = Body::function(p, &pending)?;
                     p.describe(&pending, &function);
-                    Ok(function)
+                    let (linkage_key, c_abi) = if pending.kind == PendingKind::Function {
+                        (
+                            p.function_linkage(pending.definition),
+                            p.c_abi(pending.definition),
+                        )
+                    } else {
+                        (None, false)
+                    };
+                    Ok((function, linkage_key, c_abi))
                 })?;
+                let meta = self
+                    .program
+                    .function_meta
+                    .entry(function.name.clone())
+                    .or_default();
+                if let Some(linkage_key) = linkage_key {
+                    meta.linkage_key = Some(linkage_key);
+                    // A function with external linkage keeps its symbol
+                    // across translation units, as C's does.
+                    meta.linkage = uast_semantic::Linkage::External;
+                }
+                meta.calling_convention = if c_abi {
+                    CallingConvention::C
+                } else {
+                    CallingConvention::Cxx
+                };
                 self.program.functions.push(function);
             }
             let known = (self.tags.len(), self.dispatchers.len());

@@ -126,7 +126,7 @@ fn an_error_is_located_by_visiting_its_file_again() {
 fn an_error_in_a_middle_file_is_located_by_an_ordered_pass() {
     let files = [
         ("a.c", "int f(void) { return 1; }\n"),
-        ("u.c", "int g(int);\nint h(void) { return g(1); }\n"),
+        ("u.c", "int h(void) { return g(1); }\n"),
         ("z.c", "int z(void) { return 2; }\n"),
     ];
     let mut set = OnDemand {
@@ -137,7 +137,7 @@ fn an_error_in_a_middle_file_is_located_by_an_ordered_pass() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("u.c:2:22: calls `g`, which the input declares but does not define"),
+        error.contains("u.c:1:22: calls `g`, which is not declared in the input"),
         "{error}"
     );
 }

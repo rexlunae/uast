@@ -22,6 +22,7 @@ path = "src/lib.rs"
 members = [
     ".",
     "crates/uast-asm",
+    "crates/uast-mozilla",
     "crates/uast-deps",
     "crates/uast-build",
     "crates/uast-translate",
@@ -128,6 +129,8 @@ toml = "0.9"
 language-tags = "0.3.2"
 miniz_oxide = "0.8"
 uast-asm = { path = "crates/uast-asm", version = "0.1.5" }
+uast-mozilla = { path = "crates/uast-mozilla", version = "0.1.5" }
+tempfile = "3"
 uast-chumsky = { path = "crates/uast-chumsky", version = "0.1.5" }
 uast-cfb = { path = "crates/uast-cfb", version = "0.1.5" }
 uast-geo = { path = "crates/uast-geo", version = "0.1.5" }
