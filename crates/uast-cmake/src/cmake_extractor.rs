@@ -240,28 +240,6 @@ impl CmakeExtractor {
                     }
                     output.extend(&chars[start..index]);
                 }
-                '(' => {
-                    let start = index;
-                    let mut depth = 0usize;
-                    while index < chars.len() {
-                        let fragment = chars[index];
-                        index += 1;
-                        match fragment {
-                            '(' => depth += 1,
-                            ')' => {
-                                depth = depth.saturating_sub(1);
-                                if depth == 0 {
-                                    break;
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    if depth != 0 {
-                        return Err(BuildError::new("CMakeLists.txt: unterminated $( fragment"));
-                    }
-                    output.extend(&chars[start..index]);
-                }
                 '{' => {
                     let (name, next) = matching_braced(&chars, index + 2)?;
                     index = next;

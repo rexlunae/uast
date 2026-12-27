@@ -282,6 +282,32 @@ target_compile_definitions(core PRIVATE $(NAME))
 }
 
 #[test]
+fn quoted_dollar_parenthesis_keeps_literal_text_and_expands_variables() {
+    let root = temp_dir("quoted-dollar-parenthesis");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+set(NAME core_name)
+add_library(core STATIC core.c)
+target_compile_definitions(core PRIVATE "$(unclosed" "$(open ${NAME} close)")
+"#,
+    );
+    write(&root, "core.c", "");
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("CMakeLists with quoted $( fragments loads");
+    let core = &graph.targets["//:core"];
+    assert_eq!(core.defines, ["$(unclosed", "$(open core_name close)"]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn namespaced_alias_keeps_its_targets_dependencies_and_includes() {
     let root = temp_dir("namespaced-alias");
     let _ = std::fs::remove_dir_all(&root);
