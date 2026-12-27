@@ -571,6 +571,62 @@ fn a_nested_typedef_prototype_binds_from_the_typedefs_namespace() {
     assert!(lib.contains("pub fn detail__outer__inner__answer"), "{lib}");
 }
 
+/// A chained typedef across namespaces retains the tag its first alias
+/// resolved: a tag shadowing only the last alias's namespace cannot make the
+/// static prototype match the wrong overload and hide the public one, and the
+/// definition matching the static prototype keeps internal linkage.
+#[test]
+fn chained_typedefs_across_namespaces_keep_the_tag_scope() {
+    const BASE: &str = "struct T { int x; };\n";
+    const IMPL: &str = "namespace outer {\ntypedef T Alias;\nnamespace inner {\ntypedef Alias Second;\nstatic int answer(Second*);\n}\n}\n";
+    let prefix = "#include \"base.h\"\nnamespace detail {\nnamespace outer {\nstruct T { int y; };\nnamespace inner {\nstruct T { int z; };\n}\n}\n#include \"impl.h\"\n";
+    // The definition takes the inner shadow tag, a different overload from
+    // the static prototype (which binds the outer tag): it stays public.
+    let public = format!(
+        "{prefix}namespace outer {{ namespace inner {{\nint answer(T* p) {{ return p->z; }}\n}} }}\n}}\n"
+    );
+    let files = compile(
+        &[
+            ("base.h", BASE),
+            ("impl.h", IMPL),
+            ("lib.cc", public.as_str()),
+        ],
+        "chained-typedef-public-overload",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__outer__inner__answer"), "{lib}");
+
+    // The definition takes the outer tag the static prototype binds: it
+    // keeps internal linkage, matching the C++ compiler.
+    let private = format!(
+        "{prefix}namespace outer {{ namespace inner {{\nint answer(outer::T* p) {{ return p->y; }}\n}} }}\n}}\n"
+    );
+    let files = compile(
+        &[
+            ("base.h", BASE),
+            ("impl.h", IMPL),
+            ("lib.cc", private.as_str()),
+        ],
+        "chained-typedef-static-overload",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(
+        !lib.contains("pub fn detail__outer__inner__answer"),
+        "{lib}"
+    );
+    assert!(lib.contains("fn detail__outer__inner__answer"), "{lib}");
+}
+
 /// An anonymous struct typedef's emitted name is not a C++ tag: an enclosing
 /// namespace tag with the same spelling cannot capture the static prototype
 /// and hide the unrelated overload taking that tag.

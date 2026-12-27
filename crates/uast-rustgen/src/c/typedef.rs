@@ -8,9 +8,11 @@ use super::*;
 pub(crate) struct Typedef {
     pub(crate) ty: CType,
     pub(crate) file: usize,
-    /// The C++ namespaces the typedef was declared in, so a `static`
-    /// prototype written through it binds its underlying tag name from the
-    /// typedef's declaration scope.
+    /// The C++ namespaces the typedef's underlying tag name is looked up
+    /// from: its own declaration scope, or the scope of the typedef it
+    /// aliases when typedefs are chained across namespaces, so a `static`
+    /// prototype written through it binds its underlying tag from where the
+    /// tag was resolved.
     pub(crate) namespace: Vec<String>,
     pub(crate) fixed: bool,
 }

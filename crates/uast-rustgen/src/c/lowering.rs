@@ -513,6 +513,14 @@ impl<'f, 'u> Lowering<'f, 'u> {
 
     fn typedef(&mut self, n: NodeId) -> Result<()> {
         let fixed = self.type_absolute(n)? || self.type_is_fixed_typedef(n)?;
+        // A typedef keeps the tag scope its underlying type resolved in: an
+        // alias of another movable typedef inherits that typedef's tag scope
+        // instead of adopting this declaration's namespace, so a tag
+        // shadowing only this namespace cannot capture the alias later.
+        let namespace = match self.written_typedef(n)? {
+            Some(typedef) => typedef.namespace.clone(),
+            None => self.namespace.clone(),
+        };
         let base = self.base_type(n)?;
         for declarator in self.children(n) {
             if self.field(n, "declarator").is_none() {
@@ -546,7 +554,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         Typedef {
                             ty,
                             file: self.file_index,
-                            namespace: self.namespace.clone(),
+                            namespace: namespace.clone(),
                             fixed,
                         },
                     );
