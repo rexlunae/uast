@@ -840,6 +840,7 @@ mod tests {
                 entry: None,
                 simd: SimdBackend::default(),
                 positions: None,
+                externals: None,
             },
             package,
         )

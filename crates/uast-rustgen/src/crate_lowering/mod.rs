@@ -19,6 +19,7 @@ use uast_semantic::{
 
 mod addressed;
 mod aggregates;
+mod external_crates;
 mod generators;
 mod interfaces;
 mod lowerer;
@@ -30,6 +31,7 @@ mod references;
 mod shape;
 mod vectors;
 
+pub use external_crates::ExternalCrates;
 use lowerer::{Lowerer, if_expr};
 pub use positions::Positions;
 pub use shape::Shape;
@@ -783,6 +785,7 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         generator_defer_fields: vec![],
         addressed: addressed::addressed(program),
         positions: shape.positions,
+        externals: shape.externals,
         members: program
             .members
             .iter()
@@ -814,6 +817,12 @@ pub fn lower(program: &Program, shape: &Shape<'_>, package: &str) -> Result<Crat
         let mut members: HashMap<usize, Vec<S>> = HashMap::new();
         let mut outside = vec![];
         for f in &program.functions {
+            if lowerer
+                .externals
+                .is_some_and(|externals| externals.functions.contains_key(&f.name))
+            {
+                continue;
+            }
             let member = lowerer.members.get(f.name.as_str()).copied();
             let name = lowerer
                 .names

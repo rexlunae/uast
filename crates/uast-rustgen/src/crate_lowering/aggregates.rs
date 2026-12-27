@@ -909,6 +909,12 @@ impl Lowerer<'_> {
     ) -> Result<Vec<(Option<usize>, S)>> {
         let mut items = vec![];
         for (index, definition) in self.program.types.iter().enumerate() {
+            if self
+                .externals
+                .is_some_and(|externals| externals.types.contains_key(&TypeId(index as u32)))
+            {
+                continue;
+            }
             let module = self.type_module(TypeId(index as u32));
             if let Some(item) = self.object_item(index)? {
                 items.push((module, item));
@@ -1085,6 +1091,12 @@ impl Lowerer<'_> {
     pub(crate) fn global_items(&self) -> Result<Vec<(Option<usize>, S)>> {
         let mut items = vec![];
         for g in &self.program.globals {
+            if self
+                .externals
+                .is_some_and(|externals| externals.globals.contains_key(&g.name))
+            {
+                continue;
+            }
             let (rust, _) = &self.names.globals[&g.name];
             let module = self.global_module(&g.name);
             let visibility = self.global_visibility(&g.name)?;

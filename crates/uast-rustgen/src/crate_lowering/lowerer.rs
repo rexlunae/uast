@@ -111,6 +111,9 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) owners: uast_semantic::Owners,
     /// The records that have members.
     pub(crate) with_members: HashSet<uast_semantic::TypeId>,
+    /// Items of other crates in a multi-crate workspace, reached by crate
+    /// identifier.
+    pub(crate) externals: Option<&'a super::ExternalCrates>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -310,6 +313,19 @@ impl<'a> Lowerer<'a> {
     /// The path that names `function`: its own item when this program
     /// defines it, else the system's.
     pub(crate) fn callee(&self, function: &str) -> Result<S> {
+        if let Some(externals) = self.externals
+            && let Some(alias) = externals.functions.get(function)
+        {
+            let rust = self.names.identifier(function)?;
+            let mut path: Vec<&str> = vec![alias.as_str()];
+            if let Some(module) = self.function_module(function)
+                && let Some(segments) = self.module_paths.get(module)
+            {
+                path.extend(segments.iter().map(String::as_str));
+            }
+            path.push(rust.as_str());
+            return Ok(scoped(&path));
+        }
         if let Some(path) = self.member_path(function)? {
             return Ok(path);
         }
@@ -337,7 +353,11 @@ impl<'a> Lowerer<'a> {
     /// the system's. Calls through addresses go through `extern "C"`,
     /// which a variadic function cannot be called as.
     fn addressed(&self, function: &str) -> Result<S> {
-        if self.signatures.contains_key(function) {
+        if self.signatures.contains_key(function)
+            || self
+                .externals
+                .is_some_and(|externals| externals.functions.contains_key(function))
+        {
             return self.callee(function);
         }
         let Some(declaration) = self.declared.get(function) else {
@@ -1505,7 +1525,11 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 };
-                let c = if self.unsafe_functions.contains(function) {
+                let c = if self.unsafe_functions.contains(function)
+                    || self
+                        .externals
+                        .is_some_and(|externals| externals.functions.contains_key(function))
+                {
                     unsafe_block(c)
                 } else {
                     c
@@ -2127,6 +2151,7 @@ impl<'a> Lowerer<'a> {
                         generator_defer_fields: vec![],
                         addressed: self.addressed.clone(),
                         positions: self.positions,
+                        externals: self.externals,
                         members: self.members.clone(),
                         receivers: self.receivers.clone(),
                         by_path: self.by_path.clone(),

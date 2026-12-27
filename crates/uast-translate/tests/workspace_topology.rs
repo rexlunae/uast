@@ -1,0 +1,595 @@
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+use std::time::Duration;
+use uast_build::{
+    BuildError, BuildGraph, BuildLoader, BuildSelection, BuildSystem, Platform, PlatformNames,
+    Target, TargetKind,
+};
+use uast_core::{ByteOrder, ProgressMark, ProgressPhase, ProgressSink, Span, TaskGuard};
+use uast_semantic::{
+    BinaryOp, Declaration, DeclarationKind, Expression, ExpressionKind, Function, Literal,
+    Parameter, Place, Program, Signedness, Statement, TypeDefinition, TypeId, ValueType,
+};
+use uast_translate::{
+    BuildLoaderRegistry, Frontend, FrontendError, FrontendInput, FrontendRegistry, LanguageId,
+    LoweredUnit, TranslateRequest, WorkspacePlan, translate,
+};
+
+const I32: ValueType = ValueType::Fixed {
+    bits: 32,
+    signedness: Signedness::Signed,
+};
+const I64: ValueType = ValueType::Fixed {
+    bits: 64,
+    signedness: Signedness::Signed,
+};
+const U8: ValueType = ValueType::Fixed {
+    bits: 8,
+    signedness: Signedness::Unsigned,
+};
+const POINTER: ValueType = ValueType::Pointer;
+
+fn temp_dir(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "uast-translate-workspace-{name}-{}",
+        std::process::id()
+    ))
+}
+
+fn write(root: &Path, relative: &str, contents: &str) {
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, contents).unwrap();
+}
+
+fn expression(kind: ExpressionKind) -> Expression {
+    Expression::new(kind, Span::EMPTY)
+}
+
+fn name(value: &str) -> Expression {
+    expression(ExpressionKind::Name(value.into()))
+}
+
+fn int(value: i64, bits: u16) -> Expression {
+    expression(ExpressionKind::Literal(Literal::Fixed {
+        value: value.to_string(),
+        bits,
+        signedness: Signedness::Signed,
+    }))
+}
+
+fn binary(op: BinaryOp, left: Expression, right: Expression) -> Expression {
+    expression(ExpressionKind::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+
+fn call(function: &str, arguments: Vec<Expression>) -> Expression {
+    expression(ExpressionKind::Call {
+        function: function.into(),
+        arguments,
+    })
+}
+
+fn load(value_type: ValueType, address: Expression) -> Expression {
+    expression(ExpressionKind::Load {
+        value_type,
+        address: Box::new(address),
+        order: match value_type {
+            ValueType::Fixed { bits: 8, .. } => None,
+            _ => Some(ByteOrder::Little),
+        },
+    })
+}
+
+fn address(root: &str) -> Expression {
+    expression(ExpressionKind::Address(Place {
+        root: root.into(),
+        path: vec![],
+    }))
+}
+
+fn convert(to: ValueType, value: Expression) -> Expression {
+    expression(ExpressionKind::Convert {
+        to,
+        value: Box::new(value),
+    })
+}
+
+fn bind(bound: &str, value_type: ValueType, value: Expression) -> Statement {
+    Statement::Let {
+        name: bound.into(),
+        value_type: Some(value_type),
+        value,
+        span: Span::EMPTY,
+    }
+}
+
+fn assign(bound: &str, value: Expression) -> Statement {
+    Statement::Assign {
+        name: bound.into(),
+        value,
+        span: Span::EMPTY,
+    }
+}
+
+fn ret(value: Expression) -> Statement {
+    Statement::Return { value }
+}
+
+fn function(
+    function_name: &str,
+    parameters: &[(&str, ValueType)],
+    return_type: ValueType,
+    body: Vec<Statement>,
+) -> Function {
+    Function {
+        name: function_name.into(),
+        parameters: parameters
+            .iter()
+            .map(|(param, ty)| Parameter::new(*param, *ty, Span::EMPTY))
+            .collect(),
+        return_type,
+        body,
+        span: Span::EMPTY,
+    }
+}
+
+fn target(kind: TargetKind, sources: &[&str], deps: &[&str]) -> Target {
+    let mut target = Target::new(kind, "//build/toolchain:host");
+    target.sources = sources.iter().map(|source| (*source).to_string()).collect();
+    target.deps = deps.iter().map(|dep| (*dep).to_string()).collect();
+    target
+}
+
+fn build_graph(
+    targets: Vec<(&str, TargetKind, &[&str], &[&str])>,
+    defaults: &[&str],
+) -> BuildGraph {
+    let mut map = BTreeMap::new();
+    for (label, kind, sources, deps) in targets {
+        map.insert(label.to_string(), target(kind, sources, deps));
+    }
+    BuildGraph {
+        system: BuildSystem::Other("synthetic".into()),
+        build_dir: String::new(),
+        targets: map,
+        default_targets: defaults.iter().map(|label| (*label).to_string()).collect(),
+        toolchains: BTreeMap::new(),
+        platforms: PlatformNames::default(),
+        configured: Some(Platform {
+            os: "linux".into(),
+            cpu: "x86_64".into(),
+        }),
+        unknown: Vec::new(),
+    }
+}
+
+struct GraphLoader {
+    graph: BuildGraph,
+}
+
+impl BuildLoader for GraphLoader {
+    fn system(&self) -> BuildSystem {
+        BuildSystem::Other("synthetic".into())
+    }
+
+    fn detect_root(&self, root: &Path) -> bool {
+        root.join("synthetic.build").is_file()
+    }
+
+    fn load(
+        &self,
+        _root: &Path,
+        _selection: &BuildSelection,
+        _sink: &dyn ProgressSink,
+    ) -> Result<BuildGraph, BuildError> {
+        Ok(self.graph.clone())
+    }
+}
+
+#[derive(Default)]
+struct Capture {
+    events: Mutex<Vec<String>>,
+}
+
+impl ProgressSink for Capture {
+    fn phase_start(&self, phase: ProgressPhase, detail: &str) {
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("phase {phase:?}: {detail}"));
+    }
+
+    fn task_start(&self, phase: ProgressPhase, label: &str) -> TaskGuard<'_> {
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("task {phase:?}: {label}"));
+        TaskGuard::new(self, phase, label)
+    }
+
+    fn task_end(&self, phase: ProgressPhase, label: &str) {
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("end {phase:?}: {label}"));
+    }
+
+    fn ready(&self, count: u64) {
+        self.events.lock().unwrap().push(format!("ready {count}"));
+    }
+
+    fn outcome(&self, mark: ProgressMark, label: &str, elapsed: Option<Duration>, detail: &str) {
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("outcome {mark:?} {label} {elapsed:?} {detail}"));
+    }
+
+    fn warn(&self, message: &str) {
+        self.events.lock().unwrap().push(format!("warn {message}"));
+    }
+}
+
+/// Lowers a synthetic source whose trimmed contents are a function name
+/// returning `1`.
+struct NamedFunctionFrontend;
+
+impl Frontend for NamedFunctionFrontend {
+    fn language(&self) -> LanguageId {
+        LanguageId::Other("synthetic".into())
+    }
+
+    fn handles_file(
+        &self,
+        path: &Path,
+        _context: &uast_translate::FileContext<'_>,
+    ) -> Option<uast_translate::FileRole> {
+        (path.extension().and_then(|extension| extension.to_str()) == Some("syn"))
+            .then_some(uast_translate::FileRole::CompiledUnit)
+    }
+
+    fn lower(
+        &self,
+        input: &FrontendInput<'_>,
+        _sink: &dyn ProgressSink,
+    ) -> Result<LoweredUnit, FrontendError> {
+        let function_name = input.source.trim().to_string();
+        if function_name.is_empty() {
+            return Err(FrontendError::new("empty synthetic source"));
+        }
+        let program = Program {
+            functions: vec![function(&function_name, &[], I32, vec![ret(int(1, 32))])],
+            ..Program::default()
+        };
+        Ok(LoweredUnit::new(self.language(), input.path, program))
+    }
+}
+
+fn sum_body() -> Vec<Statement> {
+    let loop_body = vec![
+        bind(
+            "byte",
+            U8,
+            load(U8, binary(BinaryOp::Add, name("p"), name("i"))),
+        ),
+        assign(
+            "total",
+            binary(BinaryOp::Add, name("total"), convert(I32, name("byte"))),
+        ),
+        assign("i", binary(BinaryOp::Add, name("i"), int(1, 64))),
+    ];
+    let mut body = vec![bind("i", I64, int(0, 64)), bind("total", I32, int(0, 32))];
+    body.push(Statement::While {
+        condition: binary(BinaryOp::Less, name("i"), name("n")),
+        body: loop_body,
+        label: None,
+    });
+    body.push(ret(name("total")));
+    body
+}
+
+fn declaration(function_name: &str) -> Declaration {
+    Declaration {
+        name: function_name.into(),
+        parameters: vec![
+            Parameter::new("p", POINTER, Span::EMPTY),
+            Parameter::new("n", I64, Span::EMPTY),
+        ],
+        return_type: I32,
+        span: Span::EMPTY,
+        kind: DeclarationKind::Function,
+    }
+}
+
+fn library_program(marker: &str) -> Result<LoweredUnit, FrontendError> {
+    match marker {
+        "a_lib" => {
+            let mut program = Program {
+                functions: vec![
+                    function("a_sum", &[("p", POINTER), ("n", I64)], I32, sum_body()),
+                    function("a_public", &[("p", POINTER), ("n", I64)], I32, sum_body()),
+                ],
+                ..Program::default()
+            };
+            program
+                .claims
+                .targets
+                .insert("a_sum".into(), vec![Some(U8), None]);
+            program
+                .claims
+                .targets
+                .insert("a_public".into(), vec![Some(U8), None]);
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["a_public".to_string()])))
+        }
+        "b_lib" => {
+            let array = ValueType::Aggregate(TypeId(0));
+            let use_body = vec![
+                bind("buf", array, expression(ExpressionKind::Zero(array))),
+                bind("pbuf", POINTER, address("buf")),
+                ret(call("a_sum", vec![name("pbuf"), int(4, 64)])),
+            ];
+            let public_body = vec![ret(call("a_public", vec![name("p"), name("n")]))];
+            let program = Program {
+                types: vec![TypeDefinition::Array {
+                    element: U8,
+                    length: 4,
+                }],
+                functions: vec![
+                    function("b_use", &[], I32, use_body),
+                    function("b_public", &[("p", POINTER), ("n", I64)], I32, public_body),
+                ],
+                declarations: vec![declaration("a_sum"), declaration("a_public")],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["b_public".to_string()])))
+        }
+        _ => Err(FrontendError::new("unknown library source")),
+    }
+}
+
+/// Lowers the two `a_lib`/`b_lib` synthetic library sources.
+struct LibraryFrontend;
+
+impl Frontend for LibraryFrontend {
+    fn language(&self) -> LanguageId {
+        LanguageId::Other("synthetic".into())
+    }
+
+    fn handles_file(
+        &self,
+        path: &Path,
+        _context: &uast_translate::FileContext<'_>,
+    ) -> Option<uast_translate::FileRole> {
+        (path.extension().and_then(|extension| extension.to_str()) == Some("syn"))
+            .then_some(uast_translate::FileRole::CompiledUnit)
+    }
+
+    fn lower(
+        &self,
+        input: &FrontendInput<'_>,
+        _sink: &dyn ProgressSink,
+    ) -> Result<LoweredUnit, FrontendError> {
+        let mut unit = library_program(input.source.trim())?;
+        unit.path = input.path.to_path_buf();
+        Ok(unit)
+    }
+}
+
+fn run_cargo_check(output: &Path, name: &str, workspace: bool) {
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("workspace-topology-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let mut command = Command::new(env!("CARGO"));
+    command.args(["check", "--quiet", "--offline"]);
+    if workspace {
+        command.arg("--workspace");
+    }
+    command
+        .arg("--manifest-path")
+        .arg(output.join("Cargo.toml"));
+    command.env("CARGO_TARGET_DIR", &scratch);
+    let result = command.output().expect("run cargo check");
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert!(
+        result.status.success(),
+        "cargo check failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn cyclic_source_sets_condense_into_single_acyclic_crate() {
+    let root = temp_dir("cyclic-root");
+    let output = temp_dir("cyclic-out");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+    std::fs::create_dir_all(&root).unwrap();
+    write(&root, "synthetic.build", "");
+    write(&root, "a.syn", "a_fn");
+    write(&root, "b.syn", "b_fn");
+
+    let graph = build_graph(
+        vec![
+            ("//:A", TargetKind::SourceSet, &["a.syn"], &["//:B"]),
+            ("//:B", TargetKind::SourceSet, &["b.syn"], &["//:A"]),
+        ],
+        &["//:A"],
+    );
+    let plan = WorkspacePlan::from_build_graph(&graph);
+    assert_eq!(plan.crates.len(), 1, "{plan:?}");
+    assert!(plan.crates[0].targets.iter().any(|label| label == "//:A"));
+    assert!(plan.crates[0].targets.iter().any(|label| label == "//:B"));
+    assert!(
+        plan.crates[0].dependencies.is_empty(),
+        "{:?}",
+        plan.crates[0].dependencies
+    );
+
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(NamedFunctionFrontend));
+    let mut loaders = BuildLoaderRegistry::empty();
+    loaders.register(Box::new(GraphLoader {
+        graph: graph.clone(),
+    }));
+    let request = TranslateRequest::new(&root, &output, "cyclic");
+    let capture = Capture::default();
+    let outcome =
+        translate(&request, &frontends, &loaders, &capture).expect("cyclic source sets translate");
+
+    let manifest = outcome
+        .contents("Cargo.toml")
+        .expect("root Cargo.toml emitted");
+    assert!(
+        !manifest.contains("[workspace]"),
+        "one condensed crate emits no workspace: {manifest}"
+    );
+    let parsed: toml::Value = toml::from_str(manifest).expect("Cargo.toml is TOML");
+    let dependencies = parsed
+        .get("dependencies")
+        .and_then(toml::Value::as_table)
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        dependencies.is_empty(),
+        "the condensed crate has no crate dependency cycle: {dependencies:?}"
+    );
+    let lib = outcome.contents("src/lib.rs").expect("src/lib.rs emitted");
+    assert!(lib.contains("fn a_fn"), "{lib}");
+    assert!(lib.contains("fn b_fn"), "{lib}");
+    assert_eq!(outcome.emitted.len(), 2);
+
+    run_cargo_check(&output, "cyclic", false);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn whole_workspace_infer_references_narrows_internal_calls_while_freezing_public_exports() {
+    let root = temp_dir("workspace-root");
+    let output = temp_dir("workspace-out");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+    std::fs::create_dir_all(&root).unwrap();
+    write(&root, "synthetic.build", "");
+    write(&root, "a.syn", "a_lib");
+    write(&root, "b.syn", "b_lib");
+
+    let graph = build_graph(
+        vec![
+            ("//:a_lib", TargetKind::StaticLibrary, &["a.syn"], &[]),
+            (
+                "//:b_lib",
+                TargetKind::StaticLibrary,
+                &["b.syn"],
+                &["//:a_lib"],
+            ),
+        ],
+        &["//:b_lib"],
+    );
+    let mut frontends = FrontendRegistry::empty();
+    frontends.register(Box::new(LibraryFrontend));
+    let mut loaders = BuildLoaderRegistry::empty();
+    loaders.register(Box::new(GraphLoader {
+        graph: graph.clone(),
+    }));
+    let request = TranslateRequest::new(&root, &output, "workspace");
+    let capture = Capture::default();
+    let outcome =
+        translate(&request, &frontends, &loaders, &capture).expect("the workspace translates");
+
+    let manifest: toml::Value = toml::from_str(
+        outcome
+            .contents("Cargo.toml")
+            .expect("workspace Cargo.toml emitted"),
+    )
+    .expect("workspace Cargo.toml is TOML");
+    let members: Vec<&str> = manifest["workspace"]["members"]
+        .as_array()
+        .expect("workspace members")
+        .iter()
+        .filter_map(toml::Value::as_str)
+        .collect();
+    assert!(members.contains(&"a_lib"), "{members:?}");
+    assert!(members.contains(&"b_lib"), "{members:?}");
+
+    let a_manifest: toml::Value = toml::from_str(
+        outcome
+            .contents("a_lib/Cargo.toml")
+            .expect("a_lib Cargo.toml emitted"),
+    )
+    .expect("a_lib Cargo.toml is TOML");
+    assert!(
+        a_manifest
+            .get("dependencies")
+            .and_then(|deps| deps.get("b_lib"))
+            .is_none(),
+        "a_lib must not depend on b_lib: {a_manifest}"
+    );
+    let b_manifest: toml::Value = toml::from_str(
+        outcome
+            .contents("b_lib/Cargo.toml")
+            .expect("b_lib Cargo.toml emitted"),
+    )
+    .expect("b_lib Cargo.toml is TOML");
+    assert_eq!(
+        b_manifest["dependencies"]["a_lib"]["path"].as_str(),
+        Some("../a_lib"),
+        "{b_manifest}"
+    );
+
+    let a_lib = outcome
+        .contents("a_lib/src/lib.rs")
+        .expect("a_lib/src/lib.rs emitted");
+    assert!(
+        a_lib.contains("fn a_sum ( mut p : & [ u8 ] ) -> i32"),
+        "the internal call narrowed to a slice with no count:\n{a_lib}"
+    );
+    assert!(
+        !a_lib.contains("fn a_sum ( mut p : & [ u8 ] , mut n"),
+        "the count parameter is removed from the internal function:\n{a_lib}"
+    );
+    assert!(
+        a_lib.contains("fn a_public ( mut p : * mut u8 , mut n : i64 ) -> i32"),
+        "the public exported ABI keeps its pointer and count:\n{a_lib}"
+    );
+    assert!(
+        !a_lib.contains("fn a_public ( mut p : & [ u8 ]"),
+        "the public exported ABI is not narrowed:\n{a_lib}"
+    );
+
+    let b_lib = outcome
+        .contents("b_lib/src/lib.rs")
+        .expect("b_lib/src/lib.rs emitted");
+    assert!(
+        b_lib.contains("a_lib :: a_sum ( & buf [ .. ] )"),
+        "the internal cross-crate call narrows to a slice argument with no count:\n{b_lib}"
+    );
+    assert!(
+        b_lib.contains("a_lib :: a_public ( p , n )"),
+        "the public cross-crate call keeps its pointer and count:\n{b_lib}"
+    );
+
+    run_cargo_check(&output, "workspace", true);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}

@@ -1,13 +1,14 @@
+use crate::unit_ownership::UnitOwnership;
 use crate::{
     BuildLoaderRegistry, CopyEntry, Disposition, EmittedFile, FileContext, FileCoverage, FileRole,
-    FrontendInput, FrontendRegistry, LoweredUnit, TranslateError, TranslateRequest,
-    TranslationOutcome,
+    FrontendInput, FrontendRegistry, LoweredUnit, ProgramLinker, TranslateError, TranslateRequest,
+    TranslationOutcome, WorkspacePlan,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use uast_build::{BuildGraph, BuildSelection, Target, discover};
 use uast_core::{ProgressMark, ProgressPhase, ProgressSink};
-use uast_rustgen::{compile_program, render_crate};
+use uast_rustgen::render_crate;
 use uast_semantic::{
     Argument, CallingConvention, Declaration, Expression, ExpressionKind, Function,
     FunctionEffects, Linkage, Parameter, Place, Program, Projection, Statement, TargetLayout,
@@ -138,43 +139,80 @@ pub fn translate(
         return Ok(outcome);
     }
 
-    sink.phase_start(ProgressPhase::Merge, "combine lowered units");
-    let (program, exported, entry) = match merge_units(&units) {
-        Ok(merged) => merged,
+    let mut plan = match graph.as_ref() {
+        Some(graph) => {
+            let selected = selected_labels(graph, &request.selection)?;
+            WorkspacePlan::from_build_graph_selected(graph, &selected)
+        }
+        None => WorkspacePlan::single(package.clone()),
+    };
+    let unit_paths: Vec<PathBuf> = units.iter().map(|unit| unit.path.clone()).collect();
+    plan.retain_crates_with_sources(&unit_paths);
+    if plan.crates.len() == 1 {
+        plan.set_single_crate_name(package.clone());
+        plan.crates[0].dependencies.clear();
+    }
+    sink.phase_start(ProgressPhase::Merge, "link lowered units");
+    let linked = match ProgramLinker::new(plan).link(&units) {
+        Ok(linked) => linked,
         Err(error) => {
             let message = error.to_string();
-            sink.outcome(ProgressMark::Failed, "merge", None, &message);
+            sink.outcome(ProgressMark::Failed, "link", None, &message);
             return Err(error);
         }
     };
-    sink.phase_start(
-        ProgressPhase::Generate,
-        &format!("emit Cargo crate {package}"),
-    );
+    let multi = linked.crates.len() > 1;
+    let generate = if multi {
+        format!("emit Cargo workspace {package}")
+    } else {
+        format!("emit Cargo crate {package}")
+    };
+    sink.phase_start(ProgressPhase::Generate, &generate);
     let task = sink.task_start(ProgressPhase::Generate, &package);
 
-    let tree = match compile_program(&program, &exported, entry.as_deref(), &package) {
-        Ok(tree) => tree,
-        Err(error) => {
-            let message = format!("{package}: {error}");
-            sink.outcome(ProgressMark::Failed, &package, None, &message);
-            task.finish();
-            return Err(TranslateError::new(message));
+    let mut emitted: Vec<EmittedFile> = Vec::new();
+    if multi {
+        let members: Vec<String> = linked
+            .crates
+            .iter()
+            .map(|krate| format!("{:?}", krate.name))
+            .collect();
+        emitted.push(EmittedFile::new(
+            "Cargo.toml",
+            format!(
+                "[workspace]\nresolver = \"3\"\nmembers = [{}]\n",
+                members.join(", ")
+            ),
+        ));
+    }
+    for krate in &linked.crates {
+        let tree = match krate.tree() {
+            Ok(tree) => tree,
+            Err(error) => {
+                let message = format!("{}: {error}", krate.name);
+                sink.outcome(ProgressMark::Failed, &package, None, &message);
+                task.finish();
+                return Err(TranslateError::new(message));
+            }
+        };
+        let rendered = match render_crate(&tree) {
+            Ok(files) => files,
+            Err(error) => {
+                let message = format!("rendering {}: {error}", krate.name);
+                sink.outcome(ProgressMark::Failed, &package, None, &message);
+                task.finish();
+                return Err(TranslateError::new(message));
+            }
+        };
+        for (path, contents) in rendered {
+            let path = if multi {
+                format!("{}/{path}", krate.name)
+            } else {
+                path
+            };
+            emitted.push(EmittedFile::new(path, contents));
         }
-    };
-    let rendered = match render_crate(&tree) {
-        Ok(files) => files,
-        Err(error) => {
-            let message = format!("rendering {package}: {error}");
-            sink.outcome(ProgressMark::Failed, &package, None, &message);
-            task.finish();
-            return Err(TranslateError::new(message));
-        }
-    };
-    let mut emitted: Vec<EmittedFile> = rendered
-        .into_iter()
-        .map(|(path, contents)| EmittedFile::new(path, contents))
-        .collect();
+    }
     if let Err(error) = normalize_emitted(&mut emitted) {
         let message = error.to_string();
         sink.outcome(ProgressMark::Failed, &package, None, &message);
@@ -322,6 +360,19 @@ fn selected_targets<'a>(
     graph: &'a BuildGraph,
     selection: &BuildSelection,
 ) -> Result<Vec<&'a Target>, TranslateError> {
+    let closure = selected_labels(graph, selection)?;
+    Ok(closure
+        .into_iter()
+        .filter_map(|label| graph.targets.get(&label))
+        .collect())
+}
+
+/// The selected targets of `graph` (or its default targets when none are
+/// selected) and their dependency closure, as target labels.
+fn selected_labels(
+    graph: &BuildGraph,
+    selection: &BuildSelection,
+) -> Result<BTreeSet<String>, TranslateError> {
     let roots: Vec<&str> = if selection.targets.is_empty() {
         graph.default_targets.iter().map(String::as_str).collect()
     } else {
@@ -373,13 +424,7 @@ fn selected_targets<'a>(
             }
         }
     }
-    let mut selected = Vec::with_capacity(closure.len());
-    for label in closure {
-        if let Some(target) = graph.targets.get(&label) {
-            selected.push(target);
-        }
-    }
-    Ok(selected)
+    Ok(closure)
 }
 
 /// Every regular file under `root`, relative to it, skipping version
@@ -432,12 +477,26 @@ fn walk_tree(root: &Path, output: &Path) -> Result<Vec<PathBuf>, TranslateError>
 /// another unit also defines are likewise made distinct. Functions and
 /// declarations are reconciled by name, and conflicting claims or target
 /// layouts are reported rather than silently overwritten.
+#[cfg(test)]
 fn merge_units(
     units: &[LoweredUnit],
 ) -> Result<(Program, HashSet<String>, Option<String>), TranslateError> {
+    let (program, exported, entry, _) = merge_units_tracked(units)?;
+    Ok((program, exported, entry))
+}
+
+/// [`merge_units`] that also reports which unit each merged item came from, so
+/// the workspace linker can split the linked program back into member crates.
+pub(crate) fn merge_units_tracked(
+    units: &[LoweredUnit],
+) -> Result<(Program, HashSet<String>, Option<String>, UnitOwnership), TranslateError> {
     let mut program = Program::default();
     let mut exported = HashSet::new();
     let mut entry = None;
+    let mut ownership = UnitOwnership {
+        entries: vec![None; units.len()],
+        ..UnitOwnership::default()
+    };
     let mut type_names: HashMap<String, (TypeId, PathBuf)> = HashMap::new();
     let mut taken_names: HashSet<String> = units
         .iter()
@@ -556,6 +615,7 @@ fn merge_units(
                     )));
                 }
                 program.types.push(remapped.types[index].clone());
+                ownership.types.push(Some(unit_index));
             } else if program.types.get(mapped) != Some(&remapped.types[index]) {
                 let name = type_definition_name(&remapped.types[index])
                     .unwrap_or("<anonymous>")
@@ -568,7 +628,9 @@ fn merge_units(
         }
 
         program.modules.extend(remapped.modules);
+        let body_count = remapped.body.len();
         program.body.extend(remapped.body);
+        ownership.body.extend(vec![unit_index; body_count]);
         let incoming_function_meta = remapped.function_meta;
         let incoming_declaration_meta = remapped.declaration_meta;
 
@@ -599,6 +661,10 @@ fn merge_units(
                         function.name
                     )));
                 }
+                ownership
+                    .functions
+                    .entry(function.name.clone())
+                    .or_insert(unit_index);
                 continue;
             }
             let name = function.name.clone();
@@ -630,6 +696,9 @@ fn merge_units(
                     .retain(|declaration| declaration.name != name);
                 program.declaration_meta.remove(&name);
             }
+            ownership
+                .functions
+                .insert(function.name.clone(), unit_index);
             function_names.insert(name);
             program.functions.push(function);
         }
@@ -695,8 +764,13 @@ fn merge_units(
                         global.name
                     )));
                 }
+                ownership
+                    .globals
+                    .entry(global.name.clone())
+                    .or_insert(unit_index);
                 continue;
             }
+            ownership.globals.insert(global.name.clone(), unit_index);
             program.globals.push(global);
         }
 
@@ -801,8 +875,14 @@ fn merge_units(
                     .unwrap_or_else(|| name.clone())
             });
         }
+        ownership.entries[unit_index] = unit.entry.as_ref().map(|name| {
+            renamed_functions
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| name.clone())
+        });
     }
-    Ok((program, exported, entry))
+    Ok((program, exported, entry, ownership))
 }
 
 /// A name for the file-local item `base` of the unit at `unit` that no binding
@@ -2381,6 +2461,7 @@ mod tests {
     use super::*;
     use crate::LanguageId;
     use uast_core::Span;
+    use uast_rustgen::compile_program;
     use uast_semantic::{
         BinaryOp, Capture, CaptureKind, CaptureMode, DeclarationKind, DeclarationMeta, Field,
         FunctionMeta, Global, GlobalInit, GlobalMeta, Hold, InterfaceMethod, Linkage, Literal,

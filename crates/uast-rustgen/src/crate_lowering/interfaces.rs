@@ -125,6 +125,12 @@ impl Lowerer<'_> {
                 continue;
             };
             let interface = TypeId(index as u32);
+            if self
+                .externals
+                .is_some_and(|externals| externals.types.contains_key(&interface))
+            {
+                continue;
+            }
             let interface_module = self.type_module(interface);
             let name = self.names.types[index]
                 .clone()
