@@ -11,6 +11,7 @@ mod class;
 mod imported;
 mod lowerer;
 mod names;
+mod scope_entry;
 
 use crate::source_tree::SourceTree;
 use crate::{Error, ModuleInfo};

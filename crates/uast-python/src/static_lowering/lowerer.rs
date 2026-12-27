@@ -2,6 +2,7 @@ use super::binding::Binding;
 use super::class::Class;
 use super::imported::ImportedFunction;
 use super::names::{Names, module_key};
+use super::scope_entry::ScopeEntry;
 use crate::source_tree::SourceTree;
 use crate::strings;
 use crate::{Error, ModuleInfo};
@@ -33,7 +34,7 @@ pub(crate) struct StaticLowerer<'a> {
     pub(crate) types: Vec<TypeDefinition>,
     pub(crate) declarations: Vec<Declaration>,
     pub(crate) classes: Vec<Class>,
-    pub(crate) scopes: Vec<HashMap<String, ValueType>>,
+    pub(crate) scopes: Vec<HashMap<String, ScopeEntry>>,
     pub(crate) signatures: HashMap<String, (Vec<ValueType>, ValueType)>,
     pub(crate) function_imports: HashMap<String, ImportBindings<ImportedFunction>>,
     pub(crate) module_imports: HashMap<String, ImportBindings<Exports>>,
@@ -376,6 +377,12 @@ impl<'a> StaticLowerer<'a> {
                 self.kind(statement),
                 "import_statement" | "import_from_statement"
             ) {
+                for alias in self.import_aliases(statement)? {
+                    let encoded = self.names.variable(&alias);
+                    if let Some(scope) = self.scopes.first_mut() {
+                        scope.remove(&encoded);
+                    }
+                }
                 if let Some(inits) = import_inits.get(&statement) {
                     for init in inits {
                         if called.insert(init.clone()) {
@@ -388,12 +395,89 @@ impl<'a> StaticLowerer<'a> {
             if self.kind(statement) == "pass_statement" {
                 continue;
             }
-            self.position = Some(self.span(statement).start as usize);
+            let at = self.span(statement).start as usize;
+            self.position = Some(at);
+            self.drop_shadowed_module_bindings(at);
             body.extend(self.statement(statement)?);
         }
         self.position = None;
         self.scopes = vec![];
         Ok(body)
+    }
+
+    /// A module-level definition, import or assignment after a module variable
+    /// rebinds its name, so the variable's scope entry must not keep shadowing
+    /// the newer binding.
+    fn drop_shadowed_module_bindings(&mut self, at: usize) {
+        let Some(scope) = self.scopes.first() else {
+            return;
+        };
+        let mut stale = vec![];
+        for name in self.variable_positions.keys() {
+            let encoded = self.names.variable(name);
+            let Some(entry) = scope.get(&encoded) else {
+                continue;
+            };
+            let Some(position) = entry.position else {
+                continue;
+            };
+            let rebound = self
+                .class_positions
+                .get(name)
+                .copied()
+                .into_iter()
+                .chain(self.function_positions.get(name).copied())
+                .chain(
+                    self.function_imports
+                        .get(name)
+                        .into_iter()
+                        .flat_map(|imports| imports.iter().map(|(at, _)| *at)),
+                )
+                .chain(
+                    self.module_imports
+                        .get(name)
+                        .into_iter()
+                        .flat_map(|imports| imports.iter().map(|(at, _)| *at)),
+                )
+                .any(|binding| binding > position && binding < at);
+            if rebound {
+                stale.push(encoded);
+            }
+        }
+        if let Some(scope) = self.scopes.first_mut() {
+            for encoded in stale {
+                scope.remove(&encoded);
+            }
+        }
+    }
+
+    fn import_aliases(&self, n: NodeId) -> Result<Vec<String>, Error> {
+        let mut aliases = vec![];
+        match self.kind(n) {
+            "import_statement" => {
+                for item in self.fields(n, "name") {
+                    let alias = if self.kind(item) == "aliased_import" {
+                        self.identifier_text(self.required(item, "alias")?)?
+                    } else {
+                        let module = self.text(item);
+                        module.rsplit('.').next().unwrap_or(module).to_string()
+                    };
+                    aliases.push(alias);
+                }
+            }
+            "import_from_statement" => {
+                for item in self.fields(n, "name") {
+                    let alias = if self.kind(item) == "aliased_import" {
+                        self.identifier_text(self.required(item, "alias")?)?
+                    } else {
+                        self.text(item).to_string()
+                    };
+                    aliases.push(alias);
+                }
+            }
+            _ => {}
+        }
+        Ok(aliases)
     }
 
     fn module_init_call(&mut self, init: &str, node: NodeId) -> Result<Statement, Error> {
@@ -1008,7 +1092,15 @@ impl<'a> StaticLowerer<'a> {
         self.scopes = vec![
             parameters
                 .iter()
-                .map(|parameter| (parameter.name.clone(), parameter.value_type))
+                .map(|parameter| {
+                    (
+                        parameter.name.clone(),
+                        ScopeEntry {
+                            value_type: parameter.value_type,
+                            position: None,
+                        },
+                    )
+                })
                 .collect(),
         ];
         self.returns = Some(return_type);
@@ -1087,7 +1179,15 @@ impl<'a> StaticLowerer<'a> {
         self.scopes = vec![
             parameters
                 .iter()
-                .map(|parameter| (parameter.name.clone(), parameter.value_type))
+                .map(|parameter| {
+                    (
+                        parameter.name.clone(),
+                        ScopeEntry {
+                            value_type: parameter.value_type,
+                            position: None,
+                        },
+                    )
+                })
                 .collect(),
         ];
         let mut fields: Vec<(String, Expression)> = vec![];
@@ -1186,6 +1286,10 @@ impl<'a> StaticLowerer<'a> {
     }
 
     fn lookup(&self, encoded: &str) -> Option<ValueType> {
+        self.lookup_entry(encoded).map(|entry| entry.value_type)
+    }
+
+    fn lookup_entry(&self, encoded: &str) -> Option<ScopeEntry> {
         self.scopes
             .iter()
             .rev()
@@ -1361,12 +1465,13 @@ impl<'a> StaticLowerer<'a> {
     }
 
     fn latest_binding_at(&self, name: &str) -> Option<Binding> {
-        if self.lookup(&self.names.variable(name)).is_some() {
-            return Some(Binding::Variable(usize::MAX));
-        }
+        let scoped = self
+            .lookup_entry(&self.names.variable(name))
+            .map(|entry| Binding::Variable(entry.position.unwrap_or(usize::MAX)));
         self.module_bindings(name)
             .into_iter()
             .filter(|binding| self.visible_at(Some(binding.position())))
+            .chain(scoped)
             .max_by_key(|binding| binding.position())
     }
 
@@ -1557,7 +1662,13 @@ impl<'a> StaticLowerer<'a> {
                 None => self.type_of(&value)?,
             };
             if let Some(scope) = self.scopes.last_mut() {
-                scope.insert(name.clone(), ty);
+                scope.insert(
+                    name.clone(),
+                    ScopeEntry {
+                        value_type: ty,
+                        position: self.position,
+                    },
+                );
             }
             Ok(Statement::Let {
                 name,
@@ -2674,7 +2785,13 @@ impl<'a> StaticLowerer<'a> {
             && let Some(ty) = exception_type
             && let Some(scope) = self.scopes.last_mut()
         {
-            scope.insert(name.clone(), ty);
+            scope.insert(
+                name.clone(),
+                ScopeEntry {
+                    value_type: ty,
+                    position: self.position,
+                },
+            );
         }
         let body = self.block(block, false)?;
         if let Some(name) = &binding
@@ -2845,7 +2962,13 @@ impl<'a> StaticLowerer<'a> {
                     span,
                 });
                 if let Some(scope) = self.scopes.last_mut() {
-                    scope.insert(name, element_type);
+                    scope.insert(
+                        name,
+                        ScopeEntry {
+                            value_type: element_type,
+                            position: self.position,
+                        },
+                    );
                 }
             }
         }

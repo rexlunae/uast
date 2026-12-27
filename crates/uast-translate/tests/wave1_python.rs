@@ -838,6 +838,37 @@ fn python_static_reassigned_module_alias_reads_assigned_object_attribute() {
 }
 
 #[test]
+fn python_static_alias_rebound_by_later_import_calls_new_module() {
+    let full = "import a as target\n\nclass Widget:\n    def __init__(self, x: int):\n        self.x = x\n\n    def value(self) -> int:\n        return 2\n\ntarget = Widget(0)\n\nimport b as target\nprint(target.value())\n";
+    let a = "def value() -> int:\n    return 1\n";
+    let b = "def value() -> int:\n    return 3\n";
+    let outcome = assert_fixture_matches_python(
+        "alias-rebound-after-assignment",
+        &[("main.py", full), ("a.py", a), ("b.py", b)],
+        strict_static_options(),
+        "main.py",
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        !manifest.contains("uast-eval"),
+        "the fixture stays static:\n{manifest}"
+    );
+
+    let short = "class Widget:\n    def __init__(self, x: int):\n        self.x = x\n\n    def value(self) -> int:\n        return 2\n\ntarget = Widget(0)\n\nimport b as target\nprint(target.value())\n";
+    let outcome = assert_fixture_matches_python(
+        "alias-rebound-after-assignment-short",
+        &[("main.py", short), ("b.py", b)],
+        strict_static_options(),
+        "main.py",
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        !manifest.contains("uast-eval"),
+        "the fixture stays static:\n{manifest}"
+    );
+}
+
+#[test]
 fn python_strict_static_refuses_system_exit() {
     let root = temp_dir("system-exit-root");
     let output = temp_dir("system-exit-out");
