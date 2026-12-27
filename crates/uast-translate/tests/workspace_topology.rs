@@ -32,10 +32,9 @@ const U8: ValueType = ValueType::Fixed {
 const POINTER: ValueType = ValueType::Pointer;
 
 fn temp_dir(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "uast-translate-workspace-{name}-{}",
-        std::process::id()
-    ))
+    Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("workspace-topology")
+        .join(format!("{name}-{}", std::process::id()))
 }
 
 fn write(root: &Path, relative: &str, contents: &str) {
@@ -393,20 +392,40 @@ impl Frontend for LibraryFrontend {
     }
 }
 
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 fn run_cargo_check(output: &Path, name: &str, workspace: bool) {
-    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("workspace-topology-{name}-{}", std::process::id()));
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "workspace-topology-check-{name}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch).unwrap();
+    let package = scratch.join("package");
+    copy_tree(output, &package);
+    let manifest = package.join("Cargo.toml");
+    if !workspace {
+        let mut contents = std::fs::read_to_string(&manifest).unwrap();
+        contents.push_str("\n[workspace]\n");
+        std::fs::write(&manifest, contents).unwrap();
+    }
     let mut command = Command::new(env!("CARGO"));
     command.args(["check", "--quiet", "--offline"]);
     if workspace {
         command.arg("--workspace");
     }
-    command
-        .arg("--manifest-path")
-        .arg(output.join("Cargo.toml"));
-    command.env("CARGO_TARGET_DIR", &scratch);
+    command.arg("--manifest-path").arg(&manifest);
+    command.env("CARGO_TARGET_DIR", scratch.join("target"));
     let result = command.output().expect("run cargo check");
     let _ = std::fs::remove_dir_all(&scratch);
     assert!(
