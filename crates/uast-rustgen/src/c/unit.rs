@@ -48,6 +48,13 @@ pub(crate) struct Unit {
     pub(crate) memory_globals: HashSet<String>,
     /// Globals the program reads or writes, and where first.
     pub(crate) used_globals: BTreeMap<String, (usize, Span)>,
+    /// File-scope variables with external linkage (not `static` and not in
+    /// an unnamed namespace).
+    pub(crate) external_globals: HashSet<String>,
+    /// Whether the input is a unit of a program lowered in parts and
+    /// merged, so a global it declares `extern` and no file here defines
+    /// is another unit's rather than an error.
+    pub(crate) separate_units: bool,
     /// String literals' globals, by contents.
     pub(crate) strings: HashMap<Vec<u8>, String>,
     /// C++ namespaces seen, by kept name.

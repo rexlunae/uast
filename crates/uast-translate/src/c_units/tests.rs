@@ -339,6 +339,9 @@ fn probe_refuses_flags_that_load_or_run_checkout_code() {
         (vec!["-Xclang", "-load"], "-load"),
         (vec!["-B/checkout/tools"], "-B"),
         (vec!["-B", "/checkout/tools"], "-B"),
+        (vec!["@/tmp/review_exec.rsp"], "response file"),
+        (vec!["-include", "@/tmp/review_exec.rsp"], "response file"),
+        (vec!["--config=/checkout/args"], "--config"),
     ];
     for (flags, needle) in cases {
         let flags: Vec<String> = flags.into_iter().map(str::to_string).collect();

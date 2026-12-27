@@ -362,6 +362,7 @@ fn compile_with_externs(
         .collect();
     let options = uast_rustgen::COptions {
         externs_from_use: true,
+        separate_units: false,
     };
     uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), name, &options)
         .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
@@ -564,6 +565,7 @@ int main(void) {
     }];
     let options = uast_rustgen::COptions {
         externs_from_use: true,
+        separate_units: false,
     };
     let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
         .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
@@ -662,6 +664,7 @@ int main(void) {
     ];
     let options = uast_rustgen::COptions {
         externs_from_use: true,
+        separate_units: false,
     };
     let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
         .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
@@ -740,6 +743,7 @@ int main(void) {
         };
         let options = uast_rustgen::COptions {
             externs_from_use: true,
+            separate_units: false,
         };
         let files = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
             .and_then(|k| uast_rustgen::render_crate(&k.tree()?))
@@ -801,6 +805,7 @@ fn a_definition_repeated_with_other_constant_values_is_not_a_repeat() {
     ];
     let options = uast_rustgen::COptions {
         externs_from_use: true,
+        separate_units: false,
     };
     let error = uast_rustgen::compile_c_set_crate_with(files.as_mut_slice(), "kept", &options)
         .map(|_| ())

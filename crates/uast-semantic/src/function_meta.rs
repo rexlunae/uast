@@ -26,4 +26,10 @@ pub struct FunctionMeta {
     pub variadic: bool,
     #[serde(default)]
     pub evaluation_order: EvaluationOrder,
+    /// The key naming the external symbol this function defines,
+    /// independent of the local name the unit gave it: equal keys in two
+    /// units name the same function, so a merge can match one unit's
+    /// declaration with this definition by signature rather than by name.
+    #[serde(default)]
+    pub linkage_key: Option<String>,
 }

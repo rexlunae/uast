@@ -10,9 +10,9 @@ use uast_build::{BuildGraph, BuildSelection, Target, discover};
 use uast_core::{ProgressMark, ProgressPhase, ProgressSink};
 use uast_rustgen::render_crate;
 use uast_semantic::{
-    Argument, CallingConvention, Declaration, Expression, ExpressionKind, Function,
-    FunctionEffects, Linkage, Parameter, Place, Program, Projection, Statement, TargetLayout,
-    TextEncodings, TypeDefinition, TypeId, ValueType,
+    Argument, CallingConvention, Declaration, DeclarationKind, Expression, ExpressionKind,
+    Function, FunctionEffects, Linkage, Parameter, Place, Program, Projection, Statement,
+    TargetLayout, TextEncodings, TypeDefinition, TypeId, ValueType,
 };
 
 /// Translates the tree named by `request`, dispatching only through the
@@ -739,6 +739,57 @@ pub(crate) fn merge_units_tracked(
         }
     }
 
+    // Name the file-local globals and functions of every unit before
+    // merging, in the order the merge applies the renames, so a cross-unit
+    // declaration can take the final name of the function it matches.
+    let mut unit_global_renames: Vec<Vec<(String, String)>> = Vec::with_capacity(units.len());
+    let mut unit_function_renames: Vec<Vec<(String, String)>> = Vec::with_capacity(units.len());
+    for (unit_index, unit) in units.iter().enumerate() {
+        let global_renames = unit
+            .program
+            .globals
+            .iter()
+            .filter(|global| {
+                unit.program
+                    .global_meta
+                    .get(&global.name)
+                    .map_or_else(Linkage::default, |meta| meta.linkage)
+                    == Linkage::Internal
+            })
+            .map(|global| {
+                (
+                    global.name.clone(),
+                    qualified_unit_name(&global.name, unit_index, &mut taken_names),
+                )
+            })
+            .collect();
+        let function_renames = unit
+            .program
+            .functions
+            .iter()
+            .filter(|function| {
+                unit.program
+                    .function_meta
+                    .get(&function.name)
+                    .map_or_else(Linkage::default, |meta| meta.linkage)
+                    == Linkage::Internal
+                    && function_owners
+                        .get(&function.name)
+                        .is_some_and(|owners| owners.len() > 1)
+            })
+            .map(|function| {
+                (
+                    function.name.clone(),
+                    qualified_unit_name(&function.name, unit_index, &mut taken_names),
+                )
+            })
+            .collect();
+        unit_global_renames.push(global_renames);
+        unit_function_renames.push(function_renames);
+    }
+    let declaration_renames =
+        linkage_declaration_renames(units, &unit_function_renames, &mut taken_names);
+
     for (unit_index, unit) in units.iter().enumerate() {
         let start_types = program.types.len();
         let mut type_map: Vec<u32> = Vec::with_capacity(unit.program.types.len());
@@ -796,29 +847,16 @@ pub(crate) fn merge_units_tracked(
         let module_offset = u32::try_from(program.modules.len())
             .map_err(|_| TranslateError::new("too many modules to merge"))?;
         let mut remapped = unit.program.clone();
-        let internal_globals: Vec<String> = remapped
-            .globals
-            .iter()
-            .filter(|global| {
-                remapped
-                    .global_meta
-                    .get(&global.name)
-                    .map_or_else(Linkage::default, |meta| meta.linkage)
-                    == Linkage::Internal
-            })
-            .map(|global| global.name.clone())
-            .collect();
         let mut protected: HashSet<String> = unit.exported.clone();
         if entry.is_none()
             && let Some(entry_name) = &unit.entry
         {
             protected.insert(entry_name.clone());
         }
-        for name in internal_globals {
-            let qualified = qualified_unit_name(&name, unit_index, &mut taken_names);
-            if !remapped.rename_global_protecting(&name, &qualified, &protected)
+        for (name, qualified) in &unit_global_renames[unit_index] {
+            if !remapped.rename_global_protecting(name, qualified, &protected)
                 && global_owners
-                    .get(&name)
+                    .get(name)
                     .is_some_and(|owners| owners.iter().any(|owner| *owner != unit_index))
             {
                 return Err(TranslateError::new(format!(
@@ -829,27 +867,16 @@ pub(crate) fn merge_units_tracked(
                 )));
             }
         }
-        let internal_functions: Vec<String> = remapped
-            .functions
-            .iter()
-            .filter(|function| {
-                remapped
-                    .function_meta
-                    .get(&function.name)
-                    .map_or_else(Linkage::default, |meta| meta.linkage)
-                    == Linkage::Internal
-                    && function_owners
-                        .get(&function.name)
-                        .is_some_and(|owners| owners.len() > 1)
-            })
-            .map(|function| function.name.clone())
-            .collect();
-        let mut renamed_functions: HashMap<String, String> = HashMap::new();
-        for name in internal_functions {
-            let qualified = qualified_unit_name(&name, unit_index, &mut taken_names);
-            rename_unit_function(&mut remapped, &name, &qualified);
-            renamed_functions.insert(name, qualified);
+        let renamed_functions: HashMap<String, String> =
+            unit_function_renames[unit_index].iter().cloned().collect();
+        for (name, qualified) in &unit_function_renames[unit_index] {
+            rename_unit_function(&mut remapped, name, qualified);
         }
+        rename_linkage_declarations(
+            &mut remapped,
+            &declaration_renames[unit_index],
+            &mut taken_names,
+        );
         remap_program(&mut remapped, &type_map, module_offset)?;
 
         for (index, mapped) in type_map.iter().enumerate() {
@@ -950,8 +977,21 @@ pub(crate) fn merge_units_tracked(
             program.functions.push(function);
         }
 
+        let incoming_globals: HashSet<String> = remapped
+            .globals
+            .iter()
+            .map(|global| global.name.clone())
+            .collect();
         for declaration in remapped.declarations {
             let name = declaration.name.clone();
+            if declaration.kind == DeclarationKind::MutableGlobal
+                && (incoming_globals.contains(&name)
+                    || program.globals.iter().any(|global| global.name == name))
+            {
+                // A global's definition (here or in another unit) is what
+                // this unit's reference names.
+                continue;
+            }
             if function_names.contains(&name) {
                 let Some(function) = program
                     .functions
@@ -1000,6 +1040,16 @@ pub(crate) fn merge_units_tracked(
         }
 
         for global in remapped.globals {
+            if program.declarations.iter().any(|declaration| {
+                declaration.name == global.name
+                    && declaration.kind == DeclarationKind::MutableGlobal
+            }) {
+                program.declarations.retain(|declaration| {
+                    !(declaration.name == global.name
+                        && declaration.kind == DeclarationKind::MutableGlobal)
+                });
+                program.declaration_meta.remove(&global.name);
+            }
             if let Some(existing) = program
                 .globals
                 .iter()
@@ -1101,7 +1151,13 @@ pub(crate) fn merge_units_tracked(
             "global metadata",
         )?;
         let mut declaration_meta = incoming_declaration_meta;
-        declaration_meta.retain(|name, _| !function_names.contains(name));
+        let global_names: HashSet<String> = program
+            .globals
+            .iter()
+            .map(|global| global.name.clone())
+            .collect();
+        declaration_meta
+            .retain(|name, _| !function_names.contains(name) && !global_names.contains(name));
         merge_map(
             &mut program.declaration_meta,
             declaration_meta,
@@ -1180,6 +1236,114 @@ fn qualified_unit_name(base: &str, unit: usize, taken: &mut HashSet<String>) -> 
         candidate = format!("{base}__{unit}_{suffix}");
     }
     candidate
+}
+
+/// Each unit's declarations that name an external function another unit
+/// defines, renamed to the name that unit gives the definition: the
+/// declaration and definition match by spelling and signature
+/// (`linkage_key`), not by the fresh name each unit chose.
+fn linkage_declaration_renames(
+    units: &[LoweredUnit],
+    unit_function_renames: &[Vec<(String, String)>],
+    taken: &mut HashSet<String>,
+) -> Vec<Vec<(String, String)>> {
+    let final_name = |unit: usize, name: &str| -> String {
+        unit_function_renames[unit]
+            .iter()
+            .find(|(from, _)| from == name)
+            .map(|(_, to)| to.clone())
+            .unwrap_or_else(|| name.to_string())
+    };
+    let mut functions_by_key: HashMap<String, String> = HashMap::new();
+    for (unit_index, unit) in units.iter().enumerate() {
+        for function in &unit.program.functions {
+            if let Some(key) = unit
+                .program
+                .function_meta
+                .get(&function.name)
+                .and_then(|meta| meta.linkage_key.as_ref())
+            {
+                functions_by_key
+                    .entry(key.clone())
+                    .or_insert_with(|| final_name(unit_index, &function.name));
+            }
+        }
+    }
+    let mut canonical: HashMap<String, String> = HashMap::new();
+    let mut reserved: HashSet<String> = functions_by_key.values().cloned().collect();
+    let mut renames = vec![Vec::new(); units.len()];
+    for (unit_index, unit) in units.iter().enumerate() {
+        for declaration in &unit.program.declarations {
+            let Some(key) = unit
+                .program
+                .declaration_meta
+                .get(&declaration.name)
+                .and_then(|meta| meta.linkage_key.as_ref())
+            else {
+                continue;
+            };
+            let target = if let Some(name) = functions_by_key.get(key) {
+                name.clone()
+            } else if let Some(name) = canonical.get(key) {
+                name.clone()
+            } else {
+                let mut candidate = declaration.name.clone();
+                if reserved.contains(&candidate)
+                    || canonical.values().any(|name| name == &candidate)
+                {
+                    let base = declaration.name.clone();
+                    let mut suffix = 1usize;
+                    loop {
+                        suffix += 1;
+                        candidate = format!("{base}_{suffix}");
+                        if !reserved.contains(&candidate)
+                            && !canonical.values().any(|name| name == &candidate)
+                            && !taken.contains(&candidate)
+                        {
+                            break;
+                        }
+                    }
+                }
+                reserved.insert(candidate.clone());
+                taken.insert(candidate.clone());
+                canonical.insert(key.clone(), candidate.clone());
+                candidate
+            };
+            if target != declaration.name {
+                renames[unit_index].push((declaration.name.clone(), target));
+            }
+        }
+    }
+    renames
+}
+
+/// Gives each declaration the name of the function it matched and moves
+/// every reference to it in `program`, through temporary names so two
+/// swapped declarations do not collide.
+fn rename_linkage_declarations(
+    program: &mut Program,
+    renames: &[(String, String)],
+    taken: &mut HashSet<String>,
+) {
+    if renames.is_empty() {
+        return;
+    }
+    let mut temps = Vec::with_capacity(renames.len());
+    for (from, _) in renames {
+        let mut candidate = format!("__uast_linkage_{from}");
+        let mut suffix = 1usize;
+        while !taken.insert(candidate.clone()) {
+            suffix += 1;
+            candidate = format!("__uast_linkage_{from}_{suffix}");
+        }
+        temps.push(candidate);
+    }
+    for ((from, _), temp) in renames.iter().zip(&temps) {
+        rename_unit_function(program, from, temp);
+    }
+    for ((_, to), temp) in renames.iter().zip(&temps) {
+        rename_unit_function(program, temp, to);
+    }
 }
 
 /// Gives the file-local function `from` the name `to`, moving every

@@ -376,7 +376,7 @@ impl Units {
         let output = probed.output;
         let forced = forced_includes(&flags);
         let unfound = probed.dropped;
-        let _ = probed.flags;
+        let validated = probed.flags;
         let mut probe = Probe::default();
         for line in String::from_utf8_lossy(&output.stdout).lines() {
             if let Some(rest) = line.strip_prefix("#define ") {
@@ -402,7 +402,12 @@ impl Units {
                 }
             }
         }
-        probe.command = Some((compiler_path, flags, language.to_string(), self.build_dir()));
+        probe.command = Some((
+            compiler_path,
+            validated,
+            language.to_string(),
+            self.build_dir(),
+        ));
         probe.forced = forced;
         probe.unfound = unfound;
         Ok(probe)

@@ -444,9 +444,21 @@ impl Body<'_, '_> {
         if let Some(name) = self.p.unresolved_declarations.get(&key) {
             return Ok(name.clone());
         }
+        // The linkage key names the function by its spelling and signature,
+        // including parameter qualifiers, so merging units can match this
+        // declaration with its definition whatever fresh name each gave it.
+        let linkage_key = self.p.function_linkage(f);
         let spelling = self.p.sema.qualified_spelling(f);
         let name = self.p.fresh(&spelling);
         if self.p.program.declarations.iter().any(|d| d.name == name) {
+            if let Some(linkage_key) = linkage_key {
+                self.p
+                    .program
+                    .declaration_meta
+                    .entry(name.clone())
+                    .or_default()
+                    .linkage_key = Some(linkage_key);
+            }
             self.p.unresolved_declarations.insert(key, name.clone());
             return Ok(name);
         }
@@ -500,6 +512,14 @@ impl Body<'_, '_> {
                 span: self.span(at),
                 kind,
             });
+        if let Some(linkage_key) = linkage_key {
+            self.p
+                .program
+                .declaration_meta
+                .entry(name.clone())
+                .or_default()
+                .linkage_key = Some(linkage_key);
+        }
         self.p.unresolved_declarations.insert(key, name.clone());
         Ok(name)
     }

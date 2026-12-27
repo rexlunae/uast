@@ -63,11 +63,14 @@ impl Frontend for CFrontend {
             constants: &constants,
         };
         let mut sources = [source];
+        let options = COptions {
+            separate_units: true,
+            ..COptions::default()
+        };
         let (program, exported, entry) =
-            uast_rustgen::lower_c_set_with_exports(&mut sources[..], &COptions::default())
-                .map_err(|error| {
-                    FrontendError::new(format!("{path}: {error}")).with_path(input.path)
-                })?;
+            uast_rustgen::lower_c_set_with_exports(&mut sources[..], &options).map_err(
+                |error| FrontendError::new(format!("{path}: {error}")).with_path(input.path),
+            )?;
         let mut unit = LoweredUnit::new(LanguageId::C, input.path, program)
             .with_mode(input.mode())
             .with_exported(exported);

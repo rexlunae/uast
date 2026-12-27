@@ -1756,15 +1756,14 @@ impl Sema {
                 let yc = self.canonical(*y);
                 let xu = self.unqualified(xc);
                 let yu = self.unqualified(yc);
-                if xu == yu {
+                // The same pointee type, or one gaining qualifiers
+                // (`char **` to `const char *const *`), never one losing
+                // them (`const int *` does not convert to `int *`).
+                if self.qualifies(*x, *y, true) {
                     return Some(0);
                 }
                 if matches!(self.ty(xu), Type::Builtin(Builtin::Void)) {
                     return Some(2);
-                }
-                // `char **` to `const char *const *`.
-                if self.qualifies(*x, *y, true) {
-                    return Some(0);
                 }
                 // A base keeps the qualifiers what it is part of has.
                 let (xc_const, xc_volatile, _) = self.qualifiers(xc);

@@ -50,7 +50,7 @@ pub(crate) fn probe_command(
     language: &str,
     directory: &Path,
 ) -> Result<ProbeOutput> {
-    check_probe_flags(flags)?;
+    let mut current = validated_probe_flags(flags)?;
     let run = |flags: &[String]| -> Result<std::process::Output> {
         Command::new(compiler)
             .args(flags)
@@ -60,7 +60,6 @@ pub(crate) fn probe_command(
             .output()
             .with_context(|| format!("run the build's compiler {}", compiler.display()))
     };
-    let mut current = flags.to_vec();
     let mut dropped: Vec<String> = vec![];
     loop {
         let output = run(&current)?;
@@ -92,33 +91,223 @@ pub(crate) fn probe_command(
     }
 }
 
-/// Refuses a flag with which the build would make the compiler load a plugin,
-/// a loader or its own tools: those run code the checkout supplies, and the
-/// probe runs the toolchain's compiler with the build's flags.
-fn check_probe_flags(flags: &[String]) -> Result<()> {
-    for flag in flags {
-        let rejected = flag.starts_with("-fplugin")
-            || flag.starts_with("-fpass-plugin")
-            || flag.starts_with("-iplugindir")
-            || flag == "-B"
-            || flag.starts_with("-B")
-            || flag.starts_with("-load")
-            || flag == "-plugin"
-            || flag.starts_with("-plugin-arg")
-            || flag == "-add-plugin"
-            || flag == "-specs"
-            || flag.starts_with("-specs=")
-            || flag == "--specs"
-            || flag.starts_with("--specs=")
-            || flag == "-wrapper";
-        if rejected {
+/// The build's compiler flags that may go to the probe: a response file or
+/// a flag that can load or run code is refused, options that affect
+/// preprocessing, the target or the language are kept, and every other
+/// option is left out rather than passed to the compiler.
+fn validated_probe_flags(flags: &[String]) -> Result<Vec<String>> {
+    for (index, flag) in flags.iter().enumerate() {
+        if flag.starts_with('@') {
             bail!(
-                "the build's compiler flags contain `{flag}`, which loads or runs toolchain code \
-                 or a plugin; the probe refuses it"
+                "the build's compiler flags contain `{flag}`, a response file; the probe does not \
+                 expand response files"
+            );
+        }
+        if let Some(what) = runs_code(flag) {
+            if (flag == "-Xclang" || flag.starts_with("-Xclang="))
+                && let Some(following) = flags.get(index + 1)
+                && !following.is_empty()
+            {
+                bail!(
+                    "the build's compiler flags pass `-Xclang {following}`, which {what}; the \
+                     probe refuses it"
+                );
+            }
+            bail!(
+                "the build's compiler flags contain `{flag}`, which {what}; the probe refuses it"
             );
         }
     }
-    Ok(())
+    let mut kept = Vec::with_capacity(flags.len());
+    let mut rest = flags.iter();
+    while let Some(flag) = rest.next() {
+        if takes_separate_value(flag) {
+            kept.push(flag.clone());
+            if let Some(value) = rest.next() {
+                kept.push(value.clone());
+            }
+            continue;
+        }
+        if allowed_joined(flag) {
+            kept.push(flag.clone());
+        }
+    }
+    Ok(kept)
+}
+
+/// What `flag` does that lets the build load or run code, when it does.
+fn runs_code(flag: &str) -> Option<&'static str> {
+    if flag == "-Xclang" || flag.starts_with("-Xclang=") {
+        return Some("passes options straight to the compiler's front end");
+    }
+    if flag == "-B" || flag.starts_with("-B") {
+        return Some("makes the compiler search for its own tools there");
+    }
+    if flag.starts_with("-fplugin")
+        || flag.starts_with("-fpass-plugin")
+        || flag.starts_with("-iplugindir")
+    {
+        return Some("loads a compiler plugin or searches for one");
+    }
+    if flag == "-load" || flag.starts_with("-load=") {
+        return Some("loads a compiler plugin");
+    }
+    if flag == "-plugin" || flag.starts_with("-plugin-arg") || flag == "-add-plugin" {
+        return Some("loads a compiler plugin");
+    }
+    if flag == "-specs"
+        || flag.starts_with("-specs=")
+        || flag == "--specs"
+        || flag.starts_with("--specs=")
+    {
+        return Some("reads a specs file that can add any option");
+    }
+    if flag == "-wrapper"
+        || flag.starts_with("-wrapper=")
+        || flag == "--config"
+        || flag.starts_with("--config=")
+    {
+        return Some("runs a wrapper or reads a compiler configuration file");
+    }
+    if flag == "-cc1" || flag == "-cc1as" {
+        return Some("runs the compiler's internal front end directly");
+    }
+    None
+}
+
+/// Options whose value is the next argument.
+fn takes_separate_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-D" | "-U"
+            | "-I"
+            | "-isystem"
+            | "-iquote"
+            | "-idirafter"
+            | "-iprefix"
+            | "-iwithprefix"
+            | "-iwithprefixbefore"
+            | "-include"
+            | "--include"
+            | "-imacros"
+            | "-include-pch"
+            | "-isysroot"
+            | "-F"
+            | "-iframework"
+            | "-cxx-isystem"
+            | "-c-isystem"
+            | "-stdlib++-isystem"
+            | "-internal-isystem"
+            | "-internal-externc-isystem"
+            | "--sysroot"
+            | "-target"
+            | "-arch"
+            | "-x"
+    )
+}
+
+/// Whether `flag` is an option in the probe's allowlist that affects
+/// preprocessing, the target or the language.
+fn allowed_joined(flag: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "-D",
+        "-U",
+        "-I",
+        "-std=",
+        "-stdlib=",
+        "-isystem",
+        "-iquote",
+        "-idirafter",
+        "-iprefix",
+        "-iwithprefix",
+        "-include",
+        "--include",
+        "-imacros",
+        "-include-pch",
+        "-isysroot",
+        "-F",
+        "-iframework",
+        "-cxx-isystem",
+        "-c-isystem",
+        "-stdlib++-isystem",
+        "-internal-isystem",
+        "-internal-externc-isystem",
+        "--sysroot=",
+        "--target=",
+        "-O",
+        "-m",
+    ];
+    if flag == "-mllvm" || flag.starts_with("-mllvm=") {
+        return false;
+    }
+    if PREFIXES.iter().any(|prefix| flag.starts_with(prefix)) {
+        return true;
+    }
+    matches!(
+        flag,
+        "-ansi"
+            | "-pedantic"
+            | "-pedantic-errors"
+            | "-undef"
+            | "-nostdinc"
+            | "-nostdinc++"
+            | "-nostdlibinc"
+            | "-pthread"
+    ) || preprocess_f_flag(flag)
+}
+
+/// The `-f` options that change predefined macros or language rules the
+/// preprocessor sees: plugins and similar options are refused elsewhere.
+fn preprocess_f_flag(flag: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "-fPIC",
+        "-fpic",
+        "-fPIE",
+        "-fpie",
+        "-fno-PIC",
+        "-fno-pic",
+        "-fno-PIE",
+        "-fno-pie",
+        "-fno-rtti",
+        "-frtti",
+        "-fno-exceptions",
+        "-fexceptions",
+        "-funsigned-char",
+        "-fsigned-char",
+        "-fshort-wchar",
+        "-fshort-enums",
+        "-ffast-math",
+        "-fno-fast-math",
+        "-fms-extensions",
+        "-fms-compatibility",
+        "-fgnu89-inline",
+        "-fblocks",
+        "-fobjc-arc",
+        "-fobjc-weak",
+        "-fno-objc-arc",
+        "-fdelayed-template-parsing",
+        "-fno-delayed-template-parsing",
+        "-fthreadsafe-statics",
+        "-fno-threadsafe-statics",
+        "-fbuiltin",
+        "-fno-builtin",
+        "-ffreestanding",
+        "-fhosted",
+        "-fcommon",
+        "-fno-common",
+        "-fchar8_t",
+        "-fno-char8_t",
+        "-fsized-deallocation",
+        "-fno-sized-deallocation",
+        "-fdeclspec",
+        "-fno-declspec",
+        "-fpermissive",
+    ];
+    EXACT.contains(&flag)
+        || flag.starts_with("-fopenmp")
+        || flag.starts_with("-fms-compatibility-version=")
+        || flag.starts_with("-fsanitize=")
+        || flag.starts_with("-fno-sanitize=")
 }
 
 /// `flags` without the forced includes `drop` says to take off: the

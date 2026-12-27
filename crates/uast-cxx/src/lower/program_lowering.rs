@@ -580,11 +580,23 @@ impl<'s> ProgramLowering<'s> {
         // again when making them reached more functions or classes.
         loop {
             while let Some(pending) = self.queue.pop() {
-                let function = self.in_unit(pending.unit, |p| {
+                let (function, linkage_key) = self.in_unit(pending.unit, |p| {
                     let function = Body::function(p, &pending)?;
                     p.describe(&pending, &function);
-                    Ok(function)
+                    let linkage_key = if pending.kind == PendingKind::Function {
+                        p.function_linkage(pending.definition)
+                    } else {
+                        None
+                    };
+                    Ok((function, linkage_key))
                 })?;
+                if let Some(linkage_key) = linkage_key {
+                    self.program
+                        .function_meta
+                        .entry(function.name.clone())
+                        .or_default()
+                        .linkage_key = Some(linkage_key);
+                }
                 self.program.functions.push(function);
             }
             let known = (self.tags.len(), self.dispatchers.len());

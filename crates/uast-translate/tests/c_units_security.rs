@@ -161,3 +161,50 @@ fn a_backend_mk_compiler_inside_the_tree_is_refused_before_spawning() {
         "the backend.mk compiler was executed"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_backend_mk_response_file_flag_is_refused_before_spawning() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let tools = dir.path().join("tools");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&tools).unwrap();
+    write(&root, "moz.configure", "");
+    write(&root, "xpcom/base/a.cpp", "int foo() { return 1; }\n");
+    write(
+        &root,
+        "out/obj/mozinfo.json",
+        r#"{"os": "linux", "processor": "x86_64"}"#,
+    );
+    let compiler = tools.join("fake-clang++");
+    let marker = dir.path().join("ran");
+    std::fs::write(
+        &compiler,
+        format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display()),
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&compiler).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&compiler, permissions).unwrap();
+    write(
+        &root,
+        "out/obj/xpcom/base/backend.mk",
+        &format!(
+            "CXX = {}\nCXXFLAGS += @/tmp/review_exec.rsp\nCPPSRCS += a.cpp\n",
+            compiler.display()
+        ),
+    );
+    let graph = MozillaLoader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .unwrap();
+    let mut units = Units::new(&root, Arc::new(graph));
+    let error = units.preprocess("xpcom/base/a.cpp").expect_err("refused");
+    let message = format!("{error:#}");
+    assert!(message.contains("response file"), "{message}");
+    assert!(
+        !marker.exists(),
+        "the compiler was spawned with the response-file flag"
+    );
+}

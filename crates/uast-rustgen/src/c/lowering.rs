@@ -510,7 +510,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 {
                     return self.unsupported(n, "an inline variable");
                 }
-                self.global(declarator, base.clone(), is_extern)?;
+                self.global(declarator, base.clone(), is_extern, is_static)?;
                 continue;
             };
             let ret = self.wrap_pointers(declarator, function, base.clone())?;

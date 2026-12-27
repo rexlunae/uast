@@ -158,7 +158,7 @@ pub fn compile_c_set_crate_encoded<S: CSourceSet + ?Sized>(
     options: &COptions,
     text: &TextEncodings,
 ) -> Result<RustCrate, Error> {
-    let mut lowered = c::lower_with(files, options.externs_from_use)?;
+    let mut lowered = c::lower_with(files, options.externs_from_use, options.separate_units)?;
     lowered.program.claims.text = text.clone();
     // The pointers the program uses as references to one value become
     // references; the rest stay addresses.
@@ -338,7 +338,7 @@ fn lower_c_set_parts<S: CSourceSet + ?Sized>(
     ),
     Error,
 > {
-    let mut lowered = c::lower_with(files, options.externs_from_use)?;
+    let mut lowered = c::lower_with(files, options.externs_from_use, options.separate_units)?;
     lowered.program.claims.text = text.clone();
     lowered.program.infer_references();
     Ok((lowered.program, lowered.exported, lowered.entry))
