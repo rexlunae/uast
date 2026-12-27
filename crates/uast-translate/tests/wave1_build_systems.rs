@@ -154,12 +154,21 @@ target_link_libraries(app PRIVATE core)\n",
         .collect();
     paths.sort();
     assert_eq!(paths, [Path::new("lib.c"), Path::new("main.c")]);
+    let manifest = outcome
+        .contents("Cargo.toml")
+        .expect("the workspace Cargo.toml is emitted");
+    assert!(manifest.contains("[workspace]"), "{manifest}");
     let main_rs = outcome
-        .contents("src/main.rs")
-        .expect("src/main.rs is emitted");
+        .contents("app/src/main.rs")
+        .expect("app/src/main.rs is emitted");
     assert!(main_rs.contains("fn main"), "{main_rs}");
+    let lib_rs = outcome
+        .contents("core/src/lib.rs")
+        .expect("core/src/lib.rs is emitted");
+    assert!(lib_rs.contains("fn fn_lib"), "{lib_rs}");
     assert!(output.join("Cargo.toml").is_file());
-    assert!(output.join("src/main.rs").is_file());
+    assert!(output.join("app/src/main.rs").is_file());
+    assert!(output.join("core/src/lib.rs").is_file());
 
     std::fs::remove_dir_all(&root).unwrap();
     std::fs::remove_dir_all(&output).unwrap();
