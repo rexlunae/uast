@@ -451,8 +451,9 @@ impl Lowerer<'_> {
     pub(crate) fn list_element_read(&self, value: &Expression, index: &Expression) -> Result<S> {
         if !calls(index) {
             let borrowed = method(self.receiver(value)?, "borrow", vec![]);
+            let index = self.usize_index(index)?;
             return Ok(released(method(
-                index_access(borrowed, self.expression(index)?),
+                index_access(borrowed, index),
                 "clone",
                 vec![],
             )));
@@ -461,9 +462,10 @@ impl Lowerer<'_> {
         let at = fresh("index", &[]);
         let at = if at == list { format!("{at}_") } else { at };
         let borrowed = method(S::leaf("identifier", list.clone()), "borrow", vec![]);
+        let index_value = self.usize_index(index)?;
         Ok(block(vec![
             let_binding(&list, self.expression(value)?),
-            let_binding(&at, self.expression(index)?),
+            let_binding(&at, index_value),
             let_binding(
                 "value",
                 method(
@@ -479,10 +481,15 @@ impl Lowerer<'_> {
     /// `list.borrow().len() as T`.
     pub(crate) fn length(&self, value: &Expression, value_type: ValueType) -> Result<S> {
         let borrowed = method(self.receiver(value)?, "borrow", vec![]);
-        Ok(released(cast(
-            method(borrowed, "len", vec![]),
-            self.ty(value_type)?,
-        )))
+        let length = method(borrowed, "len", vec![]);
+        if value_type == ValueType::Integer {
+            self.uses_integer.set(true);
+            return Ok(released(call(
+                scoped(&["num_bigint", "BigInt", "from"]),
+                vec![length],
+            )));
+        }
+        Ok(released(cast(length, self.ty(value_type)?)))
     }
 
     /// A new object or list.

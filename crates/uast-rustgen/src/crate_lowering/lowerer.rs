@@ -56,6 +56,16 @@ pub(crate) struct Lowerer<'a> {
     /// Whether the program performs runtime type checks, so interfaces expose
     /// `__uast_any`.
     pub(crate) uses_runtime_type: bool,
+    /// Whether any value of the IR's unbounded `Integer` type is lowered, so
+    /// the crate depends on `num-bigint`.
+    pub(crate) uses_integer: std::cell::Cell<bool>,
+    /// Whether floor division of unbounded integers was lowered.
+    pub(crate) uses_floor_div: std::cell::Cell<bool>,
+    /// Whether floor modulo of unbounded integers was lowered.
+    pub(crate) uses_floor_mod: std::cell::Cell<bool>,
+    /// The crate-internal helper names for floor division and modulo.
+    pub(crate) floor_div_helper: String,
+    pub(crate) floor_mod_helper: String,
     /// Globals stored with `thread_local!`.
     pub(crate) tls_globals: HashSet<String>,
     /// Globals with runtime (lazy) initialization.
@@ -490,11 +500,27 @@ impl<'a> Lowerer<'a> {
                 },
             },
             K::Field { value, field } => self.field_type(self.type_of(value)?, field)?.0,
-            K::Index { value, .. } => {
+            K::Index { value, index } => {
                 let ty = self.type_of(value)?;
                 match self.list_element(ty)? {
                     Some(element) => element,
-                    None => self.element_type(ty)?.0,
+                    None => match ty {
+                        ValueType::Aggregate(id) => match self.definition(id)? {
+                            TypeDefinition::Tuple { elements } => {
+                                let at = match &index.kind {
+                                    K::Literal(Literal::Integer(text))
+                                    | K::Literal(Literal::Fixed { value: text, .. }) => {
+                                        text.parse::<usize>().ok()
+                                    }
+                                    _ => None,
+                                }
+                                .context("a tuple index must be a non-negative integer literal")?;
+                                *elements.get(at).context("tuple index out of range")?
+                            }
+                            _ => self.element_type(ty)?.0,
+                        },
+                        _ => self.element_type(ty)?.0,
+                    },
                 }
             }
             K::Record { value_type, .. }
@@ -1098,8 +1124,18 @@ impl<'a> Lowerer<'a> {
                     vec![encoded],
                 )))
             }
-            Statement::Print { .. } | Statement::Assert { .. } => {
-                bail!("print and assert statements are not part of this lowering")
+            Statement::Print { values } => self.print_statement(values)?,
+            Statement::Assert { condition } => {
+                let condition = self.expression(condition)?;
+                let fail = block(vec![statement(call(
+                    scoped(&["std", "process", "exit"]),
+                    vec![S::leaf("integer_literal", "1i32")],
+                ))]);
+                statement(if_expr(
+                    S::node("unary_expression", vec![tok("!"), operand(condition)]),
+                    fail,
+                    None,
+                ))
             }
             Statement::Goto { .. } | Statement::Label { .. } => {
                 bail!("goto has no Rust form in this lowering")
@@ -1375,6 +1411,47 @@ impl<'a> Lowerer<'a> {
     pub(crate) fn expression(&self, e: &Expression) -> Result<S> {
         Ok(match &e.kind {
             K::Literal(l) => match l {
+                Literal::Integer(value) => {
+                    self.uses_integer.set(true);
+                    let (negative, digits) = match value.strip_prefix('-') {
+                        Some(rest) => (true, rest),
+                        None => (false, value.as_str()),
+                    };
+                    let magnitude = if let Ok(small) = digits.parse::<i64>() {
+                        call(
+                            scoped(&["num_bigint", "BigInt", "from"]),
+                            vec![integer(&small.to_string(), "i64")],
+                        )
+                    } else if let Ok(small) = digits.parse::<u64>() {
+                        call(
+                            scoped(&["num_bigint", "BigInt", "from"]),
+                            vec![integer(&small.to_string(), "u64")],
+                        )
+                    } else {
+                        let open = S {
+                            text: Some("b\"".into()),
+                            ..tok("\"")
+                        };
+                        let bytes = S::node(
+                            "string_literal",
+                            vec![open, S::leaf("string_content", digits), tok("\"")],
+                        );
+                        let parsed = call(
+                            scoped(&["num_bigint", "BigInt", "parse_bytes"]),
+                            vec![bytes, S::leaf("integer_literal", "10u32")],
+                        );
+                        method(
+                            parsed,
+                            "expect",
+                            vec![super::string_literal("valid integer literal")],
+                        )
+                    };
+                    if negative {
+                        S::node("unary_expression", vec![tok("-"), magnitude])
+                    } else {
+                        magnitude
+                    }
+                }
                 Literal::Fixed {
                     value,
                     bits,
@@ -1459,6 +1536,19 @@ impl<'a> Lowerer<'a> {
                 // Copying a reference copies the `Rc`, not what it reaches.
                 None if matches!(self.type_of(e)?, ValueType::Reference(_))
                     && self.access(self.type_of(e)?)?.is_none() =>
+                {
+                    method(self.local(n)?, "clone", vec![])
+                }
+                None if match self.type_of(e)? {
+                    ValueType::Integer | ValueType::String | ValueType::Bytes => true,
+                    ValueType::Aggregate(id) => matches!(
+                        self.definition(id)?,
+                        TypeDefinition::Mapping { .. }
+                            | TypeDefinition::Set { .. }
+                            | TypeDefinition::Tuple { .. }
+                    ),
+                    _ => false,
+                } =>
                 {
                     method(self.local(n)?, "clone", vec![])
                 }
@@ -1628,6 +1718,18 @@ impl<'a> Lowerer<'a> {
                     BinaryOp::Add if fixed => method(l, "wrapping_add", vec![r]),
                     BinaryOp::Subtract if fixed => method(l, "wrapping_sub", vec![r]),
                     BinaryOp::Multiply if fixed => method(l, "wrapping_mul", vec![r]),
+                    BinaryOp::Add if lt == ValueType::String && rt == ValueType::String => {
+                        binary_node(l, "+", method(r, "as_str", vec![]))
+                    }
+                    BinaryOp::FloorDivide | BinaryOp::Modulo if lt == ValueType::Integer => {
+                        let (flag, helper) = if *op == BinaryOp::FloorDivide {
+                            (&self.uses_floor_div, self.floor_div_helper.clone())
+                        } else {
+                            (&self.uses_floor_mod, self.floor_mod_helper.clone())
+                        };
+                        flag.set(true);
+                        call(S::leaf("identifier", helper), vec![l, r])
+                    }
                     BinaryOp::FloorDivide | BinaryOp::Modulo => {
                         bail!("floor division has no Rust form in this lowering")
                     }
@@ -1688,6 +1790,46 @@ impl<'a> Lowerer<'a> {
                 let x = self.expression(value)?;
                 match (from, *to) {
                     (a, b) if a == b => x,
+                    (ValueType::Integer, ValueType::Boolean) => {
+                        self.uses_integer.set(true);
+                        let zero = call(
+                            scoped(&["num_bigint", "BigInt", "from"]),
+                            vec![S::leaf("integer_literal", "0i32")],
+                        );
+                        binary_node(x, "!=", zero)
+                    }
+                    (ValueType::Boolean, ValueType::Integer) => {
+                        self.uses_integer.set(true);
+                        let value = if_expr(
+                            x,
+                            block(vec![S::leaf("integer_literal", "1i64")]),
+                            Some(block(vec![S::leaf("integer_literal", "0i64")])),
+                        );
+                        call(scoped(&["num_bigint", "BigInt", "from"]), vec![value])
+                    }
+                    (ValueType::Fixed { .. }, ValueType::Integer) => {
+                        self.uses_integer.set(true);
+                        call(scoped(&["num_bigint", "BigInt", "from"]), vec![x])
+                    }
+                    (ValueType::Integer, ValueType::Fixed { bits, signedness }) => {
+                        let primitive = primitive(bits, signedness)?;
+                        let converted = call(scoped(&[primitive.as_str(), "try_from"]), vec![x]);
+                        method(
+                            converted,
+                            "expect",
+                            vec![super::string_literal("integer does not fit")],
+                        )
+                    }
+                    (ValueType::Integer, ValueType::Float | ValueType::Float32) => {
+                        bail!(
+                            "converting an unbounded integer to {to:?} has no Rust form in this lowering"
+                        )
+                    }
+                    (ValueType::Float | ValueType::Float32, ValueType::Integer) => {
+                        self.uses_integer.set(true);
+                        let truncated = cast(x, S::leaf("primitive_type", "i128"));
+                        call(scoped(&["num_bigint", "BigInt", "from"]), vec![truncated])
+                    }
                     // A reference that is never null, as one that may be.
                     (ValueType::Reference(_), ValueType::Reference(_))
                         if matches!(self.access(from)?, Some((_, _, false)))
@@ -2158,6 +2300,11 @@ impl<'a> Lowerer<'a> {
                         promoted: self.promoted.clone(),
                         generator_mode: false,
                         uses_runtime_type: self.uses_runtime_type,
+                        uses_integer: std::cell::Cell::new(self.uses_integer.get()),
+                        uses_floor_div: std::cell::Cell::new(self.uses_floor_div.get()),
+                        uses_floor_mod: std::cell::Cell::new(self.uses_floor_mod.get()),
+                        floor_div_helper: self.floor_div_helper.clone(),
+                        floor_mod_helper: self.floor_mod_helper.clone(),
                         tls_globals: self.tls_globals.clone(),
                         runtime_globals: self.runtime_globals.clone(),
                         mutable_runtime_globals: self.mutable_runtime_globals.clone(),
@@ -2187,6 +2334,9 @@ impl<'a> Lowerer<'a> {
                     self.uses_defer.set(child.uses_defer.get());
                     self.defer_counter.set(child.defer_counter.get());
                     self.try_counter.set(child.try_counter.get());
+                    self.uses_integer.set(child.uses_integer.get());
+                    self.uses_floor_div.set(child.uses_floor_div.get());
+                    self.uses_floor_mod.set(child.uses_floor_mod.get());
                     self.exception_types
                         .borrow_mut()
                         .clone_from(&child.exception_types.borrow());
@@ -2561,10 +2711,34 @@ impl<'a> Lowerer<'a> {
             K::ContainerLen {
                 container,
                 value_type,
-            } => cast(
-                method(self.expression(container)?, "len", vec![]),
-                self.ty(*value_type)?,
-            ),
+            } => {
+                let cty = self.type_of(container)?;
+                if let ValueType::Aggregate(id) = cty
+                    && let TypeDefinition::Tuple { elements } = self.definition(id)?
+                {
+                    let count = elements.len().to_string();
+                    return Ok(match value_type {
+                        ValueType::Integer => {
+                            self.uses_integer.set(true);
+                            call(
+                                scoped(&["num_bigint", "BigInt", "from"]),
+                                vec![integer(&count, "i64")],
+                            )
+                        }
+                        ValueType::Fixed { bits, signedness } => {
+                            integer(&count, &primitive(*bits, *signedness)?)
+                        }
+                        other => bail!("a tuple length as {other:?} has no Rust form"),
+                    });
+                }
+                let length = method(self.expression(container)?, "len", vec![]);
+                if *value_type == ValueType::Integer {
+                    self.uses_integer.set(true);
+                    call(scoped(&["num_bigint", "BigInt", "from"]), vec![length])
+                } else {
+                    cast(length, self.ty(*value_type)?)
+                }
+            }
             K::IsInstance { value, target } => self.lower_is_instance(value, *target)?,
             K::Downcast {
                 value,
@@ -5845,6 +6019,170 @@ pub(crate) fn calls_any(body: &[Statement], names: &HashSet<String>) -> bool {
         }
     });
     found
+}
+
+impl Lowerer<'_> {
+    /// An index as a `usize`, converting the IR's unbounded integer with a
+    /// checked conversion when it is not already a fixed integer.
+    pub(crate) fn usize_index(&self, index: &Expression) -> Result<S> {
+        let value = self.expression(index)?;
+        if self.type_of(index)? == ValueType::Integer {
+            self.uses_integer.set(true);
+            let converted = call(scoped(&["usize", "try_from"]), vec![value]);
+            return Ok(method(
+                converted,
+                "expect",
+                vec![super::string_literal("integer index does not fit usize")],
+            ));
+        }
+        Ok(cast(value, S::leaf("primitive_type", "usize")))
+    }
+
+    /// A standalone Rust `println!` statement holding the Python `print`
+    /// values, each as Python spells it.
+    fn print_statement(&self, values: &[Expression]) -> Result<S> {
+        let mut printed = Vec::with_capacity(values.len());
+        for value in values {
+            printed.push(self.printed_string(value)?);
+        }
+        let mut flat = vec![tok("(")];
+        if !printed.is_empty() {
+            let format = match printed.len() {
+                1 => "{}".to_string(),
+                count => vec!["{}"; count].join(" "),
+            };
+            flat.push(super::string_literal(&format));
+            for value in &printed {
+                flat.push(tok(","));
+                super::aggregates::flatten_token_tree(value, &mut flat);
+            }
+        }
+        flat.push(tok(")"));
+        let mut at = 0;
+        let inner = super::aggregates::group_token_trees(&flat, &mut at, None);
+        let tree = inner
+            .into_iter()
+            .next()
+            .context("a print macro needs a token tree")?;
+        Ok(statement(S::node(
+            "macro_invocation",
+            vec![S::leaf("identifier", "println").at("macro"), tok("!"), tree],
+        )))
+    }
+
+    /// The `String` Python prints for `value`.
+    fn printed_string(&self, value: &Expression) -> Result<S> {
+        let ty = self.type_of(value)?;
+        let value = self.expression(value)?;
+        Ok(match ty {
+            ValueType::Integer | ValueType::Float | ValueType::Float32 | ValueType::Char => {
+                method(value, "to_string", vec![])
+            }
+            ValueType::String => method(value, "clone", vec![]),
+            ValueType::Boolean => if_expr(
+                value,
+                block(vec![method(
+                    super::string_literal("True"),
+                    "to_string",
+                    vec![],
+                )]),
+                Some(block(vec![method(
+                    super::string_literal("False"),
+                    "to_string",
+                    vec![],
+                )])),
+            ),
+            ValueType::Unit => method(super::string_literal("None"), "to_string", vec![]),
+            other => bail!("printing a {other:?} value has no Rust form in this lowering"),
+        })
+    }
+
+    fn integer_floor_helper_item(&self, name: &str, modulo: bool) -> Result<S> {
+        let bigint = rust_type(ValueType::Integer)?;
+        let parameter = |parameter: &str| {
+            S::node(
+                "parameter",
+                vec![
+                    ident(parameter).at("pattern"),
+                    tok(":"),
+                    bigint.clone().at("type"),
+                ],
+            )
+        };
+        let parameters = S::node(
+            "parameters",
+            vec![
+                tok("("),
+                parameter("left"),
+                tok(","),
+                parameter("right"),
+                tok(")"),
+            ],
+        )
+        .at("parameters");
+        let from_zero = call(
+            scoped(&["num_bigint", "BigInt", "from"]),
+            vec![S::leaf("integer_literal", "0i32")],
+        );
+        let zero = let_decl_typed("zero", Some(bigint.clone()), from_zero);
+        let quotient = let_decl_typed(
+            "quotient",
+            Some(bigint.clone()),
+            binary_node(shared_ref(ident("left")), "/", shared_ref(ident("right"))),
+        );
+        let remainder = let_decl_typed(
+            "remainder",
+            Some(bigint.clone()),
+            binary_node(shared_ref(ident("left")), "%", shared_ref(ident("right"))),
+        );
+        let differs = binary_node(ident("remainder"), "!=", ident("zero"));
+        let sign_differs = binary_node(
+            paren(binary_node(ident("remainder"), "<", ident("zero"))),
+            "!=",
+            paren(binary_node(ident("right"), "<", ident("zero"))),
+        );
+        let condition = binary_node(differs, "&&", paren(sign_differs));
+        let (then_value, else_value) = if modulo {
+            (
+                binary_node(ident("remainder"), "+", shared_ref(ident("right"))),
+                ident("remainder"),
+            )
+        } else {
+            let one = call(
+                scoped(&["num_bigint", "BigInt", "from"]),
+                vec![S::leaf("integer_literal", "1i64")],
+            );
+            (binary_node(ident("quotient"), "-", one), ident("quotient"))
+        };
+        let result = if_expr(
+            condition,
+            block(vec![then_value]),
+            Some(block(vec![else_value])),
+        );
+        let returned = statement(S::node("return_expression", vec![tok("return"), result]));
+        let body = block(vec![zero, quotient, remainder, returned]);
+        Ok(S::node(
+            "function_item",
+            vec![
+                tok("fn"),
+                ident(name).at("name"),
+                parameters,
+                tok("->"),
+                bigint.at("return_type"),
+                body.at("body"),
+            ],
+        ))
+    }
+
+    /// `fn __uast_floor_div(left: BigInt, right: BigInt) -> BigInt`.
+    pub(crate) fn integer_floor_div_item(&self, name: &str) -> Result<S> {
+        self.integer_floor_helper_item(name, false)
+    }
+
+    /// `fn __uast_floor_mod(left: BigInt, right: BigInt) -> BigInt`.
+    pub(crate) fn integer_floor_mod_item(&self, name: &str) -> Result<S> {
+        self.integer_floor_helper_item(name, true)
+    }
 }
 
 #[cfg(test)]

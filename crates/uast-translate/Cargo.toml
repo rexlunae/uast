@@ -19,6 +19,7 @@ uast-core.workspace = true
 uast-cxx.workspace = true
 uast-mozilla.workspace = true
 uast-preprocessor.workspace = true
+uast-python.workspace = true
 uast-rustgen.workspace = true
 uast-semantic.workspace = true
 uast-treesitter.workspace = true

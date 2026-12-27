@@ -1,4 +1,7 @@
-use crate::{FileContext, FileRole, FrontendError, FrontendInput, LanguageId, LoweredUnit};
+use crate::{
+    EmittedFile, FileContext, FileRole, FrontendError, FrontendInput, LanguageId, LoweredUnit,
+    TranslateOptions,
+};
 use std::path::Path;
 use uast_core::ProgressSink;
 
@@ -22,4 +25,17 @@ pub trait Frontend: Send + Sync {
         input: &FrontendInput<'_>,
         sink: &dyn ProgressSink,
     ) -> Result<LoweredUnit, FrontendError>;
+
+    /// Emits the crate files for dynamically lowered `units`, when this
+    /// frontend supports dynamic fallback. `None` means the frontend leaves
+    /// dynamic units to the caller and they are refused.
+    fn emit_dynamic(
+        &self,
+        units: &[LoweredUnit],
+        package: &str,
+        options: &TranslateOptions,
+    ) -> Result<Option<Vec<EmittedFile>>, FrontendError> {
+        let _ = (units, package, options);
+        Ok(None)
+    }
 }

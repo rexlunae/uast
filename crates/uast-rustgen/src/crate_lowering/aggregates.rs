@@ -443,6 +443,9 @@ fn repr_with_arg(kind: &str, value: u64) -> S {
 impl Lowerer<'_> {
     /// The Rust type of a value type.
     pub(crate) fn ty(&self, t: ValueType) -> Result<S> {
+        if t == ValueType::Integer {
+            self.uses_integer.set(true);
+        }
         if let ValueType::Reference(id) = t {
             return self.reference_type(id);
         }
@@ -1491,10 +1494,7 @@ impl Lowerer<'_> {
 
     /// `index as usize`, for indexing an array.
     fn index(&self, index: &Expression) -> Result<S> {
-        Ok(cast(
-            self.expression(index)?,
-            S::leaf("primitive_type", "usize"),
-        ))
+        self.usize_index(index)
     }
 
     /// The Rust place expression for a place, whether it is rooted at a global,
@@ -2455,6 +2455,30 @@ impl Lowerer<'_> {
             K::Index { value, index } if self.list_element(self.type_of(value)?)?.is_some() => {
                 self.list_element_read(value, index)?
             }
+            K::Index { value, index }
+                if matches!(
+                    self.type_of(value)?,
+                    ValueType::Aggregate(id)
+                        if matches!(self.definition(id)?, TypeDefinition::Tuple { .. })
+                ) =>
+            {
+                let ValueType::Aggregate(id) = self.type_of(value)? else {
+                    unreachable!("checked above");
+                };
+                let TypeDefinition::Tuple { elements } = self.definition(id)? else {
+                    unreachable!("checked above");
+                };
+                let at = match &index.kind {
+                    K::Literal(Literal::Integer(text))
+                    | K::Literal(Literal::Fixed { value: text, .. }) => text.parse::<usize>().ok(),
+                    _ => None,
+                }
+                .context("a tuple index must be a non-negative integer literal")?;
+                if at >= elements.len() {
+                    bail!("tuple index {at} is out of range");
+                }
+                super::lowerer::tuple_field(self.expression(value)?, at)
+            }
             K::Field { value, field } => {
                 let ty = self.type_of(value)?;
                 let (_, overlapping) = self.field_type(ty, field)?;
@@ -3071,7 +3095,7 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
 /// Flattens a Rust syntax tree into token-tree tokens: delimiters stay as
 /// tokens and type names become plain identifiers, as tree-sitter's
 /// `token_tree` parses macro bodies.
-fn flatten_token_tree(node: &S, out: &mut Vec<S>) {
+pub(crate) fn flatten_token_tree(node: &S, out: &mut Vec<S>) {
     if node.children.is_empty() {
         let mut leaf = node.clone();
         leaf.kind = match node.kind.as_str() {
@@ -3097,7 +3121,7 @@ fn flatten_token_tree(node: &S, out: &mut Vec<S>) {
 }
 
 /// Groups matching delimiter tokens into nested `token_tree` nodes.
-fn group_token_trees(flat: &[S], at: &mut usize, stop: Option<&str>) -> Vec<S> {
+pub(crate) fn group_token_trees(flat: &[S], at: &mut usize, stop: Option<&str>) -> Vec<S> {
     let mut out = vec![];
     while *at < flat.len() {
         if stop.is_some_and(|stop| flat[*at].kind == stop) {

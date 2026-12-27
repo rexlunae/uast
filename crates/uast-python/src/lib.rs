@@ -18,6 +18,7 @@ mod matching;
 mod module_info;
 mod namespace_names;
 mod source_tree;
+mod static_lowering;
 mod strings;
 mod syntax;
 
@@ -29,6 +30,7 @@ pub use library::{
 };
 pub use lowering::lower;
 pub use module_info::ModuleInfo;
+pub use static_lowering::lower_static;
 pub use syntax::{LANGUAGE, parse};
 
 // The README's examples are compiled and run as doctests.

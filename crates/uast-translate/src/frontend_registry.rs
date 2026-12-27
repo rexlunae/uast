@@ -23,6 +23,7 @@ impl FrontendRegistry {
         registry.register(Box::new(crate::CFrontend));
         registry.register(Box::new(crate::CxxFrontend));
         registry.register(Box::new(crate::AssemblyFrontend));
+        registry.register(Box::new(crate::PythonFrontend));
         registry
     }
 
@@ -131,7 +132,17 @@ mod tests {
         let builtin = FrontendRegistry::builtin();
         assert_eq!(
             builtin.languages(),
-            [LanguageId::C, LanguageId::Cpp, LanguageId::Assembly]
+            [
+                LanguageId::C,
+                LanguageId::Cpp,
+                LanguageId::Assembly,
+                LanguageId::Python,
+            ]
         );
+        let (frontend, role) = builtin
+            .resolve(Path::new("main.py"), &context)
+            .expect("the built-in Python frontend handles main.py");
+        assert_eq!(frontend.language(), crate::LanguageId::Python);
+        assert_eq!(role, FileRole::CompiledUnit);
     }
 }

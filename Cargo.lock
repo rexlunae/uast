@@ -2512,6 +2512,7 @@ dependencies = [
  "uast-cxx",
  "uast-mozilla",
  "uast-preprocessor",
+ "uast-python",
  "uast-rustgen",
  "uast-semantic",
  "uast-treesitter",

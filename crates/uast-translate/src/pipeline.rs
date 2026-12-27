@@ -1,8 +1,8 @@
 use crate::unit_ownership::UnitOwnership;
 use crate::{
     BuildLoaderRegistry, CopyEntry, Disposition, EmittedFile, FileContext, FileCoverage, FileRole,
-    FrontendInput, FrontendRegistry, LoweredUnit, ProgramLinker, TranslateError, TranslateRequest,
-    TranslationOutcome, WorkspacePlan,
+    FrontendInput, FrontendRegistry, LoweredUnit, LoweringMode, ProgramLinker, TranslateError,
+    TranslateRequest, TranslationOutcome, WorkspacePlan,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -119,6 +119,59 @@ pub fn translate(
     }
 
     let package = package_name(request);
+    if let Some(dynamic) = units.iter().find(|unit| unit.mode == LoweringMode::Dynamic) {
+        let language = dynamic.language.clone();
+        let frontend = frontends
+            .frontends()
+            .iter()
+            .find(|frontend| frontend.language() == language)
+            .ok_or_else(|| {
+                TranslateError::new(format!(
+                    "no registered frontend can emit dynamic {language} units"
+                ))
+            })?;
+        let dynamic_units: Vec<LoweredUnit> = units
+            .iter()
+            .filter(|unit| unit.mode == LoweringMode::Dynamic)
+            .cloned()
+            .collect();
+        if dynamic_units.len() != units.len() {
+            return Err(TranslateError::new(
+                "a crate mixing static and dynamic frontend units is not supported yet",
+            ));
+        }
+        let emitted = match frontend.emit_dynamic(&dynamic_units, &package, &request.options) {
+            Ok(Some(files)) => files,
+            Ok(None) => {
+                return Err(TranslateError::new(format!(
+                    "the {language} frontend emitted no dynamic crate"
+                )));
+            }
+            Err(error) => return Err(TranslateError::new(error.to_string())),
+        };
+        sink.phase_start(
+            ProgressPhase::Generate,
+            &format!("emit dynamic Cargo crate {package}"),
+        );
+        let task = sink.task_start(ProgressPhase::Generate, &package);
+        if let Err(error) = write_output(request, &emitted, &copies) {
+            let message = error.to_string();
+            sink.outcome(ProgressMark::Failed, &package, None, &message);
+            task.finish();
+            return Err(error);
+        }
+        let detail = format!("{} files emitted (dynamic runtime)", emitted.len());
+        let outcome = TranslationOutcome {
+            package: package.clone(),
+            emitted,
+            copies,
+            coverage,
+            notes,
+        };
+        sink.outcome(ProgressMark::Done, &package, None, &detail);
+        task.finish();
+        return Ok(outcome);
+    }
     if units.is_empty() {
         if !copies.is_empty() {
             write_output(request, &[], &copies)?;
