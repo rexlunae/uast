@@ -202,14 +202,34 @@ impl CmakeExtractor {
 
     fn expand(&self, input: &str) -> Result<String, BuildError> {
         let mut stack = Vec::new();
-        self.expand_inner(input, &mut stack)
+        self.expand_inner(input, &mut stack, true)
     }
 
-    fn expand_inner(&self, input: &str, stack: &mut Vec<String>) -> Result<String, BuildError> {
+    fn expand_inner(
+        &self,
+        input: &str,
+        stack: &mut Vec<String>,
+        escapes: bool,
+    ) -> Result<String, BuildError> {
         let chars: Vec<char> = input.chars().collect();
         let mut output = String::new();
         let mut index = 0;
         while index < chars.len() {
+            if escapes && chars[index] == '\\' {
+                match chars.get(index + 1) {
+                    Some('$') => {
+                        output.push('$');
+                        index += 2;
+                        continue;
+                    }
+                    Some('\\') => {
+                        output.push('\\');
+                        index += 2;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             if chars[index] != '$' {
                 output.push(chars[index]);
                 index += 1;
@@ -252,17 +272,10 @@ impl CmakeExtractor {
                         let value = std::env::var(&name).unwrap_or_default();
                         output.push_str(&value);
                         index += 1 + "ENV{".len() + consumed + 1;
-                    } else if chars[index + 1].is_ascii_alphabetic() || chars[index + 1] == '_' {
-                        let start = index + 1;
-                        let mut end = start;
-                        while end < chars.len()
-                            && (chars[end].is_ascii_alphanumeric() || chars[end] == '_')
-                        {
-                            end += 1;
-                        }
-                        let name: String = chars[start..end].iter().collect();
+                    } else if let Some(after) = rest.strip_prefix("CACHE{") {
+                        let (name, consumed) = braced_prefix(after)?;
                         output.push_str(&self.variable_value(&name, stack)?);
-                        index = end;
+                        index += 1 + "CACHE{".len() + consumed + 1;
                     } else {
                         output.push('$');
                         index += 1;
@@ -283,7 +296,7 @@ impl CmakeExtractor {
             )));
         }
         stack.push(name.to_string());
-        let expanded = self.expand_inner(value, stack)?;
+        let expanded = self.expand_inner(value, stack, false)?;
         stack.pop();
         Ok(expanded)
     }

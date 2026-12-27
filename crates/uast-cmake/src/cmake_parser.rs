@@ -89,8 +89,12 @@ fn parse_arguments(
                         if quoted == '\\' {
                             *index += 1;
                             if *index < chars.len() {
-                                if chars[*index] != '\n' {
-                                    argument.push(chars[*index]);
+                                let escaped = chars[*index];
+                                if escaped != '\n' {
+                                    if escaped == '$' || escaped == '\\' {
+                                        argument.push('\\');
+                                    }
+                                    argument.push(escaped);
                                 }
                                 *index += 1;
                             }
@@ -104,8 +108,12 @@ fn parse_arguments(
                     started = true;
                     *index += 1;
                     if *index < chars.len() {
-                        if chars[*index] != '\n' {
-                            argument.push(chars[*index]);
+                        let escaped = chars[*index];
+                        if escaped != '\n' {
+                            if escaped == '$' || escaped == '\\' {
+                                argument.push('\\');
+                            }
+                            argument.push(escaped);
                         }
                         *index += 1;
                     }

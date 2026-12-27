@@ -308,6 +308,42 @@ target_compile_definitions(core PRIVATE "$(unclosed" "$(open ${NAME} close)")
 }
 
 #[test]
+fn bare_dollar_names_and_escaped_variables_stay_literal() {
+    let root = temp_dir("bare-dollar-and-escaped-variable");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+set(BARE bareval)
+set(NAME core_name)
+add_library(core STATIC core.c)
+target_compile_definitions(core PRIVATE "$BARE" "\${NAME}" "$(open $BARE close)" "$(open \${NAME} close)" "${NAME}")
+"#,
+    );
+    write(&root, "core.c", "");
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("CMakeLists with bare and escaped dollar definitions loads");
+    let core = &graph.targets["//:core"];
+    assert_eq!(
+        core.defines,
+        [
+            "$BARE",
+            "${NAME}",
+            "$(open $BARE close)",
+            "$(open ${NAME} close)",
+            "core_name"
+        ]
+    );
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn namespaced_alias_keeps_its_targets_dependencies_and_includes() {
     let root = temp_dir("namespaced-alias");
     let _ = std::fs::remove_dir_all(&root);
