@@ -311,28 +311,49 @@ impl<'a> StaticLowerer<'a> {
     /// change while the module initializes.
     fn collect_top_level_variable_bindings(&mut self, statements: &[NodeId]) {
         for &statement in statements {
-            let kind = self.kind(statement);
-            let target = if kind == "expression_statement" {
-                self.children(statement)
-                    .into_iter()
-                    .filter(|&child| {
-                        matches!(self.kind(child), "assignment" | "augmented_assignment")
-                    })
-                    .filter_map(|assignment| self.field(assignment, "left"))
-                    .find(|&left| self.kind(left) == "identifier")
-            } else if kind == "for_statement" {
-                self.field(statement, "left")
-                    .filter(|&left| self.kind(left) == "identifier")
-            } else {
-                None
-            };
-            if let Some(target) = target {
-                let name = self.text(target).to_string();
-                let position = self.span(statement).start as usize;
-                self.variable_positions
-                    .entry(name)
-                    .or_default()
-                    .push(position);
+            self.collect_statement_variable_bindings(statement);
+        }
+    }
+
+    /// Record bindings both at this statement and inside compound statements
+    /// that can run at module top level (`if`, `while`, `for`, `try`).
+    fn collect_statement_variable_bindings(&mut self, statement: NodeId) {
+        let kind = self.kind(statement);
+        let target = if kind == "expression_statement" {
+            self.children(statement)
+                .into_iter()
+                .filter(|&child| matches!(self.kind(child), "assignment" | "augmented_assignment"))
+                .filter_map(|assignment| self.field(assignment, "left"))
+                .find(|&left| self.kind(left) == "identifier")
+        } else if kind == "for_statement" {
+            self.field(statement, "left")
+                .filter(|&left| self.kind(left) == "identifier")
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            let name = self.text(target).to_string();
+            let position = self.span(statement).start as usize;
+            self.variable_positions
+                .entry(name)
+                .or_default()
+                .push(position);
+        }
+        let compound = matches!(
+            kind,
+            "if_statement"
+                | "elif_clause"
+                | "else_clause"
+                | "while_statement"
+                | "for_statement"
+                | "try_statement"
+                | "except_clause"
+                | "finally_clause"
+                | "block"
+        );
+        if compound {
+            for child in self.children(statement) {
+                self.collect_statement_variable_bindings(child);
             }
         }
     }
@@ -1357,17 +1378,7 @@ impl<'a> StaticLowerer<'a> {
             return Ok(());
         };
         let bindings = self.module_bindings(name);
-        let before = bindings
-            .iter()
-            .filter(|binding| binding.position() < anchor)
-            .count();
-        let after = bindings.len() - before;
-        let changes = if is_static_builtin(name) {
-            after > 0
-        } else {
-            (before > 0 && after > 0) || after > 1
-        };
-        if changes {
+        if bindings.iter().any(|binding| binding.position() >= anchor) {
             return Err(self.at(
                 n,
                 &format!(
@@ -2441,10 +2452,6 @@ impl<'a> StaticLowerer<'a> {
             n,
         ))
     }
-}
-
-fn is_static_builtin(name: &str) -> bool {
-    matches!(name, "len" | "str" | "print" | "range") || is_exception_name(name)
 }
 
 fn is_exception_name(name: &str) -> bool {

@@ -692,18 +692,96 @@ fn python_static_module_rebinding_before_wrapper_call_is_refused() {
 }
 
 #[test]
-fn python_static_function_calls_helper_defined_later() {
-    let main = "def report() -> int:\n    return value()\n\ndef value() -> int:\n    return 2\n\nprint(report())\n";
+fn python_static_function_calls_helper_defined_later_is_refused() {
+    let root = temp_dir("later-helper-root");
+    let output = temp_dir("later-helper-out");
+    write(
+        &root,
+        "main.py",
+        "def report() -> int:\n    return value()\n\ndef value() -> int:\n    return 2\n\nprint(report())\n",
+    );
+    let request = TranslateRequest::new(&root, &output, "later_helper_fixture")
+        .with_options(strict_static_options());
+    let error = translate(
+        &request,
+        &FrontendRegistry::builtin(),
+        &BuildLoaderRegistry::builtin(),
+        &NullProgress,
+    )
+    .expect_err("StrictStatic refuses a function body that references a helper defined later");
+    let messages = error.messages();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("bound after")),
+        "expected a refusal naming the later binding, got {messages:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+}
+
+#[test]
+fn python_static_forward_call_before_helper_definition_matches_python() {
+    let main = "def report() -> int:\n    return value()\n\nprint(report())\n\ndef value() -> int:\n    return 2\n";
     let outcome = assert_fixture_matches_python(
-        "later-helper",
+        "forward-before-def",
         &[("main.py", main)],
-        strict_static_options(),
+        TranslateOptions::default().with_whole_tree(true),
         "main.py",
     );
     let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
     assert!(
-        !manifest.contains("uast-eval"),
-        "the fixture stays static:\n{manifest}"
+        manifest.contains("uast-eval"),
+        "a function body referencing a name bound after its definition must fall back to the dynamic runtime:\n{manifest}"
+    );
+}
+
+#[test]
+fn python_static_alias_reassigned_inside_top_level_if_is_refused() {
+    let root = temp_dir("alias-if-root");
+    let output = temp_dir("alias-if-out");
+    write(
+        &root,
+        "main.py",
+        "import a as target\n\nclass Widget:\n    def __init__(self, x: int):\n        self.x = x\n\n    def value(self) -> int:\n        return 2\n\nif True:\n    target = Widget(0)\nprint(target.value())\n\nimport b as target\n",
+    );
+    write(&root, "a.py", "def value() -> int:\n    return 1\n");
+    write(&root, "b.py", "def value() -> int:\n    return 3\n");
+    let request = TranslateRequest::new(&root, &output, "alias_if_fixture")
+        .with_options(strict_static_options());
+    let error = translate(
+        &request,
+        &FrontendRegistry::builtin(),
+        &BuildLoaderRegistry::builtin(),
+        &NullProgress,
+    )
+    .expect_err(
+        "StrictStatic refuses a module alias rebound inside a top-level compound statement",
+    );
+    let messages = error.messages();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("not defined here")),
+        "expected a refusal for the nested rebinding, got {messages:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+}
+
+#[test]
+fn python_static_nested_top_level_rebinding_matches_python() {
+    let main = "def target() -> int:\n    return 1\n\ndef value() -> int:\n    return 2\n\nif True:\n    target = value()\n\nprint(target())\n";
+    let outcome = assert_fixture_matches_python(
+        "nested-top-level-binding",
+        &[("main.py", main)],
+        TranslateOptions::default().with_whole_tree(true),
+        "main.py",
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        manifest.contains("uast-eval"),
+        "a nested top-level rebinding must fall back to the dynamic runtime:\n{manifest}"
     );
 }
 
