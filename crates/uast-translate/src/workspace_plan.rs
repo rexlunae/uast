@@ -354,7 +354,7 @@ impl WorkspacePlan {
         Self::assemble(
             graph,
             &labels,
-            &edges,
+            &code_edges,
             &component_of,
             &compilable,
             &owner,
@@ -366,7 +366,7 @@ impl WorkspacePlan {
     fn assemble(
         graph: &BuildGraph,
         labels: &[String],
-        edges: &[Vec<usize>],
+        code_edges: &[Vec<usize>],
         component_of: &[usize],
         compilable: &[bool],
         owner: &[Option<usize>],
@@ -424,7 +424,7 @@ impl WorkspacePlan {
             let Some(from_crate) = target_crates.get(label).cloned() else {
                 continue;
             };
-            let mut stack: Vec<usize> = edges[node].clone();
+            let mut stack: Vec<usize> = code_edges[node].clone();
             let mut seen: BTreeSet<usize> = BTreeSet::new();
             let mut dependencies: BTreeSet<String> = BTreeSet::new();
             while let Some(next) = stack.pop() {
@@ -436,12 +436,14 @@ impl WorkspacePlan {
                     && !binary_crates.contains(to_crate)
                 {
                     // Cross-crate references are emitted by their defining
-                    // crate's name, so every crate reached through the
+                    // crate's name, so every crate reached through the code
                     // dependency graph must appear in `Cargo.toml`, not only
-                    // the first one met on each path.
+                    // the first one met on each path. A target reached only
+                    // through `data_deps` runs alongside, not with, the
+                    // consumer, so it is not a Cargo or runtime dependency.
                     dependencies.insert(to_crate.clone());
                 }
-                stack.extend(edges[next].iter().copied());
+                stack.extend(code_edges[next].iter().copied());
             }
             if let Some(krate) = crates.get_mut(&from_crate) {
                 for dep in dependencies {

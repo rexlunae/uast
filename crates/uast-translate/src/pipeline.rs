@@ -513,7 +513,7 @@ fn unit_uses_type(program: &Program, target: TypeId) -> bool {
     found
 }
 
-fn value_type_uses(
+pub(crate) fn value_type_uses(
     program: &Program,
     target: TypeId,
     ty: ValueType,
@@ -534,7 +534,7 @@ fn value_type_uses(
         .is_some_and(|definition| type_definition_uses(program, target, definition, seen))
 }
 
-fn type_definition_uses(
+pub(crate) fn type_definition_uses(
     program: &Program,
     target: TypeId,
     definition: &TypeDefinition,
@@ -612,7 +612,11 @@ fn type_definition_uses(
     }
 }
 
-fn expression_uses_type(expression: &Expression, program: &Program, target: TypeId) -> bool {
+pub(crate) fn expression_uses_type(
+    expression: &Expression,
+    program: &Program,
+    target: TypeId,
+) -> bool {
     let mut types: Vec<ValueType> = vec![];
     match &expression.kind {
         ExpressionKind::Convert { to, .. } => types.push(*to),
@@ -685,20 +689,21 @@ fn expression_uses_type(expression: &Expression, program: &Program, target: Type
 fn merge_units(
     units: &[LoweredUnit],
 ) -> Result<(Program, HashSet<String>, Option<String>), TranslateError> {
-    let ranks: Vec<usize> = (0..units.len()).collect();
-    let (program, exported, entry, _) = merge_units_tracked(units, &ranks)?;
+    let dependencies: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); units.len()];
+    let (program, exported, entry, _) = merge_units_tracked(units, &dependencies)?;
     Ok((program, exported, entry))
 }
 
 /// [`merge_units`] that also reports which unit each merged item came from, so
 /// the workspace linker can split the linked program back into member crates.
 ///
-/// `unit_ranks` orders units by crate dependency, upstream crates first. When
-/// two units define the same named type, the upstream one owns it so that the
-/// downstream crate can import it through its Cargo dependency.
+/// `unit_dependencies` is, for each unit, the set of units whose crates its
+/// crate transitively depends on. When two units define the same named type,
+/// ownership moves only to a unit its current owner depends on, so that the
+/// owner is always a crate every consumer can import through Cargo.
 pub(crate) fn merge_units_tracked(
     units: &[LoweredUnit],
-    unit_ranks: &[usize],
+    unit_dependencies: &[BTreeSet<usize>],
 ) -> Result<(Program, HashSet<String>, Option<String>, UnitOwnership), TranslateError> {
     let mut program = Program::default();
     let mut exported = HashSet::new();
@@ -748,9 +753,16 @@ pub(crate) fn merge_units_tracked(
                         )));
                     }
                     type_map.push(existing.0);
-                    let owner_rank = unit_ranks.get(owner_unit).copied().unwrap_or(usize::MAX);
-                    let current_rank = unit_ranks.get(unit_index).copied().unwrap_or(usize::MAX);
-                    if current_rank < owner_rank
+                    // Ownership moves only along a crate dependency: the
+                    // current owner's crate must transitively depend on the
+                    // candidate's crate, so the candidate is upstream and
+                    // every consumer that depends on the owner also depends
+                    // on the candidate. An unrelated lower-ranked crate never
+                    // steals a type it has no Cargo path to.
+                    let owner_depends_on_candidate = unit_dependencies
+                        .get(owner_unit)
+                        .is_some_and(|dependencies| dependencies.contains(&unit_index));
+                    if owner_depends_on_candidate
                         && unit_uses_type(&unit.program, TypeId(type_index as u32))
                     {
                         if let Some(slot) = ownership.types.get_mut(existing.0 as usize) {

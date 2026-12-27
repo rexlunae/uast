@@ -3528,6 +3528,7 @@ impl<'a> Lowerer<'a> {
             tuple_struct_pattern("Ok", bind_pattern(&ok)),
             block(vec![ok_ident(ident(&ok))]),
         );
+        let mut dispatch_helpers: Vec<S> = Vec::new();
         let err_value = match self.current_declared_throws {
             Some(declared) => {
                 let matching = handlers
@@ -3577,9 +3578,9 @@ impl<'a> Lowerer<'a> {
                 )
             }
             None => {
-                let mut handlers_info: Vec<(ValueType, Option<String>, S)> = vec![];
+                let mut handlers_info: Vec<(ValueType, Option<String>, Vec<S>)> = vec![];
                 let mut seen = HashSet::new();
-                let mut catch_all = None;
+                let mut catch_all: Option<Vec<S>> = None;
                 for handler in handlers {
                     let mut handler_stmts = vec![];
                     self.push_scope();
@@ -3603,138 +3604,254 @@ impl<'a> Lowerer<'a> {
                             Some(name) => Some(self.names.identifier(name)?),
                             None => None,
                         };
-                        handlers_info.push((ex_ty, binding, block(handler_stmts)));
+                        handlers_info.push((ex_ty, binding, handler_stmts));
                     } else {
-                        catch_all = Some(block(handler_stmts));
+                        catch_all = Some(handler_stmts);
                         break;
                     }
                 }
-                let mut arms = vec![];
-                for (ex_ty, binding, handler_block) in &handlers_info {
-                    let variant = self.exception_variant(*ex_ty);
-                    let payload = match binding {
-                        Some(name) => bind_pattern(name),
-                        None => tok("_"),
-                    };
-                    let pattern = exception_variant_pattern(&variant, payload);
-                    arms.push(match_arm(pattern, handler_block.clone()));
+                for (ex_ty, _, _) in &handlers_info {
+                    self.exception_variant(*ex_ty);
                 }
-                let direct: Vec<String> =
-                    self.foreign_exceptions.borrow().iter().cloned().collect();
-                for (alias_index, alias) in direct.iter().enumerate() {
-                    let var = format!("__uast_foreign_{id}_{alias_index}");
-                    let pattern = exception_variant_pattern(
-                        &foreign_exception_variant(alias),
-                        bind_pattern(&var),
-                    );
-                    let dispatch = self.nested_exception_dispatch(
-                        alias,
-                        &var,
-                        std::slice::from_ref(alias),
+                if handlers_info.is_empty() {
+                    match_arm(
+                        tuple_struct_pattern("Err", bind_pattern(&err)),
+                        match catch_all {
+                            Some(catch_all) => block(vec![statement(match_expression(
+                                ident(&err),
+                                vec![match_arm(tok("_"), block(catch_all))],
+                            ))]),
+                            None => block(vec![err_ident(ident(&err))]),
+                        },
+                    )
+                } else if self
+                    .externals
+                    .is_some_and(|externals| externals.crate_name.is_some())
+                    && !self.foreign_exceptions.borrow().is_empty()
+                {
+                    let current_alias = self
+                        .externals
+                        .and_then(|externals| externals.crate_name.clone())
+                        .context("crate alias")?;
+                    let (helpers, dispatch) = self.foreign_exception_dispatch(
+                        &current_alias,
+                        &err,
                         &handlers_info,
-                        catch_all.as_ref(),
+                        catch_all,
                         id,
-                    );
-                    arms.push(match_arm(pattern, block(vec![statement(dispatch)])));
-                }
-                if let Some(catch_all) = catch_all {
-                    arms.push(match_arm(tok("_"), catch_all));
+                    )?;
+                    dispatch_helpers.extend(helpers);
+                    match_arm(
+                        tuple_struct_pattern("Err", bind_pattern(&err)),
+                        block(vec![statement(dispatch)]),
+                    )
                 } else {
-                    let other = format!("__uast_other_{id}");
-                    arms.push(match_arm(
-                        bind_pattern(&other),
-                        block(vec![err_ident(ident(&other))]),
-                    ));
+                    let mut arms = vec![];
+                    for (ex_ty, binding, handler_stmts) in &handlers_info {
+                        let variant = exception_variant_name(*ex_ty);
+                        let payload = match binding {
+                            Some(name) => bind_pattern(name),
+                            None => tok("_"),
+                        };
+                        let pattern = exception_variant_pattern(&variant, payload);
+                        arms.push(match_arm(pattern, block(handler_stmts.clone())));
+                    }
+                    if let Some(catch_all) = catch_all {
+                        arms.push(match_arm(tok("_"), block(catch_all)));
+                    } else {
+                        let other = format!("__uast_other_{id}");
+                        arms.push(match_arm(
+                            bind_pattern(&other),
+                            block(vec![err_ident(ident(&other))]),
+                        ));
+                    }
+                    let dispatch = statement(match_expression(ident(&err), arms));
+                    match_arm(
+                        tuple_struct_pattern("Err", bind_pattern(&err)),
+                        block(vec![dispatch]),
+                    )
                 }
-                let dispatch = statement(match_expression(ident(&err), arms));
-                match_arm(
-                    tuple_struct_pattern("Err", bind_pattern(&err)),
-                    block(vec![dispatch]),
-                )
             }
         };
         let body = statement(match_expression(ident(body_name), vec![ok_arm, err_value]));
+        let mut closure_body = dispatch_helpers;
+        closure_body.push(body);
         Ok(called_closure(closure_returning(
             result_ty.clone(),
-            vec![body],
+            closure_body,
         )))
     }
 
-    /// Matches a foreign crate's `__UastException` value, running the first
-    /// typed handler that catches a payload it carries, or its nested foreign
-    /// crate's exception. Unmatched errors are nested back into the current
-    /// crate's `__UastException`, or run the catch-all handler.
-    fn nested_exception_dispatch(
+    /// Finds, in a foreign crate's nested exception graph, the first typed
+    /// handler's payload and dispatches it. One shared extractor function per
+    /// foreign crate and handler keeps the generated code linear in crates and
+    /// handlers instead of expanding every path through a diamond graph.
+    fn foreign_exception_dispatch(
         &self,
-        alias: &str,
-        value_var: &str,
-        path: &[String],
-        handlers: &[(ValueType, Option<String>, S)],
-        catch_all: Option<&S>,
+        current_alias: &str,
+        err: &str,
+        handlers: &[(ValueType, Option<String>, Vec<S>)],
+        catch_all: Option<Vec<S>>,
         id: usize,
-    ) -> S {
-        let mut arms = vec![];
-        if let Some(externals) = self.externals {
-            if let Some(types) = externals.exception_types.get(alias) {
-                for (ex_ty, binding, handler_block) in handlers {
-                    if !types.contains(ex_ty) {
-                        continue;
+    ) -> Result<(Vec<S>, S)> {
+        let externals = self.externals.context("foreign exception dispatch")?;
+        let mut crates: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        crates.insert(current_alias.to_string());
+        let mut pending = vec![current_alias.to_string()];
+        while let Some(name) = pending.pop() {
+            if let Some(children) = externals.exception_children.get(&name) {
+                for child in children {
+                    if crates.insert(child.clone()) {
+                        pending.push(child.clone());
                     }
+                }
+            }
+        }
+        let crate_list: Vec<String> = crates.into_iter().collect();
+        let crate_index: HashMap<&str, usize> = crate_list
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name.as_str(), index))
+            .collect();
+        let helper_name = |crate_name: &str, handler_index: usize| -> String {
+            let index = crate_index.get(crate_name).copied().unwrap_or(0);
+            format!("__uast_find_{id}_{index}_{handler_index}")
+        };
+        let mut helpers = Vec::new();
+        for crate_name in &crate_list {
+            let alias = (crate_name != current_alias).then_some(crate_name.as_str());
+            let error_type = match alias {
+                Some(alias) => scoped_type(&[alias, "__UastException"]),
+                None => S::leaf("type_identifier", "__UastException"),
+            };
+            let direct_types = externals.exception_types.get(crate_name);
+            let children: Vec<String> = externals
+                .exception_children
+                .get(crate_name)
+                .map(|children| {
+                    children
+                        .iter()
+                        .filter(|child| *child != crate_name)
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (handler_index, (ex_ty, _, _)) in handlers.iter().enumerate() {
+                let payload_type = self.ty(*ex_ty)?;
+                let return_type = result_type(payload_type, error_type.clone());
+                let mut arms = Vec::new();
+                let direct =
+                    alias.is_none() || direct_types.is_some_and(|types| types.contains(ex_ty));
+                if direct {
                     let variant = exception_variant_name(*ex_ty);
-                    let payload = match binding {
-                        Some(name) => bind_pattern(name),
-                        None => tok("_"),
-                    };
-                    let pattern = exception_variant_pattern_in(Some(alias), &variant, payload);
-                    arms.push(match_arm(pattern, handler_block.clone()));
+                    let pattern =
+                        exception_variant_pattern_in(alias, &variant, bind_pattern("found"));
+                    arms.push(match_arm(pattern, block(vec![ok_ident(ident("found"))])));
                 }
-            }
-            if let Some(children) = externals.exception_children.get(alias) {
-                for (child_index, child) in children.iter().enumerate() {
-                    if path.iter().any(|seen| seen == child) {
-                        continue;
-                    }
-                    let child_var = format!("__uast_foreign_{id}_{}_{child_index}", path.len());
-                    let variant = foreign_exception_variant(child);
+                for child in &children {
+                    let child_helper = helper_name(child, handler_index);
+                    let child_call = call(ident(&child_helper), vec![ident("hop")]);
+                    let wrapped = exception_variant_expr_in(
+                        alias,
+                        &foreign_exception_variant(child),
+                        ident("hop"),
+                    );
+                    let nested_arms = vec![
+                        match_arm(
+                            tuple_struct_pattern("Ok", bind_pattern("found")),
+                            block(vec![ok_ident(ident("found"))]),
+                        ),
+                        match_arm(
+                            tuple_struct_pattern("Err", bind_pattern("hop")),
+                            block(vec![err_ident(wrapped)]),
+                        ),
+                    ];
+                    let body = block(vec![statement(match_expression(child_call, nested_arms))]);
                     let pattern = exception_variant_pattern_in(
-                        Some(alias),
-                        &variant,
-                        bind_pattern(&child_var),
+                        alias,
+                        &foreign_exception_variant(child),
+                        bind_pattern("hop"),
                     );
-                    let mut child_path = path.to_vec();
-                    child_path.push(child.clone());
-                    let nested = self.nested_exception_dispatch(
-                        child,
-                        &child_var,
-                        &child_path,
-                        handlers,
-                        catch_all,
-                        id,
-                    );
-                    arms.push(match_arm(pattern, block(vec![statement(nested)])));
+                    arms.push(match_arm(pattern, body));
                 }
+                arms.push(match_arm(
+                    bind_pattern("other"),
+                    block(vec![err_ident(ident("other"))]),
+                ));
+                let body = block(vec![statement(match_expression(ident("value"), arms))]);
+                let parameters = S::node(
+                    "parameters",
+                    vec![
+                        tok("("),
+                        S::node(
+                            "parameter",
+                            vec![
+                                ident("value").at("pattern"),
+                                tok(":"),
+                                error_type.clone().at("type"),
+                            ],
+                        ),
+                        tok(")"),
+                    ],
+                );
+                helpers.push(S::node(
+                    "function_item",
+                    vec![
+                        tok("fn"),
+                        S::leaf("identifier", helper_name(crate_name, handler_index)).at("name"),
+                        parameters.at("parameters"),
+                        tok("->"),
+                        return_type.at("return_type"),
+                        body.at("body"),
+                    ],
+                ));
             }
         }
-        if let Some(catch_all) = catch_all {
-            arms.push(match_arm(tok("_"), catch_all.clone()));
-        } else {
-            let other = format!("__uast_foreign_other_{id}_{}", path.len());
-            let mut wrapped = ident(&other);
-            for depth in (0..path.len()).rev() {
-                let current = &path[depth];
-                let variant = foreign_exception_variant(current);
-                wrapped = if depth == 0 {
-                    exception_variant_expr(&variant, wrapped)
-                } else {
-                    exception_variant_expr_in(Some(&path[depth - 1]), &variant, wrapped)
-                };
-            }
-            arms.push(match_arm(
-                bind_pattern(&other),
-                block(vec![err_ident(wrapped)]),
-            ));
+        let mut built: Option<S> = None;
+        for index in (0..handlers.len()).rev() {
+            let (ex_ty, binding, handler_stmts) = &handlers[index];
+            let input = if index == 0 {
+                ident(err)
+            } else {
+                ident(&format!("__uast_rest_{id}_{}", index - 1))
+            };
+            let helper = helper_name(current_alias, index);
+            let call = call(ident(&helper), vec![input]);
+            let hit = format!("__uast_hit_{id}_{index}");
+            let rest = format!("__uast_rest_{id}_{index}");
+            let mut ok_stmts = vec![];
+            let ok_pattern = match binding {
+                Some(binding) => {
+                    ok_stmts.push(let_decl_typed(binding, Some(self.ty(*ex_ty)?), ident(&hit)));
+                    ok_stmts.extend(handler_stmts.iter().cloned());
+                    tuple_struct_pattern("Ok", bind_pattern(&hit))
+                }
+                None => {
+                    ok_stmts.extend(handler_stmts.iter().cloned());
+                    tuple_struct_pattern("Ok", tok("_"))
+                }
+            };
+            let ok_arm = match_arm(ok_pattern, block(ok_stmts));
+            let err_arm = if let Some(next) = built.take() {
+                match_arm(
+                    tuple_struct_pattern("Err", bind_pattern(&rest)),
+                    block(vec![statement(next)]),
+                )
+            } else if let Some(catch_all) = catch_all.as_ref() {
+                match_arm(
+                    tuple_struct_pattern("Err", bind_pattern(&rest)),
+                    block(catch_all.clone()),
+                )
+            } else {
+                match_arm(
+                    tuple_struct_pattern("Err", bind_pattern(&rest)),
+                    block(vec![err_ident(ident(&rest))]),
+                )
+            };
+            built = Some(match_expression(call, vec![ok_arm, err_arm]));
         }
-        match_expression(ident(value_var), arms)
+        let dispatch = built.context("exception dispatch handlers")?;
+        Ok((helpers, dispatch))
     }
 
     /// Lowers [`Statement::Select`] over channel arms: each arm's channel is

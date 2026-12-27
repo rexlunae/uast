@@ -204,6 +204,32 @@ fn build_graph(
     }
 }
 
+fn build_graph_owned(
+    targets: Vec<(String, TargetKind, Vec<String>, Vec<String>)>,
+    defaults: Vec<String>,
+) -> BuildGraph {
+    let mut map = BTreeMap::new();
+    for (label, kind, sources, deps) in targets {
+        let mut target = Target::new(kind, "//build/toolchain:host");
+        target.sources = sources;
+        target.deps = deps;
+        map.insert(label, target);
+    }
+    BuildGraph {
+        system: BuildSystem::Other("synthetic".into()),
+        build_dir: String::new(),
+        targets: map,
+        default_targets: defaults,
+        toolchains: BTreeMap::new(),
+        platforms: PlatformNames::default(),
+        configured: Some(Platform {
+            os: "linux".into(),
+            cpu: "x86_64".into(),
+        }),
+        unknown: Vec::new(),
+    }
+}
+
 struct GraphLoader {
     graph: BuildGraph,
 }
@@ -954,6 +980,249 @@ fn library_program(marker: &str) -> Result<LoweredUnit, FrontendError> {
                 program,
             )
             .with_entry("runtime_main"))
+        }
+        "shared_owner_provider" => {
+            let shared = ValueType::Aggregate(TypeId(0));
+            let program = Program {
+                types: vec![record("SharedThing", &["value"])],
+                functions: vec![function(
+                    "make_shared",
+                    &[],
+                    shared,
+                    vec![ret(tuple_field(shared, &[("value", 9)]))],
+                )],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["make_shared".to_string()])))
+        }
+        "shared_owner_mid" => {
+            let program = Program {
+                functions: vec![function("mid_value", &[], I32, vec![ret(int(1, 32))])],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["mid_value".to_string()])))
+        }
+        "shared_owner_app" => {
+            let shared = ValueType::Aggregate(TypeId(0));
+            let program = Program {
+                types: vec![record("SharedThing", &["value"])],
+                functions: vec![
+                    function(
+                        "shared_use",
+                        &[],
+                        shared,
+                        vec![ret(tuple_field(shared, &[("value", 1)]))],
+                    ),
+                    function(
+                        "shared_app_main",
+                        &[],
+                        I32,
+                        vec![
+                            bind("t", shared, call("make_shared", vec![])),
+                            bind("v", I32, field_of(name("t"), "value")),
+                            bind("m", I32, call("mid_value", vec![])),
+                            ret(binary(BinaryOp::Add, name("v"), name("m"))),
+                        ],
+                    ),
+                ],
+                function_meta: BTreeMap::from([(
+                    "shared_use".into(),
+                    uast_semantic::FunctionMeta {
+                        linkage: uast_semantic::Linkage::LinkOnce,
+                        ..uast_semantic::FunctionMeta::default()
+                    },
+                )]),
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("shared_app_main"))
+        }
+        "shared_owner_other" => {
+            let shared = ValueType::Aggregate(TypeId(0));
+            let program = Program {
+                types: vec![record("SharedThing", &["value"])],
+                functions: vec![function(
+                    "other_value",
+                    &[],
+                    I32,
+                    vec![
+                        bind("t", shared, tuple_field(shared, &[("value", 1)])),
+                        ret(field_of(name("t"), "value")),
+                    ],
+                )],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["other_value".to_string()])))
+        }
+        "data_dep_lib" => {
+            let program = Program {
+                globals: vec![Global {
+                    name: "P".into(),
+                    value_type: I32,
+                    value: int(9, 32),
+                    span: Span::EMPTY,
+                    constant: false,
+                }],
+                global_meta: BTreeMap::from([(
+                    "P".into(),
+                    GlobalMeta {
+                        init_order: GlobalInit::Runtime { priority: 1 },
+                        ..GlobalMeta::default()
+                    },
+                )]),
+                functions: vec![function("provider_value", &[], I32, vec![ret(int(9, 32))])],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_exported(HashSet::from(["provider_value".to_string()])))
+        }
+        "data_dep_app" => {
+            let program = Program {
+                functions: vec![function("data_dep_main", &[], I32, vec![ret(int(5, 32))])],
+                ..Program::default()
+            };
+            Ok(LoweredUnit::new(
+                LanguageId::Other("synthetic".into()),
+                PathBuf::new(),
+                program,
+            )
+            .with_entry("data_dep_main"))
+        }
+        marker if marker.starts_with("diamond|") => {
+            let parts: Vec<&str> = marker.split('|').collect();
+            let built = |program: Program| {
+                LoweredUnit::new(
+                    LanguageId::Other("synthetic".into()),
+                    PathBuf::new(),
+                    program,
+                )
+            };
+            Ok(match parts.as_slice() {
+                ["diamond", "split", child, own] => {
+                    let program = Program {
+                        functions: vec![function(own, &[], I32, vec![ret(call(child, vec![]))])],
+                        ..Program::default()
+                    };
+                    built(program).with_exported(HashSet::from([(*own).to_string()]))
+                }
+                ["diamond", "join", left, right, own] => {
+                    let program = Program {
+                        functions: vec![function(
+                            own,
+                            &[],
+                            I32,
+                            vec![
+                                bind("a", I32, call(left, vec![])),
+                                bind("b", I32, call(right, vec![])),
+                                ret(binary(BinaryOp::Add, name("a"), name("b"))),
+                            ],
+                        )],
+                        ..Program::default()
+                    };
+                    built(program).with_exported(HashSet::from([(*own).to_string()]))
+                }
+                ["diamond", "raise", own] => {
+                    let program = Program {
+                        functions: vec![function(
+                            own,
+                            &[],
+                            I32,
+                            vec![
+                                Statement::TypedRaise { value: int(41, 32) },
+                                ret(int(0, 32)),
+                            ],
+                        )],
+                        ..Program::default()
+                    };
+                    built(program).with_exported(HashSet::from([(*own).to_string()]))
+                }
+                ["diamond", "consumer", left, right] => {
+                    let program = Program {
+                        functions: vec![
+                            function(
+                                "top_call",
+                                &[],
+                                I32,
+                                vec![
+                                    bind("a", I32, call(left, vec![])),
+                                    bind("b", I32, call(right, vec![])),
+                                    ret(binary(BinaryOp::Add, name("a"), name("b"))),
+                                ],
+                            ),
+                            function(
+                                "typed_catch",
+                                &[],
+                                I32,
+                                vec![
+                                    Statement::TypedTry {
+                                        body: vec![ret(call("top_call", vec![]))],
+                                        handlers: vec![TypedHandler {
+                                            exception_type: Some(I32),
+                                            name: None,
+                                            body: vec![ret(int(770077, 32))],
+                                        }],
+                                        finally_body: vec![],
+                                    },
+                                    ret(int(0, 32)),
+                                ],
+                            ),
+                            function(
+                                "catch_all",
+                                &[],
+                                I32,
+                                vec![
+                                    Statement::TypedTry {
+                                        body: vec![ret(call("top_call", vec![]))],
+                                        handlers: vec![TypedHandler {
+                                            exception_type: None,
+                                            name: None,
+                                            body: vec![ret(int(550055, 32))],
+                                        }],
+                                        finally_body: vec![],
+                                    },
+                                    ret(int(0, 32)),
+                                ],
+                            ),
+                            function(
+                                "consumer_main",
+                                &[],
+                                I32,
+                                vec![
+                                    bind("typed", I32, call("typed_catch", vec![])),
+                                    bind("caught", I32, call("catch_all", vec![])),
+                                    ret(binary(BinaryOp::Add, name("typed"), name("caught"))),
+                                ],
+                            ),
+                        ],
+                        ..Program::default()
+                    };
+                    built(program).with_entry("consumer_main")
+                }
+                _ => return Err(FrontendError::new("malformed diamond marker")),
+            })
         }
         _ => Err(FrontendError::new("unknown library source")),
     }
@@ -1828,6 +2097,263 @@ fn dependency_runtime_globals_start_in_priority_order() {
     assert!(base.contains("pub fn record"), "{base}");
     run_cargo_check(&output, "runtime_deps", true);
     run_cargo_binary(&output, "runtime-deps", "consumer", 12);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn shared_type_owner_moves_only_to_a_dependency() {
+    let root = temp_dir("shared-owner-root");
+    let output = temp_dir("shared-owner-out");
+    prepare_workspace(
+        &root,
+        &output,
+        &[
+            ("a_app.syn", "shared_owner_app"),
+            ("b_mid.syn", "shared_owner_mid"),
+            ("z_other.syn", "shared_owner_other"),
+            ("z_provider.syn", "shared_owner_provider"),
+        ],
+    );
+    let graph = build_graph(
+        vec![
+            (
+                "//:shared_owner_provider",
+                TargetKind::StaticLibrary,
+                &["z_provider.syn"],
+                &[],
+            ),
+            (
+                "//:shared_owner_mid",
+                TargetKind::StaticLibrary,
+                &["b_mid.syn"],
+                &["//:shared_owner_provider"],
+            ),
+            (
+                "//:shared_owner_app",
+                TargetKind::Executable,
+                &["a_app.syn"],
+                &["//:shared_owner_mid"],
+            ),
+            (
+                "//:shared_owner_other",
+                TargetKind::StaticLibrary,
+                &["z_other.syn"],
+                &[],
+            ),
+        ],
+        &["//:shared_owner_app", "//:shared_owner_other"],
+    );
+
+    let outcome = translate_graph(&root, &output, &graph, "shared_owner");
+    let provider = outcome
+        .contents("shared_owner_provider/src/lib.rs")
+        .expect("provider lib.rs emitted");
+    assert!(
+        provider.contains("pub struct SharedThing"),
+        "the upstream provider owns the shared type:\n{provider}"
+    );
+    let app = outcome
+        .contents("shared_owner_app/src/main.rs")
+        .expect("app main.rs emitted");
+    assert!(
+        app.contains("shared_owner_provider :: SharedThing"),
+        "the app reaches the type through its dependency:\n{app}"
+    );
+    assert!(
+        !app.contains("shared_owner_other :: SharedThing"),
+        "an unrelated crate does not steal the type:\n{app}"
+    );
+    let other = outcome
+        .contents("shared_owner_other/src/lib.rs")
+        .expect("unrelated lib.rs emitted");
+    assert!(
+        other.contains("pub struct SharedThing"),
+        "the unrelated crate gets a local copy of the shared record:\n{other}"
+    );
+    assert!(
+        !other.contains("shared_owner_provider :: SharedThing")
+            && !other.contains("shared_owner_app :: SharedThing"),
+        "the unrelated crate does not reference a crate it does not depend on:\n{other}"
+    );
+    let other_manifest: toml::Value = toml::from_str(
+        outcome
+            .contents("shared_owner_other/Cargo.toml")
+            .expect("other manifest emitted"),
+    )
+    .expect("other manifest is TOML");
+    assert!(
+        other_manifest
+            .get("dependencies")
+            .and_then(|dependencies| dependencies.get("shared_owner_provider"))
+            .is_none(),
+        "the unrelated crate has no Cargo dependency on the owner: {other_manifest}"
+    );
+    let manifest: toml::Value = toml::from_str(
+        outcome
+            .contents("shared_owner_app/Cargo.toml")
+            .expect("app manifest emitted"),
+    )
+    .expect("app manifest is TOML");
+    assert_eq!(
+        manifest["dependencies"]["shared_owner_provider"]["path"].as_str(),
+        Some("../shared_owner_provider"),
+        "the owner is a crate the app depends on: {manifest}"
+    );
+    run_cargo_check(&output, "shared_owner", true);
+    run_cargo_binary(&output, "shared-owner", "shared_owner_app", 10);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn library_data_dep_is_not_a_code_dependency() {
+    let root = temp_dir("data-dep-lib-root");
+    let output = temp_dir("data-dep-lib-out");
+    prepare_workspace(
+        &root,
+        &output,
+        &[("d_lib.syn", "data_dep_lib"), ("d_app.syn", "data_dep_app")],
+    );
+    let mut graph = build_graph(
+        vec![
+            (
+                "//:data_dep_lib",
+                TargetKind::StaticLibrary,
+                &["d_lib.syn"],
+                &[],
+            ),
+            (
+                "//:data_dep_app",
+                TargetKind::Executable,
+                &["d_app.syn"],
+                &[],
+            ),
+        ],
+        &["//:data_dep_app"],
+    );
+    graph
+        .targets
+        .get_mut("//:data_dep_app")
+        .unwrap()
+        .data_deps
+        .push("//:data_dep_lib".into());
+
+    let outcome = translate_graph(&root, &output, &graph, "data_dep_lib");
+    assert!(outcome.contents("data_dep_lib/src/lib.rs").is_some());
+    let main = outcome
+        .contents("data_dep_app/src/main.rs")
+        .expect("app main.rs emitted");
+    assert!(
+        !main.contains("data_dep_lib :: P") && !main.contains("__uast_startup"),
+        "a data-only library's runtime globals are not forced in the app startup:\n{main}"
+    );
+    let manifest: toml::Value = toml::from_str(
+        outcome
+            .contents("data_dep_app/Cargo.toml")
+            .expect("app manifest emitted"),
+    )
+    .expect("app manifest is TOML");
+    assert!(
+        manifest
+            .get("dependencies")
+            .and_then(|dependencies| dependencies.get("data_dep_lib"))
+            .is_none(),
+        "a data-only library is not a Cargo dependency: {manifest}"
+    );
+    run_cargo_check(&output, "data_dep_lib", true);
+    run_cargo_binary(&output, "data-dep-lib", "data_dep_app", 5);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&output).unwrap();
+}
+
+#[test]
+fn diamond_exception_dispatch_is_linear_in_crates() {
+    let depth = 5usize;
+    let root = temp_dir("diamond-dispatch-root");
+    let output = temp_dir("diamond-dispatch-out");
+    let mut files: Vec<(String, String)> = vec![(
+        "d_consumer.syn".into(),
+        "diamond|consumer|d_left_0_fn|d_right_0_fn".into(),
+    )];
+    let mut targets: Vec<(String, TargetKind, Vec<String>, Vec<String>)> = Vec::new();
+    for stage in 0..depth {
+        for side in ["left", "right"] {
+            let name = format!("d_{side}_{stage}");
+            let own = format!("{name}_fn");
+            let child = format!("d_join_{stage}_fn");
+            files.push((
+                format!("{name}.syn"),
+                format!("diamond|split|{child}|{own}"),
+            ));
+            targets.push((
+                format!("//:{name}"),
+                TargetKind::StaticLibrary,
+                vec![format!("{name}.syn")],
+                vec![format!("//:d_join_{stage}")],
+            ));
+        }
+        let join = format!("d_join_{stage}");
+        let join_fn = format!("{join}_fn");
+        let (marker, deps) = if stage + 1 < depth {
+            (
+                format!(
+                    "diamond|join|d_left_{}_fn|d_right_{}_fn|{join_fn}",
+                    stage + 1,
+                    stage + 1
+                ),
+                vec![
+                    format!("//:d_left_{}", stage + 1),
+                    format!("//:d_right_{}", stage + 1),
+                ],
+            )
+        } else {
+            (format!("diamond|raise|{join_fn}"), vec![])
+        };
+        files.push((format!("{join}.syn"), marker));
+        targets.push((
+            format!("//:{join}"),
+            TargetKind::StaticLibrary,
+            vec![format!("{join}.syn")],
+            deps,
+        ));
+    }
+    targets.push((
+        "//:d_consumer".into(),
+        TargetKind::Executable,
+        vec!["d_consumer.syn".into()],
+        vec!["//:d_left_0".into(), "//:d_right_0".into()],
+    ));
+    let file_refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, marker)| (path.as_str(), marker.as_str()))
+        .collect();
+    prepare_workspace(&root, &output, &file_refs);
+    let graph = build_graph_owned(targets, vec!["//:d_consumer".into()]);
+
+    let outcome = translate_graph(&root, &output, &graph, "diamond");
+    let consumer = outcome
+        .contents("d_consumer/src/main.rs")
+        .expect("consumer main.rs emitted");
+    let crate_count = 1 + 3 * depth;
+    assert_eq!(graph.targets.len(), crate_count);
+    assert_eq!(
+        consumer.matches("770077").count(),
+        1,
+        "the typed handler is emitted once, not cloned per exception path:\n{consumer}"
+    );
+    assert_eq!(
+        consumer.matches("550055").count(),
+        1,
+        "the catch-all handler is emitted once, not cloned per exception path:\n{consumer}"
+    );
+    assert!(
+        consumer.len() < 120_000,
+        "the dispatch is linear in crates, not exponential in paths ({} bytes):\n{consumer}",
+        consumer.len()
+    );
+    run_cargo_check(&output, "diamond", true);
+    run_cargo_binary(&output, "diamond", "d_consumer", (770077 + 550055) % 256);
     std::fs::remove_dir_all(&root).unwrap();
     std::fs::remove_dir_all(&output).unwrap();
 }

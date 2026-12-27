@@ -1,4 +1,6 @@
-use crate::pipeline::merge_units_tracked;
+use crate::pipeline::{
+    expression_uses_type, merge_units_tracked, type_definition_uses, value_type_uses,
+};
 use crate::unit_ownership::UnitOwnership;
 use crate::{LinkedWorkspace, LoweredUnit, TranslateError, WorkspacePlan};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -42,8 +44,10 @@ impl ProgramLinker {
                 "the workspace plan has no crates for the lowered units",
             ));
         }
-        let unit_ranks = self.unit_ranks(units);
-        let (mut program, exported, entry, owners) = merge_units_tracked(units, &unit_ranks)?;
+        let unit_crates = self.unit_crates(units)?;
+        let unit_dependencies = self.unit_dependencies(&unit_crates);
+        let (mut program, exported, entry, owners) =
+            merge_units_tracked(units, &unit_dependencies)?;
         // Whole-workspace linking freezes only the public/external entry points
         // the frontends stated; every other function is internal to the
         // workspace and its pointers may narrow.
@@ -64,7 +68,6 @@ impl ProgramLinker {
         program.infer_references();
         remove_redundant_count_parameters(&mut program);
 
-        let unit_crates = self.unit_crates(units)?;
         if self.plan.crates.len() == 1 {
             let workspace_crate = &self.plan.crates[0];
             let externals = ExternalCrates::default();
@@ -85,16 +88,63 @@ impl ProgramLinker {
         self.split_crates(&program, &owners, &unit_crates)
     }
 
-    /// The planned crate dependency rank of each unit, upstream crates first.
-    fn unit_ranks(&self, units: &[LoweredUnit]) -> Vec<usize> {
-        let ranks = crate_dependency_ranks(&self.plan);
-        units
+    /// For each unit, the units whose crates its crate transitively depends
+    /// on, used to move shared-type ownership only along dependency edges.
+    fn unit_dependencies(&self, unit_crates: &[usize]) -> Vec<BTreeSet<usize>> {
+        let count = self.plan.crates.len();
+        let index_of: HashMap<&str, usize> = self
+            .plan
+            .crates
             .iter()
-            .map(|unit| {
-                self.plan
-                    .crate_for_source(&unit.path)
-                    .and_then(|name| ranks.get(name).copied())
-                    .unwrap_or(usize::MAX)
+            .enumerate()
+            .map(|(index, krate)| (krate.name.as_str(), index))
+            .collect();
+        let crate_dependencies: Vec<BTreeSet<usize>> = self
+            .plan
+            .crates
+            .iter()
+            .map(|krate| {
+                krate
+                    .dependencies
+                    .iter()
+                    .filter_map(|dependency| index_of.get(dependency.as_str()).copied())
+                    .collect()
+            })
+            .collect();
+        let reachable: Vec<BTreeSet<usize>> = (0..count)
+            .map(|crate_index| {
+                let mut seen = BTreeSet::new();
+                let mut stack: Vec<usize> =
+                    crate_dependencies[crate_index].iter().copied().collect();
+                while let Some(next) = stack.pop() {
+                    if next == crate_index {
+                        continue;
+                    }
+                    if seen.insert(next) {
+                        stack.extend(crate_dependencies[next].iter().copied());
+                    }
+                }
+                seen
+            })
+            .collect();
+        let mut units_by_crate: Vec<Vec<usize>> = vec![Vec::new(); count];
+        for (unit, &crate_index) in unit_crates.iter().enumerate() {
+            if let Some(units) = units_by_crate.get_mut(crate_index) {
+                units.push(unit);
+            }
+        }
+        unit_crates
+            .iter()
+            .map(|&crate_index| {
+                let mut dependencies = BTreeSet::new();
+                if let Some(reached) = reachable.get(crate_index) {
+                    for &dependency in reached {
+                        if let Some(units) = units_by_crate.get(dependency) {
+                            dependencies.extend(units.iter().copied());
+                        }
+                    }
+                }
+                dependencies
             })
             .collect()
     }
@@ -223,15 +273,79 @@ impl ProgramLinker {
                     .collect(),
                 ..ExternalCrates::default()
             };
+            // A type owned by a crate this crate does not depend on cannot be
+            // reached as `owner::Type`. When this crate's emitted items use
+            // it, emit a local copy instead of an unavailable foreign path.
+            let dependencies: HashSet<&str> = self.plan.crates[crate_index]
+                .dependencies
+                .iter()
+                .map(String::as_str)
+                .collect();
+            let mut local_types: HashSet<TypeId> = (0..program.types.len())
+                .filter(|&index| type_crate.get(index).copied().flatten() == Some(crate_index))
+                .map(|index| TypeId(index as u32))
+                .collect();
+            let candidates: Vec<TypeId> = (0..program.types.len())
+                .filter_map(|index| match type_crate.get(index).copied().flatten() {
+                    Some(owner)
+                        if owner != crate_index
+                            && !dependencies.contains(names[owner].as_str()) =>
+                    {
+                        Some(TypeId(index as u32))
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !candidates.is_empty() {
+                let mut scratch = Program {
+                    functions: program
+                        .functions
+                        .iter()
+                        .filter(|function| {
+                            function_crate.get(&function.name).copied() == Some(crate_index)
+                        })
+                        .cloned()
+                        .collect(),
+                    globals: program
+                        .globals
+                        .iter()
+                        .filter(|global| {
+                            global_crate.get(&global.name).copied() == Some(crate_index)
+                        })
+                        .cloned()
+                        .collect(),
+                    body: sub.body.clone(),
+                    ..Program::default()
+                };
+                loop {
+                    let mut added = false;
+                    for &candidate in &candidates {
+                        if local_types.contains(&candidate) {
+                            continue;
+                        }
+                        if crate_references_type(program, &mut scratch, &local_types, candidate) {
+                            local_types.insert(candidate);
+                            added = true;
+                        }
+                    }
+                    if !added {
+                        break;
+                    }
+                }
+            }
             for (index, owner) in type_crate.iter().enumerate() {
+                let tid = TypeId(index as u32);
                 match owner {
                     Some(owner) if *owner != crate_index => {
-                        externals
-                            .types
-                            .insert(TypeId(index as u32), names[*owner].clone());
+                        if local_types.contains(&tid) {
+                            if let Some(meta) = sub.type_meta.get_mut(&tid) {
+                                meta.visibility = Visibility::Public;
+                            }
+                        } else {
+                            externals.types.insert(tid, names[*owner].clone());
+                        }
                     }
                     Some(_) => {
-                        let tid = TypeId(index as u32);
                         if let Some(meta) = sub.type_meta.get_mut(&tid) {
                             meta.visibility = Visibility::Public;
                         }
@@ -326,28 +440,78 @@ impl ProgramLinker {
     }
 }
 
-/// Each planned crate's dependency rank: a crate that another depends on is
-/// ranked below it, so upstream crates come first.
-fn crate_dependency_ranks(plan: &WorkspacePlan) -> HashMap<String, usize> {
-    let mut ranks: HashMap<String, usize> = plan
-        .crates
-        .iter()
-        .map(|krate| (krate.name.clone(), 0))
-        .collect();
-    for _ in 0..plan.crates.len() {
-        let mut next = ranks.clone();
-        for krate in &plan.crates {
-            let mut rank = 0usize;
-            for dependency in &krate.dependencies {
-                if let Some(&dependency_rank) = ranks.get(dependency) {
-                    rank = rank.max(dependency_rank.saturating_add(1));
-                }
-            }
-            next.insert(krate.name.clone(), rank);
+/// Whether the items `scratch` holds for one crate reference `target` through
+/// a type, signature, global, exception payload or body expression.
+fn crate_references_type(
+    program: &Program,
+    scratch: &mut Program,
+    local_types: &HashSet<TypeId>,
+    target: TypeId,
+) -> bool {
+    for function in &scratch.functions {
+        if function.parameters.iter().any(|parameter| {
+            value_type_uses(program, target, parameter.value_type, &mut HashSet::new())
+        }) {
+            return true;
         }
-        ranks = next;
+        if value_type_uses(program, target, function.return_type, &mut HashSet::new()) {
+            return true;
+        }
+        if let Some(throws) = program
+            .function_meta
+            .get(&function.name)
+            .and_then(|meta| meta.effects.throws)
+            && value_type_uses(program, target, throws, &mut HashSet::new())
+        {
+            return true;
+        }
     }
-    ranks
+    for global in &scratch.globals {
+        if value_type_uses(program, target, global.value_type, &mut HashSet::new()) {
+            return true;
+        }
+    }
+    for &local in local_types {
+        if local == target {
+            continue;
+        }
+        if let Some(definition) = program.types.get(local.0 as usize)
+            && type_definition_uses(program, target, definition, &mut HashSet::new())
+        {
+            return true;
+        }
+    }
+    let mut found = false;
+    walk_program_expressions(scratch, &mut |expression| {
+        if !found && expression_uses_type(expression, program, target) {
+            found = true;
+        }
+    });
+    if found {
+        return true;
+    }
+    walk_program_statements(scratch, &mut |statement| {
+        if found {
+            return;
+        }
+        match statement {
+            Statement::Let {
+                value_type: Some(ty),
+                ..
+            } if value_type_uses(program, target, *ty, &mut HashSet::new()) => found = true,
+            Statement::TypedTry { handlers, .. }
+                if handlers.iter().any(|handler| {
+                    handler
+                        .exception_type
+                        .is_some_and(|ty| value_type_uses(program, target, ty, &mut HashSet::new()))
+                }) =>
+            {
+                found = true;
+            }
+            _ => {}
+        }
+    });
+    found
 }
 
 fn crate_entry(
