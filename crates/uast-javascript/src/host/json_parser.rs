@@ -66,10 +66,13 @@ impl Parser<'_> {
         self.at += 1;
         let mut out = String::new();
         while let Some(byte) = self.peek() {
-            self.at += 1;
             match byte {
-                b'"' => return Ok(out),
+                b'"' => {
+                    self.at += 1;
+                    return Ok(out);
+                }
                 b'\\' => {
+                    self.at += 1;
                     let escaped = self
                         .peek()
                         .ok_or_else(|| "unterminated escape".to_string())?;
@@ -78,28 +81,69 @@ impl Parser<'_> {
                         b'"' => out.push('"'),
                         b'\\' => out.push('\\'),
                         b'/' => out.push('/'),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000c}'),
                         b'n' => out.push('\n'),
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
                         b'u' => {
-                            let hex = std::str::from_utf8(
-                                self.bytes
-                                    .get(self.at..self.at + 4)
-                                    .ok_or_else(|| "short unicode escape".to_string())?,
-                            )
-                            .map_err(|_| "bad unicode escape".to_string())?;
-                            let code = u32::from_str_radix(hex, 16)
-                                .map_err(|_| "bad unicode escape".to_string())?;
+                            let first = self.hex4()?;
+                            let code = if is_high_surrogate(first) {
+                                if self.peek() == Some(b'\\')
+                                    && self.bytes.get(self.at + 1) == Some(&b'u')
+                                {
+                                    let start = self.at;
+                                    self.at += 2;
+                                    let second = self.hex4()?;
+                                    if is_low_surrogate(second) {
+                                        combine_surrogates(first, second)
+                                    } else {
+                                        self.at = start;
+                                        0xfffd
+                                    }
+                                } else {
+                                    0xfffd
+                                }
+                            } else if is_low_surrogate(first) {
+                                0xfffd
+                            } else {
+                                first as u32
+                            };
                             out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
-                            self.at += 4;
                         }
-                        other => out.push(char::from(other)),
+                        other => {
+                            return Err(format!("invalid escape \\{}", char::from(other)));
+                        }
                     }
                 }
-                other => out.push(char::from(other)),
+                other if other < 0x80 => {
+                    out.push(char::from(other));
+                    self.at += 1;
+                }
+                _ => {
+                    let rest = std::str::from_utf8(&self.bytes[self.at..])
+                        .map_err(|_| "invalid UTF-8 in JSON string".to_string())?;
+                    let character = rest
+                        .chars()
+                        .next()
+                        .ok_or_else(|| "unterminated string".to_string())?;
+                    out.push(character);
+                    self.at += character.len_utf8();
+                }
             }
         }
         Err("unterminated string".into())
+    }
+
+    fn hex4(&mut self) -> Result<u16, String> {
+        let digits = self
+            .bytes
+            .get(self.at..self.at + 4)
+            .ok_or_else(|| "short unicode escape".to_string())?;
+        let text = std::str::from_utf8(digits).map_err(|_| "bad unicode escape".to_string())?;
+        let code = u16::from_str_radix(text, 16).map_err(|_| "bad unicode escape".to_string())?;
+        self.at += 4;
+        Ok(code)
     }
 
     fn number(&mut self) -> Result<Value, String> {
@@ -182,4 +226,16 @@ impl Parser<'_> {
             }
         }
     }
+}
+
+fn is_high_surrogate(code: u16) -> bool {
+    (0xd800..=0xdbff).contains(&code)
+}
+
+fn is_low_surrogate(code: u16) -> bool {
+    (0xdc00..=0xdfff).contains(&code)
+}
+
+fn combine_surrogates(high: u16, low: u16) -> u32 {
+    0x10000 + (((high as u32) - 0xd800) << 10) + ((low as u32) - 0xdc00)
 }

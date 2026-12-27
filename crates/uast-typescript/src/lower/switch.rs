@@ -46,8 +46,16 @@ impl Context<'_> {
             ));
         }
         let mut arms = Vec::new();
-        let mut has_default = false;
-        for case in &switch.cases {
+        let mut default_arm = None;
+        for (index, case) in switch.cases.iter().enumerate() {
+            if index + 1 < switch.cases.len() && !case_terminates(case) {
+                return Err(self.unsupported(
+                    case.span,
+                    "switch case",
+                    "this switch case falls through; fallthrough is not statically lowered",
+                ));
+            }
+            let is_default = case.test.is_none();
             let pattern = match &case.test {
                 Some(test) => {
                     let Expr::Lit(Lit::Str(tag)) = &**test else {
@@ -77,10 +85,7 @@ impl Context<'_> {
                             .collect(),
                     }
                 }
-                None => {
-                    has_default = true;
-                    Pattern::Wildcard
-                }
+                None => Pattern::Wildcard,
             };
             let mut body = Vec::new();
             self.push_scope();
@@ -105,13 +110,20 @@ impl Context<'_> {
             }
             self.pop_scope();
             result?;
-            arms.push(MatchArm {
+            let arm = MatchArm {
                 pattern,
                 guard: None,
                 body,
-            });
+            };
+            if is_default {
+                default_arm = Some(arm);
+            } else {
+                arms.push(arm);
+            }
         }
-        if !has_default {
+        if let Some(arm) = default_arm {
+            arms.push(arm);
+        } else {
             arms.push(MatchArm {
                 pattern: Pattern::Wildcard,
                 guard: None,
@@ -124,4 +136,10 @@ impl Context<'_> {
         });
         Ok(())
     }
+}
+
+fn case_terminates(case: &swc_ecma_ast::SwitchCase) -> bool {
+    case.cons.last().is_some_and(|statement| {
+        matches!(statement, Stmt::Return(_) | Stmt::Throw(_) | Stmt::Break(_))
+    })
 }

@@ -3,7 +3,7 @@ use super::js_map::JsMap;
 use super::js_promise::JsPromise;
 use super::js_regex::JsRegex;
 use super::js_set::JsSet;
-use uast_eval::Value;
+use uast_eval::{Arguments, Exception, Interpreter, ParameterKind, Value};
 
 /// The JavaScript `String(value)` of a value.
 pub(crate) fn to_string(value: &Value) -> String {
@@ -128,8 +128,8 @@ pub(crate) fn set_property(target: &Value, key: &Value, value: Value) -> Result<
 pub(crate) fn awaited(value: &Value) -> Result<Value, String> {
     match value {
         Value::Opaque(opaque) => match opaque.downcast_ref::<JsPromise>() {
-            Some(promise) if promise.rejected => Err(to_string(&promise.value)),
-            Some(promise) => Ok(promise.value.clone()),
+            Some(promise) if promise.rejected() => Err(to_string(&promise.value())),
+            Some(promise) => Ok(promise.value()),
             None => Ok(value.clone()),
         },
         other => Ok(other.clone()),
@@ -138,18 +138,36 @@ pub(crate) fn awaited(value: &Value) -> Result<Value, String> {
 
 /// A value as a promise resolves it, wrapping a plain value.
 pub(crate) fn promise_of(value: Value) -> Value {
-    Value::Opaque(std::rc::Rc::new(JsPromise {
-        value,
-        rejected: false,
-    }))
+    Value::Opaque(std::rc::Rc::new(JsPromise::new(value, false)))
 }
 
 /// A rejected promise value.
 pub(crate) fn rejected(reason: Value) -> Value {
-    Value::Opaque(std::rc::Rc::new(JsPromise {
-        value: reason,
-        rejected: true,
-    }))
+    Value::Opaque(std::rc::Rc::new(JsPromise::new(reason, true)))
+}
+
+/// Calls a JavaScript function with the arguments the host gives it, keeping
+/// only those its parameters bind (a function declaring the rest keeps them
+/// all).
+pub(crate) fn call_callback(
+    i: &mut Interpreter,
+    callback: &Value,
+    mut arguments: Vec<Value>,
+) -> Result<Value, Exception> {
+    if let Value::Function(closure) = callback {
+        let parameters = &closure.function().parameters;
+        if !parameters
+            .iter()
+            .any(|parameter| parameter.kind == ParameterKind::Rest)
+        {
+            let positional = parameters
+                .iter()
+                .filter(|parameter| parameter.kind == ParameterKind::Positional)
+                .count();
+            arguments.truncate(positional);
+        }
+    }
+    i.call(callback, Arguments::new(arguments))
 }
 
 /// A compiled regular expression as a value.

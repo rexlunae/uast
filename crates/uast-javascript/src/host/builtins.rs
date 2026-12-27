@@ -2,10 +2,9 @@ use super::builtin_objects;
 use super::js_map::JsMap;
 use super::js_promise::JsPromise;
 use super::js_set::JsSet;
-use super::values::{number_of, regex, to_string};
-use std::cell::RefCell;
+use super::values::{call_callback, number_of, regex, to_string};
 use std::rc::Rc;
-use uast_eval::{Arguments, ErrorKind, Map, Native, Value};
+use uast_eval::{ErrorKind, Map, Native, Value};
 
 /// The names the language itself binds: constructors, objects and global
 /// functions.
@@ -64,29 +63,23 @@ pub(crate) fn global(name: &str) -> Option<Value> {
             }))
         }
         "Promise" => Some(Native::value("Promise", |i, a| {
-            let state = Rc::new(RefCell::new(JsPromise {
-                value: Value::None,
-                rejected: false,
-            }));
+            let state = Rc::new(JsPromise::new(Value::None, false));
             if let Some(executor) = a.positional.first() {
                 let resolved = {
                     let state = state.clone();
                     Native::value("resolve", move |_, b| {
-                        state.borrow_mut().value =
-                            b.positional.first().cloned().unwrap_or(Value::None);
+                        state.resolve(b.positional.first().cloned().unwrap_or(Value::None));
                         Ok(Value::None)
                     })
                 };
                 let rejected = {
                     let state = state.clone();
                     Native::value("reject", move |_, b| {
-                        state.borrow_mut().value =
-                            b.positional.first().cloned().unwrap_or(Value::None);
-                        state.borrow_mut().rejected = true;
+                        state.reject(b.positional.first().cloned().unwrap_or(Value::None));
                         Ok(Value::None)
                     })
                 };
-                i.call(executor, Arguments::new(vec![resolved, rejected]))?;
+                call_callback(i, executor, vec![resolved, rejected])?;
             }
             Ok(Value::Opaque(state))
         })),

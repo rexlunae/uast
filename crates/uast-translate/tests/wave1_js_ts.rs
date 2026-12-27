@@ -93,12 +93,12 @@ export type Figure =
 
 export function area(fig: Figure): number {
   switch (fig.kind) {
+    default:
+      return 0.0;
     case "circle":
       return 3.0 * fig.radius * fig.radius;
     case "square":
       return fig.side * fig.side;
-    default:
-      return 0.0;
   }
 }
 
@@ -325,6 +325,102 @@ doubled();
         String::from_utf8_lossy(&oracle.stdout),
         "translated output must match the node oracle"
     );
+}
+
+#[test]
+fn javascript_core_regressions_match_oracle() {
+    let base = temp_dir("js-regressions");
+    let output = base.join("out");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    write(
+        &base,
+        "src/math.mjs",
+        r#"export function add(a, b) {
+  return a + b;
+}
+"#,
+    );
+    write(
+        &base,
+        "src/main.mjs",
+        r#"import { add } from "./math.mjs";
+
+let zero;
+const map = new Map();
+const chained = map.set("a", 1).set("b", 2).get("a");
+const text = JSON.parse("\"caf\u00e9 \\uD83D\\uDE00\"");
+
+async function main() {
+  console.log(1 + "a");
+  console.log(add(2, 3));
+  console.log(0 ?? 5);
+  console.log(zero ?? "x");
+  console.log(chained);
+  console.log(new Map().set("k", 7).get("k"));
+  console.log(text);
+  const promise = new Promise((resolve) => resolve(9));
+  console.log(await promise);
+  console.log(await promise.then(() => 10));
+  const rejected = new Promise((resolve, reject) => reject("boom"));
+  console.log(await rejected.catch((reason) => reason + "!"));
+}
+
+main();
+"#,
+    );
+
+    let oracle = Command::new("node")
+        .arg("main.mjs")
+        .current_dir(base.join("src"))
+        .output()
+        .expect("node runs the JavaScript oracle");
+    assert!(
+        oracle.status.success(),
+        "node oracle failed: {}",
+        String::from_utf8_lossy(&oracle.stderr)
+    );
+
+    let package = "js_core_regressions";
+    translate_tree(&base, &output, package, options(&workspace_root()))
+        .expect("Core ECMAScript translates to the dynamic runtime");
+    let result = cargo(&output.join("Cargo.toml"), &["run", "--quiet"]);
+    assert!(
+        result.status.success(),
+        "translated program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&oracle.stdout),
+        "translated output must match the node oracle"
+    );
+}
+
+#[test]
+fn typescript_strict_static_refuses_exported_declaration_with_location() {
+    let base = temp_dir("ts-export");
+    let root = base.join("src");
+    let output = base.join("out");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&root).unwrap();
+    write(&root, "main.ts", "export const answer: number = 1.0;\n");
+
+    let error = translate_tree(
+        &root,
+        &output,
+        "ts_export_demo",
+        options(&workspace_root()).with_policy(LoweringPolicy::StrictStatic),
+    )
+    .expect_err("an exported const is refused under StrictStatic");
+    let text = error.to_string();
+    assert!(text.contains("main.ts:1:"), "location missing: {text}");
+    assert!(
+        text.contains("export declaration"),
+        "construct missing: {text}"
+    );
+    assert!(!output.exists(), "no crate is emitted on refusal");
 }
 
 #[test]

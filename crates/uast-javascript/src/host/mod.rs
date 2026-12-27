@@ -22,4 +22,7 @@ mod set_methods;
 mod string_methods;
 mod values;
 
+#[cfg(test)]
+mod tests;
+
 pub use js_host::JsHost;

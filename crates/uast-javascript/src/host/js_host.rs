@@ -27,15 +27,34 @@ impl JsHost {
     }
 
     fn take_module(&mut self, name: &str) -> Option<Code> {
+        let key = self.module_key(name)?;
+        self.modules.get_mut(&key)?.take()
+    }
+
+    fn module_key(&self, name: &str) -> Option<String> {
         let candidates = candidates(name);
         for candidate in &candidates {
-            if let Some(slot) = self.modules.get_mut(candidate)
-                && let Some(code) = slot.take()
+            if self
+                .modules
+                .get(candidate)
+                .is_some_and(|slot| slot.is_some())
             {
-                return Some(code);
+                return Some(candidate.clone());
             }
         }
-        None
+        let mut matches: Vec<&String> = self
+            .modules
+            .iter()
+            .filter(|(_, slot)| slot.is_some())
+            .map(|(key, _)| key)
+            .filter(|key| {
+                candidates
+                    .iter()
+                    .any(|candidate| path_matches(key, candidate))
+            })
+            .collect();
+        matches.sort();
+        matches.first().map(|key| (*key).clone())
     }
 }
 
@@ -57,32 +76,54 @@ impl Host for JsHost {
 }
 
 fn normalize(name: &str) -> String {
-    let name = name.trim_start_matches("./");
-    match name.rsplit('/').next() {
-        Some(_) => name.to_string(),
-        None => name.to_string(),
+    let mut parts: Vec<&str> = Vec::new();
+    for part in name.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
     }
+    parts.join("/")
+}
+
+fn without_extension(text: &str) -> String {
+    for extension in [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"] {
+        if let Some(stem) = text.strip_suffix(extension) {
+            return stem.to_string();
+        }
+    }
+    text.to_string()
 }
 
 fn candidates(name: &str) -> Vec<String> {
-    let mut out = vec![name.to_string(), normalize(name)];
-    let without_extension = |text: &str| -> String {
-        for extension in [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"] {
-            if let Some(stem) = text.strip_suffix(extension) {
-                return stem.to_string();
-            }
-        }
-        text.to_string()
-    };
-    out.push(without_extension(name));
-    out.push(without_extension(&normalize(name)));
-    if let Some(base) = normalize(name).rsplit('/').next() {
-        out.push(base.to_string());
-        out.push(without_extension(base));
+    let normalized = normalize(name);
+    let mut out = vec![normalized.clone()];
+    let without = without_extension(&normalized);
+    if without != normalized {
+        out.push(without);
     }
-    out.sort();
-    out.dedup();
     out
+}
+
+fn path_matches(key: &str, tail: &str) -> bool {
+    if tail.is_empty() {
+        return false;
+    }
+    if key == tail
+        || key
+            .strip_suffix(tail)
+            .is_some_and(|prefix| prefix.ends_with('/'))
+    {
+        return true;
+    }
+    let stem = without_extension(key);
+    stem == tail
+        || stem
+            .strip_suffix(tail)
+            .is_some_and(|prefix| prefix.ends_with('/'))
 }
 
 fn intrinsic(which: JsIntrinsic, name: &str) -> Value {

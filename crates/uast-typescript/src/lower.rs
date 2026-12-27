@@ -27,10 +27,14 @@ mod try_stmt;
 mod types;
 mod vars;
 
+#[cfg(test)]
+mod tests;
+
 use crate::error::TypeScriptLowerError;
 use crate::static_program::StaticProgram;
 use crate::type_script_ast::TypeScriptAst;
 use context::Context;
+use swc_common::Spanned;
 use uast_core::Span;
 use uast_semantic::{
     BinaryOp, Declaration, Expression, ExpressionKind, Function, Literal, Parameter, ParameterKind,
@@ -95,15 +99,26 @@ pub fn lower_static(
         match item {
             swc_ecma_ast::ModuleItem::ModuleDecl(declaration) => {
                 use swc_ecma_ast::ModuleDecl;
-                if let ModuleDecl::ExportDecl(export) = declaration
-                    && let swc_ecma_ast::Decl::Fn(function) = &export.decl
-                {
-                    let function_name = function.ident.sym.to_string();
-                    ctx.lower_function(function)?;
-                    if function_name != "main" {
-                        exported.insert(function_name.clone());
-                    } else {
-                        saw_main = true;
+                if let ModuleDecl::ExportDecl(export) = declaration {
+                    match &export.decl {
+                        swc_ecma_ast::Decl::Fn(function) => {
+                            let function_name = function.ident.sym.to_string();
+                            ctx.lower_function(function)?;
+                            if function_name != "main" {
+                                exported.insert(function_name.clone());
+                            } else {
+                                saw_main = true;
+                            }
+                        }
+                        swc_ecma_ast::Decl::TsInterface(_) | swc_ecma_ast::Decl::TsTypeAlias(_) => {
+                        }
+                        other => {
+                            return Err(ctx.unsupported(
+                                other.span(),
+                                "export declaration",
+                                "this exported declaration is not statically lowered",
+                            ));
+                        }
                     }
                 }
             }

@@ -30,11 +30,11 @@ pub(crate) fn member(value: &Value, name: &str) -> Option<Value> {
         Value::Opaque(opaque) => {
             if let Some(map) = opaque.downcast_ref::<JsMap>() {
                 let len = map.entries.borrow().len();
-                return collection_methods::map_member(&map.entries, name, len);
+                return collection_methods::map_member(value, name, len);
             }
             if let Some(set) = opaque.downcast_ref::<JsSet>() {
                 let len = set.members.borrow().len();
-                return set_methods::member(&set.members, name, len);
+                return set_methods::member(value, name, len);
             }
             if opaque
                 .downcast_ref::<super::js_promise::JsPromise>()

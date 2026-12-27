@@ -103,8 +103,26 @@ impl Lowering {
         if bin.op == swc_ecma_ast::BinaryOp::Exp {
             return Ok(invoke(field(name("Math"), "pow"), vec![left, right]));
         }
+        if bin.op == swc_ecma_ast::BinaryOp::Add {
+            return Ok(js_add(left, right));
+        }
+        if bin.op == swc_ecma_ast::BinaryOp::NullishCoalescing {
+            let temporary = self.fresh("nullish");
+            let condition = binary(
+                BinaryOp::NotEqual,
+                expr(ExpressionKind::Assign {
+                    name: temporary.clone(),
+                    value: Box::new(left),
+                }),
+                unit(),
+            );
+            return Ok(expr(ExpressionKind::Conditional {
+                condition: Box::new(condition),
+                then_value: Box::new(name(&temporary)),
+                else_value: Box::new(right),
+            }));
+        }
         let op = match bin.op {
-            swc_ecma_ast::BinaryOp::Add => BinaryOp::Add,
             swc_ecma_ast::BinaryOp::Sub => BinaryOp::Subtract,
             swc_ecma_ast::BinaryOp::Mul => BinaryOp::Multiply,
             swc_ecma_ast::BinaryOp::Div => BinaryOp::Divide,
@@ -123,9 +141,6 @@ impl Lowering {
             swc_ecma_ast::BinaryOp::LShift => BinaryOp::ShiftLeft,
             swc_ecma_ast::BinaryOp::RShift | swc_ecma_ast::BinaryOp::ZeroFillRShift => {
                 BinaryOp::ShiftRight
-            }
-            swc_ecma_ast::BinaryOp::NullishCoalescing => {
-                return Ok(intrinsic(JsIntrinsic::Concat, vec![left, right]));
             }
             _ => {
                 return Err(JavaScriptLowerError::unsupported(
@@ -471,12 +486,16 @@ impl Lowering {
             ));
         };
         let right = self.expression(&assignment.right)?;
+        let combine = |left: Expression, right: Expression| match assignment.op {
+            swc_ecma_ast::AssignOp::AddAssign => js_add(left, right),
+            _ => binary(op, left, right),
+        };
         match target {
             swc_ecma_ast::SimpleAssignTarget::Ident(identifier) => {
                 let local = identifier.id.sym.to_string();
                 Ok(expr(ExpressionKind::Assign {
                     name: local.clone(),
-                    value: Box::new(binary(op, name(&local), right)),
+                    value: Box::new(combine(name(&local), right)),
                 }))
             }
             swc_ecma_ast::SimpleAssignTarget::Member(member) => {
@@ -499,7 +518,7 @@ impl Lowering {
                 });
                 Ok(intrinsic(
                     JsIntrinsic::Set,
-                    vec![object, key, binary(op, current, right)],
+                    vec![object, key, combine(current, right)],
                 ))
             }
             _ => Err(JavaScriptLowerError::unsupported(
@@ -508,6 +527,10 @@ impl Lowering {
             )),
         }
     }
+}
+
+fn js_add(left: Expression, right: Expression) -> Expression {
+    intrinsic(JsIntrinsic::Concat, vec![left, right])
 }
 
 fn clone_assign_target(expression: &swc_ecma_ast::Expr) -> R<swc_ecma_ast::AssignTarget> {
