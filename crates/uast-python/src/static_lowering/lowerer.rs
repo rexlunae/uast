@@ -18,6 +18,8 @@ const I32: ValueType = ValueType::Fixed {
     signedness: uast_semantic::Signedness::Signed,
 };
 
+type Exports = HashMap<String, ImportedFunction>;
+
 pub(crate) struct StaticLowerer<'a> {
     pub(crate) t: SourceTree<'a>,
     pub(crate) info: &'a ModuleInfo,
@@ -140,25 +142,29 @@ impl<'a> StaticLowerer<'a> {
     pub(crate) fn program(
         mut self,
         seen: &mut HashSet<PathBuf>,
-    ) -> Result<(Program, HashMap<String, ImportedFunction>), Error> {
+    ) -> Result<(Program, Exports, Option<String>), Error> {
         let module = self.t.tree.body().unwrap_or_else(|| self.t.tree.root());
         let mut definitions = vec![];
         let mut statements = vec![];
-        let mut imports = vec![];
+        let mut import_nodes = vec![];
         for node in self.children(module) {
             match self.kind(node) {
                 "function_definition" | "class_definition" => definitions.push(node),
                 "import_statement" | "import_from_statement" | "future_import_statement" => {
-                    imports.push(node)
+                    if self.kind(node) != "future_import_statement" {
+                        import_nodes.push(node);
+                        statements.push(node);
+                    }
                 }
                 _ => statements.push(node),
             }
         }
-        for node in imports {
-            if self.kind(node) == "future_import_statement" {
-                continue;
+        let mut import_inits: HashMap<NodeId, Vec<String>> = HashMap::new();
+        for node in import_nodes {
+            let inits = self.process_import(node, seen)?;
+            if !inits.is_empty() {
+                import_inits.insert(node, inits);
             }
-            self.process_import(node, seen)?;
         }
         self.declare_classes(&definitions)?;
         self.collect_signatures(&definitions)?;
@@ -192,15 +198,24 @@ impl<'a> StaticLowerer<'a> {
                 _ => {}
             }
         }
-        let has_code = statements
-            .iter()
-            .any(|&statement| !self.is_docstring_statement(statement));
-        if self.is_entry || has_code {
-            self.scopes = vec![HashMap::new()];
-            let mut body = vec![];
-            for &statement in &statements {
-                body.extend(self.statement(statement)?);
+        let has_code = statements.iter().enumerate().any(|(index, &statement)| {
+            let kind = self.kind(statement);
+            if index == 0 && self.is_docstring_statement(statement) {
+                return false;
             }
+            if kind == "pass_statement" {
+                return false;
+            }
+            if matches!(kind, "import_statement" | "import_from_statement") {
+                return import_inits
+                    .get(&statement)
+                    .is_some_and(|inits| !inits.is_empty());
+            }
+            true
+        });
+        let mut init = None;
+        if self.is_entry {
+            let mut body = self.module_body(&statements, &import_inits)?;
             body.push(Statement::Return {
                 value: Expression::new(
                     K::Literal(Literal::Fixed {
@@ -218,6 +233,17 @@ impl<'a> StaticLowerer<'a> {
                 body,
                 span: self.span(module),
             });
+        } else if has_code {
+            let name = self.names.init();
+            let body = self.module_body(&statements, &import_inits)?;
+            lowered.push(Function {
+                name: name.clone(),
+                parameters: vec![],
+                return_type: ValueType::Unit,
+                body,
+                span: self.span(module),
+            });
+            init = Some(name);
         }
         let exports = self.exports();
         let program = Program {
@@ -232,7 +258,62 @@ impl<'a> StaticLowerer<'a> {
         {
             return Err(self.error_at_span(first.span, &first.message));
         }
-        Ok((program, exports))
+        Ok((program, exports, init))
+    }
+
+    /// The top-level statements of this module, with each local import's
+    /// initializer that has not run yet placed where the import occurs.
+    fn module_body(
+        &mut self,
+        statements: &[NodeId],
+        import_inits: &HashMap<NodeId, Vec<String>>,
+    ) -> Result<Vec<Statement>, Error> {
+        self.scopes = vec![HashMap::new()];
+        let mut body = vec![];
+        let mut called = HashSet::new();
+        for (index, &statement) in statements.iter().enumerate() {
+            if index == 0 && self.is_docstring_statement(statement) {
+                continue;
+            }
+            if matches!(
+                self.kind(statement),
+                "import_statement" | "import_from_statement"
+            ) {
+                if let Some(inits) = import_inits.get(&statement) {
+                    for init in inits {
+                        if called.insert(init.clone()) {
+                            body.push(self.module_init_call(init, statement)?);
+                        }
+                    }
+                }
+                continue;
+            }
+            if self.kind(statement) == "pass_statement" {
+                continue;
+            }
+            body.extend(self.statement(statement)?);
+        }
+        self.scopes = vec![];
+        Ok(body)
+    }
+
+    fn module_init_call(&mut self, init: &str, node: NodeId) -> Result<Statement, Error> {
+        let imported = ImportedFunction {
+            qualified: init.to_string(),
+            parameters: vec![],
+            return_type: ValueType::Unit,
+        };
+        let qualified = self.use_imported(&imported);
+        let span = self.span(node);
+        Ok(Statement::Evaluate {
+            value: Expression::new(
+                K::Call {
+                    function: qualified,
+                    arguments: vec![],
+                },
+                span,
+            ),
+        })
     }
 
     fn exports(&self) -> HashMap<String, ImportedFunction> {
@@ -269,12 +350,30 @@ impl<'a> StaticLowerer<'a> {
             return false;
         }
         let children = self.children(node);
-        children.len() == 1 && self.kind(children[0]) == "string"
+        if children.len() != 1 || self.kind(children[0]) != "string" {
+            return false;
+        }
+        self.t
+            .all_children(children[0])
+            .into_iter()
+            .all(|child| match self.kind(child) {
+                "string_start" => {
+                    let prefix = strings::prefix(self.text(child));
+                    !prefix.contains('f') && !prefix.contains('b')
+                }
+                "interpolation" => false,
+                _ => true,
+            })
     }
 }
 
 impl<'a> StaticLowerer<'a> {
-    fn process_import(&mut self, n: NodeId, seen: &mut HashSet<PathBuf>) -> Result<(), Error> {
+    fn process_import(
+        &mut self,
+        n: NodeId,
+        seen: &mut HashSet<PathBuf>,
+    ) -> Result<Vec<String>, Error> {
+        let mut inits = vec![];
         match self.kind(n) {
             "import_statement" => {
                 for item in self.fields(n, "name") {
@@ -288,7 +387,10 @@ impl<'a> StaticLowerer<'a> {
                         let alias = module.rsplit('.').next().unwrap_or(&module).to_string();
                         (module, alias)
                     };
-                    let exports = self.load_local_module(&module, n, seen)?;
+                    let (exports, init) = self.load_local_module(&module, n, seen)?;
+                    if let Some(init) = init {
+                        inits.push(init);
+                    }
                     self.module_imports.insert(alias, exports);
                 }
             }
@@ -302,7 +404,10 @@ impl<'a> StaticLowerer<'a> {
                 {
                     return Err(self.at(n, "wildcard imports are not in the static subset"));
                 }
-                let exports = self.load_local_module(&module, n, seen)?;
+                let (exports, init) = self.load_local_module(&module, n, seen)?;
+                if let Some(init) = init {
+                    inits.push(init);
+                }
                 for item in self.fields(n, "name") {
                     let (member, alias) = if self.kind(item) == "aliased_import" {
                         (
@@ -326,7 +431,7 @@ impl<'a> StaticLowerer<'a> {
             }
             _ => {}
         }
-        Ok(())
+        Ok(inits)
     }
 
     fn module_name(&self, n: NodeId) -> Result<String, Error> {
@@ -356,12 +461,29 @@ impl<'a> StaticLowerer<'a> {
         Ok(base.join("."))
     }
 
-    fn resolve_module_path(&self, module: &str) -> Option<PathBuf> {
-        let base = self
+    fn package_root(&self) -> PathBuf {
+        let mut root = self
             .module_path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let depth = if self.info.package.is_empty() {
+            0
+        } else {
+            self.info.package.split('.').count()
+        };
+        for _ in 0..depth {
+            match root.parent() {
+                Some(parent) => root = parent.to_path_buf(),
+                None => break,
+            }
+        }
+        root
+    }
+
+    fn resolve_module_path(&self, module: &str) -> Option<PathBuf> {
+        let base = self.package_root();
         let relative = module.replace('.', "/");
         let direct = base.join(format!("{relative}.py"));
         if direct.is_file() {
@@ -378,7 +500,7 @@ impl<'a> StaticLowerer<'a> {
         module: &str,
         node: NodeId,
         seen: &mut HashSet<PathBuf>,
-    ) -> Result<HashMap<String, ImportedFunction>, Error> {
+    ) -> Result<(Exports, Option<String>), Error> {
         let path = self.resolve_module_path(module).ok_or_else(|| {
             self.at(
                 node,
@@ -395,23 +517,28 @@ impl<'a> StaticLowerer<'a> {
             .map_err(|error| self.at(node, &format!("cannot read module {module:?}: {error}")))?;
         let tree = crate::parse(&source)
             .map_err(|error| self.at(node, &format!("cannot parse module {module:?}: {error}")))?;
-        let key = module_key(&path.to_string_lossy(), module);
-        let package = module
-            .rsplit_once('.')
-            .map(|(prefix, _)| prefix.to_string())
-            .unwrap_or_default();
+        let is_package = path.file_name().and_then(|name| name.to_str()) == Some("__init__.py");
+        let package = if is_package {
+            module.to_string()
+        } else {
+            module
+                .rsplit_once('.')
+                .map(|(prefix, _)| prefix.to_string())
+                .unwrap_or_default()
+        };
         let info = ModuleInfo {
             name: module.to_string(),
             file: path.to_string_lossy().into_owned(),
             package,
             in_place: false,
         };
+        let key = module_key(&info.file, &info.package, &info.name);
         seen.insert(path.clone());
         let lowerer = StaticLowerer::new(&tree, &source, &info, key, false, path.clone());
         let result = lowerer.program(seen);
         seen.remove(&path);
-        let (_, exports) = result?;
-        Ok(exports)
+        let (_, exports, init) = result?;
+        Ok((exports, init))
     }
 
     fn use_imported(&mut self, imported: &ImportedFunction) -> String {
@@ -607,7 +734,11 @@ impl<'a> StaticLowerer<'a> {
                 .map(|class| class.type_id)
                 .ok_or_else(|| self.at(node, "class was not collected"))?;
             let mut constructor = (vec![], ValueType::Reference(class_id));
-            for member in self.children(self.required(node, "body")?) {
+            for (index, member) in self
+                .children(self.required(node, "body")?)
+                .into_iter()
+                .enumerate()
+            {
                 match self.kind(member) {
                     "function_definition" => {
                         let method = self.identifier_text(self.required(member, "name")?)?;
@@ -633,7 +764,8 @@ impl<'a> StaticLowerer<'a> {
                         }
                     }
                     "pass_statement" => {}
-                    "expression_statement" if self.is_docstring_statement(member) => {}
+                    "expression_statement" if index == 0 && self.is_docstring_statement(member) => {
+                    }
                     _ => {
                         return Err(self.at(
                             member,
@@ -734,7 +866,7 @@ impl<'a> StaticLowerer<'a> {
                 .collect(),
         ];
         self.returns = Some(return_type);
-        let body = self.block(self.required(n, "body")?, false)?;
+        let body = self.function_body(self.required(n, "body")?)?;
         self.returns = None;
         self.scopes = vec![];
         Ok(Function {
@@ -744,6 +876,21 @@ impl<'a> StaticLowerer<'a> {
             body,
             span: self.span(n),
         })
+    }
+
+    fn function_body(&mut self, n: NodeId) -> Result<Vec<Statement>, Error> {
+        let children = self.children(n);
+        let skip_first = children
+            .first()
+            .is_some_and(|&child| self.is_docstring_statement(child));
+        let mut body = vec![];
+        for (index, child) in children.into_iter().enumerate() {
+            if index == 0 && skip_first {
+                continue;
+            }
+            body.extend(self.statement(child)?);
+        }
+        Ok(body)
     }
 }
 
@@ -797,9 +944,9 @@ impl<'a> StaticLowerer<'a> {
         let mut fields: Vec<(String, Expression)> = vec![];
         let mut declared: Vec<Field> = vec![];
         if let Some(body) = body_node {
-            for statement in self.children(body) {
+            for (index, statement) in self.children(body).into_iter().enumerate() {
                 if self.kind(statement) == "pass_statement"
-                    || self.is_docstring_statement(statement)
+                    || (index == 0 && self.is_docstring_statement(statement))
                 {
                     continue;
                 }
@@ -909,12 +1056,9 @@ impl<'a> StaticLowerer<'a> {
                     );
                 }
                 let child = children[0];
-                if self.kind(child) == "string" {
-                    return Ok(vec![]);
-                }
                 match self.kind(child) {
                     "assignment" | "augmented_assignment" => vec![self.assignment(child)?],
-                    "call" if self.is_named_call(child, "print") => {
+                    "call" if self.is_named_call(child, "print") && !self.user_bound("print") => {
                         vec![self.print_statement(child)?]
                     }
                     "call" if self.is_append(child)? => self.append_statements(child)?,
@@ -1030,6 +1174,16 @@ impl<'a> StaticLowerer<'a> {
         self.field(call, "function").is_some_and(|function| {
             self.kind(function) == "identifier" && self.text(function) == name
         })
+    }
+
+    /// Whether `name` names something the program binds itself, so a builtin
+    /// of the same spelling must not take its place.
+    fn user_bound(&self, name: &str) -> bool {
+        self.local_functions.contains_key(name)
+            || self.function_imports.contains_key(name)
+            || self.module_imports.contains_key(name)
+            || self.classes.iter().any(|class| class.name == name)
+            || self.lookup(&self.names.variable(name)).is_some()
     }
 
     fn is_append(&self, call: NodeId) -> Result<bool, Error> {
@@ -1764,12 +1918,6 @@ impl<'a> StaticLowerer<'a> {
         match self.kind(function) {
             "identifier" => {
                 let name = self.text(function).to_string();
-                if name == "len" {
-                    return self.len_call(n, &arguments);
-                }
-                if name == "str" {
-                    return self.str_call(n, &arguments);
-                }
                 if let Some(imported) = self.function_imports.get(&name).cloned() {
                     return self.call_imported(n, &imported, &arguments);
                 }
@@ -1786,8 +1934,16 @@ impl<'a> StaticLowerer<'a> {
                         return self.call_known(n, &constructor, &parameters, &arguments);
                     }
                 }
-                if is_exception_name(&name) {
-                    return self.exception_value(n, &name, &arguments);
+                if !self.user_bound(&name) {
+                    if name == "len" {
+                        return self.len_call(n, &arguments);
+                    }
+                    if name == "str" {
+                        return self.str_call(n, &arguments);
+                    }
+                    if is_exception_name(&name) {
+                        return self.exception_value(n, &name, &arguments);
+                    }
                 }
                 Err(self.at(
                     function,
@@ -2009,6 +2165,30 @@ fn is_exception_name(name: &str) -> bool {
     name.ends_with("Error") || name.ends_with("Exception")
 }
 
+/// Whether `name` is a Python exception base class with subclasses. The
+/// static subset gives each exception class its own payload type and matches
+/// handlers exactly, so catching a base class would miss its subclasses.
+fn exception_base_class(name: &str) -> bool {
+    matches!(
+        name,
+        "BaseException"
+            | "Exception"
+            | "LookupError"
+            | "ArithmeticError"
+            | "OSError"
+            | "EnvironmentError"
+            | "IOError"
+            | "RuntimeError"
+            | "SyntaxError"
+            | "IndentationError"
+            | "ImportError"
+            | "UnicodeError"
+            | "NameError"
+            | "Warning"
+            | "ConnectionError"
+    )
+}
+
 impl<'a> StaticLowerer<'a> {
     fn try_statement(&mut self, n: NodeId) -> Result<Statement, Error> {
         let body = self.block(self.required(n, "body")?, true)?;
@@ -2067,6 +2247,15 @@ impl<'a> StaticLowerer<'a> {
         let (exception_type, binding) = match class_node {
             Some(class) => {
                 let class_name = self.exception_class_name(class)?;
+                if exception_base_class(&class_name) {
+                    return Err(self.at(
+                        n,
+                        &format!(
+                            "catching {class_name} is not in the static subset: the Python \
+                             exception hierarchy is not modeled, so a subtype could be missed"
+                        ),
+                    ));
+                }
                 let id = self.exception_type(&class_name);
                 let binding = alias.map(|alias| self.names.variable(&alias));
                 (Some(ValueType::Reference(id)), binding)
@@ -2146,70 +2335,94 @@ impl<'a> StaticLowerer<'a> {
             span,
         };
         let mut before = vec![];
-        let (condition, element, element_type) =
-            if self.kind(iterable) == "call" && self.is_named_call(iterable, "range") {
-                let args = self.children(self.required(iterable, "arguments")?);
-                let (start, stop) = match args.as_slice() {
-                    [stop] => (integer("0"), self.expression(*stop)?),
-                    [start, stop] => (self.expression(*start)?, self.expression(*stop)?),
-                    _ => {
-                        return Err(self.at(iterable, "range takes a stop, or a start and a stop"));
-                    }
-                };
-                if self.type_of(&start)? != ValueType::Integer
-                    || self.type_of(&stop)? != ValueType::Integer
-                {
-                    return Err(self.at(iterable, "range bounds must be ints"));
+        let next_counter = || {
+            Expression::new(
+                K::Binary {
+                    op: BinaryOp::Add,
+                    left: Box::new(named(&counter)),
+                    right: Box::new(integer("1")),
+                },
+                span,
+            )
+        };
+        let is_range = self.kind(iterable) == "call"
+            && self.is_named_call(iterable, "range")
+            && !self.user_bound("range");
+        let (condition, element, element_type) = if is_range {
+            let args = self.children(self.required(iterable, "arguments")?);
+            let (start, stop) = match args.as_slice() {
+                [stop] => (integer("0"), self.expression(*stop)?),
+                [start, stop] => (self.expression(*start)?, self.expression(*stop)?),
+                _ => {
+                    return Err(self.at(iterable, "range takes a stop, or a start and a stop"));
                 }
-                before.push(let_statement(&counter, ValueType::Integer, start));
-                before.push(let_statement(&limit, ValueType::Integer, stop));
-                (
-                    Expression::new(
-                        K::Binary {
-                            op: BinaryOp::Less,
-                            left: Box::new(named(&counter)),
-                            right: Box::new(named(&limit)),
-                        },
-                        span,
-                    ),
-                    named(&counter),
-                    ValueType::Integer,
-                )
-            } else {
-                let list = self.expression(iterable)?;
-                let list_type = self.type_of(&list)?;
-                let element_type = self
-                    .list_element(list_type)
-                    .ok_or_else(|| self.at(iterable, "for loops run over range(..) or a list"))?;
-                before.push(let_statement(&limit, list_type, list));
-                before.push(let_statement(&counter, ValueType::Integer, integer("0")));
-                (
-                    Expression::new(
-                        K::Binary {
-                            op: BinaryOp::Less,
-                            left: Box::new(named(&counter)),
-                            right: Box::new(Expression::new(
-                                K::Length {
-                                    value: Box::new(named(&limit)),
-                                    value_type: ValueType::Integer,
-                                },
-                                span,
-                            )),
-                        },
-                        span,
-                    ),
-                    Expression::new(
-                        K::Index {
-                            value: Box::new(named(&limit)),
-                            index: Box::new(named(&counter)),
-                        },
-                        span,
-                    ),
-                    element_type,
-                )
             };
+            if self.type_of(&start)? != ValueType::Integer
+                || self.type_of(&stop)? != ValueType::Integer
+            {
+                return Err(self.at(iterable, "range bounds must be ints"));
+            }
+            let initial = Expression::new(
+                K::Binary {
+                    op: BinaryOp::Subtract,
+                    left: Box::new(start),
+                    right: Box::new(integer("1")),
+                },
+                span,
+            );
+            before.push(let_statement(&counter, ValueType::Integer, initial));
+            before.push(let_statement(&limit, ValueType::Integer, stop));
+            (
+                Expression::new(
+                    K::Binary {
+                        op: BinaryOp::Less,
+                        left: Box::new(next_counter()),
+                        right: Box::new(named(&limit)),
+                    },
+                    span,
+                ),
+                named(&counter),
+                ValueType::Integer,
+            )
+        } else {
+            let list = self.expression(iterable)?;
+            let list_type = self.type_of(&list)?;
+            let element_type = self
+                .list_element(list_type)
+                .ok_or_else(|| self.at(iterable, "for loops run over range(..) or a list"))?;
+            before.push(let_statement(&limit, list_type, list));
+            before.push(let_statement(&counter, ValueType::Integer, integer("-1")));
+            (
+                Expression::new(
+                    K::Binary {
+                        op: BinaryOp::Less,
+                        left: Box::new(next_counter()),
+                        right: Box::new(Expression::new(
+                            K::Length {
+                                value: Box::new(named(&limit)),
+                                value_type: ValueType::Integer,
+                            },
+                            span,
+                        )),
+                    },
+                    span,
+                ),
+                Expression::new(
+                    K::Index {
+                        value: Box::new(named(&limit)),
+                        index: Box::new(named(&counter)),
+                    },
+                    span,
+                ),
+                element_type,
+            )
+        };
         self.scopes.push(HashMap::new());
-        let mut body = vec![];
+        let mut body = vec![Statement::Assign {
+            name: counter.clone(),
+            value: next_counter(),
+            span,
+        }];
         match self.lookup(&name) {
             Some(existing) => {
                 if existing != element_type {
@@ -2237,18 +2450,6 @@ impl<'a> StaticLowerer<'a> {
             body.extend(self.statement(child)?);
         }
         self.scopes.pop();
-        body.push(Statement::Assign {
-            name: counter.clone(),
-            value: Expression::new(
-                K::Binary {
-                    op: BinaryOp::Add,
-                    left: Box::new(named(&counter)),
-                    right: Box::new(integer("1")),
-                },
-                span,
-            ),
-            span,
-        });
         before.push(Statement::While {
             condition,
             body,
@@ -2397,4 +2598,65 @@ fn split_generic(text: &str) -> Vec<&str> {
     }
     parts.push(text[start..].trim());
     parts.into_iter().filter(|part| !part.is_empty()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ModuleInfo, lower_static, parse};
+
+    #[test]
+    fn a_continue_runs_the_for_increment_before_the_next_iteration() {
+        let source = "def f(n: int) -> int:\n    total = 0\n    for i in range(n):\n        if i == 1:\n            continue\n        total = total + i\n    return total\n";
+        let tree = parse(source).expect("the fixture parses");
+        let info = ModuleInfo {
+            name: "main".into(),
+            file: "main.py".into(),
+            package: String::new(),
+            in_place: false,
+        };
+        let program = lower_static(&tree, source, &info).expect("the fixture lowers");
+        let loop_body = program
+            .functions
+            .iter()
+            .flat_map(|function| &function.body)
+            .find_map(|statement| match statement {
+                Statement::While { body, .. } => Some(body),
+                _ => None,
+            })
+            .expect("for loop becomes a while loop");
+        fn contains_continue(statements: &[Statement]) -> bool {
+            statements.iter().any(|statement| match statement {
+                Statement::Continue { .. } => true,
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => contains_continue(then_body) || contains_continue(else_body),
+                Statement::While { body, .. } => contains_continue(body),
+                _ => false,
+            })
+        }
+        assert!(
+            contains_continue(loop_body),
+            "the fixture continues inside the loop: {loop_body:?}"
+        );
+        let Some(Statement::Assign { name, value, .. }) = loop_body.first() else {
+            panic!(
+                "the loop counter must advance before the continue can skip it, found {:?}",
+                loop_body.first()
+            );
+        };
+        assert!(name.starts_with("__uast_for_"), "counter name: {name}");
+        assert!(
+            matches!(
+                value.kind,
+                K::Binary {
+                    op: BinaryOp::Add,
+                    ..
+                }
+            ),
+            "the first statement advances the counter: {value:?}"
+        );
+    }
 }

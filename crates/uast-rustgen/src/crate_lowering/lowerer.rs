@@ -66,6 +66,10 @@ pub(crate) struct Lowerer<'a> {
     /// The crate-internal helper names for floor division and modulo.
     pub(crate) floor_div_helper: String,
     pub(crate) floor_mod_helper: String,
+    /// Whether a float was printed with Python's formatting.
+    pub(crate) uses_python_float: std::cell::Cell<bool>,
+    /// The crate-root module holding `show_float`.
+    pub(crate) python_float_module: String,
     /// Globals stored with `thread_local!`.
     pub(crate) tls_globals: HashSet<String>,
     /// Globals with runtime (lazy) initialization.
@@ -1286,17 +1290,17 @@ impl<'a> Lowerer<'a> {
                 statement(call(scoped(&["std", "sync", "atomic", "fence"]), vec![ord]))
             }
             Statement::MapInsert { map, key, value } => statement(method(
-                self.expression(map)?,
+                self.container_receiver(map)?,
                 "insert",
                 vec![self.expression(key)?, self.expression(value)?],
             )),
             Statement::SetInsert { set, value } => statement(method(
-                self.expression(set)?,
+                self.container_receiver(set)?,
                 "insert",
                 vec![self.expression(value)?],
             )),
             Statement::ContainerRemove { container, key } => statement(method(
-                self.expression(container)?,
+                self.container_receiver(container)?,
                 "remove",
                 vec![S::node(
                     "reference_expression",
@@ -1308,6 +1312,16 @@ impl<'a> Lowerer<'a> {
             }
             _ => unreachable!("dispatched from statement"),
         })
+    }
+
+    /// The place a mutating container statement operates on. A local `Name`
+    /// is the variable itself, not the cloned read a value expression
+    /// produces, so the mutation persists.
+    fn container_receiver(&self, container: &Expression) -> Result<S> {
+        match &container.kind {
+            K::Name(name) if self.global(name).is_none() => self.local(name),
+            _ => self.expression(container),
+        }
     }
 
     /// The bytes of `value` in `order`, as `[u8; N]`.
@@ -2305,6 +2319,8 @@ impl<'a> Lowerer<'a> {
                         uses_floor_mod: std::cell::Cell::new(self.uses_floor_mod.get()),
                         floor_div_helper: self.floor_div_helper.clone(),
                         floor_mod_helper: self.floor_mod_helper.clone(),
+                        uses_python_float: std::cell::Cell::new(self.uses_python_float.get()),
+                        python_float_module: self.python_float_module.clone(),
                         tls_globals: self.tls_globals.clone(),
                         runtime_globals: self.runtime_globals.clone(),
                         mutable_runtime_globals: self.mutable_runtime_globals.clone(),
@@ -2337,6 +2353,7 @@ impl<'a> Lowerer<'a> {
                     self.uses_integer.set(child.uses_integer.get());
                     self.uses_floor_div.set(child.uses_floor_div.get());
                     self.uses_floor_mod.set(child.uses_floor_mod.get());
+                    self.uses_python_float.set(child.uses_python_float.get());
                     self.exception_types
                         .borrow_mut()
                         .clone_from(&child.exception_types.borrow());
@@ -6075,8 +6092,20 @@ impl Lowerer<'_> {
         let ty = self.type_of(value)?;
         let value = self.expression(value)?;
         Ok(match ty {
-            ValueType::Integer | ValueType::Float | ValueType::Float32 | ValueType::Char => {
-                method(value, "to_string", vec![])
+            ValueType::Integer | ValueType::Char => method(value, "to_string", vec![]),
+            ValueType::Float => {
+                self.uses_python_float.set(true);
+                call(
+                    scoped(&["crate", self.python_float_module.as_str(), "show_float"]),
+                    vec![value],
+                )
+            }
+            ValueType::Float32 => {
+                self.uses_python_float.set(true);
+                call(
+                    scoped(&["crate", self.python_float_module.as_str(), "show_float"]),
+                    vec![call(scoped(&["f64", "from"]), vec![value])],
+                )
             }
             ValueType::String => method(value, "clone", vec![]),
             ValueType::Boolean => if_expr(
@@ -6182,6 +6211,24 @@ impl Lowerer<'_> {
     /// `fn __uast_floor_mod(left: BigInt, right: BigInt) -> BigInt`.
     pub(crate) fn integer_floor_mod_item(&self, name: &str) -> Result<S> {
         self.integer_floor_helper_item(name, true)
+    }
+
+    /// The module holding `show_float`, Python's float spelling.
+    pub(crate) fn python_float_item(&self, name: &str) -> Result<S> {
+        let source = crate::rust_crate::rust_syntax(crate::runtime::SHOW_FLOAT)?;
+        let function = source
+            .children
+            .into_iter()
+            .next()
+            .context("show_float source has a function")?;
+        Ok(S::node(
+            "mod_item",
+            vec![
+                tok("mod"),
+                S::leaf("identifier", name).at("name"),
+                S::node("declaration_list", vec![tok("{"), function, tok("}")]).at("body"),
+            ],
+        ))
     }
 }
 
@@ -6359,5 +6406,104 @@ mod tests {
             "generated crate failed to compile:\n{}\n--- src/lib.rs ---\n{lib}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn container_mutations_use_the_mutable_receiver() {
+        use uast_semantic::{BinaryOp, ExpressionKind, TypeDefinition, TypeId};
+        let map_ty = ValueType::Aggregate(TypeId(0));
+        let set_ty = ValueType::Aggregate(TypeId(1));
+        let e = |kind| Expression::new(kind, Span::EMPTY);
+        let program = uast_semantic::Program {
+            types: vec![
+                TypeDefinition::Mapping {
+                    key: I32,
+                    value: I32,
+                    ordered: false,
+                },
+                TypeDefinition::Set {
+                    element: I32,
+                    ordered: false,
+                },
+            ],
+            functions: vec![Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    Statement::Let {
+                        name: "m".into(),
+                        value_type: Some(map_ty),
+                        value: e(ExpressionKind::TypedMap {
+                            value_type: map_ty,
+                            entries: vec![(literal(1), literal(10))],
+                        }),
+                        span: Span::EMPTY,
+                    },
+                    Statement::MapInsert {
+                        map: name("m"),
+                        key: literal(2),
+                        value: literal(20),
+                    },
+                    Statement::Let {
+                        name: "s".into(),
+                        value_type: Some(set_ty),
+                        value: e(ExpressionKind::SetLiteral {
+                            value_type: set_ty,
+                            elements: vec![literal(1)],
+                        }),
+                        span: Span::EMPTY,
+                    },
+                    Statement::SetInsert {
+                        set: name("s"),
+                        value: literal(2),
+                    },
+                    Statement::ContainerRemove {
+                        container: name("s"),
+                        key: literal(1),
+                    },
+                    Statement::Return {
+                        value: e(ExpressionKind::Binary {
+                            op: BinaryOp::Add,
+                            left: Box::new(e(ExpressionKind::ContainerLen {
+                                container: Box::new(name("m")),
+                                value_type: I32,
+                            })),
+                            right: Box::new(e(ExpressionKind::ContainerLen {
+                                container: Box::new(name("s")),
+                                value_type: I32,
+                            })),
+                        }),
+                    },
+                ],
+                span: Span::EMPTY,
+            }],
+            ..uast_semantic::Program::default()
+        };
+        let exported = HashSet::new();
+        let (krate, _) = lower_report(
+            &program,
+            &Shape {
+                exported: &exported,
+                entry: Some("run"),
+                simd: SimdBackend::default(),
+                positions: None,
+                externals: None,
+            },
+            "container_mutation",
+        )
+        .expect("lowering succeeds");
+        let tree = krate.tree().expect("crate tree");
+        let files = crate::render_crate(&tree).expect("render_crate round-trips");
+        let main = files
+            .iter()
+            .find(|(path, _)| path == "src/main.rs")
+            .map(|(_, contents)| contents.clone())
+            .expect("src/main.rs emitted");
+        assert!(main.contains("m . insert"), "{main}");
+        assert!(main.contains("s . insert"), "{main}");
+        assert!(main.contains("s . remove"), "{main}");
+        assert!(!main.contains("clone ( ) . insert"), "{main}");
+        assert!(!main.contains("clone ( ) . remove"), "{main}");
     }
 }

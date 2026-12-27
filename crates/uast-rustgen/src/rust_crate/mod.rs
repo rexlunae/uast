@@ -58,7 +58,7 @@ fn push_syntax(builder: &mut TreeBuilder, syntax: &Syntax) -> Result<NodeId> {
         AttributeKey::SyntaxKind.text(&syntax.kind),
         AttributeKey::SyntaxNamed.flag(syntax.named),
     ];
-    if let Some(field) = syntax.field {
+    if let Some(field) = &syntax.field {
         attributes.push(AttributeKey::SyntaxField.text(field));
     }
     if let Some(token) = &syntax.text {
@@ -72,6 +72,37 @@ fn attribute(tree: &Tree, node: NodeId, key: impl AttributeName) -> Option<&str>
     tree.node(node)
         .attribute(key)
         .and_then(AttributeValue::as_text)
+}
+
+/// Parses a Rust source file into the syntax tree items are built from.
+pub(crate) fn rust_syntax(source: &str) -> Result<Syntax> {
+    let uast = uast_treesitter::parse_rust(source)
+        .map_err(|error| Error::Lowering(format!("helper Rust does not parse: {error}")))?;
+    let Uast::Tree(tree) = uast else {
+        bail!("parsed Rust source is not a tree");
+    };
+    let body = tree.body().context("parsed Rust source has no body")?;
+    fn convert(tree: &Tree, source: &str, node: NodeId) -> Option<Syntax> {
+        let kind = attribute(tree, node, AttributeKey::SyntaxKind)?;
+        let named = tree.node(node).attribute(AttributeKey::SyntaxNamed)
+            == Some(&AttributeValue::Flag(true));
+        let field = attribute(tree, node, AttributeKey::SyntaxField).map(str::to_string);
+        let children: Vec<Syntax> = tree
+            .node(node)
+            .children
+            .iter()
+            .filter_map(|&child| convert(tree, source, child))
+            .collect();
+        let span = tree.node(node).span;
+        let text = (children.is_empty() && !span.is_empty())
+            .then(|| source[span.start as usize..span.end as usize].to_string());
+        let mut syntax = Syntax::node(kind, children);
+        syntax.named = named;
+        syntax.field = field;
+        syntax.text = text;
+        Some(syntax)
+    }
+    convert(&tree, source, body).context("parsed Rust source has no syntax")
 }
 
 /// Prints the tokens under `node`, one space apart and a line break after

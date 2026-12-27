@@ -250,7 +250,11 @@ pub(crate) fn method(receiver: S, name: &str, args: Vec<S>) -> S {
 
 /// `path::name` for a path of identifiers.
 pub(crate) fn scoped(path: &[&str]) -> S {
-    let mut node = S::leaf("identifier", path[0]);
+    let mut node = if path[0] == "crate" {
+        S::leaf("crate", "crate")
+    } else {
+        S::leaf("identifier", path[0])
+    };
     for part in &path[1..] {
         node = S::node(
             "scoped_identifier",
@@ -309,6 +313,22 @@ pub(crate) fn crate_visibility() -> S {
 pub(crate) fn unique_internal_name(program: &Program, base: &str) -> String {
     let taken = |name: &str| {
         program.functions.iter().any(|f| f.name == name)
+            || program.globals.iter().any(|g| g.name == name)
+            || program.declarations.iter().any(|d| d.name == name)
+    };
+    let mut name = base.to_string();
+    while taken(&name) {
+        name.push('_');
+    }
+    name
+}
+
+/// A crate-root module name no function, global, declaration or module of the
+/// program takes.
+fn unique_module_name(program: &Program, base: &str) -> String {
+    let taken = |name: &str| {
+        program.modules.iter().any(|m| m.name == name)
+            || program.functions.iter().any(|f| f.name == name)
             || program.globals.iter().any(|g| g.name == name)
             || program.declarations.iter().any(|d| d.name == name)
     };
@@ -811,6 +831,8 @@ pub fn lower_report(
         uses_floor_mod: std::cell::Cell::new(false),
         floor_div_helper: unique_internal_name(program, "__uast_floor_div"),
         floor_mod_helper: unique_internal_name(program, "__uast_floor_mod"),
+        uses_python_float: std::cell::Cell::new(false),
+        python_float_module: unique_module_name(program, "__uast_float_runtime"),
         tls_globals,
         runtime_globals,
         mutable_runtime_globals,
@@ -1020,6 +1042,10 @@ pub fn lower_report(
             let helper = lowerer.floor_mod_helper.clone();
             items.push(lowerer.integer_floor_mod_item(&helper)?);
         }
+    }
+    if lowerer.uses_python_float.get() {
+        let module = lowerer.python_float_module.clone();
+        items.push(lowerer.python_float_item(&module)?);
     }
     let mut items = lowerer.module_tree_items(items, by_module)?;
     let root = if binary { "src/main.rs" } else { "src/lib.rs" };

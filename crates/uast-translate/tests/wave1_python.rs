@@ -3,7 +3,7 @@ use std::process::Command;
 use uast_core::NullProgress;
 use uast_translate::{
     BuildLoaderRegistry, FileContext, FileRole, FrontendRegistry, LanguageId, LoweringPolicy,
-    TranslateOptions, TranslateRequest, UastSource, translate,
+    TranslateOptions, TranslateRequest, TranslationOutcome, UastSource, translate,
 };
 
 const STATIC_MAIN: &str = r#"from helper import add
@@ -299,4 +299,183 @@ fn python_frontend_is_registered_in_builtin_registry() {
     assert_eq!(frontend.language(), LanguageId::Python);
     assert_eq!(role, FileRole::CompiledUnit);
     assert!(registry.resolve(Path::new("main.rb"), &context).is_none());
+}
+
+fn assert_fixture_matches_python(
+    name: &str,
+    files: &[(&str, &str)],
+    options: TranslateOptions,
+    entry: &str,
+) -> TranslationOutcome {
+    let root = temp_dir(&format!("{name}-root"));
+    let output = temp_dir(&format!("{name}-out"));
+    for (relative, contents) in files {
+        write(&root, relative, contents);
+    }
+    let request = TranslateRequest::new(&root, &output, name).with_options(options);
+    let outcome = translate(
+        &request,
+        &FrontendRegistry::builtin(),
+        &BuildLoaderRegistry::builtin(),
+        &NullProgress,
+    )
+    .unwrap_or_else(|error| panic!("{name} must translate: {error:?}"));
+    let expected = python3(&root.join(entry));
+    let actual = cargo_run(&output, name);
+    assert_eq!(
+        actual.status.code(),
+        expected.status.code(),
+        "{name}: exit status mismatch\nstderr:\n{}\nstdout:\n{}",
+        String::from_utf8_lossy(&actual.stderr),
+        String::from_utf8_lossy(&actual.stdout)
+    );
+    assert_eq!(
+        actual.stdout,
+        expected.stdout,
+        "{name}: stdout mismatch\nstderr:\n{}",
+        String::from_utf8_lossy(&actual.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+    outcome
+}
+
+fn strict_static_options() -> TranslateOptions {
+    TranslateOptions::default()
+        .with_whole_tree(true)
+        .with_policy(LoweringPolicy::StrictStatic)
+}
+
+#[test]
+fn python_static_import_runs_module_initializer_before_main() {
+    let main = "from helper import add\nprint(\"main\")\nprint(add(20, 22))\n";
+    let helper = "print(\"helper init\")\ndef add(a: int, b: int) -> int:\n    return a + b\n";
+    let outcome = assert_fixture_matches_python(
+        "import-init",
+        &[("main.py", main), ("helper.py", helper)],
+        strict_static_options(),
+        "main.py",
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        !manifest.contains("uast-eval"),
+        "the fixture stays static:\n{manifest}"
+    );
+}
+
+#[test]
+fn python_static_relative_import_resolves_from_package_root() {
+    let main = "from pkg.worker import value\nprint(value())\n";
+    let worker = "from .util import base\n\ndef value() -> int:\n    return base() + 1\n";
+    let util = "def base() -> int:\n    return 41\n";
+    assert_fixture_matches_python(
+        "relative-import",
+        &[
+            ("main.py", main),
+            ("pkg/__init__.py", "\"\"\"pkg\"\"\"\n"),
+            ("pkg/worker.py", worker),
+            ("pkg/util.py", util),
+        ],
+        strict_static_options(),
+        "main.py",
+    );
+}
+
+#[test]
+fn python_static_same_named_modules_have_distinct_functions() {
+    let main = "from pkg_a.util import add as add_a\nfrom pkg_b.util import add as add_b\nprint(add_a(1), add_b(1))\n";
+    let util_a = "def add(x: int) -> int:\n    return x + 10\n";
+    let util_b = "def add(x: int) -> int:\n    return x + 20\n";
+    assert_fixture_matches_python(
+        "module-key",
+        &[
+            ("main.py", main),
+            ("pkg_a/__init__.py", "\"\"\"pkg a\"\"\"\n"),
+            ("pkg_a/util.py", util_a),
+            ("pkg_b/__init__.py", "\"\"\"pkg b\"\"\"\n"),
+            ("pkg_b/util.py", util_b),
+        ],
+        strict_static_options(),
+        "main.py",
+    );
+}
+
+#[test]
+fn python_static_dict_insert_persists() {
+    let main = "def count() -> int:\n    d: dict[str, int] = {\"a\": 1}\n    d[\"a\"] = 3\n    d[\"b\"] = 2\n    return len(d)\nprint(count())\n";
+    assert_fixture_matches_python(
+        "dict-insert",
+        &[("main.py", main)],
+        strict_static_options(),
+        "main.py",
+    );
+}
+
+#[test]
+fn python_static_fstring_statement_falls_back_and_keeps_side_effects() {
+    let main =
+        "def tick() -> int:\n    print(\"tick\")\n    return 1\n\nf\"{tick()}\"\nprint(\"done\")\n";
+    let outcome = assert_fixture_matches_python(
+        "fstring-statement",
+        &[("main.py", main)],
+        TranslateOptions::default().with_whole_tree(true),
+        "main.py",
+    );
+    assert!(
+        outcome
+            .notes
+            .iter()
+            .any(|note| note.message.contains("dynamic runtime")),
+        "the f-string statement must reach dynamic fallback: {:?}",
+        outcome.notes
+    );
+}
+
+#[test]
+fn python_static_user_bindings_shadow_builtins() {
+    let main = "from helper import emit\n\ndef len(x: int) -> int:\n    return x + 10\n\ndef str(x: int) -> int:\n    return x + 100\n\ndef print(x: int) -> int:\n    return emit(x + 1000)\n\ndef range(n: int) -> list[int]:\n    return [n, n + 1]\n\nprint(0)\nemit(len(5))\nemit(str(1))\nfor x in range(5):\n    print(x)\n";
+    let helper = "def emit(x: int) -> int:\n    print(x)\n    return x\n";
+    assert_fixture_matches_python(
+        "builtins-shadowed",
+        &[("main.py", main), ("helper.py", helper)],
+        strict_static_options(),
+        "main.py",
+    );
+}
+
+#[test]
+fn python_strict_static_refuses_exception_base_class_handler() {
+    let root = temp_dir("exception-base-root");
+    let output = temp_dir("exception-base-out");
+    let main = "def f(n: int) -> int:\n    try:\n        if n < 0:\n            raise ValueError(\"negative\")\n        return n\n    except Exception as e:\n        return -1\n\nprint(f(-1))\n";
+    write(&root, "main.py", main);
+    let request = TranslateRequest::new(&root, &output, "exception_base_fixture")
+        .with_options(strict_static_options());
+    let error = translate(
+        &request,
+        &FrontendRegistry::builtin(),
+        &BuildLoaderRegistry::builtin(),
+        &NullProgress,
+    )
+    .expect_err("StrictStatic refuses catching Exception");
+    let messages = error.messages();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("catching Exception")),
+        "expected a refusal naming the unmodeled exception hierarchy, got {messages:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+}
+
+#[test]
+fn python_static_print_formats_floats_like_python() {
+    let main = "print(3.0)\nprint(1.0)\nprint(0.25)\n";
+    assert_fixture_matches_python(
+        "float-print",
+        &[("main.py", main)],
+        strict_static_options(),
+        "main.py",
+    );
 }

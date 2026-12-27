@@ -69,7 +69,11 @@ impl ReadFile {
 
 /// What identifies `item` among the items of its file, before counting.
 fn key_of(item: &Syntax) -> ItemKey {
-    let field = |name: &str| item.children.iter().find(|c| c.field == Some(name));
+    let field = |name: &str| {
+        item.children
+            .iter()
+            .find(|c| c.field.as_deref() == Some(name))
+    };
     let named = match item.kind.as_str() {
         "impl_item" => Some(
             [field("trait"), field("type")]
