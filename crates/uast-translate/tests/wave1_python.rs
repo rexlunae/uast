@@ -533,6 +533,110 @@ fn python_static_diamond_import_runs_shared_initializer_once() {
 }
 
 #[test]
+fn python_static_repeated_import_alias_uses_binding_before_use() {
+    let main_print =
+        "from a import emit as print\nprint(1)\nfrom b import emit as print\nprint(2)\n";
+    let a_print = "def emit(x: int) -> int:\n    print(\"a\", x)\n    return x\n";
+    let b_print = "def emit(x: int) -> int:\n    print(\"b\", x)\n    return x\n";
+    let outcome = assert_fixture_matches_python(
+        "repeated-alias-print",
+        &[
+            ("main.py", main_print),
+            ("a.py", a_print),
+            ("b.py", b_print),
+        ],
+        strict_static_options(),
+        "main.py",
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        !manifest.contains("uast-eval"),
+        "the fixture stays static:\n{manifest}"
+    );
+
+    let main_f = "from a import emit as f\nprint(f(1))\nfrom b import emit as f\nprint(f(2))\n";
+    let a_f = "def emit(x: int) -> int:\n    return x + 10\n";
+    let b_f = "def emit(x: int) -> int:\n    return x + 20\n";
+    assert_fixture_matches_python(
+        "repeated-alias-f",
+        &[("main.py", main_f), ("a.py", a_f), ("b.py", b_f)],
+        strict_static_options(),
+        "main.py",
+    );
+}
+
+#[test]
+fn python_static_package_main_relative_import_resolves_from_package_root() {
+    let root = temp_dir("package-main-relative-root");
+    let output = temp_dir("package-main-relative-out");
+    write(&root, "pkg/__init__.py", "");
+    write(
+        &root,
+        "pkg/__main__.py",
+        "from .util import value\nprint(value())\n",
+    );
+    write(&root, "pkg/util.py", "def value() -> int:\n    return 7\n");
+    let request = TranslateRequest::new(&root, &output, "package_main_relative")
+        .with_options(strict_static_options());
+    let outcome = translate(
+        &request,
+        &FrontendRegistry::builtin(),
+        &BuildLoaderRegistry::builtin(),
+        &NullProgress,
+    )
+    .expect("pkg/__main__.py relative import must translate statically");
+    let expected = Command::new("python3")
+        .args(["-m", "pkg"])
+        .current_dir(&root)
+        .output()
+        .expect("run python3 -m pkg");
+    let actual = cargo_run(&output, "package-main-relative");
+    assert_eq!(
+        actual.status.code(),
+        expected.status.code(),
+        "package-main-relative: exit status mismatch\nstderr:\n{}\nstdout:\n{}",
+        String::from_utf8_lossy(&actual.stderr),
+        String::from_utf8_lossy(&actual.stdout)
+    );
+    assert_eq!(
+        actual.stdout,
+        expected.stdout,
+        "package-main-relative: stdout mismatch\nstderr:\n{}",
+        String::from_utf8_lossy(&actual.stderr)
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        !manifest.contains("uast-eval"),
+        "the fixture stays static:\n{manifest}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+}
+
+#[test]
+fn python_static_nested_module_name_uses_imported_name() {
+    let main = "from helper import modname\nprint(modname())\n";
+    let helper = "def modname() -> str:\n    return __name__\n";
+    assert_fixture_matches_python(
+        "nested-module-name",
+        &[("scripts/main.py", main), ("scripts/helper.py", helper)],
+        strict_static_options(),
+        "scripts/main.py",
+    );
+}
+
+#[test]
+fn python_static_user_defined_exception_suffixed_function_is_not_builtin() {
+    let main = "def ValidationError(msg: str) -> str:\n    return msg\n\ndef f() -> str:\n    return ValidationError(\"bad\")\n\nprint(f())\n";
+    assert_fixture_matches_python(
+        "user-validation-error",
+        &[("main.py", main)],
+        strict_static_options(),
+        "main.py",
+    );
+}
+
+#[test]
 fn python_static_standalone_script_is_entry() {
     let hello = "print(\"hello\")\nif __name__ == \"__main__\":\n    print(\"main\")\n";
     let outcome = assert_fixture_matches_python(
