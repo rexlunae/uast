@@ -26,6 +26,8 @@ members = [
     "crates/uast-deps",
     "crates/uast-build",
     "crates/uast-translate",
+    "crates/uast-cmake",
+    "crates/uast-make",
     "crates/uast-gn",
     "crates/uast-chumsky",
     "crates/uast-cfb",
@@ -100,6 +102,8 @@ anyhow = "1"
 uast-deps = { path = "crates/uast-deps", version = "0.1.5" }
 uast-build = { path = "crates/uast-build", version = "0.1.5" }
 uast-translate = { path = "crates/uast-translate", version = "0.1.5" }
+uast-cmake = { path = "crates/uast-cmake", version = "0.1.5" }
+uast-make = { path = "crates/uast-make", version = "0.1.5" }
 uast-gn = { path = "crates/uast-gn", version = "0.1.5" }
 chumsky = "0.13"
 syn = { version = "3.0.6", features = ["extra-traits", "full"] }

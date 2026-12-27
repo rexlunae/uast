@@ -1,0 +1,14 @@
+[package]
+name = "uast-make"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Make as a build language: compile databases and declarative Makefile rules read into the build graph they describe"
+keywords = ["make", "makefile", "build-system", "compile-commands", "build-graph"]
+categories = ["development-tools::build-utils", "parser-implementations"]
+
+[dependencies]
+uast-build.workspace = true
+uast-core.workspace = true

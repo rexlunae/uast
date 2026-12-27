@@ -1,0 +1,15 @@
+[package]
+name = "uast-cmake"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "CMake as a build language: compile databases, the File API codemodel and declarative CMakeLists.txt read into the build graph they describe"
+keywords = ["cmake", "build-system", "cmake-file-api", "compile-commands", "build-graph"]
+categories = ["development-tools::build-utils", "parser-implementations"]
+
+[dependencies]
+serde_json.workspace = true
+uast-build.workspace = true
+uast-core.workspace = true

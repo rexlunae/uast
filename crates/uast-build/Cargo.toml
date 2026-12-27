@@ -10,4 +10,5 @@ keywords = ["build-graph", "build-system", "gn", "cmake", "bazel"]
 categories = ["development-tools::build-utils", "data-structures"]
 
 [dependencies]
+serde_json.workspace = true
 uast-core.workspace = true

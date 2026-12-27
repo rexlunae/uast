@@ -1,5 +1,7 @@
 use std::path::Path;
 use uast_build::{BuildLoader, BuildSystem};
+use uast_cmake::CMakeLoader;
+use uast_make::MakeLoader;
 
 /// The build loaders one translation may read a source tree with.
 #[derive(Default)]
@@ -21,6 +23,8 @@ impl BuildLoaderRegistry {
     pub fn builtin() -> Self {
         let mut registry = Self::default();
         registry.register(Box::new(uast_mozilla::MozillaLoader));
+        registry.register(Box::new(CMakeLoader::new()));
+        registry.register(Box::new(MakeLoader::new()));
         registry
     }
 
@@ -125,7 +129,7 @@ mod tests {
         );
         assert_eq!(
             BuildLoaderRegistry::builtin().systems(),
-            [BuildSystem::Mozilla]
+            [BuildSystem::Mozilla, BuildSystem::CMake, BuildSystem::Make]
         );
 
         std::fs::remove_dir_all(&root).unwrap();

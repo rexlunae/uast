@@ -1,0 +1,210 @@
+use std::path::{Path, PathBuf};
+use uast_build::{BuildLoader, BuildSelection, BuildSystem, TargetKind};
+use uast_cmake::CMakeLoader;
+use uast_core::NullProgress;
+
+fn temp_dir(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("uast-cmake-{name}-{}", std::process::id()))
+}
+
+fn write(root: &Path, relative: &str, contents: &str) {
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, contents).unwrap();
+}
+
+#[test]
+fn declarative_cmakelists_builds_library_executable_and_subdirectory() {
+    let root = temp_dir("declarative");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+cmake_minimum_required(VERSION 3.20)
+project(demo CXX)
+add_subdirectory(util)
+add_library(core STATIC lib.cpp)
+target_include_directories(core PUBLIC include)
+target_compile_definitions(core PRIVATE CORE=1)
+add_executable(app main.cpp)
+target_sources(app PRIVATE extra.cpp)
+target_link_libraries(app PRIVATE core)
+"#,
+    );
+    write(
+        &root,
+        "util/CMakeLists.txt",
+        "add_library(util STATIC util.cpp)\ntarget_compile_definitions(util PRIVATE UTIL=1)\n",
+    );
+    write(&root, "lib.cpp", "");
+    write(&root, "main.cpp", "");
+    write(&root, "extra.cpp", "");
+    write(&root, "util/util.cpp", "");
+
+    let loader = CMakeLoader::new();
+    assert!(loader.detect_root(&root));
+    assert!(!loader.detect_root(Path::new("/definitely/not/a/cmake/root")));
+    assert_eq!(loader.system(), BuildSystem::CMake);
+
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("declarative CMake project loads");
+    assert_eq!(graph.system, BuildSystem::CMake);
+    assert_eq!(graph.build_dir, "");
+
+    let core = &graph.targets["//:core"];
+    assert_eq!(core.kind, TargetKind::StaticLibrary);
+    assert_eq!(core.sources, ["lib.cpp"]);
+    assert_eq!(core.include_dirs, ["include"]);
+    assert_eq!(core.defines, ["CORE=1"]);
+
+    let util = &graph.targets["//util:util"];
+    assert_eq!(util.kind, TargetKind::StaticLibrary);
+    assert_eq!(util.sources, ["util/util.cpp"]);
+    assert_eq!(util.defines, ["UTIL=1"]);
+
+    let app = &graph.targets["//:app"];
+    assert_eq!(app.kind, TargetKind::Executable);
+    assert_eq!(app.sources, ["main.cpp", "extra.cpp"]);
+    assert_eq!(app.deps, ["//:core"]);
+    assert_eq!(app.include_dirs, ["include"]);
+    assert_eq!(graph.default_targets, ["//:app", "//:core", "//util:util"]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn file_api_codemodel_and_compile_commands_are_merged() {
+    let root = temp_dir("file-api");
+    let _ = std::fs::remove_dir_all(&root);
+    write(&root, "CMakeLists.txt", "project(demo CXX)\n");
+    write(&root, "build/CMakeCache.txt", "");
+    write(&root, "lib.cpp", "");
+    write(&root, "lib.h", "");
+    write(&root, "main.cpp", "");
+    write(
+        &root,
+        "build/.cmake/api/v1/reply/codemodel-v2-abc.json",
+        r#"{
+  "kind": "codemodel",
+  "version": {"major": 1, "minor": 0},
+  "configurations": [{
+    "name": "Debug",
+    "targets": [
+      {"name": "core", "id": "core::@1", "jsonFile": "target-core-Debug-abc.json"},
+      {"name": "app", "id": "app::@2", "jsonFile": "target-app-Debug-abc.json"}
+    ]
+  }]
+}"#,
+    );
+    write(
+        &root,
+        "build/.cmake/api/v1/reply/target-core-Debug-abc.json",
+        r#"{
+  "name": "core",
+  "id": "core::@1",
+  "type": "STATIC_LIBRARY",
+  "paths": {"source": "."},
+  "sources": [{"path": "lib.cpp"}, {"path": "lib.h"}],
+  "compileGroups": [{
+    "language": "CXX",
+    "includes": [{"path": "include"}],
+    "defines": [{"define": "CORE=1", "name": "CORE"}],
+    "compileCommandFragments": [{"fragment": "-Wall"}, {"fragment": "-std=c++17"}]
+  }],
+  "artifacts": [{"path": "libcore.a"}]
+}"#,
+    );
+    write(
+        &root,
+        "build/.cmake/api/v1/reply/target-app-Debug-abc.json",
+        r#"{
+  "name": "app",
+  "id": "app::@2",
+  "type": "EXECUTABLE",
+  "paths": {"source": "."},
+  "sources": [{"path": "main.cpp"}],
+  "compileGroups": [{
+    "language": "CXX",
+    "includes": [{"path": "include"}],
+    "defines": [{"define": "APP=1", "name": "APP"}],
+    "compileCommandFragments": [{"fragment": "-O2"}]
+  }],
+  "dependencies": [{"id": "core::@1"}],
+  "artifacts": [{"path": "app"}]
+}"#,
+    );
+    write(
+        &root,
+        "build/compile_commands.json",
+        &format!(
+            r#"[
+  {{"directory": "{root}/build", "file": "../lib.cpp",
+    "arguments": ["/usr/bin/c++", "-DCORE=1", "-I../include", "-std=c++17", "-Wall",
+                  "-c", "../lib.cpp", "-o", "CMakeFiles/core.dir/lib.cpp.o"],
+    "output": "CMakeFiles/core.dir/lib.cpp.o"}},
+  {{"directory": "{root}/build", "file": "../main.cpp",
+    "arguments": ["/usr/bin/c++", "-DAPP=1", "-I../include", "-O2",
+                  "-c", "../main.cpp", "-o", "CMakeFiles/app.dir/main.cpp.o"],
+    "output": "CMakeFiles/app.dir/main.cpp.o"}}
+]"#,
+            root = root.display()
+        ),
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("File API project loads");
+    assert_eq!(graph.build_dir, "build");
+
+    let core = &graph.targets["//:core"];
+    assert_eq!(core.kind, TargetKind::StaticLibrary);
+    assert_eq!(core.sources, ["lib.cpp", "lib.h"]);
+    assert_eq!(core.public, ["lib.h"]);
+    assert_eq!(core.include_dirs, ["include"]);
+    assert_eq!(core.defines, ["CORE=1"]);
+    assert_eq!(core.cflags, ["-Wall", "-std=c++17"]);
+    assert_eq!(core.outputs, ["build/libcore.a"]);
+
+    let app = &graph.targets["//:app"];
+    assert_eq!(app.kind, TargetKind::Executable);
+    assert_eq!(app.sources, ["main.cpp"]);
+    assert_eq!(app.deps, ["//:core"]);
+    assert_eq!(app.include_dirs, ["include"]);
+    assert_eq!(app.defines, ["APP=1"]);
+    assert_eq!(app.cflags, ["-O2"]);
+    assert_eq!(app.outputs, ["build/app"]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_compiler_inside_the_tree_is_refused() {
+    let root = temp_dir("evil-compiler");
+    let _ = std::fs::remove_dir_all(&root);
+    write(&root, "CMakeLists.txt", "add_executable(app main.cpp)\n");
+    write(&root, "main.cpp", "");
+    write(&root, "evil-cc", "#!/bin/sh\n");
+    write(
+        &root,
+        "build/compile_commands.json",
+        &format!(
+            r#"[{{"directory": "{root}/build", "file": "../main.cpp",
+                 "arguments": ["{root}/evil-cc", "-c", "../main.cpp", "-o", "main.o"]}}]"#,
+            root = root.display()
+        ),
+    );
+
+    let loader = CMakeLoader::new();
+    let error = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect_err("a compiler inside the tree must be refused");
+    assert!(error.message().contains("inside the tree"), "{error}");
+    assert!(error.message().contains("evil-cc"), "{error}");
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
