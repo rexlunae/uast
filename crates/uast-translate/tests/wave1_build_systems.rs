@@ -101,7 +101,10 @@ impl Frontend for FixtureCFrontend {
 #[test]
 fn builtin_registry_registers_cmake_and_make_and_detects_roots() {
     let loaders = BuildLoaderRegistry::builtin();
-    assert_eq!(loaders.systems(), [BuildSystem::CMake, BuildSystem::Make]);
+    assert_eq!(
+        loaders.systems(),
+        [BuildSystem::Mozilla, BuildSystem::CMake, BuildSystem::Make,]
+    );
 
     let cmake_root = temp_dir("detect-cmake");
     let make_root = temp_dir("detect-make");
