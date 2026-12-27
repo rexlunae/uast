@@ -2,9 +2,9 @@ use super::*;
 #[allow(unused_imports)]
 use uast_core::AttributeKey;
 
-/// A parameter's optional name, type, declaration node, and whether its type
-/// was written with a leading `::`.
-type ParameterInfo = (Option<String>, CType, NodeId, bool);
+/// A parameter's optional name, type, declaration node, and how its type
+/// binds when an included header expands inside a namespace.
+type ParameterInfo = (Option<String>, CType, NodeId, TypeBinding);
 
 pub(crate) struct Lowering<'f, 'u> {
     pub(crate) file: &'f SourceFile<'f>,
@@ -425,7 +425,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         signature: Signature,
         is_static: bool,
         namespace: Vec<String>,
-        pinned: PinnedTypes,
+        bindings: TypeBindings,
     ) -> Result<()> {
         self.declare_signature(n, name, &signature)?;
         if is_static {
@@ -438,13 +438,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 function.name.as_str() == name
                     && function.signature == signature
                     && function.namespace == namespace
-                    && function.pinned == pinned
+                    && function.bindings == bindings
             }) {
                 functions.push(StaticFunction {
                     name: name.into(),
                     signature: signature.clone(),
                     namespace,
-                    pinned,
+                    bindings,
                 });
             }
         }
@@ -546,6 +546,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         Typedef {
                             ty,
                             file: self.file_index,
+                            namespace: self.namespace.clone(),
                             fixed,
                         },
                     );
@@ -575,7 +576,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         }
         let is_static = is_static || self.internal;
         let base = self.base_type(n)?;
-        let pinned_ret = self.type_absolute(n)? || self.type_is_fixed_typedef(n)?;
+        let ret_binding = self.type_binding(n)?;
         let declarators: Vec<_> = self
             .children(n)
             .into_iter()
@@ -620,8 +621,8 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 signature,
                 is_static,
                 namespace,
-                PinnedTypes {
-                    ret: pinned_ret,
+                TypeBindings {
+                    ret: ret_binding.clone(),
                     parameters: pinned_parameters,
                 },
             )?;
@@ -672,9 +673,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
         Ok(())
     }
 
-    fn function_signature(&mut self, n: NodeId) -> Result<(String, Signature, bool, PinnedTypes)> {
+    fn function_signature(&mut self, n: NodeId) -> Result<(String, Signature, bool, TypeBindings)> {
         let base = self.base_type(n)?;
-        let pinned_ret = self.type_absolute(n)? || self.type_is_fixed_typedef(n)?;
+        let ret_binding = self.type_binding(n)?;
         let declarator = self.required(n, "declarator")?;
         let function = self.function_declarator(declarator).ok_or_else(|| {
             self.error_at(
@@ -704,8 +705,8 @@ impl<'f, 'u> Lowering<'f, 'u> {
             name,
             signature,
             is_static,
-            PinnedTypes {
-                ret: pinned_ret,
+            TypeBindings {
+                ret: ret_binding,
                 parameters: pinned_parameters,
             },
         ))
@@ -718,7 +719,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             match self.kind(p) {
                 "parameter_declaration" => {
                     self.storage(p)?;
-                    let pinned = self.type_absolute(p)? || self.type_is_fixed_typedef(p)?;
+                    let binding = self.type_binding(p)?;
                     let base = self.base_type(p)?;
                     match self.field(p, "declarator") {
                         Some(d) => {
@@ -730,9 +731,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
                                 }
                                 ty => ty,
                             };
-                            out.push((name, ty, p, pinned));
+                            out.push((name, ty, p, binding));
                         }
-                        None => out.push((None, base, p, pinned)),
+                        None => out.push((None, base, p, binding)),
                     }
                 }
                 "variadic_parameter" => return self.unsupported(p, "a variadic function"),
@@ -763,27 +764,52 @@ impl<'f, 'u> Lowering<'f, 'u> {
         Ok(out)
     }
 
-    fn parameter_types(&mut self, n: NodeId) -> Result<(Vec<CType>, Vec<bool>)> {
+    fn parameter_types(&mut self, n: NodeId) -> Result<(Vec<CType>, Vec<TypeBinding>)> {
         let mut types = vec![];
-        let mut pinned = vec![];
-        for (_, ty, _, is_pinned) in self.parameter_list(n)? {
+        let mut bindings = vec![];
+        for (_, ty, _, binding) in self.parameter_list(n)? {
             types.push(ty);
-            pinned.push(is_pinned);
+            bindings.push(binding);
         }
-        Ok((types, pinned))
+        Ok((types, bindings))
     }
 
     // ---- types ----
 
     /// Whether a declaration's type is written with a leading `::`, naming a
-    /// global tag rather than one looked up in an including namespace.
+    /// global tag rather than one looked up in an including namespace. A
+    /// struct or union specifier carries the written name inside it, as in
+    /// `struct ::T`.
     fn type_absolute(&self, n: NodeId) -> Result<bool> {
         let ty = self.required(n, "type")?;
-        if matches!(self.kind(ty), "type_identifier" | "qualified_identifier") {
-            self.is_absolute(ty)
-        } else {
-            Ok(false)
+        let name = match self.kind(ty) {
+            "type_identifier" | "qualified_identifier" => ty,
+            "struct_specifier" | "union_specifier" => match self.field(ty, "name") {
+                Some(name)
+                    if matches!(self.kind(name), "type_identifier" | "qualified_identifier") =>
+                {
+                    name
+                }
+                _ => return Ok(false),
+            },
+            _ => return Ok(false),
+        };
+        self.is_absolute(name)
+    }
+
+    /// The typedef a declaration's type is written through, if it names one.
+    fn written_typedef(&self, n: NodeId) -> Result<Option<&Typedef>> {
+        let ty = self.required(n, "type")?;
+        if !matches!(self.kind(ty), "type_identifier" | "qualified_identifier") {
+            return Ok(None);
         }
+        let Some(name) = self.resolve(ty, |unit, name| {
+            unit.typedefs.contains_key(name) || unit.tags.contains_key(name)
+        })?
+        else {
+            return Ok(None);
+        };
+        Ok(self.unit.typedefs.get(&name))
     }
 
     /// Whether a declaration's type is written through a typedef whose
@@ -793,16 +819,30 @@ impl<'f, 'u> Lowering<'f, 'u> {
     /// fixed. A typedef a header declares itself moves with the header, so
     /// the record it aliases rebinds in the including namespace.
     fn type_is_fixed_typedef(&self, n: NodeId) -> Result<bool> {
-        let ty = self.required(n, "type")?;
-        if !matches!(self.kind(ty), "type_identifier" | "qualified_identifier") {
-            return Ok(false);
-        }
         Ok(self
-            .resolve(ty, |unit, name| {
-                unit.typedefs.contains_key(name) || unit.tags.contains_key(name)
-            })?
-            .and_then(|name| self.unit.typedefs.get(&name))
+            .written_typedef(n)?
             .is_some_and(|typedef| typedef.file != self.file_index || typedef.fixed))
+    }
+
+    /// How a declaration's type binds when an included header expands inside
+    /// a namespace: pinned where written, or rebound from the namespace its
+    /// written name binds in — the declaration's own namespace for a tag, or
+    /// the declaration namespace of a movable typedef written there.
+    fn type_binding(&self, n: NodeId) -> Result<TypeBinding> {
+        if self.type_absolute(n)? {
+            return Ok(TypeBinding::Pinned);
+        }
+        match self.written_typedef(n)? {
+            Some(typedef) if typedef.file != self.file_index || typedef.fixed => {
+                Ok(TypeBinding::Pinned)
+            }
+            Some(typedef) => Ok(TypeBinding::Rebind {
+                namespace: typedef.namespace.clone(),
+            }),
+            None => Ok(TypeBinding::Rebind {
+                namespace: self.namespace.clone(),
+            }),
+        }
     }
 
     /// The type named by a declaration's specifiers (`type` field and qualifiers).

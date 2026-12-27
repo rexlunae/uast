@@ -514,6 +514,90 @@ fn a_header_typedef_static_prototype_rebinds_with_its_header() {
     assert_eq!(kind("detail::kept("), "T", "{symbols}");
 }
 
+/// `typedef struct ::T Alias` binds the global tag even when the header is
+/// included in a namespace with its own `T`: the static prototype keeps the
+/// global tag, so the overload taking the namespace's `T` stays exported.
+#[test]
+fn a_global_struct_typedef_keeps_the_global_tag() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            (
+                "impl.h",
+                "typedef struct ::T Alias;\nstatic int answer(Alias*);\n",
+            ),
+            (
+                "lib.cc",
+                "#include \"base.h\"\nnamespace detail {\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "namespaced-include-global-struct-typedef",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+}
+
+/// A typedef declared in an enclosing namespace binds its underlying tag name
+/// from that namespace, not from a nested prototype's namespace: a shadowing
+/// tag in the nested namespace cannot capture the static prototype and hide
+/// the unrelated overload taking it.
+#[test]
+fn a_nested_typedef_prototype_binds_from_the_typedefs_namespace() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            (
+                "impl.h",
+                "namespace outer {\ntypedef T Alias;\nnamespace inner {\nstatic int answer(Alias*);\n}\n}\n",
+            ),
+            (
+                "lib.cc",
+                "#include \"base.h\"\nnamespace detail {\nnamespace outer { namespace inner { struct T { int z; }; } }\n#include \"impl.h\"\nnamespace outer { namespace inner {\nint answer(T* p) { return p->z; }\n} }\n}\n",
+            ),
+        ],
+        "namespaced-include-nested-typedef",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__outer__inner__answer"), "{lib}");
+}
+
+/// An anonymous struct typedef's emitted name is not a C++ tag: an enclosing
+/// namespace tag with the same spelling cannot capture the static prototype
+/// and hide the unrelated overload taking that tag.
+#[test]
+fn an_anonymous_struct_typedef_does_not_bind_an_outer_tag() {
+    let files = compile(
+        &[
+            (
+                "impl.h",
+                "typedef struct { int v; } Alias;\nstatic int answer(Alias*);\n",
+            ),
+            (
+                "lib.cc",
+                "namespace detail {\nstruct Alias { int z; };\nnamespace inner {\n#include \"impl.h\"\nint answer(detail::Alias* p) { return p->z; }\n}\n}\n",
+            ),
+        ],
+        "namespaced-include-anonymous-typedef",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__inner__answer"), "{lib}");
+}
+
 #[test]
 fn names_outside_the_supported_subset_are_refused() {
     let undeclared = compile(

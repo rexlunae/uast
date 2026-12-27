@@ -181,15 +181,7 @@ impl Unit {
             let statics = match reachable.entry(definition.file) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
-                    let mut search = StaticLinkage::new(
-                        definition.file,
-                        &includes,
-                        &self.file_guards,
-                        &self.static_functions,
-                        &self.tags,
-                        &self.tag_order,
-                        &self.types,
-                    );
+                    let mut search = StaticLinkage::new(definition.file, &includes, self);
                     entry.insert(search.resolve())
                 }
             };
