@@ -86,6 +86,19 @@ impl Lowerer<'_> {
     }
 
     pub(crate) fn global_reference(&self, name: &str, rust: &str) -> S {
+        if let Some(alias) = self
+            .externals
+            .and_then(|externals| externals.globals.get(name))
+        {
+            let mut path: Vec<&str> = vec![alias.as_str()];
+            if let Some(module) = self.global_module(name)
+                && let Some(segments) = self.module_paths.get(module)
+            {
+                path.extend(segments.iter().map(String::as_str));
+            }
+            path.push(rust);
+            return scoped(&path);
+        }
         match self.global_module(name) {
             Some(module) => self.module_qualified(module, rust),
             None => S::leaf("identifier", rust.to_string()),
@@ -119,6 +132,19 @@ impl Lowerer<'_> {
 
     /// `crate::m::Name` as a type, or `Name` when the type is at the crate root.
     pub(crate) fn type_reference(&self, tid: TypeId, rust_name: &str) -> S {
+        if let Some(alias) = self
+            .externals
+            .and_then(|externals| externals.types.get(&tid))
+        {
+            let mut path: Vec<&str> = vec![alias.as_str()];
+            if let Some(module) = self.type_module(tid)
+                && let Some(segments) = self.module_paths.get(module)
+            {
+                path.extend(segments.iter().map(String::as_str));
+            }
+            path.push(rust_name);
+            return scoped_type(&path);
+        }
         let Some(module) = self.type_module(tid) else {
             return S::leaf("type_identifier", rust_name.to_string());
         };
@@ -151,6 +177,19 @@ impl Lowerer<'_> {
 
     /// `crate::m::Name` as an expression or pattern path, or `Name` at the root.
     pub(crate) fn type_expression_path(&self, tid: TypeId, rust_name: &str) -> S {
+        if let Some(alias) = self
+            .externals
+            .and_then(|externals| externals.types.get(&tid))
+        {
+            let mut path: Vec<&str> = vec![alias.as_str()];
+            if let Some(module) = self.type_module(tid)
+                && let Some(segments) = self.module_paths.get(module)
+            {
+                path.extend(segments.iter().map(String::as_str));
+            }
+            path.push(rust_name);
+            return scoped(&path);
+        }
         match self.type_module(tid) {
             Some(module) => self.module_qualified(module, rust_name),
             None => S::leaf("identifier", rust_name.to_string()),

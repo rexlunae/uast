@@ -1,13 +1,14 @@
+use crate::unit_ownership::UnitOwnership;
 use crate::{
     BuildLoaderRegistry, CopyEntry, Disposition, EmittedFile, FileContext, FileCoverage, FileRole,
-    FrontendInput, FrontendRegistry, LoweredUnit, TranslateError, TranslateRequest,
-    TranslationOutcome,
+    FrontendInput, FrontendRegistry, LoweredUnit, ProgramLinker, TranslateError, TranslateRequest,
+    TranslationOutcome, WorkspacePlan,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use uast_build::{BuildGraph, BuildSelection, Target, discover};
 use uast_core::{ProgressMark, ProgressPhase, ProgressSink};
-use uast_rustgen::{compile_program, render_crate};
+use uast_rustgen::render_crate;
 use uast_semantic::{
     Argument, CallingConvention, Declaration, Expression, ExpressionKind, Function,
     FunctionEffects, Linkage, Parameter, Place, Program, Projection, Statement, TargetLayout,
@@ -138,43 +139,80 @@ pub fn translate(
         return Ok(outcome);
     }
 
-    sink.phase_start(ProgressPhase::Merge, "combine lowered units");
-    let (program, exported, entry) = match merge_units(&units) {
-        Ok(merged) => merged,
+    let mut plan = match graph.as_ref() {
+        Some(graph) => {
+            let selected = selected_labels(graph, &request.selection)?;
+            WorkspacePlan::from_build_graph_selected(graph, &selected)
+        }
+        None => WorkspacePlan::single(package.clone()),
+    };
+    let unit_paths: Vec<PathBuf> = units.iter().map(|unit| unit.path.clone()).collect();
+    plan.retain_crates_with_sources(&unit_paths);
+    if plan.crates.len() == 1 {
+        plan.set_single_crate_name(package.clone());
+        plan.crates[0].dependencies.clear();
+    }
+    sink.phase_start(ProgressPhase::Merge, "link lowered units");
+    let linked = match ProgramLinker::new(plan).link(&units) {
+        Ok(linked) => linked,
         Err(error) => {
             let message = error.to_string();
-            sink.outcome(ProgressMark::Failed, "merge", None, &message);
+            sink.outcome(ProgressMark::Failed, "link", None, &message);
             return Err(error);
         }
     };
-    sink.phase_start(
-        ProgressPhase::Generate,
-        &format!("emit Cargo crate {package}"),
-    );
+    let multi = linked.crates.len() > 1;
+    let generate = if multi {
+        format!("emit Cargo workspace {package}")
+    } else {
+        format!("emit Cargo crate {package}")
+    };
+    sink.phase_start(ProgressPhase::Generate, &generate);
     let task = sink.task_start(ProgressPhase::Generate, &package);
 
-    let tree = match compile_program(&program, &exported, entry.as_deref(), &package) {
-        Ok(tree) => tree,
-        Err(error) => {
-            let message = format!("{package}: {error}");
-            sink.outcome(ProgressMark::Failed, &package, None, &message);
-            task.finish();
-            return Err(TranslateError::new(message));
+    let mut emitted: Vec<EmittedFile> = Vec::new();
+    if multi {
+        let members: Vec<String> = linked
+            .crates
+            .iter()
+            .map(|krate| format!("{:?}", krate.name))
+            .collect();
+        emitted.push(EmittedFile::new(
+            "Cargo.toml",
+            format!(
+                "[workspace]\nresolver = \"3\"\nmembers = [{}]\n",
+                members.join(", ")
+            ),
+        ));
+    }
+    for krate in &linked.crates {
+        let tree = match krate.tree() {
+            Ok(tree) => tree,
+            Err(error) => {
+                let message = format!("{}: {error}", krate.name);
+                sink.outcome(ProgressMark::Failed, &package, None, &message);
+                task.finish();
+                return Err(TranslateError::new(message));
+            }
+        };
+        let rendered = match render_crate(&tree) {
+            Ok(files) => files,
+            Err(error) => {
+                let message = format!("rendering {}: {error}", krate.name);
+                sink.outcome(ProgressMark::Failed, &package, None, &message);
+                task.finish();
+                return Err(TranslateError::new(message));
+            }
+        };
+        for (path, contents) in rendered {
+            let path = if multi {
+                format!("{}/{path}", krate.name)
+            } else {
+                path
+            };
+            emitted.push(EmittedFile::new(path, contents));
         }
-    };
-    let rendered = match render_crate(&tree) {
-        Ok(files) => files,
-        Err(error) => {
-            let message = format!("rendering {package}: {error}");
-            sink.outcome(ProgressMark::Failed, &package, None, &message);
-            task.finish();
-            return Err(TranslateError::new(message));
-        }
-    };
-    let mut emitted: Vec<EmittedFile> = rendered
-        .into_iter()
-        .map(|(path, contents)| EmittedFile::new(path, contents))
-        .collect();
+    }
     if let Err(error) = normalize_emitted(&mut emitted) {
         let message = error.to_string();
         sink.outcome(ProgressMark::Failed, &package, None, &message);
@@ -322,6 +360,19 @@ fn selected_targets<'a>(
     graph: &'a BuildGraph,
     selection: &BuildSelection,
 ) -> Result<Vec<&'a Target>, TranslateError> {
+    let closure = selected_labels(graph, selection)?;
+    Ok(closure
+        .into_iter()
+        .filter_map(|label| graph.targets.get(&label))
+        .collect())
+}
+
+/// The selected targets of `graph` (or its default targets when none are
+/// selected) and their dependency closure, as target labels.
+fn selected_labels(
+    graph: &BuildGraph,
+    selection: &BuildSelection,
+) -> Result<BTreeSet<String>, TranslateError> {
     let roots: Vec<&str> = if selection.targets.is_empty() {
         graph.default_targets.iter().map(String::as_str).collect()
     } else {
@@ -373,13 +424,7 @@ fn selected_targets<'a>(
             }
         }
     }
-    let mut selected = Vec::with_capacity(closure.len());
-    for label in closure {
-        if let Some(target) = graph.targets.get(&label) {
-            selected.push(target);
-        }
-    }
-    Ok(selected)
+    Ok(closure)
 }
 
 /// Every regular file under `root`, relative to it, skipping version
@@ -422,6 +467,214 @@ fn walk_tree(root: &Path, output: &Path) -> Result<Vec<PathBuf>, TranslateError>
     Ok(files)
 }
 
+/// Whether `program`'s emitted items reference the type `target`.
+fn unit_uses_type(program: &Program, target: TypeId) -> bool {
+    for function in &program.functions {
+        if function.parameters.iter().any(|parameter| {
+            value_type_uses(program, target, parameter.value_type, &mut HashSet::new())
+        }) {
+            return true;
+        }
+        if value_type_uses(program, target, function.return_type, &mut HashSet::new()) {
+            return true;
+        }
+    }
+    for global in &program.globals {
+        if value_type_uses(program, target, global.value_type, &mut HashSet::new()) {
+            return true;
+        }
+    }
+    for (index, definition) in program.types.iter().enumerate() {
+        if TypeId(index as u32) == target {
+            continue;
+        }
+        if type_definition_uses(program, target, definition, &mut HashSet::new()) {
+            return true;
+        }
+    }
+    let mut copy = program.clone();
+    let mut found = false;
+    crate::program_linker::walk_program_expressions(&mut copy, &mut |expression| {
+        if !found && expression_uses_type(expression, program, target) {
+            found = true;
+        }
+    });
+    crate::program_linker::walk_program_statements(&mut copy, &mut |statement| {
+        if !found
+            && let Statement::Let {
+                value_type: Some(value_type),
+                ..
+            } = statement
+            && value_type_uses(program, target, *value_type, &mut HashSet::new())
+        {
+            found = true;
+        }
+    });
+    found
+}
+
+pub(crate) fn value_type_uses(
+    program: &Program,
+    target: TypeId,
+    ty: ValueType,
+    seen: &mut HashSet<TypeId>,
+) -> bool {
+    let id = match ty {
+        ValueType::Aggregate(id) | ValueType::Reference(id) => id,
+        _ => return false,
+    };
+    if id == target {
+        return true;
+    }
+    if !seen.insert(id) {
+        return false;
+    }
+    program
+        .definition(id)
+        .is_some_and(|definition| type_definition_uses(program, target, definition, seen))
+}
+
+pub(crate) fn type_definition_uses(
+    program: &Program,
+    target: TypeId,
+    definition: &TypeDefinition,
+    seen: &mut HashSet<TypeId>,
+) -> bool {
+    match definition {
+        TypeDefinition::Record { fields, .. } | TypeDefinition::Object { fields, .. } => fields
+            .iter()
+            .any(|field| value_type_uses(program, target, field.value_type, seen)),
+        TypeDefinition::Array { element, .. }
+        | TypeDefinition::List { element }
+        | TypeDefinition::Run { element, .. }
+        | TypeDefinition::Set { element, .. }
+        | TypeDefinition::Channel { element, .. } => {
+            value_type_uses(program, target, *element, seen)
+        }
+        TypeDefinition::Access { target: value, .. } => {
+            value_type_uses(program, target, *value, seen)
+        }
+        TypeDefinition::Interface { methods, .. } => methods.iter().any(|method| {
+            method
+                .parameters
+                .iter()
+                .any(|parameter| value_type_uses(program, target, parameter.value_type, seen))
+                || value_type_uses(program, target, method.return_type, seen)
+        }),
+        TypeDefinition::Enum {
+            variants,
+            discriminant,
+            ..
+        } => {
+            if let Some(ty) = discriminant
+                && value_type_uses(program, target, *ty, seen)
+            {
+                return true;
+            }
+            variants.iter().any(|variant| {
+                variant
+                    .fields
+                    .iter()
+                    .any(|field| value_type_uses(program, target, field.value_type, seen))
+            })
+        }
+        TypeDefinition::Optional { value } => value_type_uses(program, target, *value, seen),
+        TypeDefinition::Tuple { elements } => elements
+            .iter()
+            .any(|element| value_type_uses(program, target, *element, seen)),
+        TypeDefinition::Mapping { key, value, .. } => {
+            value_type_uses(program, target, *key, seen)
+                || value_type_uses(program, target, *value, seen)
+        }
+        TypeDefinition::Function {
+            parameters,
+            return_type,
+            ..
+        } => {
+            parameters
+                .iter()
+                .any(|parameter| value_type_uses(program, target, *parameter, seen))
+                || value_type_uses(program, target, *return_type, seen)
+        }
+        TypeDefinition::Cell { inner, .. } => value_type_uses(program, target, *inner, seen),
+        TypeDefinition::Future { output } => value_type_uses(program, target, *output, seen),
+        TypeDefinition::Generator { yielded, returned } => {
+            value_type_uses(program, target, *yielded, seen)
+                || value_type_uses(program, target, *returned, seen)
+        }
+        TypeDefinition::ThreadHandle { result } => value_type_uses(program, target, *result, seen),
+        TypeDefinition::GenericInstance { base, arguments } => {
+            *base == target
+                || arguments
+                    .iter()
+                    .any(|argument| value_type_uses(program, target, *argument, seen))
+        }
+    }
+}
+
+pub(crate) fn expression_uses_type(
+    expression: &Expression,
+    program: &Program,
+    target: TypeId,
+) -> bool {
+    let mut types: Vec<ValueType> = vec![];
+    match &expression.kind {
+        ExpressionKind::Convert { to, .. } => types.push(*to),
+        ExpressionKind::Load { value_type, .. }
+        | ExpressionKind::VolatileLoad { value_type, .. }
+        | ExpressionKind::Record { value_type, .. }
+        | ExpressionKind::Array { value_type, .. }
+        | ExpressionKind::Variant { value_type, .. }
+        | ExpressionKind::Some { value_type, .. }
+        | ExpressionKind::None { value_type }
+        | ExpressionKind::Closure { value_type, .. }
+        | ExpressionKind::Share { value_type, .. }
+        | ExpressionKind::Downgrade { value_type, .. }
+        | ExpressionKind::Upgrade { value_type, .. }
+        | ExpressionKind::CellNew { value_type, .. }
+        | ExpressionKind::Atomic { value_type, .. }
+        | ExpressionKind::ChannelNew { value_type }
+        | ExpressionKind::TypedTuple { value_type, .. }
+        | ExpressionKind::TypedMap { value_type, .. }
+        | ExpressionKind::SetLiteral { value_type, .. }
+        | ExpressionKind::ContainerLen { value_type, .. }
+        | ExpressionKind::Length { value_type, .. }
+        | ExpressionKind::Text { value_type, .. }
+        | ExpressionKind::Measure { value_type, .. }
+        | ExpressionKind::Count { value_type, .. }
+        | ExpressionKind::Duplicate { value_type, .. }
+        | ExpressionKind::Borrow { value_type, .. }
+        | ExpressionKind::Own { value_type, .. }
+        | ExpressionKind::Repeat { value_type, .. }
+        | ExpressionKind::New { value_type, .. }
+        | ExpressionKind::Sequence { value_type, .. }
+        | ExpressionKind::Zero(value_type) => types.push(*value_type),
+        ExpressionKind::IsInstance { target: value, .. } => types.push(*value),
+        ExpressionKind::Downcast {
+            target: value,
+            result_type,
+            ..
+        } => {
+            types.push(*value);
+            types.push(*result_type);
+        }
+        ExpressionKind::CallAddress { return_type, .. } => types.push(*return_type),
+        ExpressionKind::Spawn { result_type, .. }
+        | ExpressionKind::Receive { result_type, .. }
+        | ExpressionKind::MapGet { result_type, .. } => types.push(*result_type),
+        ExpressionKind::CheckedBinary { result_type, .. }
+        | ExpressionKind::CheckedUnary { result_type, .. } => {
+            if let Some(ty) = result_type {
+                types.push(*ty);
+            }
+        }
+        _ => {}
+    }
+    types
+        .into_iter()
+        .any(|ty| value_type_uses(program, target, ty, &mut HashSet::new()))
+}
+
 /// Combines the lowered units into one semantic program, its exported
 /// functions and its entry point.
 ///
@@ -432,13 +685,37 @@ fn walk_tree(root: &Path, output: &Path) -> Result<Vec<PathBuf>, TranslateError>
 /// another unit also defines are likewise made distinct. Functions and
 /// declarations are reconciled by name, and conflicting claims or target
 /// layouts are reported rather than silently overwritten.
+#[cfg(test)]
 fn merge_units(
     units: &[LoweredUnit],
 ) -> Result<(Program, HashSet<String>, Option<String>), TranslateError> {
+    let dependencies: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); units.len()];
+    let (program, exported, entry, _) = merge_units_tracked(units, &dependencies)?;
+    Ok((program, exported, entry))
+}
+
+/// [`merge_units`] that also reports which unit each merged item came from, so
+/// the workspace linker can split the linked program back into member crates.
+///
+/// `unit_dependencies` is, for each unit, the set of units whose crates its
+/// crate transitively depends on. When two units define the same named type,
+/// ownership moves to an upstream unit its current owner depends on, and from
+/// an unrelated first declarer to the upstream provider of a chain that uses
+/// the type, so that the owner is always a crate every consumer can import
+/// through Cargo.
+pub(crate) fn merge_units_tracked(
+    units: &[LoweredUnit],
+    unit_dependencies: &[BTreeSet<usize>],
+) -> Result<(Program, HashSet<String>, Option<String>, UnitOwnership), TranslateError> {
     let mut program = Program::default();
     let mut exported = HashSet::new();
     let mut entry = None;
-    let mut type_names: HashMap<String, (TypeId, PathBuf)> = HashMap::new();
+    let mut ownership = UnitOwnership {
+        entries: vec![None; units.len()],
+        ..UnitOwnership::default()
+    };
+    let type_providers = type_providers(units, unit_dependencies);
+    let mut type_names: HashMap<String, (TypeId, usize, PathBuf)> = HashMap::new();
     let mut taken_names: HashSet<String> = units
         .iter()
         .flat_map(|unit| unit.program.bound_names())
@@ -467,21 +744,50 @@ fn merge_units(
         let mut type_map: Vec<u32> = Vec::with_capacity(unit.program.types.len());
         let mut new_type_count = 0usize;
 
-        for definition in &unit.program.types {
+        for (type_index, definition) in unit.program.types.iter().enumerate() {
             let id = u32::try_from(start_types + new_type_count)
                 .map_err(|_| TranslateError::new("too many lowered types to merge"))?;
             if let Some(name) = type_definition_name(definition) {
-                if let Some((existing, owner)) = type_names.get(name) {
-                    if owner == &unit.path {
+                if let Some((existing, owner_unit, owner_path)) = type_names.get(name).cloned() {
+                    if owner_path == unit.path {
                         return Err(TranslateError::new(format!(
                             "type name {name:?} is defined twice in {}",
                             unit.path.display()
                         )));
                     }
                     type_map.push(existing.0);
+                    let candidate_uses_type =
+                        unit_uses_type(&unit.program, TypeId(type_index as u32));
+                    let owner_depends_on_candidate = unit_dependencies
+                        .get(owner_unit)
+                        .is_some_and(|dependencies| dependencies.contains(&unit_index));
+                    let owner_unrelated = !owner_depends_on_candidate
+                        && !unit_dependencies
+                            .get(unit_index)
+                            .is_some_and(|dependencies| dependencies.contains(&owner_unit));
+                    let candidate_is_provider = type_providers
+                        .get(name)
+                        .is_some_and(|providers| providers.contains(&unit_index));
+                    // Ownership moves to an upstream candidate the current
+                    // owner's crate depends on, or from an unrelated first
+                    // declarer to the upstream provider of a crate chain that
+                    // uses the type.
+                    if candidate_uses_type
+                        && (owner_depends_on_candidate
+                            || (owner_unrelated && candidate_is_provider))
+                    {
+                        if let Some(slot) = ownership.types.get_mut(existing.0 as usize) {
+                            *slot = Some(unit_index);
+                        }
+                        type_names
+                            .insert(name.to_string(), (existing, unit_index, unit.path.clone()));
+                    }
                     continue;
                 }
-                type_names.insert(name.to_string(), (TypeId(id), unit.path.clone()));
+                type_names.insert(
+                    name.to_string(),
+                    (TypeId(id), unit_index, unit.path.clone()),
+                );
             }
             type_map.push(id);
             new_type_count += 1;
@@ -556,6 +862,7 @@ fn merge_units(
                     )));
                 }
                 program.types.push(remapped.types[index].clone());
+                ownership.types.push(Some(unit_index));
             } else if program.types.get(mapped) != Some(&remapped.types[index]) {
                 let name = type_definition_name(&remapped.types[index])
                     .unwrap_or("<anonymous>")
@@ -568,7 +875,9 @@ fn merge_units(
         }
 
         program.modules.extend(remapped.modules);
+        let body_count = remapped.body.len();
         program.body.extend(remapped.body);
+        ownership.body.extend(vec![unit_index; body_count]);
         let incoming_function_meta = remapped.function_meta;
         let incoming_declaration_meta = remapped.declaration_meta;
 
@@ -599,6 +908,10 @@ fn merge_units(
                         function.name
                     )));
                 }
+                ownership
+                    .functions
+                    .entry(function.name.clone())
+                    .or_insert(unit_index);
                 continue;
             }
             let name = function.name.clone();
@@ -630,6 +943,9 @@ fn merge_units(
                     .retain(|declaration| declaration.name != name);
                 program.declaration_meta.remove(&name);
             }
+            ownership
+                .functions
+                .insert(function.name.clone(), unit_index);
             function_names.insert(name);
             program.functions.push(function);
         }
@@ -695,8 +1011,13 @@ fn merge_units(
                         global.name
                     )));
                 }
+                ownership
+                    .globals
+                    .entry(global.name.clone())
+                    .or_insert(unit_index);
                 continue;
             }
+            ownership.globals.insert(global.name.clone(), unit_index);
             program.globals.push(global);
         }
 
@@ -801,8 +1122,52 @@ fn merge_units(
                     .unwrap_or_else(|| name.clone())
             });
         }
+        ownership.entries[unit_index] = unit.entry.as_ref().map(|name| {
+            renamed_functions
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| name.clone())
+        });
     }
-    Ok((program, exported, entry))
+    Ok((program, exported, entry, ownership))
+}
+
+/// For each named type, the units that define and use it and that some other
+/// unit defining and using the same type depends on: the upstream providers
+/// of cross-crate uses of the type.
+fn type_providers(
+    units: &[LoweredUnit],
+    unit_dependencies: &[BTreeSet<usize>],
+) -> HashMap<String, HashSet<usize>> {
+    let mut defining: HashMap<String, Vec<usize>> = HashMap::new();
+    for (unit_index, unit) in units.iter().enumerate() {
+        for (type_index, definition) in unit.program.types.iter().enumerate() {
+            if !unit_uses_type(&unit.program, TypeId(type_index as u32)) {
+                continue;
+            }
+            if let Some(name) = type_definition_name(definition) {
+                let definers = defining.entry(name.to_string()).or_default();
+                if !definers.contains(&unit_index) {
+                    definers.push(unit_index);
+                }
+            }
+        }
+    }
+    let mut providers: HashMap<String, HashSet<usize>> = HashMap::new();
+    for (name, definers) in defining {
+        for &candidate in &definers {
+            let upstream = definers.iter().any(|&other| {
+                other != candidate
+                    && unit_dependencies
+                        .get(other)
+                        .is_some_and(|dependencies| dependencies.contains(&candidate))
+            });
+            if upstream {
+                providers.entry(name.clone()).or_default().insert(candidate);
+            }
+        }
+    }
+    providers
 }
 
 /// A name for the file-local item `base` of the unit at `unit` that no binding
@@ -2381,6 +2746,7 @@ mod tests {
     use super::*;
     use crate::LanguageId;
     use uast_core::Span;
+    use uast_rustgen::compile_program;
     use uast_semantic::{
         BinaryOp, Capture, CaptureKind, CaptureMode, DeclarationKind, DeclarationMeta, Field,
         FunctionMeta, Global, GlobalInit, GlobalMeta, Hold, InterfaceMethod, Linkage, Literal,

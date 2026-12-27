@@ -11,4 +11,7 @@ pub struct Shape<'a> {
     pub simd: crate::SimdBackend,
     /// Where the program's spans lie in its source files, when it has any.
     pub positions: Option<&'a super::Positions>,
+    /// Items that belong to other crates of a workspace, when lowering one
+    /// member crate.
+    pub externals: Option<&'a super::ExternalCrates>,
 }

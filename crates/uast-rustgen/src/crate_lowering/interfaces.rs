@@ -125,6 +125,12 @@ impl Lowerer<'_> {
                 continue;
             };
             let interface = TypeId(index as u32);
+            if self
+                .externals
+                .is_some_and(|externals| externals.types.contains_key(&interface))
+            {
+                continue;
+            }
             let interface_module = self.type_module(interface);
             let name = self.names.types[index]
                 .clone()
@@ -167,70 +173,115 @@ impl Lowerer<'_> {
             items.push((interface_module, S::node("trait_item", trait_children)));
             let of = implemented.get(&TypeId(index as u32));
             for implementation in of.into_iter().flatten() {
-                let record = implementation.of;
-                let of = self.names.types[record.0 as usize]
-                    .clone()
-                    .context("a record that implements an interface has a name")?;
-                let mut body = vec![tok("{")];
-                for (method, function) in methods.iter().zip(&implementation.functions) {
-                    let mut arguments = vec![S::leaf("self", "self")];
-                    for p in &method.parameters[1..] {
-                        arguments.push(S::leaf("identifier", self.names.identifier(&p.name)?));
-                    }
-                    let mut run = call(self.callee(function)?, arguments);
-                    // A block that is unsafe stands as a statement, so
-                    // what it gives is returned.
-                    if self.unsafe_functions.contains(function) {
-                        run = if method.return_type == ValueType::Unit {
-                            statement(unsafe_block(run))
-                        } else {
-                            statement(S::node(
-                                "return_expression",
-                                vec![tok("return"), unsafe_block(run)],
-                            ))
-                        };
-                    }
-                    let mut item = self.method_signature(method)?;
-                    item.push(block(vec![run]).at("body"));
-                    body.push(S::node("function_item", item));
+                if self
+                    .externals
+                    .is_some_and(|externals| externals.types.contains_key(&implementation.of))
+                {
+                    continue;
                 }
-                if self.uses_runtime_type {
-                    let parameters = S::node(
-                        "parameters",
-                        vec![
-                            tok("("),
-                            S::node("self_parameter", vec![tok("&"), S::leaf("self", "self")]),
-                            tok(")"),
-                        ],
-                    )
-                    .at("parameters");
-                    let item = vec![
-                        tok("fn"),
-                        S::leaf("identifier", "__uast_any").at("name"),
-                        parameters,
-                        tok("->"),
-                        any_reference().at("return_type"),
-                        block(vec![S::leaf("self", "self")]).at("body"),
-                    ];
-                    body.push(S::node("function_item", item));
-                }
-                body.push(tok("}"));
                 items.push((
-                    self.type_module(record),
-                    S::node(
-                        "impl_item",
-                        vec![
-                            tok("impl"),
-                            self.type_reference(interface, &name).at("trait"),
-                            tok("for"),
-                            S::leaf("type_identifier", of).at("type"),
-                            S::node("declaration_list", body).at("body"),
-                        ],
-                    ),
+                    self.type_module(implementation.of),
+                    self.interface_impl_item(interface, &name, methods, implementation)?,
                 ));
             }
         }
+        // A record of this crate may implement an interface of another;
+        // its `impl` is written here over the external trait path.
+        for implementation in &self.program.implementations {
+            let interface = implementation.interface;
+            let external_interface = self
+                .externals
+                .is_some_and(|externals| externals.types.contains_key(&interface));
+            if !external_interface
+                || self
+                    .externals
+                    .is_some_and(|externals| externals.types.contains_key(&implementation.of))
+            {
+                continue;
+            }
+            let Some(TypeDefinition::Interface { methods, .. }) =
+                self.program.definition(interface)
+            else {
+                continue;
+            };
+            let name = self.names.types[interface.0 as usize]
+                .clone()
+                .context("an interface without a name")?;
+            items.push((
+                self.type_module(implementation.of),
+                self.interface_impl_item(interface, &name, methods, implementation)?,
+            ));
+        }
         Ok(items)
+    }
+
+    /// `impl I for T { fn name(&self, ..) -> R { T::f(self, ..) } }` for one
+    /// record implementing `interface`.
+    fn interface_impl_item(
+        &self,
+        interface: TypeId,
+        interface_name: &str,
+        methods: &[InterfaceMethod],
+        implementation: &uast_semantic::Implementation,
+    ) -> Result<S> {
+        let record = implementation.of;
+        let of = self.names.types[record.0 as usize]
+            .clone()
+            .context("a record that implements an interface has a name")?;
+        let mut body = vec![tok("{")];
+        for (method, function) in methods.iter().zip(&implementation.functions) {
+            let mut arguments = vec![S::leaf("self", "self")];
+            for p in &method.parameters[1..] {
+                arguments.push(S::leaf("identifier", self.names.identifier(&p.name)?));
+            }
+            let mut run = call(self.callee(function)?, arguments);
+            // A block that is unsafe stands as a statement, so
+            // what it gives is returned.
+            if self.unsafe_functions.contains(function) {
+                run = if method.return_type == ValueType::Unit {
+                    statement(unsafe_block(run))
+                } else {
+                    statement(S::node(
+                        "return_expression",
+                        vec![tok("return"), unsafe_block(run)],
+                    ))
+                };
+            }
+            let mut item = self.method_signature(method)?;
+            item.push(block(vec![run]).at("body"));
+            body.push(S::node("function_item", item));
+        }
+        if self.uses_runtime_type {
+            let parameters = S::node(
+                "parameters",
+                vec![
+                    tok("("),
+                    S::node("self_parameter", vec![tok("&"), S::leaf("self", "self")]),
+                    tok(")"),
+                ],
+            )
+            .at("parameters");
+            let item = vec![
+                tok("fn"),
+                S::leaf("identifier", "__uast_any").at("name"),
+                parameters,
+                tok("->"),
+                any_reference().at("return_type"),
+                block(vec![S::leaf("self", "self")]).at("body"),
+            ];
+            body.push(S::node("function_item", item));
+        }
+        body.push(tok("}"));
+        Ok(S::node(
+            "impl_item",
+            vec![
+                tok("impl"),
+                self.type_reference(interface, interface_name).at("trait"),
+                tok("for"),
+                S::leaf("type_identifier", of).at("type"),
+                S::node("declaration_list", body).at("body"),
+            ],
+        ))
     }
 
     /// A call of the method `called` of `interface` with `arguments`,
