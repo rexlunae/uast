@@ -23,6 +23,8 @@ impl FrontendRegistry {
         registry.register(Box::new(crate::CFrontend));
         registry.register(Box::new(crate::CxxFrontend));
         registry.register(Box::new(crate::AssemblyFrontend));
+        registry.register(Box::new(crate::JavaScriptFrontend::new()));
+        registry.register(Box::new(crate::TypeScriptFrontend::new()));
         registry
     }
 
@@ -131,7 +133,13 @@ mod tests {
         let builtin = FrontendRegistry::builtin();
         assert_eq!(
             builtin.languages(),
-            [LanguageId::C, LanguageId::Cpp, LanguageId::Assembly]
+            [
+                LanguageId::C,
+                LanguageId::Cpp,
+                LanguageId::Assembly,
+                LanguageId::JavaScript,
+                LanguageId::TypeScript,
+            ]
         );
     }
 }

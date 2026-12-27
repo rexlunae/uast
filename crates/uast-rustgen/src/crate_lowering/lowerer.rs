@@ -1098,8 +1098,9 @@ impl<'a> Lowerer<'a> {
                     vec![encoded],
                 )))
             }
-            Statement::Print { .. } | Statement::Assert { .. } => {
-                bail!("print and assert statements are not part of this lowering")
+            Statement::Print { values } => self.print_statement(values)?,
+            Statement::Assert { .. } => {
+                bail!("assert statements are not part of this lowering")
             }
             Statement::Goto { .. } | Statement::Label { .. } => {
                 bail!("goto has no Rust form in this lowering")
@@ -3392,6 +3393,49 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Lowers [`Statement::Print`] to `println!`, formatting each value with
+    /// Rust's `Display`: a `Float` prints as JavaScript's `Number` does (`3`,
+    /// not `3.0`), and a fixed integer prints its digits with no suffix.
+    fn print_statement(&mut self, values: &[Expression]) -> Result<S> {
+        let mut flat = vec![];
+        if !values.is_empty() {
+            let format = std::iter::repeat_n("{}", values.len())
+                .collect::<Vec<_>>()
+                .join(" ");
+            flat.push(string_literal(&format));
+            for value in values {
+                let ty = self.type_of(value)?;
+                if !matches!(
+                    ty,
+                    ValueType::String
+                        | ValueType::Fixed { .. }
+                        | ValueType::Boolean
+                        | ValueType::Float
+                        | ValueType::Float32
+                        | ValueType::Char
+                ) {
+                    bail!("printing a {ty:?} value is not supported by this lowering");
+                }
+                flat.push(tok(","));
+                let lowered = self.expression(value)?;
+                flatten_print_tokens(&lowered, &mut flat);
+            }
+        }
+        let mut at = 0;
+        let inner = group_print_tokens(&flat, &mut at, None);
+        let mut children = vec![tok("(")];
+        children.extend(inner);
+        children.push(tok(")"));
+        Ok(statement(S::node(
+            "macro_invocation",
+            vec![
+                S::leaf("identifier", "println").at("macro"),
+                tok("!"),
+                S::node("token_tree", children),
+            ],
+        )))
+    }
+
     /// Lowers [`Statement::TypedTry`] with `Result<T, E>` propagation:
     /// 1. The body runs in an immediately-invoked closure returning
     ///    `Result<Option<Ret>, Err>`, so `Return` and `TypedRaise` unwind to it.
@@ -4972,6 +5016,62 @@ fn ordering_node(ordering: uast_semantic::MemoryOrdering) -> S {
         uast_semantic::MemoryOrdering::SeqCst => "SeqCst",
     };
     scoped(&["std", "sync", "atomic", "Ordering", name])
+}
+
+/// Flattens a rendered expression into the tokens a macro's token tree holds.
+fn flatten_print_tokens(node: &S, out: &mut Vec<S>) {
+    if node.children.is_empty() {
+        let mut leaf = node.clone();
+        leaf.kind = match node.kind.as_str() {
+            "type_identifier" | "field_identifier" => "identifier".into(),
+            _ => node.kind.clone(),
+        };
+        leaf.field = None;
+        out.push(leaf);
+        return;
+    }
+    if matches!(
+        node.kind.as_str(),
+        "string_literal" | "char_literal" | "boolean_literal" | "float_literal" | "integer_literal"
+    ) {
+        let mut leaf = node.clone();
+        leaf.field = None;
+        out.push(leaf);
+        return;
+    }
+    for child in &node.children {
+        flatten_print_tokens(child, out);
+    }
+}
+
+/// Groups matching delimiters of flattened tokens into nested `token_tree`
+/// nodes.
+fn group_print_tokens(flat: &[S], at: &mut usize, stop: Option<&str>) -> Vec<S> {
+    let mut out = vec![];
+    while *at < flat.len() {
+        if stop.is_some_and(|stop| flat[*at].kind == stop) {
+            out.push(flat[*at].clone());
+            *at += 1;
+            break;
+        }
+        let close = match flat[*at].kind.as_str() {
+            "(" => Some(")"),
+            "[" => Some("]"),
+            "{" => Some("}"),
+            _ => None,
+        };
+        if let Some(close) = close {
+            let open = flat[*at].clone();
+            *at += 1;
+            let mut children = vec![open];
+            children.extend(group_print_tokens(flat, at, Some(close)));
+            out.push(S::node("token_tree", children));
+        } else {
+            out.push(flat[*at].clone());
+            *at += 1;
+        }
+    }
+    out
 }
 
 /// `extern "C"`.

@@ -10,10 +10,14 @@ keywords = ["javascript", "jsx", "ecmascript", "swc", "parser"]
 categories = ["parsing", "parser-implementations", "web-programming"]
 
 [dependencies]
+regex.workspace = true
 serde.workspace = true
 swc_common.workspace = true
 swc_ecma_ast = { workspace = true, features = ["serde-impl"] }
 swc_ecma_parser.workspace = true
+uast-core.workspace = true
+uast-eval.workspace = true
+uast-semantic.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -14,6 +14,7 @@ mod build_loader_registry;
 pub mod c_units;
 mod copy_entry;
 mod disposition;
+mod dynamic_crate;
 mod emitted_file;
 mod file_context;
 mod file_coverage;
@@ -51,7 +52,9 @@ pub use frontend::Frontend;
 pub use frontend_error::FrontendError;
 pub use frontend_input::FrontendInput;
 pub use frontend_registry::FrontendRegistry;
-pub use frontends::{AssemblyFrontend, CFrontend, CxxFrontend};
+pub use frontends::{
+    AssemblyFrontend, CFrontend, CxxFrontend, JavaScriptFrontend, TypeScriptFrontend,
+};
 pub use language_id::LanguageId;
 pub use linked_workspace::LinkedWorkspace;
 pub use lowered_unit::LoweredUnit;

@@ -139,6 +139,21 @@ pub fn translate(
         return Ok(outcome);
     }
 
+    if units
+        .iter()
+        .any(|unit| unit.mode == crate::LoweringMode::Dynamic)
+    {
+        if !units
+            .iter()
+            .all(|unit| unit.mode == crate::LoweringMode::Dynamic)
+        {
+            return Err(TranslateError::new(
+                "cannot combine statically and dynamically lowered units in one crate",
+            ));
+        }
+        return translate_dynamic(request, &units, package, copies, coverage, notes, sink);
+    }
+
     let mut plan = match graph.as_ref() {
         Some(graph) => {
             let selected = selected_labels(graph, &request.selection)?;
@@ -2772,6 +2787,57 @@ fn remap_statement(statement: &mut Statement, type_map: &[u32]) -> Result<(), Tr
             Ok(())
         }
     }
+}
+
+/// Emits a crate whose units run on `uast-eval` with the JavaScript host.
+fn translate_dynamic(
+    request: &TranslateRequest,
+    units: &[LoweredUnit],
+    package: String,
+    copies: Vec<CopyEntry>,
+    coverage: FileCoverage,
+    notes: Vec<crate::MigrationNote>,
+    sink: &dyn ProgressSink,
+) -> Result<TranslationOutcome, TranslateError> {
+    sink.phase_start(
+        ProgressPhase::Generate,
+        &format!("emit dynamic Cargo crate {package}"),
+    );
+    let task = sink.task_start(ProgressPhase::Generate, &package);
+    let krate = match crate::dynamic_crate::crate_for(units, &package, &request.options.uast_source)
+    {
+        Ok(krate) => krate,
+        Err(message) => {
+            sink.outcome(ProgressMark::Failed, &package, None, &message);
+            task.finish();
+            return Err(TranslateError::new(message));
+        }
+    };
+    let tree = krate.tree().map_err(|error| {
+        let message = format!("{package}: {error}");
+        sink.outcome(ProgressMark::Failed, &package, None, &message);
+        TranslateError::new(message)
+    })?;
+    let rendered = render_crate(&tree).map_err(|error| {
+        let message = format!("rendering {package}: {error}");
+        sink.outcome(ProgressMark::Failed, &package, None, &message);
+        TranslateError::new(message)
+    })?;
+    let mut emitted: Vec<EmittedFile> = rendered
+        .into_iter()
+        .map(|(path, contents)| EmittedFile::new(path, contents))
+        .collect();
+    normalize_emitted(&mut emitted)?;
+    write_output(request, &emitted, &copies)?;
+    sink.outcome(ProgressMark::Done, &package, None, "dynamic crate emitted");
+    task.finish();
+    Ok(TranslationOutcome {
+        package,
+        emitted,
+        copies,
+        coverage,
+        notes,
+    })
 }
 
 /// The Cargo package name the emitted crate takes.
