@@ -660,3 +660,126 @@ fn python_static_standalone_script_is_entry() {
         "the fixture stays static:\n{manifest}"
     );
 }
+
+#[test]
+fn python_static_module_rebinding_before_wrapper_call_is_refused() {
+    let root = temp_dir("rebind-refusal-root");
+    let output = temp_dir("rebind-refusal-out");
+    write(
+        &root,
+        "main.py",
+        "from helper import value\n\ndef report() -> int:\n    return value()\n\nprint(report())\n\ndef value() -> int:\n    return 2\n",
+    );
+    write(&root, "helper.py", "def value() -> int:\n    return 1\n");
+    let request = TranslateRequest::new(&root, &output, "rebind_refusal_fixture")
+        .with_options(strict_static_options());
+    let error = translate(
+        &request,
+        &FrontendRegistry::builtin(),
+        &BuildLoaderRegistry::builtin(),
+        &NullProgress,
+    )
+    .expect_err("StrictStatic refuses a function that can observe a later rebinding");
+    let messages = error.messages();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("bound after")),
+        "expected a refusal naming the later binding, got {messages:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+}
+
+#[test]
+fn python_static_function_calls_helper_defined_later() {
+    let main = "def report() -> int:\n    return value()\n\ndef value() -> int:\n    return 2\n\nprint(report())\n";
+    let outcome = assert_fixture_matches_python(
+        "later-helper",
+        &[("main.py", main)],
+        strict_static_options(),
+        "main.py",
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        !manifest.contains("uast-eval"),
+        "the fixture stays static:\n{manifest}"
+    );
+}
+
+#[test]
+fn python_static_shadowed_builtin_bound_after_function_matches_python() {
+    let main = "def report() -> str:\n    return str(41)\n\nprint(report())\n\ndef str(x: int) -> str:\n    return \"late\"\n";
+    let outcome = assert_fixture_matches_python(
+        "shadowed-builtin-order",
+        &[("main.py", main)],
+        TranslateOptions::default().with_whole_tree(true),
+        "main.py",
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        manifest.contains("uast-eval"),
+        "the rebinding fixture falls back to the dynamic runtime:\n{manifest}"
+    );
+}
+
+#[test]
+fn python_static_reassigned_module_alias_calls_assigned_object() {
+    let main = "import a as target\n\nclass Widget:\n    def __init__(self, x: int):\n        self.x = x\n\n    def value(self) -> int:\n        return 2\n\ntarget = Widget(0)\nprint(target.value())\n\nimport b as target\n";
+    let a = "def value() -> int:\n    return 1\n";
+    let b = "def value() -> int:\n    return 3\n";
+    let outcome = assert_fixture_matches_python(
+        "reassigned-module-alias-call",
+        &[("main.py", main), ("a.py", a), ("b.py", b)],
+        strict_static_options(),
+        "main.py",
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        !manifest.contains("uast-eval"),
+        "the fixture stays static:\n{manifest}"
+    );
+}
+
+#[test]
+fn python_static_reassigned_module_alias_reads_assigned_object_attribute() {
+    let main = "import a as target\n\nclass Widget:\n    def __init__(self, value: int):\n        self.value = value\n\ntarget = Widget(2)\nprint(target.value)\n\nimport b as target\n";
+    let a = "def value() -> int:\n    return 1\n";
+    let b = "def value() -> int:\n    return 3\n";
+    let outcome = assert_fixture_matches_python(
+        "reassigned-module-alias-attr",
+        &[("main.py", main), ("a.py", a), ("b.py", b)],
+        strict_static_options(),
+        "main.py",
+    );
+    let manifest = outcome.contents("Cargo.toml").expect("Cargo.toml emitted");
+    assert!(
+        !manifest.contains("uast-eval"),
+        "the fixture stays static:\n{manifest}"
+    );
+}
+
+#[test]
+fn python_strict_static_refuses_system_exit() {
+    let root = temp_dir("system-exit-root");
+    let output = temp_dir("system-exit-out");
+    write(&root, "main.py", "print(\"before\")\nraise SystemExit()\n");
+    let request = TranslateRequest::new(&root, &output, "system_exit_fixture")
+        .with_options(strict_static_options());
+    let error = translate(
+        &request,
+        &FrontendRegistry::builtin(),
+        &BuildLoaderRegistry::builtin(),
+        &NullProgress,
+    )
+    .expect_err("StrictStatic refuses SystemExit instead of exiting with status 1");
+    let messages = error.messages();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("SystemExit is not defined in the static subset")),
+        "expected a refusal naming SystemExit, got {messages:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&output);
+}

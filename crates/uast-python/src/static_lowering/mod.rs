@@ -6,6 +6,7 @@
 //! `None`), lists, dictionaries, sets and tuples, typed methods, local module
 //! imports, and `try`/`except` through `TypedTry`/`TypedRaise`.
 
+mod binding;
 mod class;
 mod imported;
 mod lowerer;

@@ -1,3 +1,4 @@
+use super::binding::Binding;
 use super::class::Class;
 use super::imported::ImportedFunction;
 use super::names::{Names, module_key};
@@ -39,7 +40,9 @@ pub(crate) struct StaticLowerer<'a> {
     pub(crate) local_functions: HashMap<String, LocalFunction>,
     pub(crate) function_positions: HashMap<String, usize>,
     pub(crate) class_positions: HashMap<String, usize>,
+    pub(crate) variable_positions: HashMap<String, Vec<usize>>,
     pub(crate) position: Option<usize>,
+    pub(crate) body_position: Option<usize>,
     pub(crate) exception_classes: HashMap<String, TypeId>,
     pub(crate) exception_types: HashSet<TypeId>,
     pub(crate) returns: Option<ValueType>,
@@ -73,7 +76,9 @@ impl<'a> StaticLowerer<'a> {
             local_functions: HashMap::new(),
             function_positions: HashMap::new(),
             class_positions: HashMap::new(),
+            variable_positions: HashMap::new(),
             position: None,
+            body_position: None,
             exception_classes: HashMap::new(),
             exception_types: HashSet::new(),
             returns: None,
@@ -177,6 +182,7 @@ impl<'a> StaticLowerer<'a> {
                 import_inits.insert(node, inits);
             }
         }
+        self.collect_top_level_variable_bindings(&statements);
         self.declare_classes(&definitions)?;
         self.collect_signatures(&definitions)?;
         let mut lowered = vec![];
@@ -298,6 +304,37 @@ impl<'a> StaticLowerer<'a> {
             return Err(self.error_at_span(first.span, &first.message));
         }
         Ok((program, exports, init))
+    }
+
+    /// Record the positions of names bound by top-level assignments before
+    /// function bodies are lowered, so a function can see which bindings may
+    /// change while the module initializes.
+    fn collect_top_level_variable_bindings(&mut self, statements: &[NodeId]) {
+        for &statement in statements {
+            let kind = self.kind(statement);
+            let target = if kind == "expression_statement" {
+                self.children(statement)
+                    .into_iter()
+                    .filter(|&child| {
+                        matches!(self.kind(child), "assignment" | "augmented_assignment")
+                    })
+                    .filter_map(|assignment| self.field(assignment, "left"))
+                    .find(|&left| self.kind(left) == "identifier")
+            } else if kind == "for_statement" {
+                self.field(statement, "left")
+                    .filter(|&left| self.kind(left) == "identifier")
+            } else {
+                None
+            };
+            if let Some(target) = target {
+                let name = self.text(target).to_string();
+                let position = self.span(statement).start as usize;
+                self.variable_positions
+                    .entry(name)
+                    .or_default()
+                    .push(position);
+            }
+        }
     }
 
     /// The top-level statements of this module, with each local import's
@@ -954,7 +991,9 @@ impl<'a> StaticLowerer<'a> {
                 .collect(),
         ];
         self.returns = Some(return_type);
+        self.body_position = Some(self.span(n).end as usize);
         let body = self.function_body(self.required(n, "body")?)?;
+        self.body_position = None;
         self.returns = None;
         self.scopes = vec![];
         Ok(Function {
@@ -1006,6 +1045,7 @@ impl<'a> StaticLowerer<'a> {
         let mut parameters = vec![];
         let mut body_node = None;
         let mut object_name = String::new();
+        let body_position = init.map(|init| self.span(init).end as usize);
         if let Some(init) = init {
             let all = self.children(self.required(init, "parameters")?);
             let Some(&first) = all.first() else {
@@ -1032,6 +1072,7 @@ impl<'a> StaticLowerer<'a> {
         let mut fields: Vec<(String, Expression)> = vec![];
         let mut declared: Vec<Field> = vec![];
         if let Some(body) = body_node {
+            self.body_position = body_position;
             for (index, statement) in self.children(body).into_iter().enumerate() {
                 if self.kind(statement) == "pass_statement"
                     || (index == 0 && self.is_docstring_statement(statement))
@@ -1083,6 +1124,7 @@ impl<'a> StaticLowerer<'a> {
                 });
                 fields.push((encoded, value));
             }
+            self.body_position = None;
         }
         if let Some(TypeDefinition::Object {
             fields: definition, ..
@@ -1277,52 +1319,110 @@ impl<'a> StaticLowerer<'a> {
         }
     }
 
+    fn module_bindings(&self, name: &str) -> Vec<Binding> {
+        let mut bindings = vec![];
+        if let Some(&at) = self.function_positions.get(name) {
+            bindings.push(Binding::Function(at));
+        }
+        if let Some(&at) = self.class_positions.get(name) {
+            bindings.push(Binding::Class(at));
+        }
+        if let Some(imports) = self.function_imports.get(name) {
+            bindings.extend(imports.iter().map(|(at, _)| Binding::FunctionImport(*at)));
+        }
+        if let Some(imports) = self.module_imports.get(name) {
+            bindings.extend(imports.iter().map(|(at, _)| Binding::ModuleImport(*at)));
+        }
+        if let Some(positions) = self.variable_positions.get(name) {
+            bindings.extend(positions.iter().map(|at| Binding::Variable(*at)));
+        }
+        bindings
+    }
+
+    fn latest_binding_at(&self, name: &str) -> Option<Binding> {
+        if self.lookup(&self.names.variable(name)).is_some() {
+            return Some(Binding::Variable(usize::MAX));
+        }
+        self.module_bindings(name)
+            .into_iter()
+            .filter(|binding| self.visible_at(Some(binding.position())))
+            .max_by_key(|binding| binding.position())
+    }
+
+    /// A function body can run at any point after its definition. If a module
+    /// name has different bindings across that range, the static call cannot
+    /// tell which one the function sees, so the static subset declines it.
+    fn ensure_stable_function_global(&self, name: &str, n: NodeId) -> Result<(), Error> {
+        let Some(anchor) = self.body_position else {
+            return Ok(());
+        };
+        let bindings = self.module_bindings(name);
+        let before = bindings
+            .iter()
+            .filter(|binding| binding.position() < anchor)
+            .count();
+        let after = bindings.len() - before;
+        let changes = if is_static_builtin(name) {
+            after > 0
+        } else {
+            (before > 0 && after > 0) || after > 1
+        };
+        if changes {
+            return Err(self.at(
+                n,
+                &format!(
+                    "module name {name:?} is bound after this function is defined; a call \
+                     could observe a different binding at runtime, which is not in the static subset"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     fn binding_before(&self, name: &str, position: usize) -> bool {
-        self.function_positions
-            .get(name)
-            .is_some_and(|&at| at < position)
-            || self
-                .class_positions
-                .get(name)
-                .is_some_and(|&at| at < position)
-            || self
-                .function_imports
-                .get(name)
-                .is_some_and(|bindings| bindings.iter().any(|(at, _)| *at < position))
-            || self
-                .module_imports
-                .get(name)
-                .is_some_and(|bindings| bindings.iter().any(|(at, _)| *at < position))
+        self.module_bindings(name)
+            .iter()
+            .any(|binding| binding.position() < position)
     }
 
     fn active_function_import_at(&self, name: &str) -> Option<(usize, &ImportedFunction)> {
+        let Binding::FunctionImport(position) = self.latest_binding_at(name)? else {
+            return None;
+        };
         self.function_imports
             .get(name)?
             .iter()
-            .filter(|(at, _)| self.visible_at(Some(*at)))
-            .max_by_key(|(at, _)| *at)
+            .rev()
+            .find(|(at, _)| *at == position)
             .map(|(at, imported)| (*at, imported))
     }
 
     fn active_module_import(&self, name: &str) -> Option<&Exports> {
+        let Binding::ModuleImport(position) = self.latest_binding_at(name)? else {
+            return None;
+        };
         self.module_imports
             .get(name)?
             .iter()
-            .filter(|(at, _)| self.visible_at(Some(*at)))
-            .max_by_key(|(at, _)| *at)
+            .rev()
+            .find(|(at, _)| *at == position)
             .map(|(_, exports)| exports)
     }
 
     fn active_local_function_at(&self, name: &str) -> Option<(usize, &LocalFunction)> {
-        let at = *self.function_positions.get(name)?;
+        let Binding::Function(position) = self.latest_binding_at(name)? else {
+            return None;
+        };
         let function = self.local_functions.get(name)?;
-        self.visible_at(Some(at)).then_some((at, function))
+        Some((position, function))
     }
 
     fn active_class_at(&self, name: &str) -> Option<(usize, &Class)> {
-        let at = *self.class_positions.get(name)?;
+        let Binding::Class(position) = self.latest_binding_at(name)? else {
+            return None;
+        };
         let class = self.class(name)?;
-        self.visible_at(Some(at)).then_some((at, class))
+        Some((position, class))
     }
 
     /// Whether `name` names something the program binds itself, so a builtin
@@ -1336,6 +1436,7 @@ impl<'a> StaticLowerer<'a> {
         let bound = self.local_functions.contains_key(name)
             || self.function_imports.contains_key(name)
             || self.module_imports.contains_key(name)
+            || self.variable_positions.contains_key(name)
             || self.class(name).is_some();
         if !bound {
             return false;
@@ -1800,13 +1901,15 @@ impl<'a> StaticLowerer<'a> {
             }
             "attribute" => {
                 let object = self.required(n, "object")?;
-                if self.kind(object) == "identifier"
-                    && self.active_module_import(self.text(object)).is_some()
-                {
-                    return Err(self.at(
-                        n,
-                        "a module attribute is only supported as a call in the static subset",
-                    ));
+                if self.kind(object) == "identifier" {
+                    let object_name = self.text(object);
+                    self.ensure_stable_function_global(object_name, n)?;
+                    if self.active_module_import(object_name).is_some() {
+                        return Err(self.at(
+                            n,
+                            "a module attribute is only supported as a call in the static subset",
+                        ));
+                    }
                 }
                 let field = self.identifier_text(self.required(n, "attribute")?)?;
                 K::Field {
@@ -2078,6 +2181,7 @@ impl<'a> StaticLowerer<'a> {
         match self.kind(function) {
             "identifier" => {
                 let name = self.text(function).to_string();
+                self.ensure_stable_function_global(&name, function)?;
                 let user_bound = self.user_bound(&name);
                 let imported = self
                     .active_function_import_at(&name)
@@ -2134,19 +2238,21 @@ impl<'a> StaticLowerer<'a> {
             "attribute" => {
                 let object_node = self.required(function, "object")?;
                 let method = self.identifier_text(self.required(function, "attribute")?)?;
-                if self.kind(object_node) == "identifier"
-                    && let Some(imports) = self.active_module_import(self.text(object_node))
-                {
-                    let module = self.text(object_node).to_string();
-                    let imported = imports.get(&method).cloned().ok_or_else(|| {
-                        self.at(
-                            function,
-                            &format!(
-                                "module {module:?} has no statically typed function {method:?}"
-                            ),
-                        )
-                    })?;
-                    return self.call_imported(n, &imported, &arguments);
+                if self.kind(object_node) == "identifier" {
+                    let object_name = self.text(object_node);
+                    self.ensure_stable_function_global(object_name, function)?;
+                    if let Some(imports) = self.active_module_import(object_name) {
+                        let module = object_name.to_string();
+                        let imported = imports.get(&method).cloned().ok_or_else(|| {
+                            self.at(
+                                function,
+                                &format!(
+                                    "module {module:?} has no statically typed function {method:?}"
+                                ),
+                            )
+                        })?;
+                        return self.call_imported(n, &imported, &arguments);
+                    }
                 }
                 let object = self.expression(object_node)?;
                 let ty = self.type_of(&object)?;
@@ -2337,6 +2443,10 @@ impl<'a> StaticLowerer<'a> {
     }
 }
 
+fn is_static_builtin(name: &str) -> bool {
+    matches!(name, "len" | "str" | "print" | "range") || is_exception_name(name)
+}
+
 fn is_exception_name(name: &str) -> bool {
     matches!(
         name,
@@ -2396,7 +2506,6 @@ fn is_exception_name(name: &str) -> bool {
             | "SyntaxError"
             | "SyntaxWarning"
             | "SystemError"
-            | "SystemExit"
             | "TabError"
             | "TimeoutError"
             | "TypeError"
