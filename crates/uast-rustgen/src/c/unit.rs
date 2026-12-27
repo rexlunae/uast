@@ -53,6 +53,12 @@ pub(crate) struct Unit {
     pub(crate) records: HashMap<TypeId, CRecord>,
     /// Struct and union tags.
     pub(crate) tags: HashMap<String, TypeId>,
+    /// The declaration order each tag was first declared at, so an included
+    /// prototype binds only to tags visible where its include appears.
+    pub(crate) tag_order: HashMap<String, usize>,
+    /// The next declaration order number: tags and quoted includes each take
+    /// one in the order the input declares them.
+    pub(crate) declarations: usize,
     /// Array types, by element and length.
     pub(crate) arrays: HashMap<(ValueType, u64), TypeId>,
     /// Records with no tag, by file and where their definition starts.
@@ -136,6 +142,13 @@ impl Unit {
         }
     }
 
+    /// The next declaration order number.
+    pub(crate) fn next_declaration_order(&mut self) -> usize {
+        let order = self.declarations;
+        self.declarations += 1;
+        order
+    }
+
     /// Whether `file` already declares `name` with `signature` `static`.
     pub(crate) fn is_static_declaration(
         &self,
@@ -174,6 +187,7 @@ impl Unit {
                         &self.file_guards,
                         &self.static_functions,
                         &self.tags,
+                        &self.tag_order,
                         &self.types,
                     );
                     entry.insert(search.resolve())
@@ -189,11 +203,11 @@ impl Unit {
     }
 
     /// Each file's quoted includes resolved to input files, in source order,
-    /// each with the namespace the include sits in.
-    fn include_edges(&self) -> HashMap<usize, Vec<(usize, Vec<String>)>> {
-        // Each edge is the included file and the namespace the include sits
-        // in, relative to the including file.
-        let mut includes: HashMap<usize, Vec<(usize, Vec<String>)>> = HashMap::new();
+    /// each with the namespace the include sits in and its declaration order.
+    fn include_edges(&self) -> IncludeEdges {
+        // Each edge is the included file, the namespace the include sits in
+        // relative to the including file, and the include's declaration order.
+        let mut includes: IncludeEdges = HashMap::new();
         for (&file, names) in &self.quoted_includes {
             let dir = self
                 .file_paths
@@ -211,10 +225,11 @@ impl Unit {
                         .iter()
                         .position(|path| normalize_input_path(Path::new(path)) == candidate)
                 }) {
-                    includes
-                        .entry(file)
-                        .or_default()
-                        .push((target, include.namespace.clone()));
+                    includes.entry(file).or_default().push((
+                        target,
+                        include.namespace.clone(),
+                        include.order,
+                    ));
                 }
             }
         }

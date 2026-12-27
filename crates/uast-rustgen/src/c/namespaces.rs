@@ -173,6 +173,12 @@ impl Lowering<'_, '_> {
         self.kind(n) == "qualified_identifier"
     }
 
+    /// Whether the written name `n` starts with `::`, so C++ lookup begins at
+    /// global scope.
+    pub(crate) fn is_absolute(&self, n: NodeId) -> Result<bool> {
+        Ok(self.written(n)?.0)
+    }
+
     /// The parts of a name as written, and whether it starts with `::`.
     fn written(&self, n: NodeId) -> Result<(bool, Vec<String>)> {
         let text: String = self.text(n).split_whitespace().collect();

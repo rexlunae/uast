@@ -316,6 +316,56 @@ fn a_namespaced_include_resolves_static_prototype_types_in_its_namespace() {
     assert!(!lib.contains("pub fn detail__answer"), "{lib}");
 }
 
+/// A `::T*` in a static prototype keeps the global tag even when included in
+/// a namespace with its own `T`, so the overload taking the namespace's `T*`
+/// keeps external linkage.
+#[test]
+fn a_global_qualified_static_prototype_keeps_the_global_type() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            ("impl.h", "static int answer(::T*);\n"),
+            (
+                "lib.cc",
+                "namespace detail {\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "namespaced-include-global-qualified",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+}
+
+/// A namespace that includes a static prototype using an outer `T` and then
+/// declares its own `T` resolves the prototype to the outer `T` visible at
+/// the include, so the overload taking the namespace's `T*` stays public.
+#[test]
+fn a_later_namespace_record_does_not_capture_an_earlier_static_prototype() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\n"),
+            ("impl.h", "static int answer(T*);\n"),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\nstruct T { int y; };\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "namespaced-include-later-record",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+}
+
 #[test]
 fn names_outside_the_supported_subset_are_refused() {
     let undeclared = compile(

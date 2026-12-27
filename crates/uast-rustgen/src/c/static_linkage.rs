@@ -6,10 +6,11 @@ use super::*;
 /// include guards.
 pub(crate) struct StaticLinkage<'a> {
     root: usize,
-    includes: &'a HashMap<usize, Vec<(usize, Vec<String>)>>,
+    includes: &'a IncludeEdges,
     guards: &'a HashMap<usize, Vec<String>>,
     static_functions: &'a HashMap<usize, Vec<StaticFunction>>,
     tags: &'a HashMap<String, TypeId>,
+    tag_order: &'a HashMap<String, usize>,
     types: &'a [TypeDefinition],
     defined_guards: HashSet<String>,
     visited: HashSet<(usize, Vec<String>)>,
@@ -24,10 +25,11 @@ impl<'a> StaticLinkage<'a> {
     /// A search rooted at the translation unit of `root`.
     pub(crate) fn new(
         root: usize,
-        includes: &'a HashMap<usize, Vec<(usize, Vec<String>)>>,
+        includes: &'a IncludeEdges,
         guards: &'a HashMap<usize, Vec<String>>,
         static_functions: &'a HashMap<usize, Vec<StaticFunction>>,
         tags: &'a HashMap<String, TypeId>,
+        tag_order: &'a HashMap<String, usize>,
         types: &'a [TypeDefinition],
     ) -> Self {
         let defined_guards = guards.get(&root).into_iter().flatten().cloned().collect();
@@ -37,6 +39,7 @@ impl<'a> StaticLinkage<'a> {
             guards,
             static_functions,
             tags,
+            tag_order,
             types,
             defined_guards,
             visited: HashSet::new(),
@@ -52,14 +55,14 @@ impl<'a> StaticLinkage<'a> {
         let root = self.root;
         let includes = self.includes;
         if let Some(edges) = includes.get(&root) {
-            for (target, namespace) in edges {
-                self.visit(*target, namespace);
+            for (target, namespace, order) in edges {
+                self.visit(*target, namespace, *order);
             }
         }
         std::mem::take(&mut self.found)
     }
 
-    fn visit(&mut self, target: usize, namespace: &[String]) {
+    fn visit(&mut self, target: usize, namespace: &[String], order: usize) {
         self.visits += 1;
         let includes = self.includes;
         let guards = self.guards;
@@ -89,18 +92,17 @@ impl<'a> StaticLinkage<'a> {
         }
         if let Some(functions) = static_functions.get(&target) {
             for function in functions {
-                let signature =
-                    self.rebind_signature(&function.signature, namespace, &function.namespace);
+                let signature = self.rebind_signature(function, namespace, order);
                 self.found
                     .push((qualify(namespace, &function.name), signature));
             }
         }
         self.path.push(target);
         if let Some(edges) = includes.get(&target) {
-            for (next, inner) in edges {
+            for (next, inner, inner_order) in edges {
                 let mut child = namespace.to_vec();
                 child.extend(inner.iter().cloned());
-                self.visit(*next, &child);
+                self.visit(*next, &child, *inner_order);
             }
         }
         self.path.pop();
@@ -108,37 +110,74 @@ impl<'a> StaticLinkage<'a> {
 
     /// `signature` with each record tag resolved in the namespace the header
     /// is included in, followed by the namespaces its declaration was in,
-    /// outward: a header type binds differently inside the including
-    /// namespace, so it must match the definition there.
+    /// outward, against the tags visible at the include's declaration order:
+    /// a header type binds differently inside the including namespace, but a
+    /// type written with `::` stays at global scope.
     fn rebind_signature(
         &self,
-        signature: &Signature,
+        function: &StaticFunction,
         include: &[String],
-        declared: &[String],
+        include_order: usize,
     ) -> Signature {
+        let declared = &function.namespace;
         let mut scope = include.to_vec();
         scope.extend(declared.iter().cloned());
         Signature {
-            parameters: signature
+            parameters: function
+                .signature
                 .parameters
                 .iter()
-                .map(|ty| self.rebind_type(ty, &scope, declared))
+                .enumerate()
+                .map(|(i, ty)| {
+                    let absolute = function
+                        .absolute
+                        .parameters
+                        .get(i)
+                        .copied()
+                        .unwrap_or(false);
+                    self.rebind_type(ty, &scope, declared, absolute, include_order)
+                })
                 .collect(),
-            ret: self.rebind_type(&signature.ret, &scope, declared),
+            ret: self.rebind_type(
+                &function.signature.ret,
+                &scope,
+                declared,
+                function.absolute.ret,
+                include_order,
+            ),
         }
     }
 
-    fn rebind_type(&self, ty: &CType, scope: &[String], declared: &[String]) -> CType {
+    fn rebind_type(
+        &self,
+        ty: &CType,
+        scope: &[String],
+        declared: &[String],
+        absolute: bool,
+        include_order: usize,
+    ) -> CType {
         match ty {
-            CType::Pointer(inner) => {
-                CType::Pointer(Box::new(self.rebind_type(inner, scope, declared)))
+            CType::Pointer(inner) => CType::Pointer(Box::new(self.rebind_type(
+                inner,
+                scope,
+                declared,
+                absolute,
+                include_order,
+            ))),
+            CType::Record(id) if !absolute => {
+                CType::Record(self.rebind_record(*id, scope, declared, include_order))
             }
-            CType::Record(id) => CType::Record(self.rebind_record(*id, scope, declared)),
             other => other.clone(),
         }
     }
 
-    fn rebind_record(&self, id: TypeId, scope: &[String], declared: &[String]) -> TypeId {
+    fn rebind_record(
+        &self,
+        id: TypeId,
+        scope: &[String],
+        declared: &[String],
+        include_order: usize,
+    ) -> TypeId {
         let Some(TypeDefinition::Record { name, .. }) = self.types.get(id.0 as usize) else {
             return id;
         };
@@ -159,7 +198,18 @@ impl<'a> StaticLinkage<'a> {
         for depth in (0..=scope.len()).rev() {
             let mut candidate: Vec<&str> = scope[..depth].iter().map(String::as_str).collect();
             candidate.extend(relative.iter().copied());
-            if let Some(&found) = self.tags.get(&candidate.join("__")) {
+            let candidate = candidate.join("__");
+            let Some(&found) = self.tags.get(&candidate) else {
+                continue;
+            };
+            // Only a tag declared before the include is visible there; a
+            // later namespace-local declaration cannot capture an earlier
+            // prototype's outer tag.
+            if self
+                .tag_order
+                .get(&candidate)
+                .is_none_or(|&declared| declared <= include_order)
+            {
                 return found;
             }
         }
@@ -182,7 +232,7 @@ mod tests {
 
     const DEPTH: usize = 25;
 
-    type Edges = HashMap<usize, Vec<(usize, Vec<String>)>>;
+    type Edges = IncludeEdges;
     type Guards = HashMap<usize, Vec<String>>;
 
     fn header(level: usize, second: bool) -> usize {
@@ -197,8 +247,8 @@ mod tests {
         includes.insert(
             0,
             vec![
-                (header(0, false), Vec::new()),
-                (header(0, true), Vec::new()),
+                (header(0, false), Vec::new(), 0),
+                (header(0, true), Vec::new(), 0),
             ],
         );
         for level in 0..DEPTH {
@@ -207,8 +257,8 @@ mod tests {
                 includes.insert(
                     current,
                     vec![
-                        (header(level + 1, false), Vec::new()),
-                        (header(level + 1, true), Vec::new()),
+                        (header(level + 1, false), Vec::new(), 0),
+                        (header(level + 1, true), Vec::new(), 0),
                     ],
                 );
             }
@@ -233,9 +283,17 @@ mod tests {
             let (includes, guards) = diamond(guarded);
             let static_functions = HashMap::new();
             let tags = HashMap::new();
+            let tag_order = HashMap::new();
             let types = Vec::new();
-            let mut search =
-                StaticLinkage::new(0, &includes, &guards, &static_functions, &tags, &types);
+            let mut search = StaticLinkage::new(
+                0,
+                &includes,
+                &guards,
+                &static_functions,
+                &tags,
+                &tag_order,
+                &types,
+            );
             let found = search.resolve();
             assert!(found.is_empty(), "guarded={guarded}");
             assert_eq!(

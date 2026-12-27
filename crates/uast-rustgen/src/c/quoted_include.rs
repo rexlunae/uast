@@ -4,4 +4,7 @@
 pub(crate) struct QuotedInclude {
     pub(crate) name: String,
     pub(crate) namespace: Vec<String>,
+    /// The declaration order where the include appears, so a prototype's
+    /// tags resolve against declarations visible at the include, not later.
+    pub(crate) order: usize,
 }

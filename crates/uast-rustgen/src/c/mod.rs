@@ -17,6 +17,7 @@ use uast_semantic::{
     Projection, Signedness, Statement, TypeDefinition, TypeId, UnaryOp, ValueType,
 };
 
+mod absolute_types;
 mod c_constant;
 mod c_record;
 mod c_type;
@@ -46,6 +47,7 @@ mod types;
 mod unit;
 mod variable;
 
+use absolute_types::AbsoluteTypes;
 pub use c_constant::CConstant;
 use c_record::CRecord;
 pub use c_type::CType;
@@ -69,6 +71,13 @@ use variable::{Storage, Variable};
 
 /// Byte order of the target, stated on every multi-byte load and store.
 const ORDER: ByteOrder = ByteOrder::Little;
+
+/// A quoted include resolved to an input file: the target file, the C++
+/// namespace the include sits in, and its declaration order.
+type IncludeEdge = (usize, Vec<String>, usize);
+
+/// Each file's resolved quoted includes.
+type IncludeEdges = HashMap<usize, Vec<IncludeEdge>>;
 
 /// Name `main` is lowered to, so the Rust `main` can call it.
 pub const ENTRY: &str = "c_main";

@@ -2,6 +2,10 @@ use super::*;
 #[allow(unused_imports)]
 use uast_core::AttributeKey;
 
+/// A parameter's optional name, type, declaration node, and whether its type
+/// was written with a leading `::`.
+type ParameterInfo = (Option<String>, CType, NodeId, bool);
+
 pub(crate) struct Lowering<'f, 'u> {
     pub(crate) file: &'f SourceFile<'f>,
     pub(crate) file_index: usize,
@@ -247,13 +251,16 @@ impl<'f, 'u> Lowering<'f, 'u> {
                             .strip_prefix('"')
                             .and_then(|rest| rest.strip_suffix('"'))
                             .unwrap_or(text);
+                        let namespace = self.namespace.clone();
+                        let order = self.unit.next_declaration_order();
                         self.unit
                             .quoted_includes
                             .entry(self.file_index)
                             .or_default()
                             .push(QuotedInclude {
                                 name: name.to_string(),
-                                namespace: self.namespace.clone(),
+                                namespace,
+                                order,
                             });
                     }
                 }
@@ -269,7 +276,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     if let Some(outer) = outer {
                         self.namespace = outer;
                     }
-                    let (name, signature, is_static) = signature?;
+                    let (name, signature, is_static, absolute) = signature?;
                     if self.repeats_earlier_file(item) {
                         // Its signature still has to agree, and its linkage
                         // still has to count: an identical body can be
@@ -283,7 +290,14 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         });
                         continue;
                     }
-                    self.declare(item, &name, signature, is_static, declaration_namespace)?;
+                    self.declare(
+                        item,
+                        &name,
+                        signature,
+                        is_static,
+                        declaration_namespace,
+                        absolute,
+                    )?;
                 }
                 "comment" => {}
                 "preproc_def" | "preproc_function_def" => {
@@ -411,6 +425,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         signature: Signature,
         is_static: bool,
         namespace: Vec<String>,
+        absolute: AbsoluteTypes,
     ) -> Result<()> {
         self.declare_signature(n, name, &signature)?;
         if is_static {
@@ -427,6 +442,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     name: name.into(),
                     signature: signature.clone(),
                     namespace,
+                    absolute,
                 });
             }
         }
@@ -546,6 +562,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         }
         let is_static = is_static || self.internal;
         let base = self.base_type(n)?;
+        let absolute_ret = self.type_absolute(n)?;
         let declarators: Vec<_> = self
             .children(n)
             .into_iter()
@@ -576,14 +593,25 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 return self.unsupported(name_node, "this function name");
             }
             let name = self.qualified(self.text(name_node));
-            let parameters = self.parameter_types(self.required(function, "parameters")?)?;
+            let (parameters, absolute_parameters) =
+                self.parameter_types(self.required(function, "parameters")?)?;
             let signature = Signature { parameters, ret };
             let is_static = is_static
                 || self
                     .unit
                     .is_static_declaration(self.file_index, &name, &signature);
             let namespace = self.namespace.clone();
-            self.declare(n, &name, signature, is_static, namespace)?;
+            self.declare(
+                n,
+                &name,
+                signature,
+                is_static,
+                namespace,
+                AbsoluteTypes {
+                    ret: absolute_ret,
+                    parameters: absolute_parameters,
+                },
+            )?;
         }
         Ok(())
     }
@@ -631,8 +659,12 @@ impl<'f, 'u> Lowering<'f, 'u> {
         Ok(())
     }
 
-    fn function_signature(&mut self, n: NodeId) -> Result<(String, Signature, bool)> {
+    fn function_signature(
+        &mut self,
+        n: NodeId,
+    ) -> Result<(String, Signature, bool, AbsoluteTypes)> {
         let base = self.base_type(n)?;
+        let absolute_ret = self.type_absolute(n)?;
         let declarator = self.required(n, "declarator")?;
         let function = self.function_declarator(declarator).ok_or_else(|| {
             self.error_at(
@@ -643,7 +675,8 @@ impl<'f, 'u> Lowering<'f, 'u> {
         let ret = self.wrap_pointers(declarator, function, base)?;
         let name = self.function_name(function)?;
         let declared_static = self.storage(n)? || self.internal;
-        let parameters = self.parameter_types(self.required(function, "parameters")?)?;
+        let (parameters, absolute_parameters) =
+            self.parameter_types(self.required(function, "parameters")?)?;
         let signature = Signature { parameters, ret };
         let is_static = declared_static
             || self
@@ -657,16 +690,25 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 return self.unsupported(n, "`main` that does not return int");
             }
         }
-        Ok((name, signature, is_static))
+        Ok((
+            name,
+            signature,
+            is_static,
+            AbsoluteTypes {
+                ret: absolute_ret,
+                parameters: absolute_parameters,
+            },
+        ))
     }
 
-    fn parameter_list(&mut self, n: NodeId) -> Result<Vec<(Option<String>, CType, NodeId)>> {
+    fn parameter_list(&mut self, n: NodeId) -> Result<Vec<ParameterInfo>> {
         let mut out = vec![];
         let items = self.children(n);
         for &p in &items {
             match self.kind(p) {
                 "parameter_declaration" => {
                     self.storage(p)?;
+                    let absolute = self.type_absolute(p)?;
                     let base = self.base_type(p)?;
                     match self.field(p, "declarator") {
                         Some(d) => {
@@ -678,9 +720,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
                                 }
                                 ty => ty,
                             };
-                            out.push((name, ty, p));
+                            out.push((name, ty, p, absolute));
                         }
-                        None => out.push((None, base, p)),
+                        None => out.push((None, base, p, absolute)),
                     }
                 }
                 "variadic_parameter" => return self.unsupported(p, "a variadic function"),
@@ -696,7 +738,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         if items.is_empty() {
             return Ok(vec![]);
         }
-        for (_, ty, p) in &out {
+        for (_, ty, p, _) in &out {
             if *ty == CType::Void {
                 return self.unsupported(*p, "a void parameter");
             }
@@ -711,15 +753,28 @@ impl<'f, 'u> Lowering<'f, 'u> {
         Ok(out)
     }
 
-    fn parameter_types(&mut self, n: NodeId) -> Result<Vec<CType>> {
-        Ok(self
-            .parameter_list(n)?
-            .into_iter()
-            .map(|(_, t, _)| t)
-            .collect())
+    fn parameter_types(&mut self, n: NodeId) -> Result<(Vec<CType>, Vec<bool>)> {
+        let mut types = vec![];
+        let mut absolute = vec![];
+        for (_, ty, _, is_absolute) in self.parameter_list(n)? {
+            types.push(ty);
+            absolute.push(is_absolute);
+        }
+        Ok((types, absolute))
     }
 
     // ---- types ----
+
+    /// Whether a declaration's type is written with a leading `::`, naming a
+    /// global tag rather than one looked up in an including namespace.
+    fn type_absolute(&self, n: NodeId) -> Result<bool> {
+        let ty = self.required(n, "type")?;
+        if matches!(self.kind(ty), "type_identifier" | "qualified_identifier") {
+            self.is_absolute(ty)
+        } else {
+            Ok(false)
+        }
+    }
 
     /// The type named by a declaration's specifiers (`type` field and qualifiers).
     pub(crate) fn base_type(&mut self, n: NodeId) -> Result<CType> {
@@ -880,7 +935,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     fn function_once(&mut self, n: NodeId) -> Result<Function> {
-        let (name, signature, _) = self.function_signature(n)?;
+        let (name, signature, _, _) = self.function_signature(n)?;
         if let CType::Record(_) = signature.ret
             && self.unit.layout(&signature.ret).is_none()
         {
@@ -900,7 +955,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         self.function_name = name.clone();
         let mut parameters = vec![];
         let mut body = vec![];
-        for (param_name, ty, p) in list {
+        for (param_name, ty, p, _) in list {
             let param_name =
                 param_name.ok_or_else(|| self.error_at(p, "parameter without a name"))?;
             let storage = self.storage_for(p, &param_name, &mut body);
