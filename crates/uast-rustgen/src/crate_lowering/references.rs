@@ -290,15 +290,24 @@ impl Lowerer<'_> {
                 } else {
                     scoped_type(&["std", "rc", "Rc"])
                 };
+                let mut inner = self.ty(*target)?;
+                if matches!(target, ValueType::Aggregate(run) if matches!(self.definition(*run)?, TypeDefinition::Channel { .. }))
+                {
+                    inner = S::node(
+                        "generic_type",
+                        vec![
+                            scoped_type(&["std", "sync", "Mutex"]).at("type"),
+                            S::node("type_arguments", vec![tok("<"), inner, tok(">")])
+                                .at("type_arguments"),
+                        ],
+                    );
+                }
                 let wrapped = S::node(
                     "generic_type",
                     vec![
                         ptr.at("type"),
-                        S::node(
-                            "type_arguments",
-                            vec![tok("<"), self.ty(*target)?, tok(">")],
-                        )
-                        .at("type_arguments"),
+                        S::node("type_arguments", vec![tok("<"), inner, tok(">")])
+                            .at("type_arguments"),
                     ],
                 );
                 if *nullable {

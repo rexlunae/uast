@@ -3071,7 +3071,7 @@ pub(crate) fn mentions(e: &Expression, name: &str) -> bool {
 /// Flattens a Rust syntax tree into token-tree tokens: delimiters stay as
 /// tokens and type names become plain identifiers, as tree-sitter's
 /// `token_tree` parses macro bodies.
-fn flatten_token_tree(node: &S, out: &mut Vec<S>) {
+pub(crate) fn flatten_token_tree(node: &S, out: &mut Vec<S>) {
     if node.children.is_empty() {
         let mut leaf = node.clone();
         leaf.kind = match node.kind.as_str() {
@@ -3097,7 +3097,7 @@ fn flatten_token_tree(node: &S, out: &mut Vec<S>) {
 }
 
 /// Groups matching delimiter tokens into nested `token_tree` nodes.
-fn group_token_trees(flat: &[S], at: &mut usize, stop: Option<&str>) -> Vec<S> {
+pub(crate) fn group_token_trees(flat: &[S], at: &mut usize, stop: Option<&str>) -> Vec<S> {
     let mut out = vec![];
     while *at < flat.len() {
         if stop.is_some_and(|stop| flat[*at].kind == stop) {

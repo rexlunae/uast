@@ -51,6 +51,7 @@ members = [
     "crates/uast-pickle",
     "crates/uast-javascript",
     "crates/uast-typescript",
+    "crates/uast-go",
     "crates/uast-natural-language",
     "crates/uast-net",
     "crates/uast-tokenizer",
@@ -146,6 +147,7 @@ uast-preprocessor = { path = "crates/uast-preprocessor", version = "0.1.5" }
 uast-cxx = { path = "crates/uast-cxx", version = "0.1.5" }
 uast-disk = { path = "crates/uast-disk", version = "0.1.5" }
 uast-javascript = { path = "crates/uast-javascript", version = "0.1.5" }
+uast-go = { path = "crates/uast-go", version = "0.1.5" }
 uast-json = { path = "crates/uast-json", version = "0.1.5" }
 uast-machine = { path = "crates/uast-machine", version = "0.1.5" }
 uast-object = { path = "crates/uast-object", version = "0.1.5" }
@@ -170,6 +172,7 @@ tree-sitter-cpp = "0.23"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
 tree-sitter-javascript = "0.25.0"
+tree-sitter-go = "0.25.0"
 tree-sitter-yaml = "0.7.2"
 unicode-general-category = "1.1"
 # The characters Python's `\N{NAME}` escapes name.

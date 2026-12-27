@@ -1,0 +1,20 @@
+[package]
+name = "uast-go"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Go as a uast language: read lossless trees and lower them to uast-semantic"
+keywords = ["go", "golang", "parser", "tree-sitter", "uast"]
+categories = ["parser-implementations", "compilers"]
+
+[dependencies]
+uast-core.workspace = true
+uast-semantic.workspace = true
+uast-treesitter.workspace = true
+tree-sitter.workspace = true
+tree-sitter-go.workspace = true
+
+[dev-dependencies]
+uast-rustgen.workspace = true
