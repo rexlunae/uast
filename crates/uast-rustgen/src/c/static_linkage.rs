@@ -120,7 +120,8 @@ impl<'a> StaticLinkage<'a> {
     /// is included in, followed by the namespaces its declaration was in,
     /// outward, against the tags visible at the include's declaration order:
     /// a header type binds differently inside the including namespace, but a
-    /// type written with `::` stays at global scope.
+    /// type written with `::` or through a typedef keeps the record it was
+    /// bound to where it was written.
     fn rebind_signature(
         &self,
         function: &StaticFunction,
@@ -137,20 +138,15 @@ impl<'a> StaticLinkage<'a> {
                 .iter()
                 .enumerate()
                 .map(|(i, ty)| {
-                    let absolute = function
-                        .absolute
-                        .parameters
-                        .get(i)
-                        .copied()
-                        .unwrap_or(false);
-                    self.rebind_type(ty, &scope, declared, absolute, include_order)
+                    let pinned = function.pinned.parameters.get(i).copied().unwrap_or(false);
+                    self.rebind_type(ty, &scope, declared, pinned, include_order)
                 })
                 .collect(),
             ret: self.rebind_type(
                 &function.signature.ret,
                 &scope,
                 declared,
-                function.absolute.ret,
+                function.pinned.ret,
                 include_order,
             ),
         }
@@ -161,7 +157,7 @@ impl<'a> StaticLinkage<'a> {
         ty: &CType,
         scope: &[String],
         declared: &[String],
-        absolute: bool,
+        pinned: bool,
         include_order: usize,
     ) -> CType {
         match ty {
@@ -169,10 +165,10 @@ impl<'a> StaticLinkage<'a> {
                 inner,
                 scope,
                 declared,
-                absolute,
+                pinned,
                 include_order,
             ))),
-            CType::Record(id) if !absolute => {
+            CType::Record(id) if !pinned => {
                 CType::Record(self.rebind_record(*id, scope, declared, include_order))
             }
             other => other.clone(),

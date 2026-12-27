@@ -10,7 +10,8 @@ pub(crate) struct StaticFunction {
     /// to the declaring file, so an include in another namespace rebinds its
     /// tag names there.
     pub(crate) namespace: Vec<String>,
-    /// Whether the return type and each parameter was written with a leading
-    /// `::`, naming a global tag an include must not rebind.
-    pub(crate) absolute: AbsoluteTypes,
+    /// Whether each signature type keeps the record bound where it was
+    /// written (`::` or a typedef) instead of rebinding in an include
+    /// namespace.
+    pub(crate) pinned: PinnedTypes,
 }

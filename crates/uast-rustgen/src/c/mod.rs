@@ -17,7 +17,6 @@ use uast_semantic::{
     Projection, Signedness, Statement, TypeDefinition, TypeId, UnaryOp, ValueType,
 };
 
-mod absolute_types;
 mod c_constant;
 mod c_record;
 mod c_type;
@@ -34,6 +33,7 @@ mod lvalue;
 mod named_constant;
 mod named_constants;
 mod namespaces;
+mod pinned_types;
 mod places;
 mod quoted_include;
 mod runtime_prototypes;
@@ -47,7 +47,6 @@ mod types;
 mod unit;
 mod variable;
 
-use absolute_types::AbsoluteTypes;
 pub use c_constant::CConstant;
 use c_record::CRecord;
 pub use c_type::CType;
@@ -59,6 +58,7 @@ pub use lowered::Lowered;
 use lowering::Lowering;
 use lvalue::{Local, Lvalue};
 use named_constant::NamedConstant;
+use pinned_types::PinnedTypes;
 use quoted_include::QuotedInclude;
 use signature::Signature;
 pub use source_file::SourceFile;

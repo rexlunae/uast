@@ -425,7 +425,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         signature: Signature,
         is_static: bool,
         namespace: Vec<String>,
-        absolute: AbsoluteTypes,
+        pinned: PinnedTypes,
     ) -> Result<()> {
         self.declare_signature(n, name, &signature)?;
         if is_static {
@@ -438,13 +438,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 function.name.as_str() == name
                     && function.signature == signature
                     && function.namespace == namespace
-                    && function.absolute == absolute
+                    && function.pinned == pinned
             }) {
                 functions.push(StaticFunction {
                     name: name.into(),
                     signature: signature.clone(),
                     namespace,
-                    absolute,
+                    pinned,
                 });
             }
         }
@@ -564,7 +564,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         }
         let is_static = is_static || self.internal;
         let base = self.base_type(n)?;
-        let absolute_ret = self.type_absolute(n)?;
+        let pinned_ret = self.type_absolute(n)? || self.type_is_typedef(n)?;
         let declarators: Vec<_> = self
             .children(n)
             .into_iter()
@@ -595,7 +595,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 return self.unsupported(name_node, "this function name");
             }
             let name = self.qualified(self.text(name_node));
-            let (parameters, absolute_parameters) =
+            let (parameters, pinned_parameters) =
                 self.parameter_types(self.required(function, "parameters")?)?;
             let signature = Signature { parameters, ret };
             let is_static = is_static
@@ -609,9 +609,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 signature,
                 is_static,
                 namespace,
-                AbsoluteTypes {
-                    ret: absolute_ret,
-                    parameters: absolute_parameters,
+                PinnedTypes {
+                    ret: pinned_ret,
+                    parameters: pinned_parameters,
                 },
             )?;
         }
@@ -661,12 +661,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
         Ok(())
     }
 
-    fn function_signature(
-        &mut self,
-        n: NodeId,
-    ) -> Result<(String, Signature, bool, AbsoluteTypes)> {
+    fn function_signature(&mut self, n: NodeId) -> Result<(String, Signature, bool, PinnedTypes)> {
         let base = self.base_type(n)?;
-        let absolute_ret = self.type_absolute(n)?;
+        let pinned_ret = self.type_absolute(n)? || self.type_is_typedef(n)?;
         let declarator = self.required(n, "declarator")?;
         let function = self.function_declarator(declarator).ok_or_else(|| {
             self.error_at(
@@ -677,7 +674,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         let ret = self.wrap_pointers(declarator, function, base)?;
         let name = self.function_name(function)?;
         let declared_static = self.storage(n)? || self.internal;
-        let (parameters, absolute_parameters) =
+        let (parameters, pinned_parameters) =
             self.parameter_types(self.required(function, "parameters")?)?;
         let signature = Signature { parameters, ret };
         let is_static = declared_static
@@ -696,9 +693,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
             name,
             signature,
             is_static,
-            AbsoluteTypes {
-                ret: absolute_ret,
-                parameters: absolute_parameters,
+            PinnedTypes {
+                ret: pinned_ret,
+                parameters: pinned_parameters,
             },
         ))
     }
@@ -710,7 +707,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             match self.kind(p) {
                 "parameter_declaration" => {
                     self.storage(p)?;
-                    let absolute = self.type_absolute(p)?;
+                    let pinned = self.type_absolute(p)? || self.type_is_typedef(p)?;
                     let base = self.base_type(p)?;
                     match self.field(p, "declarator") {
                         Some(d) => {
@@ -722,9 +719,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
                                 }
                                 ty => ty,
                             };
-                            out.push((name, ty, p, absolute));
+                            out.push((name, ty, p, pinned));
                         }
-                        None => out.push((None, base, p, absolute)),
+                        None => out.push((None, base, p, pinned)),
                     }
                 }
                 "variadic_parameter" => return self.unsupported(p, "a variadic function"),
@@ -757,12 +754,12 @@ impl<'f, 'u> Lowering<'f, 'u> {
 
     fn parameter_types(&mut self, n: NodeId) -> Result<(Vec<CType>, Vec<bool>)> {
         let mut types = vec![];
-        let mut absolute = vec![];
-        for (_, ty, _, is_absolute) in self.parameter_list(n)? {
+        let mut pinned = vec![];
+        for (_, ty, _, is_pinned) in self.parameter_list(n)? {
             types.push(ty);
-            absolute.push(is_absolute);
+            pinned.push(is_pinned);
         }
-        Ok((types, absolute))
+        Ok((types, pinned))
     }
 
     // ---- types ----
@@ -776,6 +773,22 @@ impl<'f, 'u> Lowering<'f, 'u> {
         } else {
             Ok(false)
         }
+    }
+
+    /// Whether a declaration's type is written through a typedef: the typedef
+    /// bound its underlying record where the typedef is declared, so an
+    /// include keeps that record instead of looking its name up again in the
+    /// including namespace.
+    fn type_is_typedef(&self, n: NodeId) -> Result<bool> {
+        let ty = self.required(n, "type")?;
+        if !matches!(self.kind(ty), "type_identifier" | "qualified_identifier") {
+            return Ok(false);
+        }
+        Ok(self
+            .resolve(ty, |unit, name| {
+                unit.typedefs.contains_key(name) || unit.tags.contains_key(name)
+            })?
+            .is_some_and(|name| self.unit.typedefs.contains_key(&name)))
     }
 
     /// The type named by a declaration's specifiers (`type` field and qualifiers).

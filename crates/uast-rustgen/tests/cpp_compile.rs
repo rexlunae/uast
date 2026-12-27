@@ -420,6 +420,35 @@ fn a_repeated_unguarded_include_after_a_local_tag_keeps_the_definition_private()
     assert!(!lib.contains("pub fn detail__answer"), "{lib}");
 }
 
+/// A typedef binds its underlying record where the typedef is declared: an
+/// include inside a namespace with its own `T` keeps a typedef parameter on
+/// the global record, so the static overload written through the typedef
+/// does not hide the namespace's public overload.
+#[test]
+fn a_typedef_static_prototype_keeps_the_record_bound_at_its_declaration() {
+    let files = compile(
+        &[
+            ("base.h", "struct T { int x; };\ntypedef T Alias;\n"),
+            (
+                "impl.h",
+                "static int answer(::T*);\nstatic int answer(Alias*);\n",
+            ),
+            (
+                "lib.cc",
+                "#include \"base.h\"\nnamespace detail {\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\n}\n",
+            ),
+        ],
+        "namespaced-include-typedef",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+}
+
 #[test]
 fn names_outside_the_supported_subset_are_refused() {
     let undeclared = compile(
