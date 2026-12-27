@@ -565,3 +565,57 @@ endif()
 
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn compact_parentheses_around_quoted_operand_take_true_branch() {
+    let root = temp_dir("if-compact-parens");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+if(("ON"))
+  add_executable(compact_true compact_true.c)
+else()
+  add_executable(compact_false compact_false.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("compact parenthesized if condition loads");
+    assert!(graph.targets.contains_key("//:compact_true"));
+    assert!(!graph.targets.contains_key("//:compact_false"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn version_suffix_does_not_skew_version_equal() {
+    let root = temp_dir("if-version-suffix");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+if("1.2.3-rc.1" VERSION_EQUAL "1.2.3")
+  add_executable(version_equal_true version_equal_true.c)
+else()
+  add_executable(version_equal_false version_equal_false.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("version suffix comparison loads");
+    assert!(graph.targets.contains_key("//:version_equal_true"));
+    assert!(!graph.targets.contains_key("//:version_equal_false"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}

@@ -110,16 +110,21 @@ fn parse_arguments(
                         *index += 1;
                     }
                 }
-                '(' => {
-                    depth += 1;
-                    started = true;
-                    argument.push(character);
-                    *index += 1;
-                }
-                ')' => {
-                    depth = depth.saturating_sub(1);
-                    started = true;
-                    argument.push(character);
+                '(' | ')' => {
+                    if character == '(' {
+                        depth += 1;
+                    } else {
+                        depth = depth.saturating_sub(1);
+                    }
+                    if started {
+                        arguments.push(CmakeArgument {
+                            text: std::mem::take(&mut argument),
+                            quoted: was_quoted,
+                        });
+                        started = false;
+                        was_quoted = false;
+                    }
+                    arguments.push(CmakeArgument::unquoted(character.to_string()));
                     *index += 1;
                 }
                 character => {
@@ -222,5 +227,16 @@ endif()
             .map(|argument| argument.text.as_str())
             .collect();
         assert_eq!(arguments, ["(", "A", "OR", "B", ")", "AND", "C"]);
+    }
+
+    #[test]
+    fn parentheses_adjacent_to_quoted_operands_are_separate_unquoted_arguments() {
+        let commands = parse_commands("if((\"ON\"))\nendif()\n").unwrap();
+        let arguments: Vec<(&str, bool)> = commands[0]
+            .arguments
+            .iter()
+            .map(|argument| (argument.text.as_str(), argument.quoted))
+            .collect();
+        assert_eq!(arguments, [("(", false), ("ON", true), (")", false)]);
     }
 }

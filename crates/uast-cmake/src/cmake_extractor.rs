@@ -1104,17 +1104,18 @@ fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
 }
 
 fn version_parts(version: &str) -> Vec<u64> {
-    version
-        .trim()
-        .split('.')
-        .map(|part| {
-            let digits: String = part
-                .chars()
-                .take_while(|character| character.is_ascii_digit())
-                .collect();
-            digits.parse().unwrap_or(0)
-        })
-        .collect()
+    let mut parts = Vec::new();
+    for part in version.trim().split('.') {
+        let digits: String = part
+            .chars()
+            .take_while(|character| character.is_ascii_digit())
+            .collect();
+        parts.push(digits.parse().unwrap_or(0));
+        if digits.len() != part.len() {
+            break;
+        }
+    }
+    parts
 }
 
 fn is_known_command(name: &str) -> bool {
