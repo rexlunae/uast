@@ -17,11 +17,13 @@ uast-asm.workspace = true
 uast-build.workspace = true
 uast-core.workspace = true
 uast-cxx.workspace = true
+uast-javascript.workspace = true
 uast-mozilla.workspace = true
 uast-preprocessor.workspace = true
 uast-rustgen.workspace = true
 uast-semantic.workspace = true
 uast-treesitter.workspace = true
+uast-typescript.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
