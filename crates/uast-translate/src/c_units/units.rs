@@ -1,5 +1,5 @@
 use crate::c_units::command::{forced_includes, invocation_in, normalize};
-use crate::c_units::host::{Host, read_paths};
+use crate::c_units::host::{Host, read_paths, root_relative};
 use crate::c_units::probe::{Probe, build_path, probe_command, probe_may_run};
 use crate::c_units::unit_language::UnitLanguage;
 use anyhow::{Context, Result, ensure};
@@ -186,11 +186,11 @@ impl Units {
             .with_context(|| format!("{path}: no target of the build compiles it"))?
             .clone();
         let first = self.preprocess_as(path, &labels[0])?;
-        read_paths(&first, &mut self.read);
+        read_paths(&self.root, &first, &mut self.read);
         self.note_decided_without(path, &first);
         for label in &labels[1..] {
             let other = self.preprocess_as(path, label)?;
-            read_paths(&other, &mut self.read);
+            read_paths(&self.root, &other, &mut self.read);
             self.note_decided_without(path, &other);
             let values = |unit: &Preprocessed| -> Vec<(String, String)> {
                 unit.kept
@@ -251,7 +251,7 @@ impl Units {
     pub fn constants(&self, unit: &Preprocessed) -> Vec<CConstant> {
         unit.kept
             .iter()
-            .filter(|c| unit.files[c.file as usize].0.is_relative())
+            .filter(|c| root_relative(&self.root, &unit.files[c.file as usize].0).is_some())
             .map(|c| CConstant {
                 name: c.name.clone(),
                 value: c.value.clone(),

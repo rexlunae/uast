@@ -12,9 +12,9 @@ use crate::{Error, bail};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uast_core::{AttributeValue, ByteOrder, NodeId, Span, Tree};
 use uast_semantic::{
-    BinaryOp, Declaration, DeclarationKind, DeclarationMeta, Expression, ExpressionKind as K,
-    Function, Global, Layout, Linkage, Literal, Parameter, Place, Program, Projection, Signedness,
-    Statement, TypeDefinition, TypeId, UnaryOp, ValueType,
+    BinaryOp, CallingConvention, Declaration, DeclarationKind, DeclarationMeta, Expression,
+    ExpressionKind as K, Function, Global, Layout, Linkage, Literal, Parameter, Place, Program,
+    Projection, Signedness, Statement, TypeDefinition, TypeId, UnaryOp, ValueType,
 };
 
 mod c_constant;
@@ -295,6 +295,7 @@ pub fn lower_with<S: SourceSet + ?Sized>(
             name,
             DeclarationMeta {
                 linkage: Linkage::External,
+                calling_convention: CallingConvention::C,
                 ..DeclarationMeta::default()
             },
         );
@@ -306,7 +307,9 @@ pub fn lower_with<S: SourceSet + ?Sized>(
         .collect::<Vec<_>>()
     {
         if unit.exported.contains(&name) {
-            program.function_meta.entry(name).or_default().linkage = Linkage::External;
+            let meta = program.function_meta.entry(name).or_default();
+            meta.linkage = Linkage::External;
+            meta.calling_convention = CallingConvention::C;
         }
     }
     for name in program

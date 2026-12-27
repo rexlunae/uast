@@ -16,6 +16,9 @@ pub(crate) struct Unit {
     /// Repeated definitions skipped, by file and where they start.
     pub(crate) repeated: HashSet<(usize, u64)>,
     pub(crate) exported: HashSet<String>,
+    /// Functions declared `static` so far: a later declaration or definition
+    /// inherits their internal linkage (C11 6.2.2p4-p5).
+    pub(crate) static_functions: HashSet<String>,
     /// What each pointer variable a function declares is declared to point
     /// at, by the function's C name and the variable's.
     pub(crate) local_targets: BTreeMap<String, BTreeMap<String, ValueType>>,

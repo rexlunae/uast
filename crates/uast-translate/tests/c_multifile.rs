@@ -6,7 +6,11 @@ use uast_translate::{
     translate,
 };
 
-fn translate_tree(name: &str, files: &[(&str, &str)], package: &str) -> TranslationOutcome {
+fn translate_tree_result(
+    name: &str,
+    files: &[(&str, &str)],
+    package: &str,
+) -> Result<TranslationOutcome, String> {
     let base = std::env::temp_dir().join(format!("uast-translate-{name}-{}", std::process::id()));
     let root = base.join("root");
     let output = base.join("out");
@@ -21,9 +25,14 @@ fn translate_tree(name: &str, files: &[(&str, &str)], package: &str) -> Translat
     let loaders = BuildLoaderRegistry::empty();
     let request = TranslateRequest::new(&root, &output, package)
         .with_options(TranslateOptions::default().with_whole_tree(true));
-    let outcome = translate(&request, &frontends, &loaders, &NullProgress).expect("translates");
+    let outcome =
+        translate(&request, &frontends, &loaders, &NullProgress).map_err(|e| e.to_string());
     let _ = std::fs::remove_dir_all(&base);
     outcome
+}
+
+fn translate_tree(name: &str, files: &[(&str, &str)], package: &str) -> TranslationOutcome {
+    translate_tree_result(name, files, package).expect("translates")
 }
 
 /// Compiles generated `main.rs` with `rustc` and returns its exit status.
@@ -183,6 +192,97 @@ fn cross_file_cpp_pointer_overload_binds_by_const_signature() {
         .contents("src/main.rs")
         .expect("src/main.rs emitted");
     assert_eq!(run_main_rs("cpp-pointer-overload", main_rs), 2, "{main_rs}");
+}
+
+#[test]
+fn a_static_prototype_keeps_a_later_definition_internal_across_units() {
+    let outcome = translate_tree(
+        "c-static-prototype",
+        &[
+            (
+                "a.c",
+                "static int h(int);\nint h(int x) { return x + 10; }\nint a(void) { return h(1); }\n",
+            ),
+            (
+                "b.c",
+                "static int h(int);\nint h(int x) { return x + 20; }\nint b(void) { return h(2); }\n",
+            ),
+            (
+                "main.c",
+                "int a(void);\nint b(void);\nint main(void) { return a() + b(); }\n",
+            ),
+        ],
+        "c-static-prototype",
+    );
+    let main_rs = outcome
+        .contents("src/main.rs")
+        .expect("src/main.rs emitted");
+    assert_eq!(run_main_rs("c-static-prototype", main_rs), 33, "{main_rs}");
+}
+
+#[test]
+fn an_undefined_cpp_linkage_call_is_refused_after_the_merge() {
+    let error = translate_tree_result(
+        "cpp-undefined",
+        &[
+            ("only.hpp", "int missing(int x);\n"),
+            (
+                "main.cpp",
+                "#include \"only.hpp\"\nint main() { return missing(1); }\n",
+            ),
+        ],
+        "cpp-undefined",
+    )
+    .expect_err("an undefined C++-linkage call must be refused");
+    assert!(error.contains("missing"), "{error}");
+    assert!(error.contains("C++ linkage"), "{error}");
+}
+
+#[test]
+fn declared_c_linkage_and_asm_label_cpp_functions_still_emit_extern_c() {
+    let outcome = translate_tree(
+        "cpp-host-declarations",
+        &[(
+            "main.cpp",
+            "extern \"C\" int host_c(int x);\n\
+             extern int host_asm(int x) asm(\"host_asm_symbol\");\n\
+             int main() { return host_c(1) + host_asm(2); }\n",
+        )],
+        "cpp-host-declarations",
+    );
+    let main_rs = outcome
+        .contents("src/main.rs")
+        .expect("src/main.rs emitted");
+    assert!(main_rs.contains("unsafe extern \"C\""), "{main_rs}");
+    assert!(main_rs.contains("fn host_c"), "{main_rs}");
+    assert!(main_rs.contains("fn host_asm_symbol"), "{main_rs}");
+}
+
+#[test]
+fn cross_file_c_linkage_definition_still_matches_its_declaration() {
+    let outcome = translate_tree(
+        "cpp-cross-file-extern-c",
+        &[
+            (
+                "lib.cpp",
+                "extern \"C\" int c_square(int x) { return x * x; }\n",
+            ),
+            (
+                "main.cpp",
+                "extern \"C\" int c_square(int x);\nint main() { return c_square(3); }\n",
+            ),
+        ],
+        "cpp-cross-file-extern-c",
+    );
+    let main_rs = outcome
+        .contents("src/main.rs")
+        .expect("src/main.rs emitted");
+    assert_eq!(
+        run_main_rs("cpp-cross-file-extern-c", main_rs),
+        9,
+        "{main_rs}"
+    );
+    assert!(!main_rs.contains("mod sys"), "{main_rs}");
 }
 
 #[test]

@@ -37,6 +37,12 @@ impl Body<'_, '_> {
             {
                 self.p.collided_externals.insert(function.into());
             }
+            self.p
+                .program
+                .declaration_meta
+                .entry(function.into())
+                .or_default()
+                .calling_convention = uast_semantic::CallingConvention::C;
             self.p.program.declarations.push(Declaration {
                 name: function.into(),
                 parameters: parameters

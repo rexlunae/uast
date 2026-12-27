@@ -1185,6 +1185,27 @@ pub(crate) fn merge_units_tracked(
                 .unwrap_or_else(|| name.clone())
         });
     }
+    // A declaration still without a translated definition can only be
+    // called through the C ABI, whose symbol is the function's own name.
+    // C++-linkage functions have mangled symbols a C declaration cannot
+    // name, so their calls are refused rather than silently emitted as
+    // `extern "C"`.
+    for declaration in &program.declarations {
+        if !declaration.kind.is_function() {
+            continue;
+        }
+        let convention = program
+            .declaration_meta
+            .get(&declaration.name)
+            .map_or_else(CallingConvention::default, |meta| meta.calling_convention);
+        if convention == CallingConvention::Cxx {
+            return Err(TranslateError::new(format!(
+                "`{}` is declared with C++ linkage but is defined in no translated unit; \
+                 a C++ symbol is mangled and cannot be called through the C ABI",
+                declaration.name
+            )));
+        }
+    }
     Ok((program, exported, entry, ownership))
 }
 

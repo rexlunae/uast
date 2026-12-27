@@ -17,7 +17,7 @@ pub(crate) struct Host<'a> {
 
 impl Files for Host<'_> {
     fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-        let Some(relative) = within_root(path) else {
+        let Some(relative) = within_root(self.root, path) else {
             return Ok(None);
         };
         let candidate = self.root.join(relative);
@@ -82,36 +82,68 @@ impl Files for Host<'_> {
     }
 }
 
-/// `path` as a relative path inside the root, with no `..` that leaves it;
-/// `None` for an absolute path or one that escapes the root.
-fn within_root(path: &Path) -> Option<PathBuf> {
+/// `path` as a relative path inside `root`, with no `..` that leaves it;
+/// `None` for a path outside the root, whether written relative or
+/// absolute. An absolute path inside the root (which `#include "/abs"` can
+/// name) is accepted under its in-root spelling or under a symlinked
+/// spelling of the root.
+fn within_root(root: &Path, path: &Path) -> Option<PathBuf> {
+    let normalized = normalize(path)?;
     if path.is_absolute() {
-        return None;
+        if let Some(root) = normalize(root)
+            && let Ok(relative) = normalized.strip_prefix(&root)
+        {
+            return (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf());
+        }
+        let real_root = uast_mozilla::resolve_existing_prefix(root);
+        let real = uast_mozilla::resolve_existing_prefix(&normalized);
+        let relative = real.strip_prefix(&real_root).ok()?;
+        return (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf());
     }
+    (!normalized.as_os_str().is_empty()).then_some(normalized)
+}
+
+/// `path` with `.` and `..` resolved lexically, `None` when a `..` climbs
+/// above an absolute root or a relative path starts above it.
+fn normalize(path: &Path) -> Option<PathBuf> {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {
             Component::CurDir => {}
             Component::Normal(part) => normalized.push(part),
             Component::ParentDir => {
-                if !normalized.pop() {
+                if !matches!(
+                    normalized.components().next_back(),
+                    Some(Component::Normal(_))
+                ) {
                     return None;
                 }
+                normalized.pop();
+            }
+            Component::RootDir if path.is_absolute() && normalized.as_os_str().is_empty() => {
+                normalized.push(component.as_os_str());
             }
             Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    (!normalized.as_os_str().is_empty()).then_some(normalized)
+    Some(normalized)
+}
+
+/// `path` relative to `root` when it is inside it, so a read in-tree file
+/// is reported the same however the include was written.
+pub(crate) fn root_relative(root: &Path, path: &Path) -> Option<String> {
+    within_root(root, path).map(|relative| relative.to_string_lossy().into_owned())
 }
 
 /// The files a set of translation units read, relative to the root.
 pub(crate) fn read_paths(
+    root: &Path,
     pp: &uast_preprocessor::Preprocessed,
     into: &mut std::collections::BTreeSet<String>,
 ) {
     for path in pp.paths() {
-        if path.is_relative() {
-            into.insert(path.to_string_lossy().into_owned());
+        if let Some(relative) = root_relative(root, path) {
+            into.insert(relative);
         }
     }
 }

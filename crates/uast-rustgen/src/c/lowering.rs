@@ -376,6 +376,9 @@ impl<'f, 'u> Lowering<'f, 'u> {
         is_static: bool,
     ) -> Result<()> {
         self.declare_signature(n, name, signature)?;
+        if is_static {
+            self.unit.static_functions.insert(name.into());
+        }
         if self.kind(n) == "function_definition" {
             if !self.unit.defined.insert(name.into()) {
                 return Err(self.error_at(
@@ -519,6 +522,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 return self.unsupported(name_node, "this function name");
             }
             let name = self.qualified(self.text(name_node));
+            let is_static = is_static || self.unit.static_functions.contains(&name);
             let parameters = self.parameter_types(self.required(function, "parameters")?)?;
             self.declare(n, &name, Signature { parameters, ret }, is_static)?;
         }
@@ -569,7 +573,6 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     fn function_signature(&mut self, n: NodeId) -> Result<(String, Signature, bool)> {
-        let is_static = self.storage(n)? || self.internal;
         let base = self.base_type(n)?;
         let declarator = self.required(n, "declarator")?;
         let function = self.function_declarator(declarator).ok_or_else(|| {
@@ -580,6 +583,8 @@ impl<'f, 'u> Lowering<'f, 'u> {
         })?;
         let ret = self.wrap_pointers(declarator, function, base)?;
         let name = self.function_name(function)?;
+        let is_static =
+            self.storage(n)? || self.internal || self.unit.static_functions.contains(&name);
         let parameters = self.parameter_types(self.required(function, "parameters")?)?;
         if name == "main" {
             if !parameters.is_empty() {
