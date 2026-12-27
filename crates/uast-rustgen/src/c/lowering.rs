@@ -147,7 +147,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
 
     // ---- top level ----
 
-    pub(crate) fn top_level(&self) -> Result<Vec<NodeId>> {
+    pub(crate) fn top_level(&self) -> Result<(Vec<NodeId>, Vec<String>)> {
         let root = self.file.tree.body().context("C syntax tree has no body")?;
         let unit = if self.kind(root) == "translation_unit" {
             root
@@ -158,13 +158,19 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 .context("C syntax tree has no translation unit")?
         };
         let mut items = vec![];
-        self.flatten_guards(unit, &mut items)?;
-        Ok(items)
+        let mut guards = vec![];
+        self.flatten_guards(unit, &mut items, &mut guards)?;
+        Ok((items, guards))
     }
 
-    /// Top-level items, looking through include guards. Any other
-    /// preprocessor conditional is an error.
-    fn flatten_guards(&self, n: NodeId, out: &mut Vec<NodeId>) -> Result<()> {
+    /// Top-level items, looking through include guards and recording the
+    /// guard macros. Any other preprocessor conditional is an error.
+    fn flatten_guards(
+        &self,
+        n: NodeId,
+        out: &mut Vec<NodeId>,
+        guards: &mut Vec<String>,
+    ) -> Result<()> {
         for item in self.children(n) {
             if self.kind(item) == "preproc_ifdef" {
                 let guard = self.required(item, "name")?;
@@ -190,6 +196,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         "a preprocessor conditional other than an include guard",
                     );
                 }
+                guards.push(self.text(guard).trim().to_string());
                 for &child in &body[1..] {
                     out.push(child);
                 }
@@ -201,8 +208,11 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     pub(crate) fn declarations(&mut self) -> Result<()> {
-        let items = self.top_level()?;
+        let (items, guards) = self.top_level()?;
         self.unit.file_paths.push(self.file.path.to_string());
+        if !guards.is_empty() {
+            self.unit.file_guards.insert(self.file_index, guards);
+        }
         self.declare_items(&items)?;
         self.unit.next_file += 1;
         Ok(())
@@ -263,10 +273,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         // Its signature still has to agree, and its linkage
                         // still has to count: an identical body can be
                         // private in one file and public in another.
-                        self.declare_signature(item, &name, signature)?;
-                        self.unit
-                            .definitions
-                            .push((self.file_index, name, is_static));
+                        self.declare_signature(item, &name, &signature)?;
+                        self.unit.definitions.push(Definition {
+                            file: self.file_index,
+                            name,
+                            signature,
+                            is_static,
+                        });
                         continue;
                     }
                     self.declare(item, &name, signature, is_static)?;
@@ -292,7 +305,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     pub(crate) fn definitions(&mut self) -> Result<()> {
-        let items = self.top_level()?;
+        let (items, _) = self.top_level()?;
         self.define_items(&items)?;
         self.unit.next_file += 1;
         Ok(())
@@ -397,13 +410,22 @@ impl<'f, 'u> Lowering<'f, 'u> {
         signature: Signature,
         is_static: bool,
     ) -> Result<()> {
-        self.declare_signature(n, name, signature)?;
+        self.declare_signature(n, name, &signature)?;
         if is_static {
-            self.unit
+            let functions = self
+                .unit
                 .static_functions
                 .entry(self.file_index)
-                .or_default()
-                .insert(name.into());
+                .or_default();
+            if !functions
+                .iter()
+                .any(|function| function.name.as_str() == name && function.signature == signature)
+            {
+                functions.push(StaticFunction {
+                    name: name.into(),
+                    signature: signature.clone(),
+                });
+            }
         }
         if self.kind(n) == "function_definition" {
             if !self.unit.defined.insert(name.into()) {
@@ -415,16 +437,19 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     ),
                 ));
             }
-            self.unit
-                .definitions
-                .push((self.file_index, name.to_string(), is_static));
+            self.unit.definitions.push(Definition {
+                file: self.file_index,
+                name: name.to_string(),
+                signature,
+                is_static,
+            });
         }
         Ok(())
     }
 
-    fn declare_signature(&mut self, n: NodeId, name: &str, signature: Signature) -> Result<()> {
+    fn declare_signature(&mut self, n: NodeId, name: &str, signature: &Signature) -> Result<()> {
         if let Some(existing) = self.unit.signatures.get(name) {
-            if *existing != signature {
+            if existing != signature {
                 return Err(self.error_at(
                     n,
                     &format!("`{name}` is declared again with a different type"),
@@ -432,7 +457,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             }
         } else {
             self.displace_constant(name);
-            self.unit.signatures.insert(name.into(), signature);
+            self.unit.signatures.insert(name.into(), signature.clone());
             self.unit
                 .declared_at
                 .insert(name.into(), (self.file_index, self.span(n)));
@@ -548,14 +573,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 return self.unsupported(name_node, "this function name");
             }
             let name = self.qualified(self.text(name_node));
+            let parameters = self.parameter_types(self.required(function, "parameters")?)?;
+            let signature = Signature { parameters, ret };
             let is_static = is_static
                 || self
                     .unit
-                    .static_functions
-                    .get(&self.file_index)
-                    .is_some_and(|names| names.contains(&name));
-            let parameters = self.parameter_types(self.required(function, "parameters")?)?;
-            self.declare(n, &name, Signature { parameters, ret }, is_static)?;
+                    .is_static_declaration(self.file_index, &name, &signature);
+            self.declare(n, &name, signature, is_static)?;
         }
         Ok(())
     }
@@ -614,23 +638,22 @@ impl<'f, 'u> Lowering<'f, 'u> {
         })?;
         let ret = self.wrap_pointers(declarator, function, base)?;
         let name = self.function_name(function)?;
-        let is_static = self.storage(n)?
-            || self.internal
+        let declared_static = self.storage(n)? || self.internal;
+        let parameters = self.parameter_types(self.required(function, "parameters")?)?;
+        let signature = Signature { parameters, ret };
+        let is_static = declared_static
             || self
                 .unit
-                .static_functions
-                .get(&self.file_index)
-                .is_some_and(|names| names.contains(&name));
-        let parameters = self.parameter_types(self.required(function, "parameters")?)?;
+                .is_static_declaration(self.file_index, &name, &signature);
         if name == "main" {
-            if !parameters.is_empty() {
+            if !signature.parameters.is_empty() {
                 return self.unsupported(n, "`main` with arguments");
             }
-            if ret != CType::INT {
+            if signature.ret != CType::INT {
                 return self.unsupported(n, "`main` that does not return int");
             }
         }
-        Ok((name, Signature { parameters, ret }, is_static))
+        Ok((name, signature, is_static))
     }
 
     fn parameter_list(&mut self, n: NodeId) -> Result<Vec<(Option<String>, CType, NodeId)>> {

@@ -203,6 +203,94 @@ fn a_namespaced_include_scopes_its_static_prototypes() {
     assert!(lib.contains("pub fn answer"), "{lib}");
 }
 
+/// A guarded header expands only on its first include in a translation unit.
+/// A second include inside a namespace is skipped, so its `static`
+/// prototype does not hide the namespaced function. The same holds in either
+/// include order.
+#[test]
+fn a_guarded_header_included_twice_applies_static_only_to_its_first_expansion() {
+    let header = "#ifndef IMPL_H\n#define IMPL_H\nstatic int answer();\n#endif\n";
+    let files = compile(
+        &[
+            ("impl.h", header),
+            (
+                "lib.cc",
+                "#include \"impl.h\"\nnamespace detail {\n#include \"impl.h\"\nint answer() { return 42; }\n}\n",
+            ),
+        ],
+        "guarded-include-global-first",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+
+    let files = compile(
+        &[
+            ("impl.h", header),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\nint answer() { return 42; }\n}\n#include \"impl.h\"\nint answer() { return 7; }\n",
+            ),
+        ],
+        "guarded-include-detail-first",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+    assert!(lib.contains("pub fn answer"), "{lib}");
+}
+
+/// A namespaced include's `static` declaration only hides the definition
+/// with the same signature; a same-named overload with other parameters
+/// keeps external linkage.
+#[test]
+fn a_namespaced_static_overload_does_not_hide_a_public_overload() {
+    let header = "static int answer(int);\n";
+    let files = compile(
+        &[
+            ("impl.h", header),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\nint answer() { return 42; }\n}\n",
+            ),
+        ],
+        "namespaced-include-overload",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn detail__answer"), "{lib}");
+
+    let files = compile(
+        &[
+            ("impl.h", header),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\nint answer(int value) { return value + 1; }\n}\n",
+            ),
+        ],
+        "namespaced-include-matching-signature",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+}
+
 #[test]
 fn names_outside_the_supported_subset_are_refused() {
     let undeclared = compile(

@@ -20,19 +20,23 @@ pub(crate) struct Unit {
     /// Functions declared `static` so far in each source file: a later
     /// declaration or definition in that file inherits their internal
     /// linkage (C11 6.2.2p4-p5), and one file's `static` does not reach
-    /// another.
-    pub(crate) static_functions: HashMap<usize, HashSet<String>>,
+    /// another. Each entry keeps the declaration's signature, so a
+    /// same-named overload is a distinct function.
+    pub(crate) static_functions: HashMap<usize, Vec<StaticFunction>>,
+    /// The guard macros each file wraps itself in, by file index. A header
+    /// guarded by a macro already defined in a translation unit is skipped
+    /// when included again.
+    pub(crate) file_guards: HashMap<usize, Vec<String>>,
     /// Each input file's path, by file index, so a quoted include can be
     /// matched to the file the input supplies separately.
     pub(crate) file_paths: Vec<String>,
     /// Quoted headers each file includes, by file index, with the namespace
-    /// each include sits in.
+    /// each include sits in and in source order.
     pub(crate) quoted_includes: HashMap<usize, Vec<QuotedInclude>>,
-    /// Function definitions seen, by file index, name and whether the
-    /// definition's own file makes them `static`. Whether an included
-    /// header declares the function `static` is decided once every file
-    /// has been declared.
-    pub(crate) definitions: Vec<(usize, String, bool)>,
+    /// Function definitions seen, with the file, name and signature the
+    /// linkage search matches them by. Whether an included header declares
+    /// the function `static` is decided once every file has been declared.
+    pub(crate) definitions: Vec<Definition>,
     /// What each pointer variable a function declares is declared to point
     /// at, by the function's C name and the variable's.
     pub(crate) local_targets: BTreeMap<String, BTreeMap<String, ValueType>>,
@@ -132,12 +136,59 @@ impl Unit {
         }
     }
 
+    /// Whether `file` already declares `name` with `signature` `static`.
+    pub(crate) fn is_static_declaration(
+        &self,
+        file: usize,
+        name: &str,
+        signature: &Signature,
+    ) -> bool {
+        self.static_functions.get(&file).is_some_and(|functions| {
+            functions
+                .iter()
+                .any(|function| function.name.as_str() == name && &function.signature == signature)
+        })
+    }
+
     /// Resolves the quoted headers each file writes to input files, marks
     /// a definition internal when a file it includes (directly or through
-    /// other headers) declares that function `static` (C11 6.2.2p5), and
-    /// exports the rest. A `static` in one file's own text does not reach
-    /// another file that does not include it.
+    /// other headers, as include guards let them expand) declares that
+    /// function `static` with the same signature (C11 6.2.2p5), and exports
+    /// the rest. A `static` in one file's own text does not reach another
+    /// file that does not include it.
     pub(crate) fn finish_declarations(&mut self) {
+        let includes = self.include_edges();
+        let definitions = std::mem::take(&mut self.definitions);
+        let mut reachable: HashMap<usize, Vec<(String, Signature)>> = HashMap::new();
+        let mut exported = vec![];
+        for definition in definitions {
+            if definition.is_static {
+                continue;
+            }
+            let statics = match reachable.entry(definition.file) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let mut search = StaticLinkage::new(
+                        definition.file,
+                        &includes,
+                        &self.file_guards,
+                        &self.static_functions,
+                    );
+                    entry.insert(search.resolve())
+                }
+            };
+            if !statics.iter().any(|(name, signature)| {
+                name == &definition.name && signature == &definition.signature
+            }) {
+                exported.push(definition.name);
+            }
+        }
+        self.exported.extend(exported);
+    }
+
+    /// Each file's quoted includes resolved to input files, in source order,
+    /// each with the namespace the include sits in.
+    fn include_edges(&self) -> HashMap<usize, Vec<(usize, Vec<String>)>> {
         // Each edge is the included file and the namespace the include sits
         // in, relative to the including file.
         let mut includes: HashMap<usize, Vec<(usize, Vec<String>)>> = HashMap::new();
@@ -165,77 +216,7 @@ impl Unit {
                 }
             }
         }
-        let definitions = std::mem::take(&mut self.definitions);
-        let mut exported = vec![];
-        for (file, name, is_static) in definitions {
-            if !is_static && !self.inherits_static(file, &includes, &name) {
-                exported.push(name);
-            }
-        }
-        self.exported.extend(exported);
-    }
-
-    /// Whether a file reachable from `file` through its quoted includes
-    /// declares `name` `static` in the namespace the include chain places
-    /// it in.
-    fn inherits_static(
-        &self,
-        file: usize,
-        includes: &HashMap<usize, Vec<(usize, Vec<String>)>>,
-        name: &str,
-    ) -> bool {
-        let mut path = vec![file];
-        let Some(edges) = includes.get(&file) else {
-            return false;
-        };
-        edges.iter().any(|(target, namespace)| {
-            self.inherits_static_through(*target, namespace, includes, name, &mut path)
-        })
-    }
-
-    /// As [`Self::inherits_static`], at `target` included in `namespace`
-    /// relative to the file whose definition is being checked.
-    fn inherits_static_through(
-        &self,
-        target: usize,
-        namespace: &[String],
-        includes: &HashMap<usize, Vec<(usize, Vec<String>)>>,
-        name: &str,
-        path: &mut Vec<usize>,
-    ) -> bool {
-        if path.contains(&target) {
-            return false;
-        }
-        if self
-            .static_functions
-            .get(&target)
-            .is_some_and(|names| names.iter().any(|n| qualify(namespace, n) == name))
-        {
-            return true;
-        }
-        path.push(target);
-        let mut found = false;
-        if let Some(edges) = includes.get(&target) {
-            for (next, inner) in edges {
-                let mut child = namespace.to_vec();
-                child.extend(inner.iter().cloned());
-                if self.inherits_static_through(*next, &child, includes, name, path) {
-                    found = true;
-                    break;
-                }
-            }
-        }
-        path.pop();
-        found
-    }
-}
-
-/// `name` under the C++ namespace `path`, as a kept name.
-fn qualify(path: &[String], name: &str) -> String {
-    if path.is_empty() {
-        name.to_string()
-    } else {
-        format!("{}__{name}", path.join("__"))
+        includes
     }
 }
 

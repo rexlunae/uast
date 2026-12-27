@@ -155,7 +155,7 @@ impl Lowering<'_, '_> {
     /// The initializer of the one declaration a constant's value was
     /// parsed in.
     fn kept_value(&self) -> Result<NodeId> {
-        let items = self.top_level()?;
+        let (items, _) = self.top_level()?;
         let declaration = items
             .iter()
             .copied()
