@@ -93,7 +93,7 @@ impl Codemodel {
                     CmakeTargetType::from_name(type_name).target_kind(),
                     HOST_TOOLCHAIN,
                 );
-                read_sources(target_object, &mut target, &source_dir, &root);
+                read_sources(target_object, &mut target, &root);
                 if let Some(groups) = target_object.get("compileGroups").and_then(Value::as_array) {
                     for group in groups {
                         read_compile_group(&mut target, group, &source_dir, &build_dir, &root)?;
@@ -189,12 +189,7 @@ fn target_source_dir(target: &serde_json::Map<String, Value>, root: &Path) -> Pa
         .unwrap_or_else(|| root.to_path_buf())
 }
 
-fn read_sources(
-    target_object: &serde_json::Map<String, Value>,
-    target: &mut Target,
-    source_dir: &Path,
-    root: &Path,
-) {
+fn read_sources(target_object: &serde_json::Map<String, Value>, target: &mut Target, root: &Path) {
     let Some(sources) = target_object.get("sources").and_then(Value::as_array) else {
         return;
     };
@@ -205,7 +200,7 @@ fn read_sources(
         let Some(path) = path else {
             continue;
         };
-        let location = graph_path(root, absolute_from(source_dir, Path::new(path)));
+        let location = graph_path(root, absolute_from(root, Path::new(path)));
         if is_header_source(&location) {
             push_unique(&mut target.public, location.clone());
         }

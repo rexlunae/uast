@@ -108,13 +108,18 @@ impl<'a> GraphBuilder<'a> {
     }
 
     fn should_emit(&self, name: &str) -> bool {
-        if name == "all"
-            || name.starts_with('.')
+        if name.starts_with('.')
             || UTILITY_TARGETS.contains(&name)
             || is_object(name)
             || is_source_or_header(name)
         {
             return false;
+        }
+        if name == "all" {
+            return self
+                .rules
+                .get(name)
+                .is_some_and(|rule| !rule.recipes.is_empty());
         }
         if self.file.phony.contains(name)
             && self
@@ -308,9 +313,39 @@ impl<'a> GraphBuilder<'a> {
             if UTILITY_TARGETS.contains(&key) || key.starts_with('.') {
                 return Ok(());
             }
+            let mut prerequisites = rule.prerequisites.clone();
+            let implicit = if rule.recipes.is_empty() {
+                self.match_pattern(key)
+            } else {
+                None
+            };
             visiting.push(key.to_string());
-            self.apply_rule_recipes(rule, key, &rule.prerequisites, "", target, visiting)?;
-            for prerequisite in &rule.prerequisites {
+            match implicit {
+                Some((pattern_rule, stem)) => {
+                    let substituted: Vec<String> = pattern_rule
+                        .prerequisites
+                        .iter()
+                        .map(|prerequisite| rule_target_with_stem(prerequisite, &stem))
+                        .collect();
+                    for prerequisite in &substituted {
+                        if !prerequisites.contains(prerequisite) {
+                            prerequisites.push(prerequisite.clone());
+                        }
+                    }
+                    self.apply_rule_recipes(
+                        &pattern_rule,
+                        key,
+                        &substituted,
+                        &stem,
+                        target,
+                        visiting,
+                    )?;
+                }
+                None => {
+                    self.apply_rule_recipes(rule, key, &rule.prerequisites, "", target, visiting)?;
+                }
+            }
+            for prerequisite in &prerequisites {
                 self.collect_input(prerequisite, target, visiting)?;
             }
             visiting.pop();
@@ -411,14 +446,39 @@ impl<'a> GraphBuilder<'a> {
     }
 
     fn match_pattern(&self, key: &str) -> Option<(MakeRule, String)> {
-        for rule in &self.patterns {
+        self.match_pattern_inner(key, &mut Vec::new())
+    }
+
+    fn match_pattern_inner(
+        &self,
+        key: &str,
+        visiting: &mut Vec<String>,
+    ) -> Option<(MakeRule, String)> {
+        if visiting.iter().any(|active| active == key) {
+            return None;
+        }
+        visiting.push(key.to_string());
+        let mut matched = None;
+        'rules: for rule in &self.patterns {
             for pattern in &rule.targets {
-                if let Some(stem) = match_pattern_word(pattern, key) {
-                    return Some((rule.clone(), stem));
+                let Some(stem) = match_pattern_word(pattern, key) else {
+                    continue;
+                };
+                let applicable = rule.prerequisites.iter().all(|prerequisite| {
+                    let substituted = rule_target_with_stem(prerequisite, &stem);
+                    self.root.join(&substituted).is_file()
+                        || self.rules.contains_key(&substituted)
+                        || self.emitted.contains(&substituted)
+                        || self.match_pattern_inner(&substituted, visiting).is_some()
+                });
+                if applicable {
+                    matched = Some((rule.clone(), stem));
+                    break 'rules;
                 }
             }
         }
-        None
+        visiting.pop();
+        matched
     }
 
     fn infer_object_source(&self, key: &str) -> Option<String> {

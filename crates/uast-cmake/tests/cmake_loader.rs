@@ -183,6 +183,112 @@ fn file_api_codemodel_and_compile_commands_are_merged() {
 }
 
 #[test]
+fn file_api_sources_resolve_from_the_project_root_in_a_subdirectory() {
+    let root = temp_dir("file-api-subdir");
+    let _ = std::fs::remove_dir_all(&root);
+    write(&root, "CMakeLists.txt", "project(demo C)\n");
+    write(&root, "build/CMakeCache.txt", "");
+    write(&root, "lib/core.c", "");
+    write(
+        &root,
+        "build/.cmake/api/v1/reply/codemodel-v2-abc.json",
+        r#"{
+  "kind": "codemodel",
+  "version": {"major": 1, "minor": 0},
+  "configurations": [{
+    "name": "Debug",
+    "targets": [
+      {"name": "core", "id": "core::@1", "jsonFile": "target-core-Debug-abc.json"}
+    ]
+  }]
+}"#,
+    );
+    write(
+        &root,
+        "build/.cmake/api/v1/reply/target-core-Debug-abc.json",
+        r#"{
+  "name": "core",
+  "id": "core::@1",
+  "type": "STATIC_LIBRARY",
+  "paths": {"source": "lib"},
+  "sources": [{"path": "lib/core.c"}],
+  "artifacts": [{"path": "libcore.a"}]
+}"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("File API project with a subdirectory target loads");
+    let core = &graph.targets["//lib:core"];
+    assert_eq!(core.sources, ["lib/core.c"]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn inactive_if_else_branch_is_skipped() {
+    let root = temp_dir("if-else");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+set(USE_FOO OFF)
+if(USE_FOO)
+  add_library(foo STATIC foo.c)
+else()
+  add_library(bar STATIC bar.c)
+endif()
+"#,
+    );
+    write(&root, "foo.c", "");
+    write(&root, "bar.c", "");
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("CMakeLists with if/else loads");
+    assert!(graph.targets.contains_key("//:bar"));
+    assert!(!graph.targets.contains_key("//:foo"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn namespaced_alias_keeps_its_targets_dependencies_and_includes() {
+    let root = temp_dir("namespaced-alias");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+add_library(core STATIC core.c)
+target_include_directories(core PUBLIC include)
+target_compile_definitions(core PUBLIC CORE=1)
+add_library(pkg::core ALIAS core)
+add_executable(app main.c)
+target_link_libraries(app PRIVATE pkg::core)
+"#,
+    );
+    write(&root, "core.c", "");
+    write(&root, "main.c", "");
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("namespaced alias loads");
+    let app = &graph.targets["//:app"];
+    assert_eq!(app.deps, ["//:core"]);
+    assert_eq!(app.include_dirs, ["include"]);
+    assert_eq!(app.defines, ["CORE=1"]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn a_compiler_inside_the_tree_is_refused() {
     let root = temp_dir("evil-compiler");
     let _ = std::fs::remove_dir_all(&root);

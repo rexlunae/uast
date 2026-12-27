@@ -11,6 +11,7 @@
 //! present. Nothing is run: no `cmake`, no compiler and no generator.
 
 mod cmake_command;
+mod cmake_conditional;
 mod cmake_extractor;
 mod cmake_library_kind;
 mod cmake_loader;

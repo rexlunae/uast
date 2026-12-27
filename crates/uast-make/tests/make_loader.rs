@@ -134,6 +134,140 @@ fn opaque_shell_recipes_are_refused_with_a_diagnosis() {
 }
 
 #[test]
+fn opaque_recipe_uses_a_usable_compile_commands_database() {
+    let root = temp_dir("opaque-with-compile-commands");
+    let _ = std::fs::remove_dir_all(&root);
+    write(&root, "Makefile", "all:\n\t./generate.sh > generated.c\n");
+    write(&root, "main.c", "int main(void) { return 0; }\n");
+    write(
+        &root,
+        "compile_commands.json",
+        &format!(
+            r#"[{{"directory": "{root}", "file": "main.c",
+                 "arguments": ["/usr/bin/cc", "-DFOO=1", "-Wall", "-c", "main.c", "-o", "main.o"],
+                 "output": "main.o"}}]"#,
+            root = root.display()
+        ),
+    );
+
+    let loader = MakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("a usable compile_commands.json replaces an opaque recipe");
+    let target = &graph.targets["//:compile_commands"];
+    assert_eq!(target.sources, ["main.c"]);
+    assert_eq!(target.defines, ["FOO=1"]);
+    assert_eq!(target.cflags, ["-Wall"]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn all_with_a_compiler_recipe_is_emitted() {
+    let root = temp_dir("all-compiler-recipe");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "Makefile",
+        "all: main.o\n\
+\t$(CC) -o all main.o\n\
+main.o: main.c\n\
+\t$(CC) -c main.c -o main.o\n",
+    );
+    write(&root, "main.c", "int main(void) { return 0; }\n");
+
+    let loader = MakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("all with a compiler recipe loads");
+    let all = &graph.targets["//:all"];
+    assert_eq!(all.sources, ["main.c"]);
+    assert_eq!(all.outputs, ["all"]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn explicit_header_rule_merges_a_matching_implicit_rule() {
+    let root = temp_dir("header-rule-implicit");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "Makefile",
+        "app: main.o\n\
+\t$(CC) -o app main.o\n\
+main.o: defs.h\n\
+%.o: %.c\n\
+\t$(CC) -c $< -o $@\n",
+    );
+    write(&root, "main.c", "int main(void) { return 0; }\n");
+    write(&root, "defs.h", "#define DEFS 1\n");
+
+    let loader = MakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("header-only rule merges the implicit compile rule");
+    let app = &graph.targets["//:app"];
+    assert!(
+        app.sources.iter().any(|source| source == "main.c"),
+        "{:?}",
+        app.sources
+    );
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn pattern_rule_is_chosen_by_prerequisite_existence() {
+    let root = temp_dir("pattern-existence");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "Makefile",
+        "app: main.o\n\
+\t$(CXX) -o app main.o\n\
+%.o: %.c\n\
+\t$(CC) -c $< -o $@\n\
+%.o: %.cpp\n\
+\t$(CXX) -c $< -o $@\n",
+    );
+    write(&root, "main.cpp", "int main() { return 0; }\n");
+
+    let loader = MakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("applicable pattern rule loads");
+    let app = &graph.targets["//:app"];
+    assert_eq!(app.sources, ["main.cpp"]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn static_pattern_rule_parses_target_pattern_and_prerequisites() {
+    let root = temp_dir("static-pattern");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "Makefile",
+        "app: main.o\n\
+\t$(CC) -o app main.o\n\
+main.o: %.o: %.c\n\
+\t$(CC) -c $< -o $@\n",
+    );
+    write(&root, "main.c", "int main(void) { return 0; }\n");
+
+    let loader = MakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("static pattern rule loads");
+    let app = &graph.targets["//:app"];
+    assert_eq!(app.sources, ["main.c"]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn compile_commands_enriches_a_make_target_and_refuses_in_tree_compilers() {
     let root = temp_dir("compile-commands");
     let _ = std::fs::remove_dir_all(&root);

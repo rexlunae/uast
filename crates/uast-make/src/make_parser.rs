@@ -15,7 +15,7 @@ pub(crate) struct MakeParser {
     default_goal: Option<String>,
     visited: HashSet<PathBuf>,
     conditionals: Vec<(bool, bool)>,
-    current_rule: Option<usize>,
+    current_rules: Vec<usize>,
 }
 
 /// Reads the Makefile at `path` under tree `root`.
@@ -29,7 +29,7 @@ pub(crate) fn parse_makefile(path: &Path, root: &Path) -> Result<MakeFile, Build
         default_goal: None,
         visited: HashSet::new(),
         conditionals: Vec::new(),
-        current_rule: None,
+        current_rules: Vec::new(),
     };
     parser.parse_file(path)?;
     Ok(MakeFile {
@@ -75,15 +75,18 @@ impl MakeParser {
                 if !self.active() {
                     continue;
                 }
-                let Some(index) = self.current_rule else {
+                if self.current_rules.is_empty() {
                     if recipe.trim().is_empty() {
                         continue;
                     }
                     return Err(BuildError::new(format!(
                         "{source_file}: recipe line without a target: {recipe}"
                     )));
-                };
-                self.rules[index].recipes.push(recipe.to_string());
+                }
+                let indices = self.current_rules.clone();
+                for index in indices {
+                    self.rules[index].recipes.push(recipe.to_string());
+                }
                 continue;
             }
             let statement = strip_comment(&line);
@@ -193,31 +196,64 @@ impl MakeParser {
             None => (prerequisite_part, None),
         };
         let prerequisite_text = prerequisite_text.split('|').next().unwrap_or("");
+        let (target_pattern, prerequisite_text) = match split_rule(prerequisite_text) {
+            Some((pattern, rest)) if pattern.contains('%') => {
+                let expanded_pattern = expand(pattern.trim(), &self.variables, &self.root)?;
+                (Some(expanded_pattern), rest)
+            }
+            _ => (None, prerequisite_text),
+        };
         let expanded = expand(prerequisite_text, &self.variables, &self.root)?;
-        let prerequisites: Vec<String> = expanded.split_whitespace().map(str::to_string).collect();
+        let prerequisite_words: Vec<String> =
+            expanded.split_whitespace().map(str::to_string).collect();
         if targets.len() == 1 && targets[0] == ".PHONY" {
-            for target in &prerequisites {
+            for target in &prerequisite_words {
                 self.phony.insert(target.clone());
             }
-            self.current_rule = None;
+            self.current_rules.clear();
             return Ok(());
         }
         if targets[0].starts_with('.') {
-            self.current_rule = None;
+            self.current_rules.clear();
             return Ok(());
-        }
-        let is_pattern = targets.iter().any(|target| target.contains('%'))
-            || prerequisites
-                .iter()
-                .any(|prerequisite| prerequisite.contains('%'));
-        if !is_pattern && self.default_goal.is_none() {
-            self.default_goal = Some(targets[0].clone());
         }
         let mut recipes = Vec::new();
         if let Some(recipe) = inline_recipe
             && !recipe.is_empty()
         {
             recipes.push(recipe);
+        }
+        if let Some(pattern) = target_pattern {
+            self.current_rules.clear();
+            for target in &targets {
+                let Some(stem) = pattern_stem(&pattern, target) else {
+                    continue;
+                };
+                let prerequisites: Vec<String> = prerequisite_words
+                    .iter()
+                    .map(|prerequisite| replace_stem(prerequisite, &stem))
+                    .collect();
+                if self.default_goal.is_none() {
+                    self.default_goal = Some(target.clone());
+                }
+                self.rules.push(MakeRule {
+                    targets: vec![target.clone()],
+                    prerequisites,
+                    recipes: recipes.clone(),
+                    is_pattern: false,
+                    source_file: source_file.to_string(),
+                });
+                self.current_rules.push(self.rules.len() - 1);
+            }
+            return Ok(());
+        }
+        let prerequisites = prerequisite_words;
+        let is_pattern = targets.iter().any(|target| target.contains('%'))
+            || prerequisites
+                .iter()
+                .any(|prerequisite| prerequisite.contains('%'));
+        if !is_pattern && self.default_goal.is_none() {
+            self.default_goal = Some(targets[0].clone());
         }
         self.rules.push(MakeRule {
             targets,
@@ -226,7 +262,8 @@ impl MakeParser {
             is_pattern,
             source_file: source_file.to_string(),
         });
-        self.current_rule = Some(self.rules.len() - 1);
+        self.current_rules.clear();
+        self.current_rules.push(self.rules.len() - 1);
         Ok(())
     }
 
@@ -260,9 +297,9 @@ impl MakeParser {
                 }
                 continue;
             }
-            let saved_rule = self.current_rule;
+            let saved_rules = self.current_rules.clone();
             self.parse_file(&candidate)?;
-            self.current_rule = saved_rule;
+            self.current_rules = saved_rules;
         }
         Ok(())
     }
@@ -437,6 +474,22 @@ fn split_rule(line: &str) -> Option<(&str, &str)> {
         }
     }
     None
+}
+
+fn pattern_stem(pattern: &str, word: &str) -> Option<String> {
+    let at = pattern.find('%')?;
+    let prefix = &pattern[..at];
+    let suffix = &pattern[at + 1..];
+    let rest = word.strip_prefix(prefix)?;
+    let stem = rest.strip_suffix(suffix)?;
+    Some(stem.to_string())
+}
+
+fn replace_stem(pattern: &str, stem: &str) -> String {
+    match pattern.find('%') {
+        Some(at) => format!("{}{}{}", &pattern[..at], stem, &pattern[at + 1..]),
+        None => pattern.to_string(),
+    }
 }
 
 fn split_condition(rest: &str) -> Result<(String, String), BuildError> {

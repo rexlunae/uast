@@ -49,20 +49,22 @@ impl BuildLoader for MakeLoader {
         sink.phase_start(ProgressPhase::Build, "read the Make build");
         let root = lexical_absolute(root);
         let build_dir = resolve_build_dir(&root, selection);
+        let has_compile_commands = [
+            build_dir.join("compile_commands.json"),
+            root.join("compile_commands.json"),
+        ]
+        .into_iter()
+        .any(|path| path.is_file());
         let mut graph = if let Some(makefile) = find_makefile(&root) {
-            let file = parse_makefile(&makefile, &root)?;
-            GraphBuilder::build(&file, &root, &build_dir)?
-        } else {
-            BuildGraph {
-                system: BuildSystem::Make,
-                build_dir: graph_path(&root, &build_dir),
-                targets: BTreeMap::new(),
-                default_targets: Vec::new(),
-                toolchains: BTreeMap::new(),
-                platforms: PlatformNames::default(),
-                configured: None,
-                unknown: Vec::new(),
+            match parse_makefile(&makefile, &root)
+                .and_then(|file| GraphBuilder::build(&file, &root, &build_dir))
+            {
+                Ok(graph) => graph,
+                Err(_) if has_compile_commands => empty_graph(&root, &build_dir),
+                Err(error) => return Err(error),
             }
+        } else {
+            empty_graph(&root, &build_dir)
         };
         make_compile_commands::enrich(&root, &build_dir, &mut graph, sink)?;
         if graph.targets.is_empty() {
@@ -75,6 +77,19 @@ impl BuildLoader for MakeLoader {
             graph.default_targets = graph.targets.keys().cloned().collect();
         }
         Ok(graph)
+    }
+}
+
+fn empty_graph(root: &Path, build_dir: &Path) -> BuildGraph {
+    BuildGraph {
+        system: BuildSystem::Make,
+        build_dir: graph_path(root, build_dir),
+        targets: BTreeMap::new(),
+        default_targets: Vec::new(),
+        toolchains: BTreeMap::new(),
+        platforms: PlatformNames::default(),
+        configured: None,
+        unknown: Vec::new(),
     }
 }
 
