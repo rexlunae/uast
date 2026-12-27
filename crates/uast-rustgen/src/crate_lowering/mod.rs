@@ -401,14 +401,12 @@ fn integer(value: &str, suffix: &str) -> S {
 
 /// A string literal whose value is `text`.
 pub(crate) fn string_literal(text: &str) -> S {
-    S::node(
-        "string_literal",
-        vec![
-            tok("\""),
-            S::leaf("string_content", text.escape_default().to_string()),
-            tok("\""),
-        ],
-    )
+    let mut children = vec![tok("\"")];
+    if !text.is_empty() {
+        children.push(S::leaf("string_content", text.escape_default().to_string()));
+    }
+    children.push(tok("\""));
+    S::node("string_literal", children)
 }
 
 pub(crate) fn statement(e: S) -> S {

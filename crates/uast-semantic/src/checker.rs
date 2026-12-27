@@ -1017,6 +1017,21 @@ impl<'a> Checker<'a> {
         }
         Some((ty, shared))
     }
+    /// The element and capacity of a channel type, looking through a
+    /// reference to an access whose target is the channel.
+    fn channel_parts(&self, ty: ValueType) -> Option<(ValueType, Option<u64>)> {
+        match ty {
+            ValueType::Aggregate(id) | ValueType::Reference(id) => {
+                match self.program.definition(id)? {
+                    TypeDefinition::Channel { element, capacity } => Some((*element, *capacity)),
+                    TypeDefinition::Access { target, .. } => self.channel_parts(*target),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// The target of `ty`, a reference to an access, how it is held and
     /// whether it may reach nothing.
     fn access(&mut self, ty: ValueType, span: Span) -> Option<(ValueType, Hold, bool)> {
@@ -1859,15 +1874,9 @@ impl<'a> Checker<'a> {
                 }
                 Statement::Select { arms, default_body } => {
                     for arm in arms {
-                        let elem = self.expression(&arm.channel).and_then(|ty| match ty {
-                            ValueType::Aggregate(id) | ValueType::Reference(id) => {
-                                match self.program.definition(id) {
-                                    Some(TypeDefinition::Channel { element, .. }) => Some(*element),
-                                    _ => None,
-                                }
-                            }
-                            _ => None,
-                        });
+                        let elem = self
+                            .expression(&arm.channel)
+                            .and_then(|ty| self.channel_parts(ty).map(|(element, _)| element));
                         if elem.is_none() {
                             self.error(arm.channel.span, "select arm requires a channel");
                         }
@@ -3546,13 +3555,9 @@ impl<'a> Checker<'a> {
                 Some(*value_type)
             }
             ExpressionKind::Send { channel, value } => {
-                let elem = self.expression(channel).and_then(|ty| match ty {
-                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
-                        Some(TypeDefinition::Channel { element, .. }) => Some(*element),
-                        _ => None,
-                    },
-                    _ => None,
-                });
+                let elem = self
+                    .expression(channel)
+                    .and_then(|ty| self.channel_parts(ty).map(|(element, _)| element));
                 match elem {
                     Some(el) => self.expect(value, el),
                     None => {
@@ -3567,13 +3572,9 @@ impl<'a> Checker<'a> {
                 result_type,
             } => {
                 self.check_type(*result_type, expression.span);
-                let elem = self.expression(channel).and_then(|ty| match ty {
-                    T::Aggregate(id) | T::Reference(id) => match self.program.definition(id) {
-                        Some(TypeDefinition::Channel { element, .. }) => Some(*element),
-                        _ => None,
-                    },
-                    _ => None,
-                });
+                let elem = self
+                    .expression(channel)
+                    .and_then(|ty| self.channel_parts(ty).map(|(element, _)| element));
                 if let Some(el) = elem {
                     let ok = *result_type == el
                         || matches!(

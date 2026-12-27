@@ -627,11 +627,11 @@ impl<'a> Lowerer<'a> {
                     _ => bail!("{hty:?} is not a ThreadHandle"),
                 }
             }
+            K::Slice { value, .. } => self.type_of(value)?,
             K::Map { .. }
             | K::Tuple { .. }
             | K::Function { .. }
             | K::Invoke { .. }
-            | K::Slice { .. }
             | K::Import { .. }
             | K::Namespace { .. }
             | K::Class { .. }
@@ -1098,8 +1098,9 @@ impl<'a> Lowerer<'a> {
                     vec![encoded],
                 )))
             }
-            Statement::Print { .. } | Statement::Assert { .. } => {
-                bail!("print and assert statements are not part of this lowering")
+            Statement::Print { values } => self.print_statement(values)?,
+            Statement::Assert { .. } => {
+                bail!("assert statements are not part of this lowering")
             }
             Statement::Goto { .. } | Statement::Label { .. } => {
                 bail!("goto has no Rust form in this lowering")
@@ -1410,17 +1411,17 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 Literal::Char(c) => S::leaf("char_literal", format!("{c:?}")),
-                Literal::String(s) => call(
-                    scoped(&["String", "from"]),
-                    vec![S::node(
-                        "string_literal",
-                        vec![
-                            tok("\""),
-                            S::leaf("string_content", s.escape_default().to_string()),
-                            tok("\""),
-                        ],
-                    )],
-                ),
+                Literal::String(s) => {
+                    let mut children = vec![tok("\"")];
+                    if !s.is_empty() {
+                        children.push(S::leaf("string_content", s.escape_default().to_string()));
+                    }
+                    children.push(tok("\""));
+                    call(
+                        scoped(&["String", "from"]),
+                        vec![S::node("string_literal", children)],
+                    )
+                }
                 other => bail!("literal {other:?} has no Rust form in this lowering"),
             },
             // The system's constant, as the type the program reads it as.
@@ -1485,11 +1486,13 @@ impl<'a> Lowerer<'a> {
             | K::Move { .. }
             | K::Borrow { .. }
             | K::Address(_) => self.compound(e)?,
+            K::Slice {
+                value, start, stop, ..
+            } => self.lower_slice(value, start.as_deref(), stop.as_deref())?,
             K::Map { .. }
             | K::Tuple { .. }
             | K::Function { .. }
             | K::Invoke { .. }
-            | K::Slice { .. }
             | K::Import { .. }
             | K::Namespace { .. }
             | K::Class { .. }
@@ -1505,6 +1508,10 @@ impl<'a> Lowerer<'a> {
                 arguments: args,
                 return_type,
             } => self.call_address(address, args, *return_type)?,
+            K::Call {
+                function,
+                arguments: args,
+            } if is_go_intrinsic(function) => self.go_intrinsic(function, args)?,
             K::Call {
                 function,
                 arguments: args,
@@ -1607,6 +1614,9 @@ impl<'a> Lowerer<'a> {
                 let rt = self.type_of(right)?;
                 let l = self.expression(left)?;
                 let r = self.expression(right)?;
+                if *op == BinaryOp::Add && lt == ValueType::String && rt == ValueType::String {
+                    return Ok(binary_node(l, "+", method(r, "as_str", vec![])));
+                }
                 let fixed = matches!(lt, ValueType::Fixed { .. });
                 let result = match op {
                     BinaryOp::Add | BinaryOp::Subtract
@@ -2269,8 +2279,14 @@ impl<'a> Lowerer<'a> {
             K::Share { value, value_type } => {
                 let v = self.expression(value)?;
                 match self.access(*value_type)? {
-                    Some((_, uast_semantic::Hold::Shared { atomic: true }, _)) => {
-                        call(scoped(&["std", "sync", "Arc", "new"]), vec![v])
+                    Some((target, uast_semantic::Hold::Shared { atomic: true }, _)) => {
+                        let inner = if matches!(target, ValueType::Aggregate(run) if matches!(self.definition(run)?, TypeDefinition::Channel { .. }))
+                        {
+                            call(scoped(&["std", "sync", "Mutex", "new"]), vec![v])
+                        } else {
+                            v
+                        };
+                        call(scoped(&["std", "sync", "Arc", "new"]), vec![inner])
                     }
                     Some((_, uast_semantic::Hold::Shared { atomic: false }, _)) => {
                         call(scoped(&["std", "rc", "Rc", "new"]), vec![v])
@@ -2716,15 +2732,42 @@ impl<'a> Lowerer<'a> {
         Ok(unsafe_block(result))
     }
 
+    /// The element and capacity of a channel type, looking through a
+    /// shared reference to a channel.
+    fn channel_parts(&self, ty: ValueType) -> Result<Option<(ValueType, Option<u64>)>> {
+        match ty {
+            ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
+                TypeDefinition::Channel { element, capacity } => Ok(Some((*element, *capacity))),
+                TypeDefinition::Access { target, .. } => self.channel_parts(*target),
+                _ => Ok(None),
+            },
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether a channel expression is a shared reference to a channel.
+    fn shared_channel(&self, channel: &Expression) -> Result<bool> {
+        let ty = self.type_of(channel)?;
+        let ValueType::Reference(id) = ty else {
+            return Ok(false);
+        };
+        let TypeDefinition::Access {
+            target,
+            hold: uast_semantic::Hold::Shared { .. },
+            ..
+        } = self.definition(id)?
+        else {
+            return Ok(false);
+        };
+        Ok(self.channel_parts(*target)?.is_some())
+    }
+
     /// The capacity `Option` of a channel value's type.
     fn channel_capacity(&self, channel: &Expression) -> Result<Option<u64>> {
         let ty = self.type_of(channel)?;
-        match ty {
-            ValueType::Aggregate(id) | ValueType::Reference(id) => match self.definition(id)? {
-                TypeDefinition::Channel { capacity, .. } => Ok(*capacity),
-                _ => bail!("{ty:?} is not a Channel"),
-            },
-            _ => bail!("{ty:?} is not a Channel"),
+        match self.channel_parts(ty)? {
+            Some((_, capacity)) => Ok(capacity),
+            None => bail!("{ty:?} is not a Channel"),
         }
     }
 
@@ -2814,7 +2857,10 @@ impl<'a> Lowerer<'a> {
     /// occupancy after a successful send.
     fn lower_send(&self, channel: &Expression, value: &Expression) -> Result<S> {
         let capacity = self.channel_capacity(channel)?;
-        let channel_expr = self.expression(channel)?;
+        let mut channel_expr = self.expression(channel)?;
+        if self.shared_channel(channel)? {
+            channel_expr = method(method(channel_expr, "lock", vec![]), "unwrap", vec![]);
+        }
         let value_expr = self.expression(value)?;
         if capacity.is_none() {
             return Ok(method(
@@ -2850,12 +2896,15 @@ impl<'a> Lowerer<'a> {
     /// `channel.1.recv().unwrap()` or `.ok()` for an optional result.
     fn lower_receive(&self, channel: &Expression, result_type: ValueType) -> Result<S> {
         let capacity = self.channel_capacity(channel)?;
-        let channel_expr = self.expression(channel)?;
         let optional = matches!(
             result_type,
             ValueType::Aggregate(id) | ValueType::Reference(id)
                 if matches!(self.definition(id)?, TypeDefinition::Optional { .. })
         );
+        if self.shared_channel(channel)? {
+            return self.lower_shared_receive(channel, result_type, optional);
+        }
+        let channel_expr = self.expression(channel)?;
         if capacity.is_none() {
             let receive = method(tuple_field(channel_expr, 1), "recv", vec![]);
             return Ok(if optional {
@@ -3888,21 +3937,21 @@ impl<'a> Lowerer<'a> {
         let mut checks = vec![];
         for (index, arm) in arms.iter().enumerate() {
             let cty = self.type_of(&arm.channel)?;
-            let (element, capacity) = match cty {
-                ValueType::Aggregate(tid) | ValueType::Reference(tid) => {
-                    match self.definition(tid)? {
-                        TypeDefinition::Channel { element, capacity } => (*element, *capacity),
-                        _ => bail!("{cty:?} is not a Channel"),
-                    }
-                }
-                _ => bail!("{cty:?} is not a Channel"),
+            let (element, capacity) = match self.channel_parts(cty)? {
+                Some(parts) => parts,
+                None => bail!("{cty:?} is not a Channel"),
             };
             let channel_name = format!("__uast_select_channel_{id}_{index}");
-            let channel_decl = let_decl_typed(
-                &channel_name,
-                None,
-                shared_ref(self.expression(&arm.channel)?),
-            );
+            let channel_value = self.expression(&arm.channel)?;
+            let channel_decl = if self.shared_channel(&arm.channel)? {
+                let_decl_typed(
+                    &channel_name,
+                    None,
+                    method(method(channel_value, "lock", vec![]), "unwrap", vec![]),
+                )
+            } else {
+                let_decl_typed(&channel_name, None, shared_ref(channel_value))
+            };
             let channel = ident(&channel_name);
             let recv_name = format!("__uast_select_recv_{id}_{index}");
             self.push_scope();
@@ -5845,6 +5894,496 @@ pub(crate) fn calls_any(body: &[Statement], names: &HashSet<String>) -> bool {
         }
     });
     found
+}
+
+impl Lowerer<'_> {
+    /// Lowers a print statement to `println!`. Each value is bound to a
+    /// local first so the macro's token tree holds only names.
+    fn print_statement(&mut self, values: &[Expression]) -> Result<S> {
+        let mut prelude = Vec::new();
+        let mut args = Vec::new();
+        for (index, value) in values.iter().enumerate() {
+            let ty = self.type_of(value)?;
+            if !matches!(
+                ty,
+                ValueType::String
+                    | ValueType::Fixed { .. }
+                    | ValueType::Boolean
+                    | ValueType::Float
+                    | ValueType::Float32
+                    | ValueType::Char
+            ) {
+                bail!("printing a {ty:?} value is not supported by this lowering");
+            }
+            let lowered = self.expression(value)?;
+            let id = self.try_counter.get();
+            self.try_counter.set(id + 1);
+            let name = self
+                .names
+                .fresh_local(&format!("__uast_print_{id}_{index}"));
+            prelude.push(let_decl_typed(&name, None, lowered));
+            args.push(ident(&name));
+        }
+        let mut flat = vec![];
+        if !args.is_empty() {
+            let format = std::iter::repeat_n("{}", args.len())
+                .collect::<Vec<_>>()
+                .join(" ");
+            flat.push(super::string_literal(&format));
+            for arg in args {
+                flat.push(tok(","));
+                super::aggregates::flatten_token_tree(&arg, &mut flat);
+            }
+        }
+        let mut at = 0;
+        let inner = super::aggregates::group_token_trees(&flat, &mut at, None);
+        let mut children = vec![tok("(")];
+        children.extend(inner);
+        children.push(tok(")"));
+        let print = statement(S::node(
+            "macro_invocation",
+            vec![
+                S::leaf("identifier", "println").at("macro"),
+                tok("!"),
+                S::node("token_tree", children),
+            ],
+        ));
+        if prelude.is_empty() {
+            Ok(print)
+        } else {
+            prelude.push(print);
+            Ok(statement(block(prelude)))
+        }
+    }
+
+    /// Lowers a slice expression over a list or string.
+    fn lower_slice(
+        &self,
+        value: &Expression,
+        start: Option<&Expression>,
+        stop: Option<&Expression>,
+    ) -> Result<S> {
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let base_name = self.names.fresh_local(&format!("__uast_slice_{id}"));
+        let base = let_decl_typed(&base_name, None, self.expression(value)?);
+        let range = |start: Option<&Expression>, stop: Option<&Expression>| -> Result<S> {
+            let mut children = Vec::new();
+            if let Some(start) = start {
+                children.push(cast(
+                    self.expression(start)?,
+                    S::leaf("primitive_type", "usize"),
+                ));
+            }
+            children.push(tok(".."));
+            if let Some(stop) = stop {
+                children.push(cast(
+                    self.expression(stop)?,
+                    S::leaf("primitive_type", "usize"),
+                ));
+            }
+            Ok(S::node("range_expression", children))
+        };
+        let ty = self.type_of(value)?;
+        let final_expr = if ty == ValueType::String {
+            let indexed = S::node(
+                "index_expression",
+                vec![ident(&base_name), tok("["), range(start, stop)?, tok("]")],
+            );
+            method(indexed, "to_string", vec![])
+        } else if self.list_element(ty)?.is_some() {
+            let borrowed = let_decl_typed(
+                &self.names.fresh_local(&format!("__uast_slice_borrow_{id}")),
+                None,
+                method(ident(&base_name), "borrow", vec![]),
+            );
+            let borrow_name = format!("__uast_slice_borrow_{id}");
+            let indexed = S::node(
+                "index_expression",
+                vec![ident(&borrow_name), tok("["), range(start, stop)?, tok("]")],
+            );
+            let copied = method(indexed, "to_vec", vec![]);
+            let wrapped = call(
+                scoped(&["std", "rc", "Rc", "new"]),
+                vec![call(
+                    scoped(&["std", "cell", "RefCell", "new"]),
+                    vec![copied],
+                )],
+            );
+            return Ok(block(vec![base, borrowed, wrapped]));
+        } else {
+            bail!("{ty:?} cannot be sliced in this lowering");
+        };
+        Ok(block(vec![base, final_expr]))
+    }
+}
+
+fn rust_closure(params: &[&str], body: S) -> S {
+    let mut children = vec![tok("|")];
+    for (index, param) in params.iter().enumerate() {
+        if index > 0 {
+            children.push(tok(","));
+        }
+        children.push(ident(param));
+    }
+    children.push(tok("|"));
+    S::node(
+        "closure_expression",
+        vec![
+            S::node("closure_parameters", children).at("parameters"),
+            body.at("body"),
+        ],
+    )
+}
+
+fn vec_type_of(element: S) -> S {
+    S::node(
+        "generic_type",
+        vec![
+            S::leaf("type_identifier", "Vec").at("type"),
+            S::node("type_arguments", vec![tok("<"), element, tok(">")]).at("type_arguments"),
+        ],
+    )
+}
+
+impl Lowerer<'_> {
+    fn shared_vec(&self, value: S) -> S {
+        call(
+            scoped(&["std", "rc", "Rc", "new"]),
+            vec![call(
+                scoped(&["std", "cell", "RefCell", "new"]),
+                vec![value],
+            )],
+        )
+    }
+
+    /// Lowers a call to one of the Go standard-library runtime intrinsics.
+    fn go_intrinsic(&self, function: &str, args: &[Expression]) -> Result<S> {
+        let arg = |index: usize| -> Result<S> {
+            let expression = args
+                .get(index)
+                .with_context(|| format!("intrinsic {function} is missing argument {index}"))?;
+            self.expression(expression)
+        };
+        Ok(match function {
+            "__uast_go_to_string_i64" | "__uast_go_to_string_f64" | "__uast_go_to_string_bool" => {
+                method(arg(0)?, "to_string", vec![])
+            }
+            "__uast_go_bytes_from_string" => {
+                let bytes = method(method(arg(0)?, "as_bytes", vec![]), "to_vec", vec![]);
+                self.shared_vec(bytes)
+            }
+            "__uast_go_string_from_bytes" => {
+                let slice = method(method(arg(0)?, "borrow", vec![]), "as_slice", vec![]);
+                method(
+                    call(scoped(&["String", "from_utf8_lossy"]), vec![slice]),
+                    "to_string",
+                    vec![],
+                )
+            }
+            "__uast_go_string_to_upper" => method(arg(0)?, "to_uppercase", vec![]),
+            "__uast_go_string_to_lower" => method(arg(0)?, "to_lowercase", vec![]),
+            "__uast_go_string_contains" => {
+                method(arg(0)?, "contains", vec![method(arg(1)?, "as_str", vec![])])
+            }
+            "__uast_go_string_has_prefix" => method(
+                arg(0)?,
+                "starts_with",
+                vec![method(arg(1)?, "as_str", vec![])],
+            ),
+            "__uast_go_string_has_suffix" => method(
+                arg(0)?,
+                "ends_with",
+                vec![method(arg(1)?, "as_str", vec![])],
+            ),
+            "__uast_go_string_trim_space" => {
+                method(method(arg(0)?, "trim", vec![]), "to_string", vec![])
+            }
+            "__uast_go_string_index" => {
+                let found = method(arg(0)?, "find", vec![method(arg(1)?, "as_str", vec![])]);
+                let minus_one = S::node(
+                    "unary_expression",
+                    vec![tok("-"), S::leaf("integer_literal", "1i64")],
+                );
+                let as_i64 =
+                    rust_closure(&["i"], cast(ident("i"), S::leaf("primitive_type", "i64")));
+                method(found, "map_or", vec![minus_one, as_i64])
+            }
+            "__uast_go_string_repeat" => method(
+                arg(0)?,
+                "repeat",
+                vec![cast(arg(1)?, S::leaf("primitive_type", "usize"))],
+            ),
+            "__uast_go_string_replace_all" => method(
+                arg(0)?,
+                "replace",
+                vec![
+                    method(arg(1)?, "as_str", vec![]),
+                    method(arg(2)?, "as_str", vec![]),
+                ],
+            ),
+            "__uast_go_string_join" => {
+                let borrowed = method(arg(0)?, "borrow", vec![]);
+                method(borrowed, "join", vec![method(arg(1)?, "as_str", vec![])])
+            }
+            "__uast_go_string_split" => {
+                let split = method(arg(0)?, "split", vec![method(arg(1)?, "as_str", vec![])]);
+                let mapped = method(
+                    split,
+                    "map",
+                    vec![rust_closure(
+                        &["part"],
+                        method(ident("part"), "to_string", vec![]),
+                    )],
+                );
+                let collected = generic_method_call(
+                    mapped,
+                    "collect",
+                    vec_type_of(S::leaf("type_identifier", "String")),
+                );
+                self.shared_vec(collected)
+            }
+            "__uast_go_string_count" => {
+                let matches = method(arg(0)?, "matches", vec![method(arg(1)?, "as_str", vec![])]);
+                cast(
+                    method(matches, "count", vec![]),
+                    S::leaf("primitive_type", "i64"),
+                )
+            }
+            "__uast_go_bytes_contains" => {
+                let id = self.try_counter.get();
+                self.try_counter.set(id + 1);
+                let a_owner = self
+                    .names
+                    .fresh_local(&format!("__uast_bytes_a_owner_{id}"));
+                let b_owner = self
+                    .names
+                    .fresh_local(&format!("__uast_bytes_b_owner_{id}"));
+                let a_name = self.names.fresh_local(&format!("__uast_bytes_a_{id}"));
+                let b_name = self.names.fresh_local(&format!("__uast_bytes_b_{id}"));
+                let a_owner_let = let_decl_typed(&a_owner, None, arg(0)?);
+                let b_owner_let = let_decl_typed(&b_owner, None, arg(1)?);
+                let a = let_decl_typed(&a_name, None, method(ident(&a_owner), "borrow", vec![]));
+                let b = let_decl_typed(&b_name, None, method(ident(&b_owner), "borrow", vec![]));
+                let windows = method(
+                    ident(&a_name),
+                    "windows",
+                    vec![method(ident(&b_name), "len", vec![])],
+                );
+                let test = rust_closure(
+                    &["w"],
+                    binary_node(ident("w"), "==", method(ident(&b_name), "as_slice", vec![])),
+                );
+                let any = method(windows, "any", vec![test]);
+                let condition = binary_node(method(ident(&b_name), "is_empty", vec![]), "||", any);
+                block(vec![a_owner_let, b_owner_let, a, b, condition])
+            }
+            "__uast_go_bytes_equal" => {
+                let id = self.try_counter.get();
+                self.try_counter.set(id + 1);
+                let a_owner = self
+                    .names
+                    .fresh_local(&format!("__uast_bytes_a_owner_{id}"));
+                let b_owner = self
+                    .names
+                    .fresh_local(&format!("__uast_bytes_b_owner_{id}"));
+                let a_owner_let = let_decl_typed(&a_owner, None, arg(0)?);
+                let b_owner_let = let_decl_typed(&b_owner, None, arg(1)?);
+                let compare = binary_node(
+                    method(
+                        method(ident(&a_owner), "borrow", vec![]),
+                        "as_slice",
+                        vec![],
+                    ),
+                    "==",
+                    method(
+                        method(ident(&b_owner), "borrow", vec![]),
+                        "as_slice",
+                        vec![],
+                    ),
+                );
+                block(vec![a_owner_let, b_owner_let, compare])
+            }
+            "__uast_go_bytes_to_upper" | "__uast_go_bytes_to_lower" => {
+                let name = if function.ends_with("upper") {
+                    "to_ascii_uppercase"
+                } else {
+                    "to_ascii_lowercase"
+                };
+                let iter = method(method(arg(0)?, "borrow", vec![]), "iter", vec![]);
+                let mapped = method(
+                    iter,
+                    "map",
+                    vec![rust_closure(&["byte"], method(ident("byte"), name, vec![]))],
+                );
+                let collected = generic_method_call(
+                    mapped,
+                    "collect",
+                    vec_type_of(S::leaf("primitive_type", "u8")),
+                );
+                self.shared_vec(collected)
+            }
+            "__uast_go_sort_ints" | "__uast_go_sort_strings" => {
+                method(method(arg(0)?, "borrow_mut", vec![]), "sort", vec![])
+            }
+            "__uast_go_sort_float64s" => {
+                let compare = rust_closure(
+                    &["a", "b"],
+                    method(
+                        method(ident("a"), "partial_cmp", vec![ident("b")]),
+                        "unwrap",
+                        vec![],
+                    ),
+                );
+                method(
+                    method(arg(0)?, "borrow_mut", vec![]),
+                    "sort_by",
+                    vec![compare],
+                )
+            }
+            "__uast_go_math_sqrt" => method(arg(0)?, "sqrt", vec![]),
+            "__uast_go_math_abs" => method(arg(0)?, "abs", vec![]),
+            "__uast_go_math_pow" => method(arg(0)?, "powf", vec![arg(1)?]),
+            "__uast_go_math_sin" => method(arg(0)?, "sin", vec![]),
+            "__uast_go_math_cos" => method(arg(0)?, "cos", vec![]),
+            "__uast_go_math_tan" => method(arg(0)?, "tan", vec![]),
+            "__uast_go_math_floor" => method(arg(0)?, "floor", vec![]),
+            "__uast_go_math_ceil" => method(arg(0)?, "ceil", vec![]),
+            "__uast_go_math_round" => method(arg(0)?, "round", vec![]),
+            "__uast_go_math_log" => method(arg(0)?, "ln", vec![]),
+            "__uast_go_math_exp" => method(arg(0)?, "exp", vec![]),
+            "__uast_go_math_max" => method(arg(0)?, "max", vec![arg(1)?]),
+            "__uast_go_math_min" => method(arg(0)?, "min", vec![arg(1)?]),
+            other => bail!("unknown Go intrinsic {other}"),
+        })
+    }
+}
+
+/// The Go standard-library intrinsic wire names the Go frontend emits.
+fn is_go_intrinsic(name: &str) -> bool {
+    matches!(
+        name,
+        "__uast_go_to_string_i64"
+            | "__uast_go_to_string_f64"
+            | "__uast_go_to_string_bool"
+            | "__uast_go_bytes_from_string"
+            | "__uast_go_string_from_bytes"
+            | "__uast_go_string_to_upper"
+            | "__uast_go_string_to_lower"
+            | "__uast_go_string_contains"
+            | "__uast_go_string_has_prefix"
+            | "__uast_go_string_has_suffix"
+            | "__uast_go_string_trim_space"
+            | "__uast_go_string_index"
+            | "__uast_go_string_repeat"
+            | "__uast_go_string_replace_all"
+            | "__uast_go_string_join"
+            | "__uast_go_string_split"
+            | "__uast_go_string_count"
+            | "__uast_go_bytes_contains"
+            | "__uast_go_bytes_equal"
+            | "__uast_go_bytes_to_upper"
+            | "__uast_go_bytes_to_lower"
+            | "__uast_go_sort_ints"
+            | "__uast_go_sort_strings"
+            | "__uast_go_sort_float64s"
+            | "__uast_go_math_sqrt"
+            | "__uast_go_math_abs"
+            | "__uast_go_math_pow"
+            | "__uast_go_math_sin"
+            | "__uast_go_math_cos"
+            | "__uast_go_math_tan"
+            | "__uast_go_math_floor"
+            | "__uast_go_math_ceil"
+            | "__uast_go_math_round"
+            | "__uast_go_math_log"
+            | "__uast_go_math_exp"
+            | "__uast_go_math_max"
+            | "__uast_go_math_min"
+    )
+}
+
+impl Lowerer<'_> {
+    /// Receives from a shared channel reference, releasing its lock while
+    /// waiting so a sender on another thread can take it.
+    fn lower_shared_receive(
+        &self,
+        channel: &Expression,
+        result_type: ValueType,
+        optional: bool,
+    ) -> Result<S> {
+        let element = self
+            .channel_parts(self.type_of(channel)?)?
+            .map(|(element, _)| element)
+            .with_context(|| "receive needs a channel".to_string())?;
+        let id = self.try_counter.get();
+        self.try_counter.set(id + 1);
+        let guard_name = self.names.fresh_local(&format!("__uast_recv_guard_{id}"));
+        let result_name = self.names.fresh_local(&format!("__uast_recv_result_{id}"));
+        let value_name = self.names.fresh_local(&format!("__uast_recv_value_{id}"));
+        let error_name = self.names.fresh_local(&format!("__uast_recv_error_{id}"));
+        let channel_expr = self.expression(channel)?;
+        let guard = let_decl_typed(
+            &guard_name,
+            None,
+            method(method(channel_expr, "lock", vec![]), "unwrap", vec![]),
+        );
+        let received = let_decl_typed(
+            &result_name,
+            None,
+            method(tuple_field(ident(&guard_name), 1), "try_recv", vec![]),
+        );
+        let break_value = if optional {
+            call(S::leaf("identifier", "Some"), vec![ident(&value_name)])
+        } else {
+            ident(&value_name)
+        };
+        let ok_arm = match_arm(
+            tuple_struct_pattern("Ok", bind_pattern(&value_name)),
+            block(vec![S::node(
+                "break_expression",
+                vec![tok("break"), break_value],
+            )]),
+        );
+        let disconnected = paren(binary_node(
+            ident(&error_name),
+            "==",
+            scoped(&["std", "sync", "mpsc", "TryRecvError", "Disconnected"]),
+        ));
+        let disconnected_break = if optional {
+            S::leaf("identifier", "None")
+        } else {
+            self.zero(element)?
+        };
+        let drop_guard = statement(call(
+            scoped(&["std", "mem", "drop"]),
+            vec![ident(&guard_name)],
+        ));
+        let yield_now = statement(call(scoped(&["std", "thread", "yield_now"]), vec![]));
+        let otherwise = block(vec![drop_guard, yield_now]);
+        let disconnected_then = block(vec![S::node(
+            "break_expression",
+            vec![tok("break"), disconnected_break],
+        )]);
+        let error_body = block(vec![statement(if_expr(
+            disconnected,
+            disconnected_then,
+            Some(otherwise),
+        ))]);
+        let err_arm = match_arm(
+            tuple_struct_pattern("Err", bind_pattern(&error_name)),
+            error_body,
+        );
+        let dispatch = match_expression(ident(&result_name), vec![ok_arm, err_arm]);
+        let _ = result_type;
+        Ok(S::node(
+            "loop_expression",
+            vec![
+                tok("loop"),
+                block(vec![guard, received, statement(dispatch)]).at("body"),
+            ],
+        ))
+    }
 }
 
 #[cfg(test)]
