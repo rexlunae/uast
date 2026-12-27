@@ -39,7 +39,7 @@ fn an_snmpv2c_get_and_its_response() {
     assert_eq!(value(&tree, "snmp", "version"), int(1));
     assert_eq!(value(&tree, "snmp", "community"), txt("public"));
     assert_eq!(value(&tree, "snmp", "request_id"), int(0x1234));
-    assert!(names(&tree).contains(&"get_request".to_string()));
+    assert!(names(&tree).iter().any(|i| i == "get_request"));
     assert_eq!(
         values(&tree, "name"),
         [txt("1.3.6.1.2.1.1.1.0"), txt("1.3.6.1.2.1.1.3.0")]
@@ -53,7 +53,7 @@ fn an_snmpv2c_get_and_its_response() {
          6f75746572300f06082b06010201010300430301e2403013060a2b06
          0102010202010a01410500ee6b2800",
     );
-    assert!(names(&tree).contains(&"response".to_string()));
+    assert!(names(&tree).iter().any(|i| i == "response"));
     assert_eq!(value(&tree, "snmp", "string"), txt("router"));
     assert_eq!(value(&tree, "snmp", "time_ticks"), int(123_456));
     // A Counter32 past i32::MAX is unsigned.
@@ -131,7 +131,7 @@ fn ldap_messages_follow_one_another_in_a_segment() {
         "substrings",
         "initial",
     ] {
-        assert!(all.contains(&expected.to_string()), "{expected} in {all:?}");
+        assert!(all.iter().any(|i| i == expected), "{expected} in {all:?}");
     }
     assert_eq!(values(&tree, "attribute"), [txt("cn"), txt("mail")]);
     assert_eq!(values(&tree, "initial"), [txt("Al")]);
@@ -189,7 +189,7 @@ fn a_kerberos_as_req_over_udp_and_over_tcp() {
     ] {
         let (tree, _) = read("ethernet", hex);
         assert_eq!(stack(&tree), ["ethernet", "ipv4", transport, "kerberos"]);
-        assert!(names(&tree).contains(&"as_req".to_string()));
+        assert!(names(&tree).iter().any(|i| i == "as_req"));
         assert_eq!(value(&tree, "kerberos", "pvno"), int(5));
         assert_eq!(value(&tree, "kerberos", "msg_type"), int(10));
         assert_eq!(value(&tree, "kerberos", "padata_type"), int(128));
@@ -215,7 +215,7 @@ fn a_kerberos_error_names_its_code() {
          151b066b72627467741b0b4558414d504c452e434f4d",
     );
     assert_eq!(stack(&tree), ["ethernet", "ipv4", "udp", "kerberos"]);
-    assert!(names(&tree).contains(&"krb_error".to_string()));
+    assert!(names(&tree).iter().any(|i| i == "krb_error"));
     assert_eq!(value(&tree, "kerberos", "error_code"), int(25));
     assert_eq!(value(&tree, "kerberos", "stime"), txt("20261109120000Z"));
 }

@@ -42,8 +42,8 @@ fn a_script_written_without_spaces_is_segmented_into_words_by_its_dictionary() {
     // stop would be is a token of its own.
     assert_eq!(tokens_of("th", "ไปโรงเรียนแล้ว"), ["ไป", "โรงเรียน", "แล้ว"]);
     let tokens = tokens_of("th", "ฉันกินข้าว แล้วนอน");
-    assert!(tokens.contains(&"ข้าว".to_string()), "{tokens:?}");
-    assert!(tokens.contains(&" ".to_string()), "{tokens:?}");
+    assert!(tokens.iter().any(|i| i == "ข้าว"), "{tokens:?}");
+    assert!(tokens.iter().any(|i| i == " "), "{tokens:?}");
     // Lao: two words.
     assert_eq!(tokens_of("lo", "ຂ້ອຍໄປໂຮງຮຽນ"), ["ຂ້ອຍ", "ໄປ", "ໂຮງຮຽນ"]);
     // Khmer: the subscript consonant hangs below its base and the word is one.

@@ -269,11 +269,12 @@ fn a_build_is_evaluated_from_its_files() {
             "base/arm.S"
         ]
     );
-    assert!(graph.default_targets.contains(&"//:app".to_string()));
+    assert!(graph.default_targets.iter().any(|i| i == "//:app"));
     assert!(
         !graph
             .default_targets
-            .contains(&"//base:base(//build/toolchain:other)".to_string())
+            .iter()
+            .any(|i| i == "//base:base(//build/toolchain:other)")
     );
     assert_eq!(
         graph.toolchains["//build/toolchain:host"].cxx.as_deref(),
@@ -310,7 +311,7 @@ fn assembly_takes_its_own_flags_and_tool() {
     // compiler flags.
     assert_eq!(base.asmflags, ["-DFAST", "-m64"]);
     assert_eq!(base.cflags, ["-Wall"]);
-    assert!(base.sources.contains(&"base/arm.S".to_string()));
+    assert!(base.sources.iter().any(|i| i == "base/arm.S"));
     assert_eq!(
         graph.toolchains["//build/toolchain:host"].asm.as_deref(),
         Some("clang {{asmflags}} -c {{source}}")
@@ -950,7 +951,7 @@ source_set("lib") {
     let graph = evaluate(settings, &mut host).unwrap();
     let lib = &graph.targets["//:lib"];
     assert_eq!(lib.sources, ["lib.cc", "fallback.cc"]);
-    assert!(lib.cflags.contains(&"-O2".to_string()));
+    assert!(lib.cflags.iter().any(|i| i == "-O2"));
     assert!(
         lib.cflags.iter().any(|f| f.starts_with("--sysroot=")),
         "a flag made from known values is kept: {:?}",
@@ -1308,11 +1309,7 @@ generated_file("names") {
     settings.elsewhere = true;
     let graph = evaluate(settings, &mut host).unwrap();
     assert_eq!(graph.targets["//:app"].deps, ["//:lib"]);
-    assert!(
-        graph.targets["//:app"]
-            .defines
-            .contains(&"LOCAL".to_string())
-    );
+    assert!(graph.targets["//:app"].defines.iter().any(|i| i == "LOCAL"));
     assert!(graph.targets["//:mid"].deps.is_empty());
     assert_eq!(graph.targets["//:names"].contents.as_deref(), Some("mid\n"));
     let unknown = graph.unknown.join("\n");

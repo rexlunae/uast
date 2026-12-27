@@ -270,7 +270,7 @@ fn what_the_workspace_supports_is_what_the_catalog_names_and_the_profiles_state(
         .collect();
     for code in SUPPORTED {
         assert!(
-            builtin.contains(&code.to_string()),
+            builtin.iter().any(|i| i == code),
             "{code} is not a language the built-in catalog names: {builtin:?}"
         );
         // The seed reads its own sentence, which is the least a language needs
@@ -662,7 +662,7 @@ fn a_feature_crosses_where_the_target_has_it_even_beside_one_it_lacks() {
         .iter()
         .map(|feature| feature.to_string())
         .collect();
-    assert!(kept.contains(&"Tense=Past".to_string()), "{:?}", kept);
+    assert!(kept.iter().any(|i| i == "Tense=Past"), "{:?}", kept);
     assert!(!kept.iter().any(|f| f.starts_with("Number")), "{:?}", kept);
 }
 

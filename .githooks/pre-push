@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Pre-push hook: run the local quality gate, then chain any configured
+# spec-follow pre-push guard.
+#
+# Usage:
+#   git config core.hooksPath .githooks
+#
+# By default this runs the fast gate (fmt + clippy). Set PRE_PUSH_FULL=1 to
+# run the full gate including `cargo test --workspace`.
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+
+# Preserve the ref-update lines on stdin so they can be replayed to a chained
+# hook (git feeds pre-push metadata on stdin). Fall back to the gitignored
+# target directory when the default temp directory is not writable.
+TMP_BASE="${TMPDIR:-/tmp}"
+if ! probe="$(mktemp 2>/dev/null)" || ! (printf 'x' > "$probe") 2>/dev/null; then
+    [ -n "${probe:-}" ] && rm -f "$probe"
+    TMP_BASE="$ROOT/target/.tmp"
+    mkdir -p "$TMP_BASE"
+    export TMPDIR="$TMP_BASE"
+else
+    rm -f "$probe"
+fi
+STDIN_FILE="$(mktemp "$TMP_BASE/pre-push-stdin.XXXXXX")"
+trap 'rm -f "$STDIN_FILE"' EXIT
+if [ ! -t 0 ]; then
+    cat > "$STDIN_FILE"
+fi
+
+STATUS=0
+
+echo "==> pre-push quality gate"
+if [ "${PRE_PUSH_FULL:-0}" = "1" ]; then
+    "$ROOT/scripts/pre-push-check.sh" || STATUS=$?
+else
+    PRE_PUSH_FAST=1 "$ROOT/scripts/pre-push-check.sh" || STATUS=$?
+fi
+
+resolve_path() {
+    local candidate="$1"
+    [ -n "$candidate" ] || return 1
+    case "$candidate" in
+        /*) ;;
+        *) candidate="$ROOT/$candidate" ;;
+    esac
+    [ -x "$candidate" ] || return 1
+    [ -f "$candidate" ] || return 1
+    printf '%s\n' "$candidate"
+}
+
+find_spec_follow_guard() {
+    local candidate resolved global_hooks common_dir
+
+    if [ -n "${SPEC_FOLLOW_PRE_PUSH_HOOK:-}" ]; then
+        resolved="$(resolve_path "$SPEC_FOLLOW_PRE_PUSH_HOOK" || true)"
+        if [ -n "$resolved" ]; then
+            printf '%s\n' "$resolved"
+            return 0
+        fi
+    fi
+
+    global_hooks="$(git config --global --get core.hooksPath 2>/dev/null || true)"
+    if [ -n "$global_hooks" ]; then
+        resolved="$(resolve_path "$global_hooks/pre-push" || true)"
+        if [ -n "$resolved" ]; then
+            printf '%s\n' "$resolved"
+            return 0
+        fi
+    fi
+
+    resolved="$(resolve_path "$ROOT/.spec-follow/.spec-follow-hooks/pre-push" || true)"
+    if [ -n "$resolved" ]; then
+        printf '%s\n' "$resolved"
+        return 0
+    fi
+
+    common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    if [ -n "$common_dir" ]; then
+        resolved="$(resolve_path "$common_dir/../.spec-follow/.spec-follow-hooks/pre-push" || true)"
+        if [ -n "$resolved" ]; then
+            printf '%s\n' "$resolved"
+            return 0
+        fi
+    fi
+
+    return 1
+}
+
+GUARD="$(find_spec_follow_guard || true)"
+if [ -n "$GUARD" ]; then
+    SELF_REAL="$(readlink -f "$SELF" 2>/dev/null || printf '%s' "$SELF")"
+    GUARD_REAL="$(readlink -f "$GUARD" 2>/dev/null || printf '%s' "$GUARD")"
+    if [ "$GUARD_REAL" != "$SELF_REAL" ]; then
+        echo "==> chaining spec-follow pre-push guard: $GUARD"
+        guard_status=0
+        if [ "${#}" -gt 0 ]; then
+            "$GUARD" "$@" < "$STDIN_FILE" || guard_status=$?
+        else
+            "$GUARD" < "$STDIN_FILE" || guard_status=$?
+        fi
+        if [ "$guard_status" -ne 0 ]; then
+            echo "spec-follow pre-push guard failed (exit $guard_status)" >&2
+            STATUS=1
+        fi
+    fi
+fi
+
+exit "$STATUS"

@@ -63,8 +63,24 @@ the state of the work and not its aim.
 - Preserve existing public behavior unless a task explicitly changes it.
 - Prefer expressive types and `Result`-based APIs over panics for parsing workflows.
 - Keep tests close to the crate they validate and cover public behavior changes.
-- Run `cargo fmt` and `cargo test --workspace` before finishing code changes.
+- Run `just check` (or `scripts/pre-push-check.sh`) before finishing code changes.
 - Keep dependencies minimal and use workspace-managed versions when multiple crates share them.
+
+## Local checks
+
+- Run `just check` (or `scripts/pre-push-check.sh`) before pushing. It runs,
+  in order: `cargo fmt --all -- --check`; `cargo clippy --workspace
+  --all-targets -- -D warnings`; `cargo test --workspace`; `cargo audit` when
+  `cargo-audit` is on `PATH`; a `gitleaks` secret scan when `gitleaks` is on
+  `PATH`; an accessibility scan (SKIP, because this repository has no web/UI
+  surface); and `git diff --check`. Missing external tools are non-fatal
+  SKIPs and are never installed by the gate.
+- `just check-fast` (or `scripts/pre-push-check.sh --fast` / `PRE_PUSH_FAST=1
+  scripts/pre-push-check.sh`) skips the workspace tests and runs fmt and
+  clippy only.
+- Enable the hook with `git config core.hooksPath .githooks`. It runs the fast
+  gate by default, the full gate when `PRE_PUSH_FULL=1`, and chains the
+  spec-follow pre-push guard when present.
 
 ## Types over strings
 

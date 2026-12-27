@@ -143,7 +143,7 @@ fn an_sbml_model_is_its_xml_retyped() {
         .map(|equation| equation.meaning.as_ref().unwrap().to_string())
         .collect();
     assert!(
-        meanings.contains(&"times(k, A, cell)".to_string()),
+        meanings.iter().any(|i| i == "times(k, A, cell)"),
         "{meanings:?}"
     );
     let rate_law = kinds(tree, ModelNode::Equation)[2];

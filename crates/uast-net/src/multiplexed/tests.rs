@@ -129,7 +129,7 @@ fn http2_with_prior_knowledge_decodes_headers_and_grpc() {
     );
     assert_eq!(values(client, "message_length"), [int(7)]);
     assert_eq!(values(client, "opaque_data"), [txt("3132333435363738")]);
-    assert!(languages(client).contains(&"code:grpc".to_string()));
+    assert!(languages(client).iter().any(|i| i == "code:grpc"));
 
     assert_eq!(
         messages(server),
