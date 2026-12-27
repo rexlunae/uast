@@ -115,9 +115,13 @@ pub struct Sema {
     /// latest last: a requires-expression's parameters, and the locals of
     /// the body being lowered, each tagged with the lexical scope that owns it.
     pub(crate) named_types: Vec<(EntityId, Rc<str>, TypeId)>,
-    /// Friend functions defined in their classes: kept with the class,
-    /// found only by argument-dependent lookup.
+    /// Friend functions declared or defined in their classes: kept with
+    /// the class, found only by argument-dependent lookup.
     pub(crate) hidden_friends: std::collections::HashSet<EntityId>,
+    /// Friend function declarations that a namespace-scope definition
+    /// defines: each is that definition's function, whose body is written
+    /// at namespace scope.
+    pub(crate) friend_definitions: HashMap<EntityId, EntityId>,
     /// Lambdas' closure classes, by the lambda's `[`, the scope it is read
     /// in and its template arguments spelled.
     pub(crate) closures: HashMap<(usize, EntityId, String), EntityId>,
@@ -148,6 +152,9 @@ pub struct Sema {
     /// Spell template parameters by their place, not their name, so two
     /// declarations of one template spell their signatures alike.
     pub(crate) parameters_by_place: bool,
+    /// Spell type names with inline namespaces, so two declarations whose
+    /// parameters lie in different inline namespaces spell apart.
+    pub(crate) linkage_spellings: bool,
     /// Whether a specialization prints its template's full name.
     pub(crate) qualify_templates: bool,
     /// What an unnamed class or enumeration is called where a name is
@@ -215,6 +222,7 @@ impl Sema {
             concepts: HashMap::new(),
             named_types: vec![],
             hidden_friends: std::collections::HashSet::new(),
+            friend_definitions: HashMap::new(),
             closures: HashMap::new(),
             block_scopes: HashMap::new(),
             block_tags: HashMap::new(),
@@ -224,6 +232,7 @@ impl Sema {
             objects: vec![],
             defaulting: vec![],
             parameters_by_place: false,
+            linkage_spellings: false,
             qualify_templates: false,
             unnamed: HashMap::new(),
             lexical: HashMap::new(),

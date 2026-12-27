@@ -298,6 +298,20 @@ fn an_inline_namespace_member_does_not_define_its_outer_namesake() {
 }
 
 #[test]
+fn a_friend_declaration_is_defined_by_its_namespace_definition() {
+    let mut tu = unit(
+        "struct A { int x; friend int operator+(A, int); };\n\
+         int operator+(A a, int b) { return a.x + b; }\n",
+    );
+    let top = top(&mut tu);
+    let friend = tu.children(top[0])[1];
+    assert_eq!(tu.kind(friend), CursorKind::FunctionDecl);
+    assert_eq!(tu.spelling(friend), "operator+");
+    let definition = tu.definition(friend).expect("its namespace definition");
+    assert_eq!(definition, top[1]);
+}
+
+#[test]
 fn std_and_feature_flags_parse_at_the_boundary() {
     use super::{CxxVersion, Flags, Standard, X86Feature};
     let mut f = Flags::default();

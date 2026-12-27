@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use uast_core::Span;
@@ -7,7 +8,10 @@ use uast_semantic::{
 
 pub(crate) use super::jump::Jump;
 pub(crate) use super::returns::Returns;
-use super::{Cleanup, Local, LowerError, Pending, PendingKind, ProgramLowering, Scope, Storage};
+use super::{
+    Cleanup, DeferredReturn, Local, LowerError, OrderFrame, Pending, PendingKind, ProgramLowering,
+    Scope, Storage,
+};
 use crate::sema::{Context, EntityId, EntityKind, FunctionKind, Type, TypeId};
 use crate::syntax::{Definition, TypeName};
 
@@ -23,6 +27,18 @@ pub(crate) struct Body<'p, 's> {
     /// The temporaries of the full-expression being lowered that must be
     /// destroyed when it ends.
     pub(crate) temporaries: Vec<Cleanup>,
+    /// How many cleanups (temporaries and locals together) have been
+    /// made: each takes the next value as its construction order.
+    pub(crate) cleanup_count: usize,
+    /// The assignments whose operands are being lowered, innermost last.
+    pub(crate) order_active: Vec<usize>,
+    /// Each assignment's operand lowering, by its id.
+    pub(crate) order_frames: Vec<OrderFrame>,
+    /// Early returns whose enclosing temporaries wait for the assignments'
+    /// operand order, by their marker label.
+    pub(crate) deferred_returns: HashMap<String, DeferredReturn>,
+    /// How many deferred-return markers have been made.
+    pub(crate) deferred_count: usize,
     /// In a destructor: the loop around its body that `return` leaves, so
     /// that its members are destroyed after.
     pub(crate) destructor_exit: Option<String>,
@@ -105,6 +121,11 @@ impl<'p, 's> Body<'p, 's> {
             ctx,
             scopes: vec![Scope::default()],
             temporaries: vec![],
+            cleanup_count: 0,
+            order_active: vec![],
+            order_frames: vec![],
+            deferred_returns: HashMap::new(),
+            deferred_count: 0,
             destructor_exit: None,
             returned: None,
             this,
@@ -316,6 +337,10 @@ impl<'p, 's> Body<'p, 's> {
         } else {
             body.block(open, close, &mut statements)?;
         }
+        debug_assert!(
+            body.deferred_returns.is_empty(),
+            "a deferred return was not resolved"
+        );
         // A host without jumps runs the gotos as loops and conditionals.
         uast_semantic::structure_jumps(&mut statements, &mut |stem| body.binding(stem))
             .map_err(|e| LowerError::at(open, e))?;

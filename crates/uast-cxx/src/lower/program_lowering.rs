@@ -898,19 +898,12 @@ impl<'s> ProgramLowering<'s> {
         name
     }
 
-    /// The template arguments of an environment, in a fixed order.
+    /// The template arguments of an environment, in a fixed order, spelled
+    /// with their inline namespaces: two classes in different inline
+    /// namespaces of one namespace both spell `N::X` without them, and
+    /// their specializations are distinct bodies.
     fn arguments_spelling(&mut self, env: Option<&Env>) -> String {
-        let Some(env) = env else {
-            return String::new();
-        };
-        let mut bindings: Vec<_> = env.bindings.iter().map(|(p, a)| (*p, a.clone())).collect();
-        bindings.sort_by_key(|(p, _)| *p);
-        let mut parts = vec![];
-        for (_, a) in bindings {
-            let a = self.sema.canonical_arg(&a);
-            parts.push(self.sema.argument_spelling(&a));
-        }
-        parts.join(", ")
+        self.sema.env_spelling(env)
     }
 
     /// A name no function or global has, made from a C++ spelling.

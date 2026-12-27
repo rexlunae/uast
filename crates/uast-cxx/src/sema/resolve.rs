@@ -434,6 +434,7 @@ impl Sema {
                     instantiated: true,
                     first: id,
                     final_: false,
+                    friend_declarations: vec![],
                 };
                 let pushed = self.push(Entity {
                     kind: EntityKind::Record(Box::new(record)),

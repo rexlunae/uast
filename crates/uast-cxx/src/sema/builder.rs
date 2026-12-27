@@ -49,6 +49,15 @@ impl Builder {
                         .copied()
                         .find(|i| matches!(sema.entity(*i).kind, EntityKind::Namespace { .. }))
                 });
+                // An inline namespace keeps its inline-ness when reopened
+                // without `inline`: its members stay in the enclosing
+                // namespace, and their names link without its name.
+                let inherited_inline = existing.is_some_and(|e| {
+                    matches!(
+                        sema.entity(e).kind,
+                        EntityKind::Namespace { inline: true, .. }
+                    )
+                });
                 let id = new(
                     sema,
                     EntityKind::Unit,
@@ -58,6 +67,7 @@ impl Builder {
                     attributes,
                 );
                 let first = existing.unwrap_or(id);
+                let inline = inline || inherited_inline;
                 sema.entity_mut(id).kind = EntityKind::Namespace { inline, first };
                 if existing.is_none() {
                     sema.scopes.insert(id, Default::default());
@@ -413,16 +423,18 @@ impl Builder {
                     let attrs: Rc<[Attribute]> = Rc::from(attrs);
                     let spelled = spelling(name);
                     let name_at = name.last().at;
-                    // A friend function defined in its class is a function
-                    // of the namespace around it that only argument-
-                    // dependent lookup finds; it is kept with the class, in
-                    // whose scope its body is read.
-                    let hidden_friend = specifiers.friend
+                    // A friend function declared or defined in its class is
+                    // a function of the namespace around it that only
+                    // argument-dependent lookup finds; it is kept with the
+                    // class, in whose scope its declaration is read.
+                    let friend_function = specifiers.friend
                         && in_record
                         && !name.is_qualified()
-                        && matches!(d.ty, TypeName::Function(_))
-                        && matches!(d.definition, Definition::Body(_));
-                    if specifiers.friend && !hidden_friend {
+                        && matches!(d.ty, TypeName::Function(_));
+                    let hidden_friend =
+                        friend_function && matches!(d.definition, Definition::Body(_));
+                    let friend_declaration = friend_function && !hidden_friend;
+                    if specifiers.friend && !friend_function {
                         new(
                             sema,
                             EntityKind::Friend,
@@ -448,7 +460,7 @@ impl Builder {
                             {
                                 FunctionKind::Constructor
                             }
-                            _ if in_record && !hidden_friend => FunctionKind::Method,
+                            _ if in_record && !friend_function => FunctionKind::Method,
                             _ => FunctionKind::Free,
                         };
                         // A conversion function returns the type it names.
@@ -513,8 +525,11 @@ impl Builder {
                             sema.entity_mut(*p).parent = Some(id);
                         }
                     }
-                    if hidden_friend {
+                    if hidden_friend || friend_declaration {
                         sema.hidden_friends.insert(id);
+                        if friend_declaration && let Some(r) = sema.record_mut(parent) {
+                            r.friend_declarations.push(id);
+                        }
                         first.get_or_insert(id);
                         continue;
                     }
@@ -771,6 +786,7 @@ impl Builder {
             instantiated: true,
             first,
             final_,
+            friend_declarations: vec![],
         };
         sema.entity_mut(id).kind = EntityKind::Record(Box::new(record));
         if specialization {

@@ -40,6 +40,7 @@ mod object;
 mod object_id;
 mod objects;
 mod operand;
+mod operator_candidates;
 mod out_of_class;
 mod overloaded;
 mod parameter_kind;

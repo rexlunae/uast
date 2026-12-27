@@ -35,4 +35,8 @@ pub struct Record {
     pub first: EntityId,
     /// Whether it is declared `final`.
     pub final_: bool,
+    /// Friend function declarations made in the class without a body:
+    /// namespace-scope functions argument-dependent lookup finds, until a
+    /// namespace-scope declaration defines them.
+    pub friend_declarations: Vec<EntityId>,
 }

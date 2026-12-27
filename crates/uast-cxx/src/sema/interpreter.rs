@@ -120,6 +120,7 @@ impl Sema {
         let ctx = self.context_of(f);
         let mut types = vec![];
         let was = std::mem::replace(&mut self.parameters_by_place, true);
+        let was_linkage = std::mem::replace(&mut self.linkage_spellings, true);
         for p in &ft.parameters {
             let t = self.resolve_type(&p.ty, &ctx);
             let t = self.canonical(t);
@@ -135,6 +136,7 @@ impl Sema {
             types.push(self.spelling(t));
         }
         self.parameters_by_place = was;
+        self.linkage_spellings = was_linkage;
         let qualifiers = format!("{:?} {:?}", ft.qualifiers, ft.reference);
         Some((func.parameters.is_some(), types, ft.variadic, qualifiers))
     }

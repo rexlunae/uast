@@ -308,6 +308,165 @@ fn units_of(files: &[(&str, &str)]) -> Vec<uast_cxx::sema::Sema> {
 }
 
 #[test]
+fn a_friend_function_links_to_another_units_definition() {
+    same(
+        "friend_across_units",
+        &[
+            (
+                "main.cc",
+                "struct A { int x; friend int operator+(A&, int); };\n\
+                 int f() { A a{1}; return a + 2; }\n\
+                 int main() { return f(); }\n",
+            ),
+            (
+                "other.cc",
+                "struct A;\n\
+                 int operator+(A& a, int b) { return b + 10; }\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_friend_in_an_inline_namespace_links_with_its_own_namespace() {
+    const MAIN: &str = r#"
+namespace N { inline namespace I {
+struct A { int x; friend int operator+(A, int); };
+} }
+int main() { N::A a{0}; return a + 1; }
+"#;
+    const BOTH: &str = r#"
+namespace N { inline namespace I { struct A { int x; }; } }
+namespace N { int operator+(I::A, int) { return 9; } }
+namespace N { inline namespace I { int operator+(A, int) { return 3; } } }
+"#;
+    const OUTER_ONLY: &str = r#"
+namespace N { inline namespace I { struct A { int x; }; } }
+namespace N { int operator+(I::A, int) { return 9; } }
+"#;
+    same(
+        "friend_inline_namespace_across_units",
+        &[("main.cc", MAIN), ("other.cc", BOTH)],
+    );
+    let only_outer = evaluated(&[("main.cc", MAIN), ("other.cc", OUTER_ONLY)]);
+    assert!(
+        only_outer.is_err(),
+        "a friend in N::I must not link to N::operator+: {only_outer:?}"
+    );
+}
+
+#[test]
+fn an_out_of_line_definition_in_an_inline_namespace_keeps_its_namespace() {
+    same(
+        "inline_namespace_out_of_line_definition",
+        &[
+            (
+                "main.cc",
+                "namespace N { inline namespace I { int f(); } }\n\
+                 int main() { return N::f(); }\n",
+            ),
+            (
+                "other.cc",
+                "namespace N { inline namespace I { int f(); } }\n\
+                 int N::f() { return 3; }\n",
+            ),
+        ],
+    );
+}
+
+/// Reopening an inline namespace without `inline` in another unit keeps its
+/// inline-ness: a type and a function declared there link under the same
+/// names as in the unit that declared it `inline`.
+#[test]
+fn a_reopened_inline_namespace_keeps_its_inline_linkage() {
+    const PT_MAIN: &str = r#"
+namespace N { inline namespace I { struct A { int x; }; int f(A); } }
+int main() { N::I::A a{0}; return N::f(a); }
+"#;
+    const PT_OTHER: &str = r#"
+namespace N { namespace I { struct A { int x; }; } }
+namespace N { namespace I { int f(A a) { return 3; } } }
+"#;
+    let pt = [("main.cc", PT_MAIN), ("other.cc", PT_OTHER)];
+    assert_eq!(compiled("reopened_inline_pt", &pt), 3);
+    same("reopened_inline_pt", &pt);
+
+    const VAR_MAIN: &str = r#"
+namespace N { inline namespace I { extern int v; } }
+int main() { return N::I::v; }
+"#;
+    const VAR_OTHER: &str = r#"
+namespace N { namespace I { int v = 3; } }
+"#;
+    let var = [("main.cc", VAR_MAIN), ("other.cc", VAR_OTHER)];
+    assert_eq!(compiled("reopened_inline_var", &var), 3);
+    same("reopened_inline_var", &var);
+}
+
+/// A reopened inline namespace, written without `inline` where the
+/// definition is, still links with a call through the original inline
+/// declaration in another unit: the parameter's type is in the inline
+/// namespace, so both units' signatures agree only when its name is kept.
+#[test]
+fn a_reopened_inline_namespace_definition_links_with_the_original_declaration() {
+    same(
+        "reopened_inline_definition",
+        &[
+            (
+                "shared.h",
+                "#pragma once\nnamespace N { inline namespace I { struct A { int x; }; int f(A); } }\n",
+            ),
+            (
+                "main.cc",
+                "#include \"shared.h\"\nint main() { N::A a{5}; return N::f(a); }\n",
+            ),
+            (
+                "other.cc",
+                "namespace N { namespace I { struct A { int x; }; int f(A a) { return a.x; } } }\n",
+            ),
+        ],
+    );
+}
+
+/// Reopening an inline namespace without `inline` in the unit that saw
+/// the original declaration keeps its inline-ness: `N::f()` names the
+/// function defined in the reopened block.
+#[test]
+fn an_inline_namespace_reopened_without_inline_stays_inline() {
+    same(
+        "reopened_inline_same_unit",
+        &[(
+            "main.cc",
+            r#"
+namespace N { inline namespace I { int f(); } }
+namespace N { namespace I { int f() { return 4; } } }
+int main() { return N::f(); }
+"#,
+        )],
+    );
+}
+
+/// An out-of-line definition names its parameter's inline namespace, so
+/// `N::f(I::A)` and `N::f(J::A)` stay distinct declarations and the
+/// definition attaches to the right overload.
+#[test]
+fn an_out_of_line_definition_keeps_inline_namespaces_in_its_signature() {
+    const MAIN: &str = r#"
+namespace N { inline namespace I { struct A { int x; }; int f(A); } }
+namespace N { inline namespace J { struct A { int x; }; int f(A); } }
+int main() { N::J::A b{0}; return N::f(b); }
+"#;
+    const OTHER: &str = r#"
+namespace N { inline namespace I { struct A { int x; }; int f(A); } }
+namespace N { inline namespace J { struct A { int x; }; int f(A); } }
+int N::f(J::A a) { return 9; }
+"#;
+    let files = [("main.cc", MAIN), ("other.cc", OTHER)];
+    assert_eq!(compiled("out_of_line_inline_signature", &files), 9);
+    same("out_of_line_inline_signature", &files);
+}
+
+#[test]
 fn an_undefined_call_names_what_a_unit_must_define() {
     let mut units = units_of(&[("shared.h", SHARED), ("main.cc", MAIN)]);
     let e = uast_cxx::lower::lower_units(&mut units, "main").unwrap_err();

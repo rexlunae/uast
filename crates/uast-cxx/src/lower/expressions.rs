@@ -44,15 +44,25 @@ impl Body<'_, '_> {
         // built-in assignment first.
         let mut left_out = vec![];
         let left_mark = self.temporaries.len();
+        let frame = self.begin_order_frame();
         let left = self.binary(1, &mut left_out)?;
+        self.finish_order_left(frame);
         let op = AssignOperator::from_token(self.peek()).filter(|_| !self.at("?"));
-        let scalar = op.is_some() && !self.is_class_operand(&left);
+        let class_operand = self.is_class_operand(&left);
+        let scalar = op.is_some() && !class_operand;
+        let class_assign = op.is_some() && class_operand;
+        if !class_assign {
+            self.finish_order_frame(frame);
+            if self.order_active.is_empty() {
+                self.resolve_deferred_in(&mut left_out)?;
+            }
+        }
         // The left side's temporaries, kept apart with its statements:
         // made after the right side's, they end before them.
         let mut left_temporaries = vec![];
         if scalar {
             left_temporaries = self.temporaries.split_off(left_mark);
-        } else {
+        } else if !class_assign {
             out.append(&mut left_out);
         }
         if self.at("?") {
@@ -64,11 +74,16 @@ impl Body<'_, '_> {
         let op_at = self.pos;
         self.pos += 1;
         if self.is_class_operand(&left) {
-            let right = if self.at("{") {
+            if self.at("{") {
                 // `x = {a, b}`: the list is the argument; each assignment
                 // operator's parameter says how it initializes it
                 // (`operator=(int)`, an initializer list, or the class's
                 // own copy or move from an object the list makes).
+                self.finish_order_frame(frame);
+                if self.order_active.is_empty() {
+                    self.resolve_deferred_in(&mut left_out)?;
+                }
+                out.append(&mut left_out);
                 if op != AssignOperator::Assign {
                     return Err(self.unsupported(op_at, "a compound assignment of a braced list"));
                 }
@@ -86,11 +101,102 @@ impl Body<'_, '_> {
                 };
                 let t = self.bare(*t);
                 let items = self.braced_items()?;
-                self.temporary_object(t, Init::Braced(items), op_at, out)?
-            } else {
-                self.assignment(out)?
+                let right = self.temporary_object(t, Init::Braced(items), op_at, out)?;
+                return self.overloaded(op.operator(), vec![left, right], op_at, out);
+            }
+            let mut right_out = vec![];
+            let right = self.assignment(&mut right_out)?;
+            let mut call_out = vec![];
+            if let Some(r) = self.try_overloaded(
+                op.operator(),
+                vec![left.clone(), right.clone()],
+                &[],
+                op_at,
+                &mut call_out,
+            )? {
+                // A user-declared operator keeps the left-to-right order.
+                self.finish_order_frame(frame);
+                if self.order_active.is_empty() {
+                    self.resolve_deferred_in(&mut left_out)?;
+                    self.resolve_deferred_in(&mut right_out)?;
+                    self.resolve_deferred_in(&mut call_out)?;
+                }
+                out.append(&mut left_out);
+                out.append(&mut right_out);
+                out.append(&mut call_out);
+                return Ok(r);
+            }
+            // A built-in compound assignment sequences the right operand
+            // before the left (C++17 [expr.ass]/1): the right side's
+            // effects run first and its value is kept before the left
+            // side's effects can change it.
+            let Some(binary) = op.binary() else {
+                return Err(LowerError::at(
+                    op_at,
+                    format!(
+                        "no `{}` takes these operands",
+                        op.operator().function_name()
+                    ),
+                ));
             };
-            return self.overloaded(op.operator(), vec![left, right], op_at, out);
+            let barrier = self.order_frames[frame].barrier;
+            let left_len = self.order_frames[frame].left_len;
+            let mut tail = self.temporaries.split_off(barrier);
+            let right_temporaries = tail.split_off(left_len);
+            self.temporaries.extend(right_temporaries);
+            self.pop_order_frame(frame);
+            let mut right_side = std::mem::take(&mut right_out);
+            let Some(right) = self.converted_operand(right, op_at, &mut right_side)? else {
+                return Err(LowerError::at(
+                    op_at,
+                    format!(
+                        "no `{}` takes these operands",
+                        op.operator().function_name()
+                    ),
+                ));
+            };
+            let (right, right_type) = self.value(right, op_at)?;
+            let right_mark = right_side.len();
+            let right = self.freeze(
+                Operand::Value(right, right_type),
+                &mut right_side,
+                right_mark,
+            )?;
+            let right_all = self.temporaries[barrier..].to_vec();
+            self.apply_order_frame(frame, Some(right_all));
+            self.temporaries.extend(tail);
+            if self.order_active.is_empty() {
+                self.resolve_deferred_in(&mut right_side)?;
+                self.resolve_deferred_in(&mut left_out)?;
+                self.resolve_deferred_in(&mut call_out)?;
+            }
+            out.append(&mut right_side);
+            out.append(&mut left_out);
+            let Some(left) = self.converted_operand(left, op_at, out)? else {
+                return Err(LowerError::at(
+                    op_at,
+                    format!(
+                        "no `{}` takes these operands",
+                        op.operator().function_name()
+                    ),
+                ));
+            };
+            let Operand::Object(place, ty, Category::LValue) = left else {
+                return Err(LowerError::at(
+                    op_at,
+                    format!(
+                        "no `{}` takes these operands",
+                        op.operator().function_name()
+                    ),
+                ));
+            };
+            let bare = self.bare(ty);
+            let current = self.load(&place, ty, op_at)?;
+            let combined =
+                self.arithmetic(binary, Operand::Value(current, bare), right, op_at, out)?;
+            let value = self.value_as(combined, ty, op_at, out)?;
+            self.store(&place, ty, value, op_at, out)?;
+            return Ok(Operand::Object(place, ty, Category::LValue));
         }
         let Operand::Object(place, ty, Category::LValue) = left else {
             return Err(LowerError::at(
@@ -104,6 +210,7 @@ impl Body<'_, '_> {
             self.assignment(out)?
         };
         self.temporaries.append(&mut left_temporaries);
+        self.apply_scalar_order_frame(frame);
         // The right side's value is read before the left side is found.
         let right = match right {
             Operand::Object(_, of, _) if !left_out.is_empty() && !self.p.is_class(of) => {

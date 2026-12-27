@@ -157,6 +157,7 @@ fn a_library_is_a_crate_whose_exported_functions_compute_as_the_cxx() {
     let output = Command::new(env!("CARGO"))
         .args(["test", "--quiet", "--offline", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", dir.join("target"))
         .output()
         .unwrap();
     assert!(

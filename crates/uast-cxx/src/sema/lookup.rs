@@ -9,10 +9,22 @@ impl Sema {
     /// What an unqualified name means where `from` is: the entities found
     /// in the innermost scope that declares it, from `from` outwards.
     pub fn lookup(&mut self, name: &str, from: EntityId) -> Vec<EntityId> {
+        self.lookup_before(name, from, None)
+    }
+
+    /// [`lookup`](Self::lookup) at token `before`: declarations written
+    /// after it are not found, as an expression's lookup sees only what
+    /// precedes it.
+    pub(crate) fn lookup_before(
+        &mut self,
+        name: &str,
+        from: EntityId,
+        before: Option<usize>,
+    ) -> Vec<EntityId> {
         let limit = self.member_lookup_limit(from);
         let mut current = Some(from);
         while let Some(e) = current {
-            let mut found = self.lookup_at(name, e, from, limit);
+            let mut found = self.lookup_at(name, e, from, limit, before);
             found.retain(|f| !self.declaring_aliases.contains(f));
             if !found.is_empty() {
                 return found;
@@ -28,7 +40,7 @@ impl Sema {
         let limit = self.member_lookup_limit(from);
         let mut current = Some(from);
         while let Some(e) = current {
-            let mut found = self.lookup_at(name, e, from, limit);
+            let mut found = self.lookup_at(name, e, from, limit, None);
             found.retain(|f| !self.declaring_aliases.contains(f));
             let mut kept = vec![];
             for f in found {
@@ -101,6 +113,7 @@ impl Sema {
         e: EntityId,
         from: EntityId,
         limit: Option<usize>,
+        before: Option<usize>,
     ) -> Vec<EntityId> {
         match &self.entity(e).kind {
             EntityKind::Record(_) => {
@@ -120,9 +133,9 @@ impl Sema {
             }
             EntityKind::Namespace { first, .. } => {
                 let first = *first;
-                self.lookup_namespace(first, name)
+                self.lookup_namespace_before(first, name, before)
             }
-            EntityKind::Unit => self.lookup_namespace(EntityId::UNIT, name),
+            EntityKind::Unit => self.lookup_namespace_before(EntityId::UNIT, name, before),
             // Inside an enumeration, its enumerators.
             EntityKind::Enumeration(_) => self
                 .scopes
@@ -137,7 +150,10 @@ impl Sema {
                 .collect(),
             EntityKind::Concept => self.find_parameter(e, name).into_iter().collect(),
             EntityKind::Block => {
-                let limit = self.block_lookup_pos;
+                let limit = match (self.block_lookup_pos, before) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
                 self.scopes
                     .get(&e)
                     .and_then(|t| t.names.get(name))
@@ -250,6 +266,19 @@ impl Sema {
             out = self.namespace_members(first, name, &mut seen, true, before);
         }
         out
+    }
+
+    /// [`lookup_namespace_before`](Self::lookup_namespace_before) for
+    /// argument-dependent lookup, which ignores using-directives in
+    /// associated namespaces ([basic.lookup.argdep]/4.1).
+    pub(crate) fn lookup_namespace_adl(
+        &self,
+        first: EntityId,
+        name: &str,
+        before: Option<usize>,
+    ) -> Vec<EntityId> {
+        let mut seen = vec![];
+        self.namespace_members(first, name, &mut seen, false, before)
     }
 
     fn namespace_members(

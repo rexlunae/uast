@@ -111,7 +111,11 @@ impl ProgramLowering<'_> {
                 return Some(format!("c {}", self.sema.entity(f).name));
             }
         }
-        let spelling = self.sema.qualified_spelling(f);
+        let spelling = if self.sema.is_hidden_friend(f) {
+            self.sema.friend_spelling(f)
+        } else {
+            self.sema.linkage_spelling(f)
+        };
         let signature = self.sema.signature(f)?;
         Some(format!("fn {spelling} {signature:?}"))
     }
@@ -151,7 +155,11 @@ impl ProgramLowering<'_> {
                 return None;
             }
         }
-        let spelling = self.sema.qualified_spelling(f);
+        let spelling = if self.sema.is_hidden_friend(f) {
+            self.sema.friend_spelling(f)
+        } else {
+            self.sema.linkage_spelling(f)
+        };
         Some(format!("tpl {spelling} {identity}"))
     }
 
@@ -458,7 +466,7 @@ impl ProgramLowering<'_> {
         {
             return Some(format!("c {}", self.sema.entity(e).name));
         }
-        Some(format!("var {}", self.sema.qualified_spelling(e)))
+        Some(format!("var {}", self.sema.linkage_spelling(e)))
     }
 
     /// `Some` when variable template `e`'s specializations have external
