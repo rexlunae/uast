@@ -730,7 +730,8 @@ just check-fast       # fmt + clippy only (skips workspace tests)
    otherwise a non-fatal SKIP
 6. a web/UI accessibility scan, which SKIPs because this repository has no
    web/UI surface (see [Accessibility](#accessibility))
-7. `git diff --check` for whitespace errors
+7. `git diff --check` for whitespace errors in the working tree, the index,
+   and the commits on the current branch since its base branch
 
 It exits non-zero if any step fails and prints a concise summary with the
 reason for every SKIP. Missing external tools (`cargo-audit`, `gitleaks`)

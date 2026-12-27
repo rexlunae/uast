@@ -1,0 +1,179 @@
+//! Regression tests for the `git diff --check` step in
+//! `scripts/pre-push-check.sh`.
+//!
+//! The step runs under `run_step`, which invokes the check function as an `if`
+//! condition. Bash disables `set -e` there, so an unchecked first command can
+//! fail while a later one succeeds and the whole step reports PASS. These tests
+//! drive the real script in scratch git repositories with stub `cargo`.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static NEXT_ID: AtomicU32 = AtomicU32::new(0);
+
+struct ScratchRepo {
+    root: PathBuf,
+    bin: PathBuf,
+    tmp: PathBuf,
+}
+
+impl ScratchRepo {
+    fn new(name: &str) -> Self {
+        let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+        let root = base.join(format!("pre-push-check-{name}-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("scripts")).expect("create scripts dir");
+        let bin = root.join("bin");
+        let tmp = root.join("tmp");
+        fs::create_dir_all(&bin).expect("create bin dir");
+        fs::create_dir_all(&tmp).expect("create tmp dir");
+
+        let repo = Self { root, bin, tmp };
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/pre-push-check.sh");
+        let script_contents = fs::read_to_string(script).expect("read pre-push script");
+        repo.write_executable(
+            &repo.root.join("scripts/pre-push-check.sh"),
+            &script_contents,
+        );
+        repo.write_executable(&repo.bin.join("cargo"), "#!/usr/bin/env bash\nexit 0\n");
+        fs::write(repo.root.join("notes.txt"), "clean line\n").expect("write notes");
+
+        repo.git(&["init", "-q"]);
+        repo.git(&["config", "user.email", "test@example.com"]);
+        repo.git(&["config", "user.name", "Test"]);
+        repo.git(&["checkout", "-q", "-b", "main"]);
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-q", "-m", "base"]);
+        repo.git(&["checkout", "-q", "-b", "feature"]);
+        repo
+    }
+
+    fn write_executable(&self, path: &Path, contents: &str) {
+        fs::write(path, contents).expect("write executable");
+        let mut perms = fs::metadata(path).expect("stat executable").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(path, perms).expect("chmod executable");
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(&self.root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("TMPDIR", &self.tmp)
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {:?} failed:\n{}{}",
+            args,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    fn run_gate(&self) -> Output {
+        let path = format!("{}:/usr/bin:/bin", self.bin.display());
+        Command::new(self.root.join("scripts/pre-push-check.sh"))
+            .arg("--fast")
+            .current_dir(&self.root)
+            .env("PATH", path)
+            .env("TMPDIR", &self.tmp)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("PRE_PUSH_FAST")
+            .output()
+            .expect("run pre-push script")
+    }
+
+    fn write_trailing_whitespace(&self) {
+        fs::write(self.root.join("notes.txt"), "bad line \n").expect("write notes");
+    }
+}
+
+impl Drop for ScratchRepo {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+fn report(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn assert_diff_step_fails(output: &Output) {
+    let text = report(output);
+    assert!(
+        !output.status.success(),
+        "pre-push gate should exit non-zero:\n{text}"
+    );
+    assert!(
+        text.contains("FAIL  git diff --check"),
+        "diff step should report FAIL:\n{text}"
+    );
+    assert!(
+        !text.contains("PASS  git diff --check"),
+        "diff step must not report PASS:\n{text}"
+    );
+    assert!(
+        text.contains("Pre-push check: FAILED"),
+        "summary should report failure:\n{text}"
+    );
+}
+
+#[test]
+fn unstaged_whitespace_fails_even_when_index_is_clean() {
+    let repo = ScratchRepo::new("unstaged");
+    repo.write_trailing_whitespace();
+    // The working tree diff fails while the staged diff succeeds: the old
+    // sequential `set -e`-disabled check let the second command mask the first.
+    let staged = repo.git(&["diff", "--cached", "--check"]);
+    assert!(staged.is_empty());
+    assert_diff_step_fails(&repo.run_gate());
+}
+
+#[test]
+fn staged_whitespace_fails() {
+    let repo = ScratchRepo::new("staged");
+    repo.write_trailing_whitespace();
+    repo.git(&["add", "notes.txt"]);
+    assert_diff_step_fails(&repo.run_gate());
+}
+
+#[test]
+fn committed_whitespace_fails_on_a_clean_tree() {
+    let repo = ScratchRepo::new("committed");
+    repo.write_trailing_whitespace();
+    repo.git(&["add", "notes.txt"]);
+    repo.git(&["commit", "-q", "-m", "trailing whitespace"]);
+    assert!(repo.git(&["status", "--porcelain"]).is_empty());
+    assert_diff_step_fails(&repo.run_gate());
+}
+
+#[test]
+fn clean_repository_passes_the_diff_step() {
+    let repo = ScratchRepo::new("clean");
+    let output = repo.run_gate();
+    let text = report(&output);
+    assert!(
+        output.status.success(),
+        "pre-push gate should pass:\n{text}"
+    );
+    assert!(
+        text.contains("PASS  git diff --check"),
+        "diff step should report PASS:\n{text}"
+    );
+    assert!(
+        text.contains("Pre-push check: PASSED"),
+        "summary should report success:\n{text}"
+    );
+}

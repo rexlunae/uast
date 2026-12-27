@@ -8,13 +8,16 @@
 #   4. cargo audit                       (when cargo-audit is on PATH, else SKIP)
 #   5. gitleaks secret scan              (when gitleaks is on PATH, else SKIP)
 #   6. accessibility scan                (SKIP: no web/UI surface in this repo)
-#   7. git diff --check                  (whitespace errors)
+#   7. git diff --check                  (whitespace errors in working, staged,
+#                                          and committed changes since the base)
 #
 # Usage:
 #   scripts/pre-push-check.sh [--fast]
 #
 # Exits non-zero if any step fails. Missing external tools are reported as
-# non-fatal SKIPs: the script never installs tools or needs the network.
+# non-fatal SKIPs: the script never installs tools. Steps that do run may use
+# the network (cargo audit refreshes the RustSec database by default, and a
+# cold cargo build can fetch crates).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -137,9 +140,40 @@ else
     record "accessibility scan" "FAIL" "UI assets detected but no scanner configured"
 fi
 
+# Pick a base ref to compare HEAD against so committed whitespace errors are
+# caught even on a clean tree. Prefer the branch's upstream, then common remote
+# default branches, then a local main/master branch.
+diff_base_ref() {
+    local upstream candidate
+    upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
+    if [ -n "$upstream" ] && git rev-parse --verify --quiet "$upstream" >/dev/null 2>&1; then
+        printf '%s\n' "$upstream"
+        return 0
+    fi
+    for candidate in origin/main origin/master upstream/main upstream/master main master; do
+        if git rev-parse --verify --quiet "$candidate" >/dev/null 2>&1; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Aggregate every diff check's status explicitly. This function runs as an `if`
+# condition under run_step, where bash disables `set -e`.
 check_diff() {
-    git diff --check
-    git diff --cached --check
+    local status=0 base merge_base
+    git diff --check || status=$?
+    git diff --cached --check || status=$?
+    if base="$(diff_base_ref)"; then
+        merge_base="$(git merge-base "$base" HEAD 2>/dev/null || true)"
+        if [ -n "$merge_base" ]; then
+            git diff --check "$merge_base" HEAD || status=$?
+        fi
+    elif git rev-parse --verify --quiet HEAD^ >/dev/null 2>&1; then
+        git diff --check HEAD^ HEAD || status=$?
+    fi
+    return "$status"
 }
 run_step "git diff --check" check_diff
 

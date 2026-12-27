@@ -73,7 +73,8 @@ the state of the work and not its aim.
   --all-targets -- -D warnings`; `cargo test --workspace`; `cargo audit` when
   `cargo-audit` is on `PATH`; a `gitleaks` secret scan when `gitleaks` is on
   `PATH`; an accessibility scan (SKIP, because this repository has no web/UI
-  surface); and `git diff --check`. Missing external tools are non-fatal
+  surface); and `git diff --check` (working tree, index, and commits since the
+  base branch). Missing external tools are non-fatal
   SKIPs and are never installed by the gate.
 - `just check-fast` (or `scripts/pre-push-check.sh --fast` / `PRE_PUSH_FAST=1
   scripts/pre-push-check.sh`) skips the workspace tests and runs fmt and

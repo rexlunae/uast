@@ -1,6 +1,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# Run the full local pre-push gate (fmt, clippy, tests, cargo audit if installed).
+# Run the full local pre-push gate (fmt, clippy, tests, cargo audit/gitleaks if
+# installed, accessibility scan, git diff --check).
 check:
     scripts/pre-push-check.sh
 
