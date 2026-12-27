@@ -25,8 +25,9 @@ pub(crate) struct Unit {
     /// Each input file's path, by file index, so a quoted include can be
     /// matched to the file the input supplies separately.
     pub(crate) file_paths: Vec<String>,
-    /// Quoted headers each file includes, by file index.
-    pub(crate) quoted_includes: HashMap<usize, Vec<String>>,
+    /// Quoted headers each file includes, by file index, with the namespace
+    /// each include sits in.
+    pub(crate) quoted_includes: HashMap<usize, Vec<QuotedInclude>>,
     /// Function definitions seen, by file index, name and whether the
     /// definition's own file makes them `static`. Whether an included
     /// header declares the function `static` is decided once every file
@@ -137,7 +138,9 @@ impl Unit {
     /// exports the rest. A `static` in one file's own text does not reach
     /// another file that does not include it.
     pub(crate) fn finish_declarations(&mut self) {
-        let mut includes: HashMap<usize, Vec<usize>> = HashMap::new();
+        // Each edge is the included file and the namespace the include sits
+        // in, relative to the including file.
+        let mut includes: HashMap<usize, Vec<(usize, Vec<String>)>> = HashMap::new();
         for (&file, names) in &self.quoted_includes {
             let dir = self
                 .file_paths
@@ -145,14 +148,20 @@ impl Unit {
                 .and_then(|path| Path::new(path).parent())
                 .map(Path::to_path_buf)
                 .unwrap_or_default();
-            for name in names {
-                let name = normalize_input_path(Path::new(name));
+            for include in names {
+                let name = normalize_input_path(Path::new(&include.name));
                 let beside = normalize_input_path(&dir.join(name.as_path()));
-                if let Some(target) = self.file_paths.iter().position(|path| {
-                    let path = normalize_input_path(Path::new(path));
-                    path == name || path == beside
+                // A quoted include is found beside the including source
+                // before the input root, whichever file was supplied first.
+                if let Some(target) = [beside, name].into_iter().find_map(|candidate| {
+                    self.file_paths
+                        .iter()
+                        .position(|path| normalize_input_path(Path::new(path)) == candidate)
                 }) {
-                    includes.entry(file).or_default().push(target);
+                    includes
+                        .entry(file)
+                        .or_default()
+                        .push((target, include.namespace.clone()));
                 }
             }
         }
@@ -167,31 +176,66 @@ impl Unit {
     }
 
     /// Whether a file reachable from `file` through its quoted includes
-    /// declares `name` `static`.
+    /// declares `name` `static` in the namespace the include chain places
+    /// it in.
     fn inherits_static(
         &self,
         file: usize,
-        includes: &HashMap<usize, Vec<usize>>,
+        includes: &HashMap<usize, Vec<(usize, Vec<String>)>>,
         name: &str,
     ) -> bool {
-        let mut seen = HashSet::from([file]);
-        let mut pending: Vec<usize> = includes.get(&file).cloned().unwrap_or_default();
-        while let Some(target) = pending.pop() {
-            if !seen.insert(target) {
-                continue;
-            }
-            if self
-                .static_functions
-                .get(&target)
-                .is_some_and(|names| names.contains(name))
-            {
-                return true;
-            }
-            if let Some(next) = includes.get(&target) {
-                pending.extend(next.iter().copied());
+        let mut path = vec![file];
+        let Some(edges) = includes.get(&file) else {
+            return false;
+        };
+        edges.iter().any(|(target, namespace)| {
+            self.inherits_static_through(*target, namespace, includes, name, &mut path)
+        })
+    }
+
+    /// As [`Self::inherits_static`], at `target` included in `namespace`
+    /// relative to the file whose definition is being checked.
+    fn inherits_static_through(
+        &self,
+        target: usize,
+        namespace: &[String],
+        includes: &HashMap<usize, Vec<(usize, Vec<String>)>>,
+        name: &str,
+        path: &mut Vec<usize>,
+    ) -> bool {
+        if path.contains(&target) {
+            return false;
+        }
+        if self
+            .static_functions
+            .get(&target)
+            .is_some_and(|names| names.iter().any(|n| qualify(namespace, n) == name))
+        {
+            return true;
+        }
+        path.push(target);
+        let mut found = false;
+        if let Some(edges) = includes.get(&target) {
+            for (next, inner) in edges {
+                let mut child = namespace.to_vec();
+                child.extend(inner.iter().cloned());
+                if self.inherits_static_through(*next, &child, includes, name, path) {
+                    found = true;
+                    break;
+                }
             }
         }
-        false
+        path.pop();
+        found
+    }
+}
+
+/// `name` under the C++ namespace `path`, as a kept name.
+fn qualify(path: &[String], name: &str) -> String {
+    if path.is_empty() {
+        name.to_string()
+    } else {
+        format!("{}__{name}", path.join("__"))
     }
 }
 

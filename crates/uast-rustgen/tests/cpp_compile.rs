@@ -140,6 +140,69 @@ fn unnamed_namespaces_are_private_to_their_file() {
     assert!(lib.contains("fn unnamed__1__helper"), "{lib}");
 }
 
+/// A header included inside a C++ namespace keeps its `static` prototype in
+/// that namespace: it does not hide an unrelated global function, and it
+/// still keeps a definition of the same namespaced name private.
+#[test]
+fn a_namespaced_include_scopes_its_static_prototypes() {
+    let files = compile(
+        &[
+            ("impl.h", "static int answer();\n"),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\n}\nint answer() { return 42; }\n",
+            ),
+        ],
+        "namespaced-include-global",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn answer"), "{lib}");
+
+    let files = compile(
+        &[
+            ("impl.h", "static int answer();\n"),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"impl.h\"\nint answer() { return 42; }\n}\nint other() { return 1; }\n",
+            ),
+        ],
+        "namespaced-include-scoped",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+    assert!(lib.contains("pub fn other"), "{lib}");
+
+    // The namespace scope carries through transitive includes.
+    let files = compile(
+        &[
+            ("inner.h", "static int answer();\n"),
+            ("outer.h", "namespace wrap {\n#include \"inner.h\"\n}\n"),
+            (
+                "lib.cc",
+                "namespace detail {\n#include \"outer.h\"\n}\nint answer() { return 42; }\n",
+            ),
+        ],
+        "namespaced-include-transitive",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("pub fn answer"), "{lib}");
+}
+
 #[test]
 fn names_outside_the_supported_subset_are_refused() {
     let undeclared = compile(

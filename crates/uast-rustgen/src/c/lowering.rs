@@ -241,7 +241,10 @@ impl<'f, 'u> Lowering<'f, 'u> {
                             .quoted_includes
                             .entry(self.file_index)
                             .or_default()
-                            .push(name.to_string());
+                            .push(QuotedInclude {
+                                name: name.to_string(),
+                                namespace: self.namespace.clone(),
+                            });
                     }
                 }
                 "type_definition" => self.typedef(item)?,
@@ -257,8 +260,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     }
                     let (name, signature, is_static) = signature?;
                     if self.repeats_earlier_file(item) {
-                        // Its signature still has to agree.
+                        // Its signature still has to agree, and its linkage
+                        // still has to count: an identical body can be
+                        // private in one file and public in another.
                         self.declare_signature(item, &name, signature)?;
+                        self.unit
+                            .definitions
+                            .push((self.file_index, name, is_static));
                         continue;
                     }
                     self.declare(item, &name, signature, is_static)?;

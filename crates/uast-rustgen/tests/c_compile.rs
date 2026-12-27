@@ -372,6 +372,107 @@ fn a_header_static_prototype_keeps_the_including_files_definition_private() {
     assert!(lib.contains("pub fn public_fn"), "{lib}");
 }
 
+/// A quoted include resolves beside the including source before the input
+/// root, whichever file was supplied first: a root header's `static`
+/// prototype cannot hide the sibling header's public function.
+#[test]
+fn a_quoted_include_prefers_the_header_beside_the_source() {
+    let cases = [
+        (
+            "sibling-first",
+            [
+                ("src/api.h", "int answer(void);\n"),
+                ("api.h", "static int answer(void);\n"),
+                (
+                    "src/lib.c",
+                    "#include \"api.h\"\nint answer(void) { return 42; }\n",
+                ),
+            ],
+        ),
+        (
+            "root-first",
+            [
+                ("api.h", "static int answer(void);\n"),
+                ("src/api.h", "int answer(void);\n"),
+                (
+                    "src/lib.c",
+                    "#include \"api.h\"\nint answer(void) { return 42; }\n",
+                ),
+            ],
+        ),
+    ];
+    for (name, sources) in cases {
+        let files = compile(&sources, name).unwrap();
+        let lib = &files
+            .iter()
+            .find(|(path, _)| path == "src/lib.rs")
+            .unwrap()
+            .1;
+        assert!(lib.contains("pub fn answer"), "{name}: {lib}");
+    }
+}
+
+/// An identical body that is private in one file and public in another keeps
+/// the public export, whichever file is supplied first. Linkage differs by
+/// the file's own `static` or by a header it includes.
+#[test]
+fn identical_definitions_keep_each_files_linkage() {
+    let body = "int answer(void) { return 42; }\n";
+    let cases = [
+        (
+            "header-private-first",
+            vec![
+                ("private.h", "static int answer(void);\n"),
+                (
+                    "a.c",
+                    "#include \"private.h\"\nint answer(void) { return 42; }\n",
+                ),
+                ("b.c", body),
+            ],
+        ),
+        (
+            "header-public-first",
+            vec![
+                ("private.h", "static int answer(void);\n"),
+                ("b.c", body),
+                (
+                    "a.c",
+                    "#include \"private.h\"\nint answer(void) { return 42; }\n",
+                ),
+            ],
+        ),
+        (
+            "static-private-first",
+            vec![
+                (
+                    "a.c",
+                    "static int answer(void);\nint answer(void) { return 42; }\n",
+                ),
+                ("b.c", body),
+            ],
+        ),
+        (
+            "static-public-first",
+            vec![
+                ("b.c", body),
+                (
+                    "a.c",
+                    "static int answer(void);\nint answer(void) { return 42; }\n",
+                ),
+            ],
+        ),
+    ];
+    for (name, sources) in cases {
+        let files = compile(&sources, name).unwrap();
+        let lib = &files
+            .iter()
+            .find(|(path, _)| path == "src/lib.rs")
+            .unwrap()
+            .1;
+        assert!(lib.contains("pub fn answer"), "{name}: {lib}");
+    }
+}
+
 /// A header read into several preprocessed units repeats its inline
 /// functions and constants word for word; each is kept once. The same name
 /// defined differently in two files is still refused.
