@@ -124,3 +124,34 @@ fn a_named_target_selects_its_directory() {
     let graph = MozillaLoader.load(root, &selection, &NullProgress).unwrap();
     assert_eq!(graph.default_targets, ["//xpcom/base:base"]);
 }
+
+#[test]
+fn a_selected_non_unified_target_loads_beside_an_unselected_unified_directory() {
+    let dir = exported_checkout();
+    let root = dir.path();
+    write(root, "dom/base/Bar.cpp", "int bar() { return 2; }\n");
+    write(
+        root,
+        "out/obj/dom/base/backend.mk",
+        "UNIFIED_CPPSRCS := Unified_cpp_dom_base0.cpp\n\
+         CPPSRCS += $(UNIFIED_CPPSRCS)\n",
+    );
+    let selection = BuildSelection {
+        targets: vec!["//xpcom/base:base".into()],
+        ..BuildSelection::default()
+    };
+    let graph = MozillaLoader
+        .load(root, &selection, &NullProgress)
+        .expect("the selected non-unified target loads");
+    assert!(graph.targets.contains_key("//xpcom/base:base"));
+    assert!(!graph.targets.contains_key("//dom/base:base"));
+
+    let unified = BuildSelection {
+        targets: vec!["//dom/base:base".into()],
+        ..BuildSelection::default()
+    };
+    let error = MozillaLoader
+        .load(root, &unified, &NullProgress)
+        .expect_err("selecting the unified directory is refused");
+    assert!(error.to_string().contains("UNIFIED_CPPSRCS"), "{error}");
+}

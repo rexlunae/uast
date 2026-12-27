@@ -467,10 +467,26 @@ int N::f(J::A a) { return 9; }
 }
 
 #[test]
-fn an_undefined_call_names_what_a_unit_must_define() {
+fn an_undefined_call_becomes_a_declaration_while_undefined_globals_are_refused() {
+    let mut units = units_of(&[
+        ("shared.h", "#pragma once\nint twice(int x);\n"),
+        (
+            "main.cc",
+            "#include \"shared.h\"\nint main() { return twice(5); }\n",
+        ),
+    ]);
+    let lowered = uast_cxx::lower::lower_units(&mut units, "main").unwrap();
+    assert!(
+        lowered
+            .program
+            .declarations
+            .iter()
+            .any(|d| d.name == "twice")
+    );
+    // A global no unit defines still names what a unit must define.
     let mut units = units_of(&[("shared.h", SHARED), ("main.cc", MAIN)]);
     let e = uast_cxx::lower::lower_units(&mut units, "main").unwrap_err();
-    assert_eq!(e.undefined.as_deref(), Some("twice"), "{e}");
+    assert_eq!(e.undefined.as_deref(), Some("total"), "{e}");
     // Linking in the unit that defines it gets past it; a C function no
     // unit defines is the host's C library's.
     let mut units = units_of(&[("shared.h", SHARED), ("main.cc", MAIN), ("other.cc", OTHER)]);

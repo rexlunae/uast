@@ -7,6 +7,7 @@ use uast_core::Span;
 use uast_semantic::{Expression, ExpressionKind as K, Statement, ValueType};
 
 use super::body::Result;
+use super::body::{RESULT, THIS};
 use super::conversions::{address_of_binding, name};
 use super::{Body, Init, LowerError, Lvalue, Operand};
 use crate::sema::{Category, Context, EntityId, EntityKind, Env, FunctionKind, Type, TypeId};
@@ -258,31 +259,26 @@ impl Body<'_, '_> {
         } else {
             self.p.linked_function_with(f, env.as_deref())?
         };
+        let has_this = this.is_some();
         // A C function declared and not defined is the host's: the C
-        // library, which the evaluator's hooks run.
-        let (def, external) = match self.p.sema.with_body(f) {
-            _ if dynamic => (f, false),
-            None if named.is_some() => (f, false),
-            Some(def) => (def, false),
-            None if linked.is_some() => (f, false),
+        // library, which the evaluator's hooks run. A C++ function declared
+        // and not defined here is another file's: it is declared as the
+        // system's and merged with its definition when the units are.
+        let (def, external, declared_cpp) = match self.p.sema.with_body(f) {
+            _ if dynamic => (f, false, false),
+            None if named.is_some() => (f, false, false),
+            Some(def) => (def, false, false),
+            None if linked.is_some() => (f, false, false),
             None if self.is_allocation_function(f) => {
                 let new = is_new(&self.p.sema.entity(f).name);
                 return self.allocation_call(new, args, at, out);
             }
-            None if self.c_linkage(f) || self.c_asm_label(f).is_some() => (f, true),
+            None if self.c_linkage(f) || self.c_asm_label(f).is_some() => (f, true, false),
             // A function Rust defines for a cxx bridge: the one lowered
             // from the bridge's file, which whatever runs the program
             // gives the name it is declared under.
-            None if self.bridge_target(f).is_some() => (f, true),
-            None => {
-                let spelled = self.p.sema.qualified_spelling(f);
-                let mut e = LowerError::at(
-                    at,
-                    format!("calls `{spelled}`, which is declared but not defined here"),
-                );
-                e.undefined = Some(spelled);
-                return Err(e);
-            }
+            None if self.bridge_target(f).is_some() => (f, true, false),
+            None => (f, true, true),
         };
         let env = self.definition_env(f, def, env);
         let callee = Context::new(def, env.clone());
@@ -304,6 +300,8 @@ impl Body<'_, '_> {
             self.p.dispatcher(f, false)
         } else if let Some(name) = linked.clone() {
             name
+        } else if declared_cpp {
+            self.unresolved_declaration(f, &ft, &callee, has_this, at)?
         } else if external {
             self.external(def, &ft, &callee, at)?
         } else {
@@ -428,6 +426,82 @@ impl Body<'_, '_> {
                 Ok(Operand::Value(name(&t), bare))
             }
         }
+    }
+
+    /// Declares `f`, a function this unit declares and no unit linked with
+    /// it defines, as one the system defines: the signature and name the
+    /// unit that defines it would lower, so merging the units reconciles
+    /// the declaration with the definition.
+    fn unresolved_declaration(
+        &mut self,
+        f: EntityId,
+        ft: &crate::syntax::FunctionType,
+        callee: &Context,
+        has_this: bool,
+        at: usize,
+    ) -> Result<String> {
+        let key = (self.p.unit, f);
+        if let Some(name) = self.p.unresolved_declarations.get(&key) {
+            return Ok(name.clone());
+        }
+        let spelling = self.p.sema.qualified_spelling(f);
+        let name = self.p.fresh(&spelling);
+        if self.p.program.declarations.iter().any(|d| d.name == name) {
+            self.p.unresolved_declarations.insert(key, name.clone());
+            return Ok(name);
+        }
+        let mut parameters = vec![];
+        if has_this {
+            parameters.push(uast_semantic::Parameter::new(
+                THIS,
+                ValueType::Pointer,
+                Span::EMPTY,
+            ));
+        }
+        let result = self.p.sema.resolve_type(&ft.result, callee);
+        let returns_object = self.p.is_class(result);
+        if returns_object {
+            parameters.push(uast_semantic::Parameter::new(
+                RESULT,
+                ValueType::Pointer,
+                Span::EMPTY,
+            ));
+        }
+        for (i, parameter) in ft.parameters.iter().enumerate() {
+            let pt = self.p.sema.resolve_type(&parameter.ty, callee);
+            let (_ty, _storage, value_type) = self.parameter_kind(pt, at)?;
+            parameters.push(uast_semantic::Parameter::new(
+                format!("p{i}"),
+                value_type,
+                Span::EMPTY,
+            ));
+        }
+        let return_type = if self.p.is_void(result) || returns_object {
+            ValueType::Unit
+        } else {
+            let c = self.p.sema.canonical(result);
+            match self.p.sema.ty(c) {
+                Type::LValueReference(_) | Type::RValueReference(_) => ValueType::Pointer,
+                _ => self.scalar_of(result, at)?,
+            }
+        };
+        let kind = if ft.variadic {
+            uast_semantic::DeclarationKind::VariadicFunction
+        } else {
+            uast_semantic::DeclarationKind::Function
+        };
+        self.p
+            .program
+            .declarations
+            .push(uast_semantic::Declaration {
+                name: name.clone(),
+                parameters,
+                return_type,
+                span: self.span(at),
+                kind,
+            });
+        self.p.unresolved_declarations.insert(key, name.clone());
+        Ok(name)
     }
 
     /// The template arguments of `def`, the declaration defining the `f`

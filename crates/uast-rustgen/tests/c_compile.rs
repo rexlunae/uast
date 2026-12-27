@@ -260,9 +260,9 @@ fn unsupported_constructs_are_errors_with_their_location() {
         error.contains("p.c:1:26: cannot translate a variadic function"),
         "{error}"
     );
-    let error = refusal("u.c", "int g(int);\nint f(void) { return g(1); }\n");
+    let error = refusal("u.c", "int f(void) { return g(1); }\n");
     assert!(
-        error.contains("u.c:2:22: calls `g`, which the input declares but does not define"),
+        error.contains("u.c:1:22: calls `g`, which is not declared in the input"),
         "{error}"
     );
     let error = refusal("t.c", "int f(int a, int b) { return a && (b ? 1 : 2); }\n");

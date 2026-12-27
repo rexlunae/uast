@@ -41,6 +41,10 @@ pub(crate) struct ProgramLowering<'s> {
     pub(crate) program: Program,
     /// Each function's name, by what it is lowered from.
     functions: HashMap<FunctionKey, String>,
+    /// The name a call uses for a function this unit declares and no unit
+    /// linked with it defines, by its unit and declaration: the program
+    /// declares it as the system's.
+    pub(crate) unresolved_declarations: HashMap<(usize, EntityId), String>,
     /// Functions named and not yet lowered.
     queue: Vec<Pending>,
     /// The program's arrays, by element and length: among them the array
@@ -183,6 +187,7 @@ impl<'s> ProgramLowering<'s> {
             linked_globals: HashMap::new(),
             program: Program::default(),
             functions: HashMap::new(),
+            unresolved_declarations: HashMap::new(),
             queue: vec![],
             arrays: HashMap::new(),
             globals: HashMap::new(),

@@ -168,15 +168,9 @@ fn mozilla_graph(
     let mut by_library: BTreeMap<String, String> = BTreeMap::new();
     let mut generated: BTreeMap<String, String> = BTreeMap::new();
     let mut label_compiler: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut unavailable: BTreeMap<String, String> = BTreeMap::new();
     for (module, parsed) in &described {
         let label = backend::label(module);
-        if let Some(first) = parsed.unified.first() {
-            bail!(
-                "UNIFIED_CPPSRCS: {label} is compiled as unified translation units the build \
-                 writes ({first}), and the steps that write them are not carried out yet, so \
-                 the directory is not translated"
-            );
-        }
         let mut sources: Vec<String> = vec![];
         for source in &parsed.sources {
             let Some(path) = backend::tree_path(module, source) else {
@@ -230,6 +224,25 @@ fn mozilla_graph(
         }
         if let Some(library) = &parsed.library {
             by_library.insert(library.clone(), label.clone());
+        }
+        if let Some(first) = parsed.unified.first() {
+            unavailable.insert(
+                label.clone(),
+                format!(
+                    "UNIFIED_CPPSRCS: {label} is compiled as unified translation units the build \
+                     writes ({first}), and the steps that write them are not carried out yet, so \
+                     the directory is not translated"
+                ),
+            );
+            for unified in &parsed.unified {
+                let object = backend::object_name(unified);
+                by_object.insert(object.clone(), label.clone());
+                by_object.insert(
+                    join_object(&build_dir, module, &format!("{object}.o")),
+                    label.clone(),
+                );
+            }
+            continue;
         }
 
         let kind = if parsed.program {
@@ -352,6 +365,11 @@ fn mozilla_graph(
         target.toolchain = c;
     }
 
+    if selected.is_empty()
+        && let Some(message) = unavailable.values().next()
+    {
+        bail!("{message}");
+    }
     let default_targets = if selected.is_empty() {
         let not_read: BTreeSet<&str> = generated.keys().map(String::as_str).collect();
         let mut kept: BTreeSet<&str> = targets
@@ -391,6 +409,12 @@ fn mozilla_graph(
         let mut chosen = vec![];
         for label in selected {
             let canonical = canonical_target(label);
+            if let Some(message) = unavailable
+                .get(label)
+                .or_else(|| unavailable.get(&canonical))
+            {
+                bail!("{message}");
+            }
             ensure!(
                 targets.contains_key(label.as_str()) || targets.contains_key(&canonical),
                 "the configured Mozilla build has no target {label} (a directory is named as \
@@ -398,6 +422,19 @@ fn mozilla_graph(
                 described.len()
             );
             chosen.push(canonical);
+        }
+        let mut pending = chosen.clone();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        while let Some(label) = pending.pop() {
+            if !seen.insert(label.clone()) {
+                continue;
+            }
+            if let Some(message) = unavailable.get(&label) {
+                bail!("{message}");
+            }
+            if let Some(target) = targets.get(&label) {
+                pending.extend(target.deps.iter().cloned());
+            }
         }
         chosen
     };

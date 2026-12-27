@@ -298,3 +298,105 @@ fn a_compiler_under_a_symlinked_checkout_is_still_refused() {
     let compiler = link_parent.join("project/out/tools/clang++");
     assert!(probe_may_run(&compiler, &root).is_err());
 }
+
+fn source_graph(unit: &str) -> Arc<BuildGraph> {
+    let mut target = Target::new(TargetKind::SourceSet, "//tc:host");
+    target.sources = vec![unit.into()];
+    target.include_dirs = vec![".".into()];
+    let mut targets = BTreeMap::new();
+    targets.insert("//pkg:pkg".to_string(), target);
+    Arc::new(BuildGraph {
+        system: BuildSystem::Gn,
+        build_dir: "out/Default".into(),
+        targets,
+        default_targets: vec!["//pkg:pkg".into()],
+        toolchains: BTreeMap::new(),
+        platforms: PlatformNames::default(),
+        configured: None,
+        unknown: vec![],
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn probe_refuses_flags_that_load_or_run_checkout_code() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let build = dir.path().join("build");
+    std::fs::create_dir_all(&build).unwrap();
+    let marker = dir.path().join("ran");
+    let compiler = dir.path().join("fake-clang++");
+    std::fs::write(
+        &compiler,
+        format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display()),
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&compiler).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&compiler, permissions).unwrap();
+    let cases: Vec<(Vec<&str>, &str)> = vec![
+        (vec!["-fplugin=/checkout/plugin.so"], "-fplugin"),
+        (vec!["-Xclang", "-load"], "-load"),
+        (vec!["-B/checkout/tools"], "-B"),
+        (vec!["-B", "/checkout/tools"], "-B"),
+    ];
+    for (flags, needle) in cases {
+        let flags: Vec<String> = flags.into_iter().map(str::to_string).collect();
+        let error = match probe_command(&compiler, &flags, "c++", &build) {
+            Ok(_) => panic!("a flag that loads or runs code must be refused: {flags:?}"),
+            Err(error) => error,
+        };
+        assert!(
+            !marker.exists(),
+            "the compiler ran for {flags:?}: {error:#}"
+        );
+        assert!(format!("{error:#}").contains(needle), "{error:#}");
+    }
+}
+
+#[test]
+fn an_absolute_include_outside_the_root_is_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = base.join("root");
+    std::fs::create_dir_all(root.join("pkg")).unwrap();
+    let outside = base.join("absolute-secret.h");
+    std::fs::write(&outside, "#define SECRET_ABS 1\n").unwrap();
+    let source = format!(
+        "#include \"{}\"\n#ifdef SECRET_ABS\nint leaked() {{ return 1; }}\n#else\nint kept() {{ return 0; }}\n#endif\n",
+        outside.display()
+    );
+    std::fs::write(root.join("pkg/main.c"), source).unwrap();
+    let mut units = Units::new(&root, source_graph("pkg/main.c"));
+    let unit = units.preprocess("pkg/main.c").unwrap();
+    assert!(unit.text.contains("int kept()"), "{}", unit.text);
+    assert!(!unit.text.contains("int leaked()"), "{}", unit.text);
+    assert!(
+        !units.read().iter().any(|path| path.contains("secret.h")),
+        "{:?}",
+        units.read()
+    );
+}
+
+#[test]
+fn a_parent_escaping_include_is_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = base.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(base.join("relative-secret.h"), "#define SECRET_REL 1\n").unwrap();
+    std::fs::write(
+        root.join("main.c"),
+        "#include \"../relative-secret.h\"\n#ifdef SECRET_REL\nint leaked() { return 1; }\n#else\nint kept() { return 0; }\n#endif\n",
+    )
+    .unwrap();
+    let mut units = Units::new(&root, source_graph("main.c"));
+    let unit = units.preprocess("main.c").unwrap();
+    assert!(unit.text.contains("int kept()"), "{}", unit.text);
+    assert!(!unit.text.contains("int leaked()"), "{}", unit.text);
+    assert!(
+        !units.read().iter().any(|path| path.contains("secret.h")),
+        "{:?}",
+        units.read()
+    );
+}

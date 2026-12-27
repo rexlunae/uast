@@ -1,7 +1,7 @@
 use crate::c_units::probe::Probe;
 use crate::c_units::units::Trees;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use uast_core::Tree;
@@ -17,7 +17,16 @@ pub(crate) struct Host<'a> {
 
 impl Files for Host<'_> {
     fn read(&mut self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-        uast_preprocessor::FileSystem.read(&self.root.join(path))
+        let Some(relative) = within_root(path) else {
+            return Ok(None);
+        };
+        let candidate = self.root.join(relative);
+        let root = uast_mozilla::resolve_existing_prefix(self.root);
+        let resolved = uast_mozilla::resolve_existing_prefix(&candidate);
+        if !resolved.starts_with(&root) {
+            return Ok(None);
+        }
+        uast_preprocessor::FileSystem.read(&resolved)
     }
 
     fn query(&mut self, key: &str) -> std::io::Result<Option<i64>> {
@@ -71,6 +80,28 @@ impl Files for Host<'_> {
         self.trees
             .insert((path.to_path_buf(), language), (source, tree));
     }
+}
+
+/// `path` as a relative path inside the root, with no `..` that leaves it;
+/// `None` for an absolute path or one that escapes the root.
+fn within_root(path: &Path) -> Option<PathBuf> {
+    if path.is_absolute() {
+        return None;
+    }
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => normalized.push(part),
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    (!normalized.as_os_str().is_empty()).then_some(normalized)
 }
 
 /// The files a set of translation units read, relative to the root.

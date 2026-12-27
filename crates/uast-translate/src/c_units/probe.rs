@@ -50,6 +50,7 @@ pub(crate) fn probe_command(
     language: &str,
     directory: &Path,
 ) -> Result<ProbeOutput> {
+    check_probe_flags(flags)?;
     let run = |flags: &[String]| -> Result<std::process::Output> {
         Command::new(compiler)
             .args(flags)
@@ -89,6 +90,35 @@ pub(crate) fn probe_command(
         dropped.push(header);
         current = shorter;
     }
+}
+
+/// Refuses a flag with which the build would make the compiler load a plugin,
+/// a loader or its own tools: those run code the checkout supplies, and the
+/// probe runs the toolchain's compiler with the build's flags.
+fn check_probe_flags(flags: &[String]) -> Result<()> {
+    for flag in flags {
+        let rejected = flag.starts_with("-fplugin")
+            || flag.starts_with("-fpass-plugin")
+            || flag.starts_with("-iplugindir")
+            || flag == "-B"
+            || flag.starts_with("-B")
+            || flag.starts_with("-load")
+            || flag == "-plugin"
+            || flag.starts_with("-plugin-arg")
+            || flag == "-add-plugin"
+            || flag == "-specs"
+            || flag.starts_with("-specs=")
+            || flag == "--specs"
+            || flag.starts_with("--specs=")
+            || flag == "-wrapper";
+        if rejected {
+            bail!(
+                "the build's compiler flags contain `{flag}`, which loads or runs toolchain code \
+                 or a plugin; the probe refuses it"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// `flags` without the forced includes `drop` says to take off: the

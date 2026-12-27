@@ -153,21 +153,6 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
                      add the file that defines it to the input"
                 ),
             )
-        })
-        .or_else(|| {
-            unit.called
-                .iter()
-                .find(|(name, _)| !unit.defined.contains(*name))
-                .map(|(name, (file, span))| {
-                    (
-                        *file,
-                        span.start,
-                        format!(
-                            "calls `{name}`, which the input declares but does not define; \
-                             add the file that defines it to the input"
-                        ),
-                    )
-                })
         });
     if let Some(diagnostic) = undefined {
         let mut located = locate(files, vec![diagnostic])?;
@@ -213,6 +198,34 @@ pub fn lower_with<S: SourceSet + ?Sized>(files: &mut S, externs_from_use: bool) 
             return_type: ty.value_type(),
             span,
             kind: DeclarationKind::Constant,
+        });
+    }
+    // A function the input declares and calls but does not define in this
+    // file is another file's: declare it as the program's, so merging the
+    // units reconciles it with its definition (or leaves it as the system's).
+    for (name, call_at) in &unit.called {
+        if unit.defined.contains(name) || unit.externs.contains_key(name) {
+            continue;
+        }
+        let Some(signature) = unit.signatures.get(name) else {
+            continue;
+        };
+        let (file, span) = unit.declared_at.get(name).copied().unwrap_or(*call_at);
+        let span = Span {
+            start: bases[file] + span.start,
+            end: bases[file] + span.end,
+        };
+        declarations.push(Declaration {
+            name: name.clone(),
+            parameters: signature
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(i, t)| Parameter::new(format!("a{i}"), t.value_type(), span))
+                .collect(),
+            return_type: signature.ret.value_type(),
+            span,
+            kind: DeclarationKind::Function,
         });
     }
     let mut program = Program {
