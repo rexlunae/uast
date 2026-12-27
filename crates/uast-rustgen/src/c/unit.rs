@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 #[derive(Default)]
 pub(crate) struct Unit {
-    pub(crate) typedefs: HashMap<String, CType>,
+    pub(crate) typedefs: HashMap<String, Typedef>,
     pub(crate) signatures: BTreeMap<String, Signature>,
     /// Where each function was first declared: file index and span.
     pub(crate) declared_at: HashMap<String, (usize, Span)>,

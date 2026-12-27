@@ -120,8 +120,8 @@ impl<'a> StaticLinkage<'a> {
     /// is included in, followed by the namespaces its declaration was in,
     /// outward, against the tags visible at the include's declaration order:
     /// a header type binds differently inside the including namespace, but a
-    /// type written with `::` or through a typedef keeps the record it was
-    /// bound to where it was written.
+    /// type written with `::` or through a fixed typedef keeps the record it
+    /// was bound to where it was written.
     fn rebind_signature(
         &self,
         function: &StaticFunction,

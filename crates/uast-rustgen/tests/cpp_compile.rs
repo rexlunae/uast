@@ -449,6 +449,71 @@ fn a_typedef_static_prototype_keeps_the_record_bound_at_its_declaration() {
     assert!(lib.contains("pub fn detail__answer"), "{lib}");
 }
 
+/// A typedef a header declares itself moves with the header when the header
+/// is included in a namespace that shadows the record's tag: the header's
+/// static prototype binds to the namespace's record, so the matching
+/// definition keeps internal linkage, while a public function in the same
+/// header taking that same record stays exported.
+#[test]
+fn a_header_typedef_static_prototype_rebinds_with_its_header() {
+    let sources = [
+        ("base.h", "struct T { int x; };\n"),
+        (
+            "impl.h",
+            "typedef T Alias;\nstatic int answer(Alias*);\nint kept(Alias*);\n",
+        ),
+        (
+            "lib.cc",
+            "#include \"base.h\"\nnamespace detail {\nstruct T { int y; };\n#include \"impl.h\"\nint answer(T* p) { return p->y; }\nint kept(T* p) { return p->y; }\n}\n",
+        ),
+    ];
+    let files = compile(&sources, "namespaced-include-header-typedef").unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+    assert!(lib.contains("fn detail__answer"), "{lib}");
+    assert!(lib.contains("pub fn detail__kept"), "{lib}");
+
+    // The C++ compiler keeps the static definition local and the public one
+    // exported; `nm` reports local text as lowercase and global text as upper.
+    let dir = scratch("namespaced-include-header-typedef");
+    for (path, source) in sources {
+        fs::write(dir.join(path), source).unwrap();
+    }
+    let object = dir.join("lib.o");
+    assert!(
+        Command::new("c++")
+            .args(["-std=c++17", "-O0", "-c", "lib.cc", "-o"])
+            .arg(&object)
+            .current_dir(&dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let symbols = Command::new("nm")
+        .args(["--defined-only", "-C"])
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(symbols.status.success());
+    let symbols = String::from_utf8_lossy(&symbols.stdout);
+    let kind = |symbol: &str| {
+        symbols
+            .lines()
+            .find(|line| line.contains(symbol))
+            .unwrap_or_else(|| panic!("{symbol} not in `{symbols}`"))
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(kind("detail::answer("), "t", "{symbols}");
+    assert_eq!(kind("detail::kept("), "T", "{symbols}");
+}
+
 #[test]
 fn names_outside_the_supported_subset_are_refused() {
     let undeclared = compile(

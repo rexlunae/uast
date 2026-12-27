@@ -43,6 +43,7 @@ mod source_set;
 mod static_function;
 mod static_linkage;
 mod target;
+mod typedef;
 mod types;
 mod unit;
 mod variable;
@@ -66,6 +67,7 @@ pub use source_set::SourceSet;
 use static_function::StaticFunction;
 use static_linkage::StaticLinkage;
 use target::Target;
+use typedef::Typedef;
 use unit::Unit;
 use variable::{Storage, Variable};
 

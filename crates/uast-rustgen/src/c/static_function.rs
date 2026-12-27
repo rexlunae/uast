@@ -11,7 +11,7 @@ pub(crate) struct StaticFunction {
     /// tag names there.
     pub(crate) namespace: Vec<String>,
     /// Whether each signature type keeps the record bound where it was
-    /// written (`::` or a typedef) instead of rebinding in an include
+    /// written (`::` or a fixed typedef) instead of rebinding in an include
     /// namespace.
     pub(crate) pinned: PinnedTypes,
 }

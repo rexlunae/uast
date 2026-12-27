@@ -512,6 +512,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
     }
 
     fn typedef(&mut self, n: NodeId) -> Result<()> {
+        let fixed = self.type_absolute(n)? || self.type_is_fixed_typedef(n)?;
         let base = self.base_type(n)?;
         for declarator in self.children(n) {
             if self.field(n, "declarator").is_none() {
@@ -531,15 +532,25 @@ impl<'f, 'u> Lowering<'f, 'u> {
             let name = name.ok_or_else(|| self.error_at(declarator, "typedef without a name"))?;
             let name = self.qualified(&name);
             self.name_anonymous(&ty, &name);
-            if let Some(existing) = self.unit.typedefs.get(&name)
-                && *existing != ty
-            {
-                return Err(self.error_at(
-                    n,
-                    &format!("typedef `{name}` is defined twice with different types"),
-                ));
+            match self.unit.typedefs.get(&name) {
+                Some(existing) if existing.ty != ty => {
+                    return Err(self.error_at(
+                        n,
+                        &format!("typedef `{name}` is defined twice with different types"),
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    self.unit.typedefs.insert(
+                        name,
+                        Typedef {
+                            ty,
+                            file: self.file_index,
+                            fixed,
+                        },
+                    );
+                }
             }
-            self.unit.typedefs.insert(name, ty);
         }
         Ok(())
     }
@@ -564,7 +575,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         }
         let is_static = is_static || self.internal;
         let base = self.base_type(n)?;
-        let pinned_ret = self.type_absolute(n)? || self.type_is_typedef(n)?;
+        let pinned_ret = self.type_absolute(n)? || self.type_is_fixed_typedef(n)?;
         let declarators: Vec<_> = self
             .children(n)
             .into_iter()
@@ -663,7 +674,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
 
     fn function_signature(&mut self, n: NodeId) -> Result<(String, Signature, bool, PinnedTypes)> {
         let base = self.base_type(n)?;
-        let pinned_ret = self.type_absolute(n)? || self.type_is_typedef(n)?;
+        let pinned_ret = self.type_absolute(n)? || self.type_is_fixed_typedef(n)?;
         let declarator = self.required(n, "declarator")?;
         let function = self.function_declarator(declarator).ok_or_else(|| {
             self.error_at(
@@ -707,7 +718,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
             match self.kind(p) {
                 "parameter_declaration" => {
                     self.storage(p)?;
-                    let pinned = self.type_absolute(p)? || self.type_is_typedef(p)?;
+                    let pinned = self.type_absolute(p)? || self.type_is_fixed_typedef(p)?;
                     let base = self.base_type(p)?;
                     match self.field(p, "declarator") {
                         Some(d) => {
@@ -775,11 +786,13 @@ impl<'f, 'u> Lowering<'f, 'u> {
         }
     }
 
-    /// Whether a declaration's type is written through a typedef: the typedef
-    /// bound its underlying record where the typedef is declared, so an
-    /// include keeps that record instead of looking its name up again in the
-    /// including namespace.
-    fn type_is_typedef(&self, n: NodeId) -> Result<bool> {
+    /// Whether a declaration's type is written through a typedef whose
+    /// binding stays where it was declared instead of moving with the file
+    /// when an included header expands inside a namespace: a typedef the
+    /// current file did not declare, or one whose underlying type is itself
+    /// fixed. A typedef a header declares itself moves with the header, so
+    /// the record it aliases rebinds in the including namespace.
+    fn type_is_fixed_typedef(&self, n: NodeId) -> Result<bool> {
         let ty = self.required(n, "type")?;
         if !matches!(self.kind(ty), "type_identifier" | "qualified_identifier") {
             return Ok(false);
@@ -788,7 +801,8 @@ impl<'f, 'u> Lowering<'f, 'u> {
             .resolve(ty, |unit, name| {
                 unit.typedefs.contains_key(name) || unit.tags.contains_key(name)
             })?
-            .is_some_and(|name| self.unit.typedefs.contains_key(&name)))
+            .and_then(|name| self.unit.typedefs.get(&name))
+            .is_some_and(|typedef| typedef.file != self.file_index || typedef.fixed))
     }
 
     /// The type named by a declaration's specifiers (`type` field and qualifiers).
@@ -851,7 +865,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                     unit.typedefs.contains_key(name) || unit.tags.contains_key(name)
                 })? {
                     Some(name) => Ok(match self.unit.typedefs.get(&name) {
-                        Some(t) => t.clone(),
+                        Some(t) => t.ty.clone(),
                         None => CType::Record(self.unit.tags[&name]),
                     }),
                     None => self.unsupported(
