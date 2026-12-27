@@ -6,4 +6,8 @@ use super::*;
 pub(crate) struct StaticFunction {
     pub(crate) name: String,
     pub(crate) signature: Signature,
+    /// The C++ namespaces the signature's types were resolved in, relative
+    /// to the declaring file, so an include in another namespace rebinds its
+    /// tag names there.
+    pub(crate) namespace: Vec<String>,
 }

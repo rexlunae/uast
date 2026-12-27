@@ -9,6 +9,8 @@ pub(crate) struct StaticLinkage<'a> {
     includes: &'a HashMap<usize, Vec<(usize, Vec<String>)>>,
     guards: &'a HashMap<usize, Vec<String>>,
     static_functions: &'a HashMap<usize, Vec<StaticFunction>>,
+    tags: &'a HashMap<String, TypeId>,
+    types: &'a [TypeDefinition],
     defined_guards: HashSet<String>,
     visited: HashSet<(usize, Vec<String>)>,
     path: Vec<usize>,
@@ -25,6 +27,8 @@ impl<'a> StaticLinkage<'a> {
         includes: &'a HashMap<usize, Vec<(usize, Vec<String>)>>,
         guards: &'a HashMap<usize, Vec<String>>,
         static_functions: &'a HashMap<usize, Vec<StaticFunction>>,
+        tags: &'a HashMap<String, TypeId>,
+        types: &'a [TypeDefinition],
     ) -> Self {
         let defined_guards = guards.get(&root).into_iter().flatten().cloned().collect();
         Self {
@@ -32,6 +36,8 @@ impl<'a> StaticLinkage<'a> {
             includes,
             guards,
             static_functions,
+            tags,
+            types,
             defined_guards,
             visited: HashSet::new(),
             path: vec![root],
@@ -83,10 +89,10 @@ impl<'a> StaticLinkage<'a> {
         }
         if let Some(functions) = static_functions.get(&target) {
             for function in functions {
-                self.found.push((
-                    qualify(namespace, &function.name),
-                    function.signature.clone(),
-                ));
+                let signature =
+                    self.rebind_signature(&function.signature, namespace, &function.namespace);
+                self.found
+                    .push((qualify(namespace, &function.name), signature));
             }
         }
         self.path.push(target);
@@ -98,6 +104,66 @@ impl<'a> StaticLinkage<'a> {
             }
         }
         self.path.pop();
+    }
+
+    /// `signature` with each record tag resolved in the namespace the header
+    /// is included in, followed by the namespaces its declaration was in,
+    /// outward: a header type binds differently inside the including
+    /// namespace, so it must match the definition there.
+    fn rebind_signature(
+        &self,
+        signature: &Signature,
+        include: &[String],
+        declared: &[String],
+    ) -> Signature {
+        let mut scope = include.to_vec();
+        scope.extend(declared.iter().cloned());
+        Signature {
+            parameters: signature
+                .parameters
+                .iter()
+                .map(|ty| self.rebind_type(ty, &scope, declared))
+                .collect(),
+            ret: self.rebind_type(&signature.ret, &scope, declared),
+        }
+    }
+
+    fn rebind_type(&self, ty: &CType, scope: &[String], declared: &[String]) -> CType {
+        match ty {
+            CType::Pointer(inner) => {
+                CType::Pointer(Box::new(self.rebind_type(inner, scope, declared)))
+            }
+            CType::Record(id) => CType::Record(self.rebind_record(*id, scope, declared)),
+            other => other.clone(),
+        }
+    }
+
+    fn rebind_record(&self, id: TypeId, scope: &[String], declared: &[String]) -> TypeId {
+        let Some(TypeDefinition::Record { name, .. }) = self.types.get(id.0 as usize) else {
+            return id;
+        };
+        if name.starts_with("__") || name.starts_with("unnamed__") {
+            return id;
+        }
+        let name_parts: Vec<&str> = name.split("__").collect();
+        let declared_parts: Vec<&str> = declared.iter().map(String::as_str).collect();
+        // A tag bound inside the declaration's namespace carries that
+        // prefix; the written path omits it.
+        let bound_inside = (1..=declared_parts.len().min(name_parts.len().saturating_sub(1)))
+            .rev()
+            .find(|&depth| name_parts[..depth] == declared_parts[..depth]);
+        let relative: &[&str] = match bound_inside {
+            Some(depth) => &name_parts[depth..],
+            None => &name_parts[..],
+        };
+        for depth in (0..=scope.len()).rev() {
+            let mut candidate: Vec<&str> = scope[..depth].iter().map(String::as_str).collect();
+            candidate.extend(relative.iter().copied());
+            if let Some(&found) = self.tags.get(&candidate.join("__")) {
+                return found;
+            }
+        }
+        id
     }
 }
 
@@ -166,7 +232,10 @@ mod tests {
         for guarded in [false, true] {
             let (includes, guards) = diamond(guarded);
             let static_functions = HashMap::new();
-            let mut search = StaticLinkage::new(0, &includes, &guards, &static_functions);
+            let tags = HashMap::new();
+            let types = Vec::new();
+            let mut search =
+                StaticLinkage::new(0, &includes, &guards, &static_functions, &tags, &types);
             let found = search.resolve();
             assert!(found.is_empty(), "guarded={guarded}");
             assert_eq!(

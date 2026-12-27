@@ -291,6 +291,31 @@ fn a_namespaced_static_overload_does_not_hide_a_public_overload() {
     assert!(!lib.contains("pub fn detail__answer"), "{lib}");
 }
 
+/// A namespaced include resolves its `static` prototype's types in the
+/// including namespace too: a tag that binds to the namespace's own type
+/// matches the definition there, so the definition keeps internal linkage.
+#[test]
+fn a_namespaced_include_resolves_static_prototype_types_in_its_namespace() {
+    let files = compile(
+        &[
+            ("impl.h", "struct T;\nstatic int answer(T*);\n"),
+            (
+                "lib.cc",
+                "namespace detail {\nstruct T { int x; };\n#include \"impl.h\"\nint answer(T* p) { return p->x; }\n}\n",
+            ),
+        ],
+        "namespaced-include-type-scope",
+    )
+    .unwrap();
+    let lib = &files
+        .iter()
+        .find(|(path, _)| path == "src/lib.rs")
+        .unwrap()
+        .1;
+    assert!(lib.contains("fn detail__answer"), "{lib}");
+    assert!(!lib.contains("pub fn detail__answer"), "{lib}");
+}
+
 #[test]
 fn names_outside_the_supported_subset_are_refused() {
     let undeclared = compile(

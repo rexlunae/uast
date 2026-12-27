@@ -173,6 +173,8 @@ impl Unit {
                         &includes,
                         &self.file_guards,
                         &self.static_functions,
+                        &self.tags,
+                        &self.types,
                     );
                     entry.insert(search.resolve())
                 }

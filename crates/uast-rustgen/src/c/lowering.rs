@@ -264,6 +264,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         Some(inner) => Some(std::mem::replace(&mut self.namespace, inner)),
                         None => None,
                     };
+                    let declaration_namespace = self.namespace.clone();
                     let signature = self.function_signature(item);
                     if let Some(outer) = outer {
                         self.namespace = outer;
@@ -282,7 +283,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                         });
                         continue;
                     }
-                    self.declare(item, &name, signature, is_static)?;
+                    self.declare(item, &name, signature, is_static, declaration_namespace)?;
                 }
                 "comment" => {}
                 "preproc_def" | "preproc_function_def" => {
@@ -409,6 +410,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
         name: &str,
         signature: Signature,
         is_static: bool,
+        namespace: Vec<String>,
     ) -> Result<()> {
         self.declare_signature(n, name, &signature)?;
         if is_static {
@@ -424,6 +426,7 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 functions.push(StaticFunction {
                     name: name.into(),
                     signature: signature.clone(),
+                    namespace,
                 });
             }
         }
@@ -579,7 +582,8 @@ impl<'f, 'u> Lowering<'f, 'u> {
                 || self
                     .unit
                     .is_static_declaration(self.file_index, &name, &signature);
-            self.declare(n, &name, signature, is_static)?;
+            let namespace = self.namespace.clone();
+            self.declare(n, &name, signature, is_static, namespace)?;
         }
         Ok(())
     }
