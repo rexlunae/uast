@@ -93,13 +93,17 @@ pub fn crate_for(
     let mut manifest = format!(
         "[package]\nname = {package:?}\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n"
     );
-    for dependency in ["uast-eval", "uast-javascript"] {
+    let dependencies = ["uast-eval", "uast-javascript"];
+    for dependency in dependencies {
         manifest.push_str(&format!(
             "{dependency} = {}\n",
             dependency_spec(dependency, source)
         ));
     }
     files.push(("Cargo.toml".into(), FileContent::Text(manifest)));
+    if let Some(lock) = workspace_lockfile(source, &dependencies)? {
+        files.push(("Cargo.lock".into(), FileContent::Text(lock)));
+    }
     Ok(RustCrate {
         name: package.to_string(),
         files,
@@ -126,6 +130,30 @@ fn host_path(units: &[LoweredUnit], entry: usize) -> Result<&'static str, String
             "dynamic lowering for language {other} has no runtime host"
         )),
     }
+}
+
+/// The workspace lockfile when the path dependencies live in that workspace.
+///
+/// Emitting it keeps the generated crate on the versions the workspace
+/// already resolved, so an offline build finds the cached crates instead of
+/// resolving newer versions from the registry index.
+fn workspace_lockfile(
+    source: &UastSource,
+    dependencies: &[&str],
+) -> Result<Option<String>, String> {
+    let UastSource::Path(root) = source else {
+        return Ok(None);
+    };
+    let in_workspace = dependencies
+        .iter()
+        .any(|name| root.join("crates").join(name).join("Cargo.toml").is_file());
+    let lock = root.join("Cargo.lock");
+    if !in_workspace || !lock.is_file() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(&lock)
+        .map(Some)
+        .map_err(|error| format!("cannot read {}: {error}", lock.display()))
 }
 
 fn dependency_spec(name: &str, source: &UastSource) -> String {
