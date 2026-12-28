@@ -706,3 +706,155 @@ endif()
 
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn cache_set_value_reaches_if_strequal() {
+    let root = temp_dir("cache-if-strequal");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+set(MODE "on" CACHE STRING "m")
+if(MODE STREQUAL "on")
+  add_executable(mode_on mode_on.c)
+else()
+  add_executable(mode_off mode_off.c)
+endif()
+if(MODE)
+  add_executable(mode_truthy mode_truthy.c)
+else()
+  add_executable(mode_falsy mode_falsy.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("cache entry resolves in a condition");
+    assert!(graph.targets.contains_key("//:mode_on"));
+    assert!(!graph.targets.contains_key("//:mode_off"));
+    assert!(graph.targets.contains_key("//:mode_truthy"));
+    assert!(!graph.targets.contains_key("//:mode_falsy"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn option_writes_cache_seen_through_cache_reference() {
+    let root = temp_dir("option-cache-reference");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+option(USE_X "doc" ON)
+set(USE_X OFF)
+if($CACHE{USE_X})
+  add_executable(cache_on cache_on.c)
+else()
+  add_executable(cache_off cache_off.c)
+endif()
+if(USE_X STREQUAL "OFF")
+  add_executable(normal_off normal_off.c)
+else()
+  add_executable(normal_on normal_on.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("option cache entry survives a normal set");
+    assert!(graph.targets.contains_key("//:cache_on"));
+    assert!(!graph.targets.contains_key("//:cache_off"));
+    assert!(graph.targets.contains_key("//:normal_off"));
+    assert!(!graph.targets.contains_key("//:normal_on"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn cache_set_value_survives_a_normal_set_for_cache_reference() {
+    let root = temp_dir("cache-set-normal-shadow");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+set(MODE "on" CACHE STRING "m")
+set(MODE "off")
+if($CACHE{MODE})
+  add_executable(cache_on cache_on.c)
+else()
+  add_executable(cache_off cache_off.c)
+endif()
+if(MODE STREQUAL "off")
+  add_executable(normal_off normal_off.c)
+else()
+  add_executable(normal_on normal_on.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("cache entry survives a normal set");
+    assert!(graph.targets.contains_key("//:cache_on"));
+    assert!(!graph.targets.contains_key("//:cache_off"));
+    assert!(graph.targets.contains_key("//:normal_off"));
+    assert!(!graph.targets.contains_key("//:normal_on"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn cache_entries_keep_their_value_and_force_semantics() {
+    let root = temp_dir("cache-semantics");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "CMakeLists.txt",
+        r#"
+project(demo C)
+set(MODE "on" CACHE STRING "m")
+set(MODE "off" CACHE STRING "m")
+if($CACHE{MODE} STREQUAL "on")
+  add_executable(kept kept.c)
+else()
+  add_executable(overwritten overwritten.c)
+endif()
+set(MODE "forced" CACHE STRING "m" FORCE)
+if($CACHE{MODE} STREQUAL "forced")
+  add_executable(forced forced.c)
+else()
+  add_executable(not_forced not_forced.c)
+endif()
+set(NORMAL_ONLY "on")
+if("$CACHE{NORMAL_ONLY}" STREQUAL "")
+  add_executable(cache_ignores_normal cache_ignores_normal.c)
+else()
+  add_executable(cache_reads_normal cache_reads_normal.c)
+endif()
+"#,
+    );
+
+    let loader = CMakeLoader::new();
+    let graph = loader
+        .load(&root, &BuildSelection::default(), &NullProgress)
+        .expect("cache entry semantics load");
+    assert!(graph.targets.contains_key("//:kept"));
+    assert!(!graph.targets.contains_key("//:overwritten"));
+    assert!(graph.targets.contains_key("//:forced"));
+    assert!(!graph.targets.contains_key("//:not_forced"));
+    assert!(graph.targets.contains_key("//:cache_ignores_normal"));
+    assert!(!graph.targets.contains_key("//:cache_reads_normal"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}

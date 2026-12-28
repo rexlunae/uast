@@ -21,6 +21,7 @@ pub(crate) struct CmakeExtractor {
     root: PathBuf,
     build_dir: PathBuf,
     vars: HashMap<String, String>,
+    cache: HashMap<String, String>,
     current_dir: PathBuf,
     targets: BTreeMap<String, DeclaredTarget>,
     names: HashMap<String, String>,
@@ -42,6 +43,7 @@ impl CmakeExtractor {
         };
         let mut extractor = Self {
             vars: HashMap::new(),
+            cache: HashMap::new(),
             current_dir: PathBuf::new(),
             targets: BTreeMap::new(),
             names: HashMap::new(),
@@ -274,7 +276,7 @@ impl CmakeExtractor {
                         index += 1 + "ENV{".len() + consumed + 1;
                     } else if let Some(after) = rest.strip_prefix("CACHE{") {
                         let (name, consumed) = braced_prefix(after)?;
-                        output.push_str(&self.variable_value(&name, stack)?);
+                        output.push_str(&self.cache_value(&name, stack)?);
                         index += 1 + "CACHE{".len() + consumed + 1;
                     } else {
                         output.push('$');
@@ -287,9 +289,27 @@ impl CmakeExtractor {
     }
 
     fn variable_value(&self, name: &str, stack: &mut Vec<String>) -> Result<String, BuildError> {
-        let Some(value) = self.vars.get(name) else {
+        let Some(value) = self.lookup_variable(name) else {
             return Ok(String::new());
         };
+        self.expand_stored_value(name, value, stack)
+    }
+
+    /// The value of a cache entry, ignoring any normal variable of the same
+    /// name, as `$CACHE{NAME}` reads it.
+    fn cache_value(&self, name: &str, stack: &mut Vec<String>) -> Result<String, BuildError> {
+        let Some(value) = self.cache.get(name) else {
+            return Ok(String::new());
+        };
+        self.expand_stored_value(name, value, stack)
+    }
+
+    fn expand_stored_value(
+        &self,
+        name: &str,
+        value: &str,
+        stack: &mut Vec<String>,
+    ) -> Result<String, BuildError> {
         if stack.iter().any(|active| active == name) {
             return Err(BuildError::new(format!(
                 "CMakeLists.txt: variable {name} expands to itself"
@@ -299,6 +319,12 @@ impl CmakeExtractor {
         let expanded = self.expand_inner(value, stack, false)?;
         stack.pop();
         Ok(expanded)
+    }
+
+    /// Resolves a variable the way `${NAME}` and `if(<NAME>)` do: a normal
+    /// variable shadows a cache entry of the same name.
+    fn lookup_variable(&self, name: &str) -> Option<&String> {
+        self.vars.get(name).or_else(|| self.cache.get(name))
     }
 
     fn evaluate_condition(&self, arguments: &[CmakeArgument]) -> Result<bool, BuildError> {
@@ -379,7 +405,7 @@ impl CmakeExtractor {
         if !token.quoted && token.text.eq_ignore_ascii_case("DEFINED") {
             *position += 1;
             let argument = condition_argument(tokens, position)?;
-            return Ok(self.vars.contains_key(&argument.text));
+            return Ok(self.lookup_variable(&argument.text).is_some());
         }
         if !token.quoted && token.text.eq_ignore_ascii_case("EXISTS") {
             *position += 1;
@@ -423,8 +449,7 @@ impl CmakeExtractor {
         if token.quoted {
             return token.text.clone();
         }
-        self.vars
-            .get(&token.text)
+        self.lookup_variable(&token.text)
             .cloned()
             .unwrap_or_else(|| token.text.clone())
     }
@@ -448,7 +473,7 @@ impl CmakeExtractor {
         if token.quoted {
             return false;
         }
-        if let Some(value) = self.vars.get(&token.text) {
+        if let Some(value) = self.lookup_variable(&token.text) {
             return condition_value_truthy(value);
         }
         false
@@ -462,7 +487,7 @@ impl CmakeExtractor {
     ) -> bool {
         let left = self.condition_value(left_token);
         if operator == "IN_LIST" {
-            let Some(list) = self.vars.get(&right_token.text) else {
+            let Some(list) = self.lookup_variable(&right_token.text) else {
                 return false;
             };
             return list.split(';').any(|item| item == left);
@@ -503,19 +528,14 @@ impl CmakeExtractor {
     fn execute(&mut self, command: String, args: Vec<String>) -> Result<(), BuildError> {
         let name = command.to_ascii_lowercase();
         match name.as_str() {
-            "set" => {
-                let Some(variable) = args.first() else {
-                    return Ok(());
-                };
-                if args.len() == 1 {
-                    self.vars.remove(variable);
-                } else {
-                    self.vars.insert(variable.clone(), args[1..].join(";"));
-                }
-            }
+            "set" => self.run_set(&args),
             "unset" => {
                 if let Some(variable) = args.first() {
-                    self.vars.remove(variable);
+                    if args.get(1).is_some_and(|mode| mode == "CACHE") {
+                        self.cache.remove(variable);
+                    } else {
+                        self.vars.remove(variable);
+                    }
                 }
             }
             "project" => {
@@ -528,8 +548,13 @@ impl CmakeExtractor {
                 self.vars.insert("PROJECT_BINARY_DIR".into(), binary);
             }
             "option" => {
-                if args.len() >= 3 && !self.vars.contains_key(&args[0]) {
-                    self.vars.insert(args[0].clone(), args[2].clone());
+                if let Some(variable) = args.first()
+                    && args.len() >= 2
+                    && !self.vars.contains_key(variable)
+                    && !self.cache.contains_key(variable)
+                {
+                    let initial = args.get(2).cloned().unwrap_or_else(|| "OFF".to_string());
+                    self.cache.insert(variable.clone(), initial);
                 }
             }
             "list" => self.run_list(&args)?,
@@ -546,13 +571,43 @@ impl CmakeExtractor {
         Ok(())
     }
 
+    /// `set(<variable> <value>... [CACHE <type> <docstring> [FORCE]])`.
+    /// A cache entry keeps the value arguments alone and, unless `FORCE` is
+    /// given, an existing cache entry is left untouched.
+    fn run_set(&mut self, args: &[String]) {
+        let Some(variable) = args.first() else {
+            return;
+        };
+        if args.len() == 1 {
+            self.vars.remove(variable);
+            return;
+        }
+        let cache_keyword = args
+            .iter()
+            .skip(1)
+            .position(|argument| argument == "CACHE")
+            .map(|offset| offset + 1);
+        let Some(cache_index) = cache_keyword else {
+            self.vars.insert(variable.clone(), args[1..].join(";"));
+            return;
+        };
+        let force = args
+            .get(cache_index + 3..)
+            .is_some_and(|tail| tail.iter().any(|argument| argument == "FORCE"));
+        if !force && self.cache.contains_key(variable) {
+            return;
+        }
+        self.cache
+            .insert(variable.clone(), args[1..cache_index].join(";"));
+    }
+
     fn run_list(&mut self, args: &[String]) -> Result<(), BuildError> {
         if args.len() < 2 {
             return Ok(());
         }
         let operation = args[0].to_ascii_lowercase();
         let variable = &args[1];
-        let existing = self.vars.get(variable).cloned().unwrap_or_default();
+        let existing = self.lookup_variable(variable).cloned().unwrap_or_default();
         let mut items: Vec<String> = if existing.is_empty() {
             Vec::new()
         } else {
