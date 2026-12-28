@@ -2,6 +2,12 @@
 use super::*;
 use uast_semantic::{TypeDefinition, TypeId};
 
+/// Runs `f`, which descends into what a program nests, on more stack when
+/// little is left: a program nests as deeply as it likes.
+fn deeper<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
+}
+
 pub(crate) struct Lowerer<'a> {
     pub(crate) program: &'a Program,
     pub(crate) names: super::aggregates::Names,
@@ -468,6 +474,11 @@ impl<'a> Lowerer<'a> {
     }
 
     pub(crate) fn type_of(&self, e: &Expression) -> Result<ValueType> {
+        deeper(|| self.type_of_inner(e))
+    }
+
+    #[inline(never)]
+    fn type_of_inner(&self, e: &Expression) -> Result<ValueType> {
         Ok(match &e.kind {
             K::Literal(l) => match l {
                 Literal::Fixed {
@@ -902,6 +913,11 @@ impl<'a> Lowerer<'a> {
     }
 
     pub(crate) fn statement(&mut self, s: &Statement) -> Result<S> {
+        deeper(|| self.statement_inner(s))
+    }
+
+    #[inline(never)]
+    fn statement_inner(&mut self, s: &Statement) -> Result<S> {
         Ok(match s {
             Statement::Let {
                 name,
@@ -1423,6 +1439,11 @@ impl<'a> Lowerer<'a> {
     }
 
     pub(crate) fn expression(&self, e: &Expression) -> Result<S> {
+        deeper(|| self.expression_inner(e))
+    }
+
+    #[inline(never)]
+    fn expression_inner(&self, e: &Expression) -> Result<S> {
         Ok(match &e.kind {
             K::Literal(l) => self.literal(l)?,
             // The system's constant, as the type the program reads it as.
