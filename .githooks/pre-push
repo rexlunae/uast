@@ -43,6 +43,8 @@ resolve_path() {
     local candidate="$1"
     [ -n "$candidate" ] || return 1
     case "$candidate" in
+        '~') candidate="${HOME:-~}" ;;
+        '~/'*) candidate="${HOME:-~}/${candidate#\~/}" ;;
         /*) ;;
         *) candidate="$ROOT/$candidate" ;;
     esac

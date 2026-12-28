@@ -5,12 +5,37 @@
 //! condition. Bash disables `set -e` there, so an unchecked first command can
 //! fail while a later one succeeds and the whole step reports PASS. These tests
 //! drive the real script in scratch git repositories with stub `cargo`.
+#![cfg(unix)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Whether the repository's pre-push gate sources ship beside this crate.
+///
+/// The published `uast-grammar` package includes `tests/**` but not `scripts/`
+/// or `.githooks/`, so these tests only have a script and hook to drive in a
+/// repository checkout. When they are absent, each test skips instead of
+/// panicking.
+fn gate_sources_available() -> bool {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    root.join("scripts/pre-push-check.sh").is_file() && root.join(".githooks/pre-push").is_file()
+}
+
+/// Skip the calling test with a note when run from an unpacked published crate.
+macro_rules! skip_without_gate_sources {
+    ($name:literal) => {
+        if !gate_sources_available() {
+            eprintln!(
+                "skipping {}: scripts/pre-push-check.sh or .githooks/pre-push is not in this package",
+                $name
+            );
+            return;
+        }
+    };
+}
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(0);
 
@@ -167,6 +192,7 @@ fn assert_diff_step_fails(output: &Output) {
 
 #[test]
 fn unstaged_whitespace_fails_even_when_index_is_clean() {
+    skip_without_gate_sources!("unstaged_whitespace_fails_even_when_index_is_clean");
     let repo = ScratchRepo::new("unstaged");
     repo.write_trailing_whitespace();
     // The working tree diff fails while the staged diff succeeds: the old
@@ -178,6 +204,7 @@ fn unstaged_whitespace_fails_even_when_index_is_clean() {
 
 #[test]
 fn staged_whitespace_fails() {
+    skip_without_gate_sources!("staged_whitespace_fails");
     let repo = ScratchRepo::new("staged");
     repo.write_trailing_whitespace();
     repo.git(&["add", "notes.txt"]);
@@ -186,6 +213,7 @@ fn staged_whitespace_fails() {
 
 #[test]
 fn committed_whitespace_fails_on_a_clean_tree() {
+    skip_without_gate_sources!("committed_whitespace_fails_on_a_clean_tree");
     let repo = ScratchRepo::new("committed");
     repo.write_trailing_whitespace();
     repo.git(&["add", "notes.txt"]);
@@ -196,6 +224,7 @@ fn committed_whitespace_fails_on_a_clean_tree() {
 
 #[test]
 fn clean_repository_passes_the_diff_step() {
+    skip_without_gate_sources!("clean_repository_passes_the_diff_step");
     let repo = ScratchRepo::new("clean");
     let output = repo.run_gate();
     let text = report(&output);
@@ -215,6 +244,9 @@ fn clean_repository_passes_the_diff_step() {
 
 #[test]
 fn committed_whitespace_fails_when_tracking_a_published_upstream_branch() {
+    skip_without_gate_sources!(
+        "committed_whitespace_fails_when_tracking_a_published_upstream_branch"
+    );
     let repo = ScratchRepo::new("upstream");
     let remote = repo.tmp.join("origin.git");
     let remote_str = remote.to_str().expect("remote path is utf8");
@@ -245,6 +277,7 @@ fn committed_whitespace_fails_when_tracking_a_published_upstream_branch() {
 
 #[test]
 fn fast_mode_skips_cargo_audit_and_other_late_steps() {
+    skip_without_gate_sources!("fast_mode_skips_cargo_audit_and_other_late_steps");
     let repo = ScratchRepo::new("fast-only");
     for tool in ["cargo-audit", "gitleaks"] {
         repo.write_executable(&repo.bin.join(tool), "#!/usr/bin/env bash\nexit 1\n");
@@ -294,6 +327,7 @@ fn fast_mode_skips_cargo_audit_and_other_late_steps() {
 
 #[test]
 fn full_hook_does_not_inherit_fast_mode() {
+    skip_without_gate_sources!("full_hook_does_not_inherit_fast_mode");
     let repo = ScratchRepo::new("full-hook");
     let output = repo.run_hook(&[("PRE_PUSH_FAST", "1"), ("PRE_PUSH_FULL", "1")]);
     let text = report(&output);
@@ -314,6 +348,7 @@ fn full_hook_does_not_inherit_fast_mode() {
 
 #[test]
 fn missing_merge_base_fails_the_diff_step() {
+    skip_without_gate_sources!("missing_merge_base_fails_the_diff_step");
     let repo = ScratchRepo::new("orphan");
     repo.git(&["checkout", "-q", "--orphan", "unrelated"]);
     repo.git(&["commit", "-q", "-m", "unrelated root"]);
