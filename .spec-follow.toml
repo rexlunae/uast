@@ -1,0 +1,6 @@
+[verification]
+guidance = [
+  "Run `just check` (or `scripts/pre-push-check.sh`) before pushing (fmt, clippy -D warnings, workspace tests, optional cargo-audit/gitleaks, git diff --check).",
+  "Use `just check-fast` (or `scripts/pre-push-check.sh --fast` / `PRE_PUSH_FAST=1`) to run fmt and clippy only.",
+  "Enable the local pre-push hook with `git config core.hooksPath .githooks` (runs fast gate by default, full gate with `PRE_PUSH_FULL=1`).",
+]

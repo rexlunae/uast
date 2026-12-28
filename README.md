@@ -713,10 +713,54 @@ changes before 1.0.
 
 ## Development
 
+Run the local quality gate before pushing:
+
 ```sh
-cargo fmt --all -- --check
-cargo test --workspace
+just check            # or: scripts/pre-push-check.sh
+just check-fast       # fmt + clippy only (skips workspace tests)
 ```
+
+`check` runs, in order with a labelled PASS/SKIP/FAIL line for every step:
+
+1. `cargo fmt --all -- --check`
+2. `cargo clippy --workspace --all-targets -- -D warnings`
+3. `cargo test --workspace` (steps 3-7 are skipped by `--fast` / `PRE_PUSH_FAST=1`)
+4. `cargo audit` when `cargo-audit` is on `PATH`, otherwise a non-fatal SKIP
+5. `gitleaks detect` for committed secrets when `gitleaks` is on `PATH`,
+   otherwise a non-fatal SKIP
+6. a web/UI accessibility scan, which SKIPs because this repository has no
+   web/UI surface (see [Accessibility](#accessibility))
+7. `git diff --check` for whitespace errors in the working tree, the index,
+   and the commits on the current branch since its base branch
+
+It exits non-zero if any step fails and prints a concise summary with the
+reason for every SKIP. Missing external tools (`cargo-audit`, `gitleaks`)
+never fail the gate and are never installed automatically. On a warm build
+the fast gate takes roughly one to two minutes; the full gate adds the
+workspace tests (typically several minutes).
+
+Enable the pre-push hook with:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+The hook runs the fast gate by default (`PRE_PUSH_FULL=1` runs the full gate)
+and chains any configured spec-follow pre-push guard. Individual steps are
+also available as `just fmt`, `just clippy`, and `just test`.
+
+### Accessibility
+
+This repository has no web or UI surface to scan: it contains Rust crates,
+CLI/library examples, specifications, and notes, with no tracked HTML, JS, TS,
+JSX, TSX, Vue, or Svelte assets and no `package.json` or served UI. (The
+`uast-javascript` and `uast-typescript` crates are language frontends, not UI
+code.) The pre-push gate therefore prints an explicit SKIP for accessibility
+instead of running a scanner against nothing. If a web/UI surface is added
+later, add an accessibility scanner (for example `@axe-core/playwright`,
+`pa11y`, or `eslint-plugin-jsx-a11y`) and replace the skip in
+`scripts/pre-push-check.sh`; the script already fails if it finds UI assets
+with no scanner configured.
 
 The examples in every crate's README run as doctests. Workspace conventions
 are in [`AGENTS.md`](https://github.com/rexlunae/uast/blob/main/AGENTS.md).

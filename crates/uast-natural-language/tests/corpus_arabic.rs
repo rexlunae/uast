@@ -73,7 +73,7 @@ fn arabic_indic_digits_are_digits_of_their_own() {
     // number layer reads ASCII digits, so the tree keeps the run as a token
     // and nothing tries to make a value of it.
     let tokens = tokens_of("عام ٢٠٢٤ م.");
-    assert!(tokens.contains(&"٢٠٢٤".to_string()), "{tokens:?}");
+    assert!(tokens.iter().any(|i| i == "٢٠٢٤"), "{tokens:?}");
 }
 
 #[test]

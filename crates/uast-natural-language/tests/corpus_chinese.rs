@@ -71,8 +71,8 @@ fn a_number_a_measure_word_and_a_date_each_keep_their_own_boundaries() {
 fn the_quotation_marks_and_title_marks_of_the_script_are_tokens_of_their_own() {
     let tokens = tokens_of("《红楼梦》很好看。");
     assert_eq!(tokens[0], "《");
-    assert!(tokens.contains(&"红楼梦".to_string()), "{tokens:?}");
-    assert!(tokens.contains(&"》".to_string()), "{tokens:?}");
+    assert!(tokens.iter().any(|i| i == "红楼梦"), "{tokens:?}");
+    assert!(tokens.iter().any(|i| i == "》"), "{tokens:?}");
 }
 
 #[test]
@@ -80,8 +80,8 @@ fn a_latin_word_inside_chinese_prose_is_a_token_apart_from_the_prose() {
     // The script change is the boundary, and the spaces around the Latin word
     // are tokens of the paragraph.
     let tokens = tokens_of("我用 USB 看电影。");
-    assert!(tokens.contains(&"USB".to_string()), "{tokens:?}");
-    assert!(tokens.contains(&" ".to_string()), "{tokens:?}");
+    assert!(tokens.iter().any(|i| i == "USB"), "{tokens:?}");
+    assert!(tokens.iter().any(|i| i == " "), "{tokens:?}");
 }
 
 #[test]

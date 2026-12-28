@@ -192,7 +192,7 @@ fn dtls_reads_cookies_epochs_and_fragments() {
         4
     );
     assert!(values(&tree, "epoch").contains(&int(1)));
-    assert!(languages(&tree).contains(&"code:dtls@1.2".to_string()));
+    assert!(languages(&tree).iter().any(|i| i == "code:dtls@1.2"));
 }
 
 #[test]

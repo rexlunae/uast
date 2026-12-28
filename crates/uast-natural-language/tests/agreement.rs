@@ -748,7 +748,7 @@ fn the_feature_given_up_is_the_one_the_target_cannot_say() {
         .iter()
         .map(|feature| feature.to_string())
         .collect();
-    assert!(kept.contains(&"Tense=Pres".to_string()), "{:?}", kept);
+    assert!(kept.iter().any(|i| i == "Tense=Pres"), "{:?}", kept);
     assert!(!kept.iter().any(|f| f.starts_with("Person")), "{:?}", kept);
 }
 
@@ -803,7 +803,7 @@ fn a_feature_credited_to_the_hop_must_be_stated_by_the_form_written() {
         .iter()
         .map(|feature| feature.to_string())
         .collect();
-    assert!(kept.contains(&"Number=Plur".to_string()), "{:?}", kept);
+    assert!(kept.iter().any(|i| i == "Number=Plur"), "{:?}", kept);
     assert!(!kept.iter().any(|f| f.starts_with("Gender")), "{:?}", kept);
 }
 

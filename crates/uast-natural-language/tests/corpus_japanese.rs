@@ -66,13 +66,13 @@ fn katakana_and_latin_letters_mixed_into_japanese_text_keep_their_boundaries() {
     // Latin letters and digits inside a Japanese sentence are a token of their
     // own, and the script change is the boundary.
     let tokens = tokens_of("OSはWindowsです。");
-    assert!(tokens.contains(&"OS".to_string()), "{tokens:?}");
-    assert!(tokens.contains(&"Windows".to_string()), "{tokens:?}");
+    assert!(tokens.iter().any(|i| i == "OS"), "{tokens:?}");
+    assert!(tokens.iter().any(|i| i == "Windows"), "{tokens:?}");
     // Full-width digits are one run, and the Han character after the run is a
     // token of its own.
     let tokens = tokens_of("２０２４年５月１日です。");
     assert_eq!(tokens[0], "２０２４");
-    assert!(tokens.contains(&"年".to_string()), "{tokens:?}");
+    assert!(tokens.iter().any(|i| i == "年"), "{tokens:?}");
     assert_eq!(tokens.last().map(String::as_str), Some("。"));
 }
 
