@@ -51,14 +51,14 @@ pub use geo::{
 pub use language::{
     Agreement, ByteOrderRule, Character, CharacterCategory, CharacterOccurrence, Component,
     ComponentRole, ConceptId, DependencyAnalysis, DependencyRelation, Dialect, Feature,
-    FeatureName, FeatureValue, Glottocode, Grammar, GrammarName, GrammarVersion,
-    GrammaticalCategory, HypothesisRationale, Inflection, Language, LanguageError, LanguageFamily,
-    LanguageHypothesis, LanguagePath, LanguageRecord, LanguageRegistry, LanguageScope, LanguageTag,
-    Lexeme, LexemeMatch, Linearization, Loss, Morpheme, MorphemeKind, MultiwordToken,
-    NaturalLanguageAnalysis, Protocol, ProtocolLayer, ProtocolRevision, ProtocolStatus,
-    RelationSubtype, Rule, Script, ScriptCode, ScriptKind, ScriptRecord, Side, SourceLanguage,
-    Spelling, SuffixRule, SyntacticWord, Translation, UPos, UniversalRelation, Valency,
-    WireEncoding, WordOccurrence, WritingSystem, inflect, inflect_as,
+    FeatureName, FeatureValue, FitTerms, Glottocode, GradedLanguageId, Grammar, GrammarName,
+    GrammarVersion, GrammaticalCategory, HypothesisRationale, Inflection, Language, LanguageError,
+    LanguageFamily, LanguageFit, LanguageHypothesis, LanguagePath, LanguageRecord,
+    LanguageRegistry, LanguageScope, LanguageTag, Lexeme, LexemeMatch, Linearization, Loss,
+    Morpheme, MorphemeKind, MultiwordToken, NaturalLanguageAnalysis, Protocol, ProtocolLayer,
+    ProtocolRevision, ProtocolStatus, RelationSubtype, Rule, Script, ScriptCode, ScriptKind,
+    ScriptRecord, Side, SourceLanguage, Spelling, SuffixRule, SyntacticWord, Translation, UPos,
+    UniversalRelation, Valency, WireEncoding, WordOccurrence, WritingSystem, inflect, inflect_as,
 };
 pub use line::Line;
 pub use machine::{

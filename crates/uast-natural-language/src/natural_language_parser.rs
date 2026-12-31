@@ -26,6 +26,22 @@ impl NaturalLanguageParser {
         Self::parse_with(Catalog::builtin(), source)
     }
 
+    /// Scores one passage against the built-in catalogue: every language the
+    /// catalogue holds, with the fit it earns on script, orthography and
+    /// lexicon evidence (FF-1…FF-6).
+    ///
+    /// The result is the graded answer: the leader, every language that fits
+    /// above zero with the terms behind it, and the decision as a floor plus a
+    /// margin rather than a relative share.
+    pub fn grade(source: impl Into<String>) -> uast_core::GradedLanguageId {
+        Self::grade_with(Catalog::builtin(), source)
+    }
+
+    /// The same against `catalog`, mirroring [`parse_with`](Self::parse_with).
+    pub fn grade_with(catalog: &Catalog, source: impl Into<String>) -> uast_core::GradedLanguageId {
+        crate::grading::grade_with(catalog, &source.into())
+    }
+
     /// Parses text using `catalog`: words are segmented, matched against the
     /// lexicon, and the family-to-language-to-dialect path is ranked using
     /// lexicon, script, and, for sufficiently informative unmatched text,
@@ -1917,5 +1933,26 @@ mod tests {
         let characters = super::characters_of("7am");
         assert_eq!(characters[0].system, None);
         assert_eq!(characters[1].system, Some(WritingSystem::Latin));
+    }
+
+    #[test]
+    fn grade_scores_one_passage_against_the_catalogue() {
+        let graded = NaturalLanguageParser::grade("Über mögliche Größe.");
+        assert!(graded.is_decided());
+        assert_eq!(
+            graded.decided_language(),
+            Some(&"de".parse::<LanguageTag>().expect("a language tag"))
+        );
+        // The same passage against a catalogue without German cannot name it.
+        let mut catalog = Catalog::builtin().clone();
+        catalog
+            .languages
+            .retain(|language| language.code.as_str() != "de");
+        let without_german = NaturalLanguageParser::grade_with(&catalog, "Über mögliche Größe.");
+        assert_ne!(
+            without_german.decided_language(),
+            Some(&"de".parse::<LanguageTag>().expect("a language tag"))
+        );
+        assert!(without_german.fit_ppm(&"de".parse::<LanguageTag>().expect("a language tag")) == 0);
     }
 }
