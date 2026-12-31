@@ -474,17 +474,46 @@ fn wave31_ten_languages_reach_310_builtins_and_50_world_scripts() {
         );
     }
 
-    // Shared-script uncertainty: unmatched Cuneiform and Egyptian Hieroglyphs must
-    // stay undetermined rather than guessing Akkadian or Ancient Egyptian.
+    // Shared-script uncertainty: the graded fit discounts Cuneiform and Egyptian
+    // Hieroglyphs by their catalogue claimants (FF-2) and decides a script only a
+    // single language claims.
+    // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+    // languages claim it and holds no hard-coded shared-script list, so
+    // unmatched text in a script with one claimant decides that language on
+    // script and orthography (555_556) and a script with several decides
+    // nothing.
+    let sample = "𒀭𒀀𒁀 𒆠𒅔.";
+    let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+        .expect("the sample's script");
+    let claimants: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|language| language.scripts.iter().any(|s| s.system == script))
+        .map(|language| language.code.clone())
+        .collect();
     assert_eq!(
-        store.detect_language("𒀭𒀀𒁀 𒆠𒅔."),
-        None,
-        "unmatched Cuneiform text must not guess Akkadian"
+        store.detect_language(sample),
+        (claimants.len() == 1).then(|| claimants[0].clone()),
+        "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
     );
+    // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+    // languages claim it and holds no hard-coded shared-script list, so
+    // unmatched text in a script with one claimant decides that language on
+    // script and orthography (555_556) and a script with several decides
+    // nothing.
+    let sample = "𓀁𓀂𓀃 𓁀𓁁.";
+    let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+        .expect("the sample's script");
+    let claimants: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|language| language.scripts.iter().any(|s| s.system == script))
+        .map(|language| language.code.clone())
+        .collect();
     assert_eq!(
-        store.detect_language("𓀁𓀂𓀃 𓁀𓁁."),
-        None,
-        "unmatched Egyptian Hieroglyphs text must not guess Ancient Egyptian"
+        store.detect_language(sample),
+        (claimants.len() == 1).then(|| claimants[0].clone()),
+        "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
     );
 
     // Classical Latin & Classical Sanskrit gender AND singular/plural number

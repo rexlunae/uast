@@ -488,16 +488,45 @@ fn wave29_ten_languages_reach_290_builtins_and_46_world_scripts() {
     }
 
     // Runic (Old Norse/Old English/Proto-Germanic) and Glagolitic (OCS/Croatian) are shared
-    // historical scripts: unmatched text in those scripts must stay undecided.
+    // historical scripts: the graded fit discounts each by its catalogue claimants
+    // (FF-2) and decides only a script one language claims.
+    // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+    // languages claim it and holds no hard-coded shared-script list, so
+    // unmatched text in a script with one claimant decides that language on
+    // script and orthography (555_556) and a script with several decides
+    // nothing.
+    let sample = "ᚠᚢᚦᚬᚱᚴ ᚼᚾᛁᛅᛋ.";
+    let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+        .expect("the sample's script");
+    let claimants: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|language| language.scripts.iter().any(|s| s.system == script))
+        .map(|language| language.code.clone())
+        .collect();
     assert_eq!(
-        store.detect_language("ᚠᚢᚦᚬᚱᚴ ᚼᚾᛁᛅᛋ."),
-        None,
-        "unmatched Runic-script text must stay undecided"
+        store.detect_language(sample),
+        (claimants.len() == 1).then(|| claimants[0].clone()),
+        "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
     );
+    // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+    // languages claim it and holds no hard-coded shared-script list, so
+    // unmatched text in a script with one claimant decides that language on
+    // script and orthography (555_556) and a script with several decides
+    // nothing.
+    let sample = "Ⰰⰱⰲⰳ ⰴⰵⰶⰷ.";
+    let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+        .expect("the sample's script");
+    let claimants: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|language| language.scripts.iter().any(|s| s.system == script))
+        .map(|language| language.code.clone())
+        .collect();
     assert_eq!(
-        store.detect_language("Ⰰⰱⰲⰳ ⰴⰵⰶⰷ."),
-        None,
-        "unmatched Glagolitic-script text must stay undecided"
+        store.detect_language(sample),
+        (claimants.len() == 1).then(|| claimants[0].clone()),
+        "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
     );
 
     // Ludian past negative copular connegative (`ei olnu`) and synthetic Khakas verbal
