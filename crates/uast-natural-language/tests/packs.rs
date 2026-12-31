@@ -1474,3 +1474,60 @@ fn single_conflicting_pack_word_does_not_override_statistical_evidence() {
         None
     );
 }
+
+#[test]
+fn closed_class_language_loanwords_do_not_override_graded_winner() {
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "English Child".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_pack
+        .import_unimorph("child\tchild\tN;SG\n")
+        .expect("english noun");
+
+    let mut es_pack = LanguagePack::new(PackMetadata {
+        name: "Spanish Loanwords".to_string(),
+        language: tag("es"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    es_pack
+        .import_unimorph("hotel\thotel\tN;MASC;SG\nplaza\tplaza\tN;FEM;SG\n")
+        .expect("spanish nouns");
+
+    let mut store = PackStore::new();
+    store.add(en_pack);
+    store.add(es_pack);
+    assert_eq!(
+        store.detect_language("The child is not at the hotel or in the plaza."),
+        Some(tag("en"))
+    );
+    // Without an English lexicon match, PackStore::detect_language filters
+    // out en (lexicon_matches == 0) rather than letting es loanwords win.
+    assert_eq!(
+        store.detect_language("The boy is not at the hotel or in the plaza."),
+        None
+    );
+}
+
+#[test]
+fn language_without_closed_class_data_overrides_closed_class_only_winner() {
+    let mut kri_pack = LanguagePack::new(PackMetadata {
+        name: "Krio Basics".to_string(),
+        language: tag("kri"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    kri_pack
+        .import_unimorph("dog\tdog\tN;SG\nos\tos\tN;SG\n")
+        .expect("krio nouns");
+
+    let mut store = PackStore::with_builtins();
+    store.add(kri_pack);
+    assert_eq!(store.detect_language("Di dog si di os."), Some(tag("kri")));
+}

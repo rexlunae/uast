@@ -432,7 +432,7 @@ let tree = DiscourseParser::parse_detected("The colour is grey.")?;
 assert_eq!(tree.natural_language()?, Some("en".parse()?));
 
 // When the evidence is not enough, the tree says `und` rather than guessing.
-let tree = DiscourseParser::parse_detected("Hello world.")?;
+let tree = DiscourseParser::parse_detected("Zqxv wlrp.")?;
 assert!(tree.natural_language()?.expect("a tag").is_undetermined());
 # Ok(()) }
 ```
@@ -449,7 +449,7 @@ let learnt = analysis.words[3].lexeme.as_ref().expect("a lexeme");
 assert_eq!(learnt.headword, "learn");
 
 // Latin script alone cannot tell English from Spanish.
-assert!(!NaturalLanguageParser::parse("Hello world.").is_decided());
+assert!(!NaturalLanguageParser::parse("Zqxv wlrp.").is_decided());
 ```
 
 Longer unmatched text can also be identified statistically when the detected

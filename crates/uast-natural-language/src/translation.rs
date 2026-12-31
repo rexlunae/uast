@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 
 use uast_core::LanguageTag;
 
+use crate::closed_class::ClosedClass;
 use crate::{Catalog, LanguageProfile, NaturalLanguageParser, SentenceAnalysis};
 
 /// One demonstration phrase table: source tag, target tag, and lemma pairs.
@@ -170,17 +171,7 @@ pub(crate) fn decided_hypothesis(
 ) -> Option<&uast_core::LanguageHypothesis> {
     if let Some(decided) = analysis.fits.decided_language() {
         let decided_base = decided.as_str().split('-').next().unwrap_or_default();
-        // A language with strictly stronger multi-word lexicon coverage
-        // (>= 2 matches, strictly more than every rival including the graded
-        // winner) overrides a closed-class-only graded winner for a language
-        // lacking v1 closed-class data (e.g. Krio "Di dog si di os." vs Italian).
-        if let Some(leader) = lexical_leader(analysis)
-            && leader.lexicon_matches >= 2
-            && leader.tag().as_str().split('-').next().unwrap_or_default() != decided_base
-        {
-            return Some(leader);
-        }
-        return analysis.hypotheses.iter().find(|hypothesis| {
+        let decided_hyp = analysis.hypotheses.iter().find(|hypothesis| {
             hypothesis.tag() == decided
                 || hypothesis
                     .tag()
@@ -190,6 +181,21 @@ pub(crate) fn decided_hypothesis(
                     .unwrap_or_default()
                     == decided_base
         });
+        // A language lacking v1 closed-class data with strictly stronger
+        // multi-word lexicon coverage (>= 2 matches) overrides a
+        // closed-class-only graded winner (e.g. Krio "Di dog si di os." vs
+        // Italian). Languages with v1 closed-class data (e.g. Spanish
+        // loanwords in an English sentence) must not override a graded
+        // decision.
+        if let Some(leader) = lexical_leader(analysis)
+            && leader.lexicon_matches >= 2
+            && !ClosedClass::has_language(leader.tag())
+            && decided_hyp.is_none_or(|hypothesis| hypothesis.lexicon_matches == 0)
+            && leader.tag().as_str().split('-').next().unwrap_or_default() != decided_base
+        {
+            return Some(leader);
+        }
+        return decided_hyp;
     }
     lexical_leader(analysis)
 }

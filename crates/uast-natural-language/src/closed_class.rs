@@ -1548,6 +1548,12 @@ impl ClosedClass {
             .any(|(tag, words)| *tag == base && words.contains(&word))
     }
 
+    /// Whether v1 has a closed-class word list for `language`'s base tag.
+    pub(crate) fn has_language(language: &LanguageTag) -> bool {
+        let base = base_tag(language);
+        Self::vocabulary().iter().any(|(tag, _)| *tag == base)
+    }
+
     /// How many catalogue languages' closed classes hold `word`.
     #[cfg(test)]
     pub(crate) fn claimants(catalog: &crate::Catalog, word: &str) -> usize {
