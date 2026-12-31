@@ -1549,6 +1549,7 @@ impl ClosedClass {
     }
 
     /// How many catalogue languages' closed classes hold `word`.
+    #[cfg(test)]
     pub(crate) fn claimants(catalog: &crate::Catalog, word: &str) -> usize {
         catalog
             .languages
@@ -1582,19 +1583,19 @@ mod tests {
         let english: LanguageTag = "en".parse().expect("a tag");
         assert!(ClosedClass::holds(&english, "the"));
         assert!(!ClosedClass::holds(&english, "über"));
-        assert_eq!(ClosedClass::claimants(&catalog, "über"), 1);
+        assert_eq!(ClosedClass::claimants(catalog, "über"), 1);
     }
 
     #[test]
     fn a_shared_word_is_claimed_by_each_language_that_lists_it() {
         let catalog = Catalog::builtin();
-        assert_eq!(ClosedClass::claimants(&catalog, "die"), 2, "de and nl");
-        assert_eq!(ClosedClass::claimants(&catalog, "is"), 2, "en and nl");
+        assert_eq!(ClosedClass::claimants(catalog, "die"), 2, "de and nl");
+        assert_eq!(ClosedClass::claimants(catalog, "is"), 2, "en and nl");
         assert!(
-            ClosedClass::claimants(&catalog, "on") >= 2,
+            ClosedClass::claimants(catalog, "on") >= 2,
             "en and fr share on"
         );
-        assert_eq!(ClosedClass::claimants(&catalog, "zqxvzz"), 0);
+        assert_eq!(ClosedClass::claimants(catalog, "zqxvzz"), 0);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use crate::language::{ConceptId, Feature, Inflection, LanguageTag, LexemeMatch, Spelling, UPos};
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 /// Whether a word takes a direct object.
 ///
@@ -213,12 +214,14 @@ impl Lexeme {
 }
 
 fn fold_case(text: &str, language: &LanguageTag) -> String {
+    let normalized: String = text.nfc().collect();
     let mapper = icu_casemap::CaseMapper::new();
-    if is_turkic(language) {
-        mapper.fold_turkic_string(text).into_owned()
+    let folded = if is_turkic(language) {
+        mapper.fold_turkic_string(&normalized)
     } else {
-        mapper.fold_string(text).into_owned()
-    }
+        mapper.fold_string(&normalized)
+    };
+    folded.nfc().collect()
 }
 
 fn is_turkic(language: &LanguageTag) -> bool {
@@ -483,5 +486,19 @@ mod form_tests {
             rosa.form(&[feature("Case=Acc"), feature("Number=Plur")]),
             Some("rosas")
         );
+    }
+
+    #[test]
+    fn match_word_matches_nfd_input_against_nfc_headword() {
+        let lexeme = Lexeme {
+            headword: "über".to_string(),
+            language: "de"
+                .parse::<crate::language::LanguageTag>()
+                .expect("valid language tag"),
+            ..Lexeme::default()
+        };
+        assert!(lexeme.match_word("über").is_some());
+        assert!(lexeme.match_word("u\u{0308}ber").is_some());
+        assert!(lexeme.match_word("U\u{0308}BER").is_some());
     }
 }

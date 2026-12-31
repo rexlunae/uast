@@ -66,7 +66,7 @@ const LATIN_EXTRAS: &[(&str, &str)] = &[
 /// over-credits it against a language whose alphabet is narrower; the listed
 /// alphabets are what make Russian, Ukrainian and the rest separable.
 const CYRILLIC_ALPHABETS: &[(&str, &str)] = &[
-    ("ba", "абвгдеёжзийклмнңоөпрстуүфхцчшщъыьэюя"),
+    ("ba", "абвгғдҙеёжзийкҡлмнңоөпрсҫтуүфхһцчшщъыьэәюя"),
     ("be", "абвгдеёжзійклмнопрстуўфхцчшыьэюя"),
     ("bg", "абвгдежзийклмнопрстуфхцчшщъьюя"),
     ("kk", "аәбвгғдеёжзийкқлмнңоөпрстуұүфхһцчшщъыіьэюя"),
@@ -75,7 +75,7 @@ const CYRILLIC_ALPHABETS: &[(&str, &str)] = &[
     ("mn", "абвгдеёжзийклмноөпрстуүфхцчшщъыьэюя"),
     ("ru", "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"),
     ("sr", "абвгдђежзијклљмнњопрстћуфхцчџш"),
-    ("tt", "абвгдеёжзийклмноөпрстуүфхцчшщъыьэюя"),
+    ("tt", "аәбвгдеёжҗзийклмнңоөпрстуүфхһцчшщъыьэюя"),
     ("uk", "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя"),
 ];
 
@@ -98,8 +98,17 @@ impl LetterProfile {
         if language.script(&system).is_none() {
             return false;
         }
-        let folded = letter.to_lowercase().next().unwrap_or(letter);
         let base = base_tag(&language.code);
+        if system == WritingSystem::Latin && letter == 'İ' {
+            return matches!(base, "tr" | "az");
+        }
+        let mut lower = letter.to_lowercase();
+        let Some(folded) = lower.next() else {
+            return false;
+        };
+        if lower.next().is_some() {
+            return false;
+        }
         match system {
             WritingSystem::Latin => {
                 LATIN_BASE.contains(folded)
@@ -184,5 +193,35 @@ mod tests {
         assert!(LetterProfile::writes(&greek, 'ω'));
         assert!(LetterProfile::writes(&greek, 'ς'));
         assert!(!LetterProfile::writes(&greek, 'a'));
+    }
+
+    #[test]
+    fn bashkir_and_tatar_profiles_include_their_native_cyrillic_letters() {
+        let bashkir = language("ba");
+        for letter in "Башҡорт".chars() {
+            assert!(LetterProfile::writes(&bashkir, letter), "ba: {letter}");
+        }
+        for letter in "ғҙҡңөҫүһә".chars() {
+            assert!(LetterProfile::writes(&bashkir, letter), "ba: {letter}");
+        }
+        let tatar = language("tt");
+        for letter in "Сәлам".chars() {
+            assert!(LetterProfile::writes(&tatar, letter), "tt: {letter}");
+        }
+        for letter in "әҗңөүһ".chars() {
+            assert!(LetterProfile::writes(&tatar, letter), "tt: {letter}");
+        }
+    }
+
+    #[test]
+    fn dotted_capital_i_belongs_to_turkish_and_azerbaijani_not_english() {
+        let turkish = language("tr");
+        let azerbaijani = language("az");
+        let english = language("en");
+        let german = language("de");
+        assert!(LetterProfile::writes(&turkish, 'İ'));
+        assert!(LetterProfile::writes(&azerbaijani, 'İ'));
+        assert!(!LetterProfile::writes(&english, 'İ'));
+        assert!(!LetterProfile::writes(&german, 'İ'));
     }
 }
