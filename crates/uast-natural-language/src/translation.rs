@@ -149,11 +149,37 @@ pub const BUILTIN_PHRASES: &[Builtin] = &[
 /// with strictly stronger multi-word lexical evidence (preventing single shared
 /// demo words in `Catalog::builtin()` such as `casa` or `猫` from hijacking
 /// Portuguese or Chinese sentences). Undecided input remains `None`.
+fn lexical_leader(
+    analysis: &uast_core::NaturalLanguageAnalysis,
+) -> Option<&uast_core::LanguageHypothesis> {
+    let best = analysis.best()?;
+    let strictly_leads = best.lexicon_matches >= 1
+        && (best.is_finding()
+            || (best.lexicon_matches >= 2
+                && best.rationale == uast_core::HypothesisRationale::ConflictingEvidence))
+        && analysis
+            .hypotheses
+            .iter()
+            .skip(1)
+            .all(|other| best.lexicon_matches > other.lexicon_matches);
+    strictly_leads.then_some(best)
+}
+
 pub(crate) fn decided_hypothesis(
     analysis: &uast_core::NaturalLanguageAnalysis,
 ) -> Option<&uast_core::LanguageHypothesis> {
     if let Some(decided) = analysis.fits.decided_language() {
         let decided_base = decided.as_str().split('-').next().unwrap_or_default();
+        // A language with strictly stronger multi-word lexicon coverage
+        // (>= 2 matches, strictly more than every rival including the graded
+        // winner) overrides a closed-class-only graded winner for a language
+        // lacking v1 closed-class data (e.g. Krio "Di dog si di os." vs Italian).
+        if let Some(leader) = lexical_leader(analysis)
+            && leader.lexicon_matches >= 2
+            && leader.tag().as_str().split('-').next().unwrap_or_default() != decided_base
+        {
+            return Some(leader);
+        }
         return analysis.hypotheses.iter().find(|hypothesis| {
             hypothesis.tag() == decided
                 || hypothesis
@@ -165,17 +191,7 @@ pub(crate) fn decided_hypothesis(
                     == decided_base
         });
     }
-    let best = analysis.best()?;
-    let strictly_leads_lexically = best.lexicon_matches >= 1
-        && (best.is_finding()
-            || (best.lexicon_matches >= 2
-                && best.rationale == uast_core::HypothesisRationale::ConflictingEvidence))
-        && analysis
-            .hypotheses
-            .iter()
-            .skip(1)
-            .all(|other| best.lexicon_matches > other.lexicon_matches);
-    strictly_leads_lexically.then_some(best)
+    lexical_leader(analysis)
 }
 
 pub fn detected_language(text: &str) -> Option<LanguageTag> {
@@ -197,7 +213,7 @@ pub fn detected_language(text: &str) -> Option<LanguageTag> {
         let builtin_tag = builtin_hyp
             .map(|hypothesis| hypothesis.tag().clone())
             .unwrap_or_else(|| decided.clone());
-        if let Some(sbest) = decided_hypothesis(&seeded)
+        if let Some(sbest) = lexical_leader(&seeded)
             && sbest.tag().as_str().split('-').next().unwrap_or_default() != decided_base
             && sbest.lexicon_matches > builtin_lexicon
             && sbest.lexicon_matches >= 2
