@@ -149,42 +149,64 @@ pub const BUILTIN_PHRASES: &[Builtin] = &[
 /// with strictly stronger multi-word lexical evidence (preventing single shared
 /// demo words in `Catalog::builtin()` such as `casa` or `猫` from hijacking
 /// Portuguese or Chinese sentences). Undecided input remains `None`.
-pub(crate) fn is_uniquely_decided(analysis: &uast_core::NaturalLanguageAnalysis) -> bool {
-    if analysis.is_decided() {
-        return true;
+pub(crate) fn decided_hypothesis(
+    analysis: &uast_core::NaturalLanguageAnalysis,
+) -> Option<&uast_core::LanguageHypothesis> {
+    if let Some(decided) = analysis.fits.decided_language() {
+        let decided_base = decided.as_str().split('-').next().unwrap_or_default();
+        return analysis.hypotheses.iter().find(|hypothesis| {
+            hypothesis.tag() == decided
+                || hypothesis
+                    .tag()
+                    .as_str()
+                    .split('-')
+                    .next()
+                    .unwrap_or_default()
+                    == decided_base
+        });
     }
-    let Some(best) = analysis.best() else {
-        return false;
-    };
-    // Lexical evidence of two or more words that every other hypothesis falls
-    // short of settles a conflict with the statistical detector, which only
-    // sees letter shapes (Yoruba's dotted vowels are Vietnamese's too).
-    (best.is_finding() || best.rationale == uast_core::HypothesisRationale::ConflictingEvidence)
-        && best.lexicon_matches >= 2
+    let best = analysis.best()?;
+    let strictly_leads_lexically = best.lexicon_matches >= 1
+        && (best.is_finding()
+            || best.rationale == uast_core::HypothesisRationale::ConflictingEvidence)
         && analysis
             .hypotheses
             .iter()
             .skip(1)
-            .all(|other| best.lexicon_matches > other.lexicon_matches)
+            .all(|other| best.lexicon_matches > other.lexicon_matches);
+    strictly_leads_lexically.then_some(best)
 }
 
 pub fn detected_language(text: &str) -> Option<LanguageTag> {
     let builtin = NaturalLanguageParser::parse(text);
     let seeded = NaturalLanguageParser::parse_with(detection_catalog(), text);
-    if let (Some(decided), Some(best)) = (builtin.fits.decided_language(), builtin.best()) {
-        if is_uniquely_decided(&seeded)
-            && let Some(sbest) = seeded.best()
-            && sbest.tag().as_str().split('-').next() != decided.as_str().split('-').next()
-            && sbest.lexicon_matches > best.lexicon_matches
+    if let Some(decided) = builtin.fits.decided_language() {
+        let decided_base = decided.as_str().split('-').next().unwrap_or_default();
+        let builtin_hyp = builtin.hypotheses.iter().find(|hypothesis| {
+            hypothesis.tag() == decided
+                || hypothesis
+                    .tag()
+                    .as_str()
+                    .split('-')
+                    .next()
+                    .unwrap_or_default()
+                    == decided_base
+        });
+        let builtin_lexicon = builtin_hyp.map_or(0, |hypothesis| hypothesis.lexicon_matches);
+        let builtin_tag = builtin_hyp
+            .map(|hypothesis| hypothesis.tag().clone())
+            .unwrap_or_else(|| decided.clone());
+        if let Some(sbest) = decided_hypothesis(&seeded)
+            && sbest.tag().as_str().split('-').next().unwrap_or_default() != decided_base
+            && sbest.lexicon_matches > builtin_lexicon
             && sbest.lexicon_matches >= 2
         {
             return Some(sbest.tag().clone());
         }
-        return Some(decided.clone());
+        return Some(builtin_tag);
     }
-    seeded
-        .best()
-        .filter(|best| is_uniquely_decided(&seeded) && best.lexicon_matches > 0)
+    decided_hypothesis(&seeded)
+        .filter(|best| best.lexicon_matches > 0)
         .map(|best| best.tag().clone())
 }
 

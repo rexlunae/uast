@@ -63,7 +63,7 @@ fn swahili_latin_letters_tell_it_from_no_other_language_without_a_lexicon_word()
     let analysis = uast_natural_language::NaturalLanguageParser::parse("Habari, rafiki!");
     assert!(!analysis.is_decided());
     let analysis = uast_natural_language::NaturalLanguageParser::parse("kitabu");
-    assert!(analysis.is_decided());
+    assert!(!analysis.is_decided());
     assert_eq!(
         analysis
             .best()

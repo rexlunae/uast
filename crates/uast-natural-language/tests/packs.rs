@@ -305,6 +305,9 @@ fn conllu_homographs_dialect_detection_dialect_concepts_and_russian_company_work
     let mut store = PackStore::with_builtins();
     store.add(mx_pack);
     assert_eq!(store.detect_language("chavo"), Some(tag("es-MX")));
+    // When English wins the graded decision on a lexical tie with the regional
+    // Spanish pack, the English hypothesis is returned — never es-MX.
+    assert_eq!(store.detect_language("chavo hello colour"), Some(tag("en")));
 
     let (mx_catalog, _) = store
         .language_resources(&tag("es-MX"))

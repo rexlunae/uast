@@ -36,8 +36,12 @@ pub(crate) fn grade_with(catalog: &Catalog, source: &str) -> GradedLanguageId {
         .iter()
         .filter_map(|letter| WritingSystem::of(*letter))
         .collect();
-    let script_evidence = !scripted.is_empty();
-    let orthography_evidence = !letters.is_empty();
+    let catalog_has_scripts = catalog
+        .languages
+        .iter()
+        .any(|language| !language_for_script(language).scripts.is_empty());
+    let script_evidence = catalog_has_scripts && !scripted.is_empty();
+    let orthography_evidence = catalog_has_scripts && !letters.is_empty();
     let lexicon_evidence = !lettered.is_empty();
     if !script_evidence && !orthography_evidence && !lexicon_evidence {
         return GradedLanguageId::from_terms(&[]);
@@ -51,7 +55,7 @@ pub(crate) fn grade_with(catalog: &Catalog, source: &str) -> GradedLanguageId {
             let count = catalog
                 .languages
                 .iter()
-                .filter(|language| language.script(system).is_some())
+                .filter(|language| language_for_script(language).script(system).is_some())
                 .count();
             claims.push((system.clone(), count));
         }
@@ -105,11 +109,12 @@ pub(crate) fn grade_with(catalog: &Catalog, source: &str) -> GradedLanguageId {
         .languages
         .iter()
         .map(|language| {
+            let script_language = language_for_script(language);
             let script = script_evidence.then(|| {
                 let mut fractions: Vec<(u64, u64)> = Vec::new();
                 for letter in &letters {
                     if let Some(system) = WritingSystem::of(*letter)
-                        && language.script(&system).is_some()
+                        && script_language.script(&system).is_some()
                     {
                         let count = claims
                             .iter()
@@ -125,7 +130,7 @@ pub(crate) fn grade_with(catalog: &Catalog, source: &str) -> GradedLanguageId {
             let orthography = orthography_evidence.then(|| {
                 let written = letters
                     .iter()
-                    .filter(|letter| LetterProfile::writes(language, **letter))
+                    .filter(|letter| LetterProfile::writes(script_language, **letter))
                     .count() as u64;
                 half_up(written * 1_000_000, letters.len() as u64) as u32
             });
@@ -162,6 +167,20 @@ pub(crate) fn grade_with(catalog: &Catalog, source: &str) -> GradedLanguageId {
         })
         .collect();
     GradedLanguageId::from_terms(&terms)
+}
+
+/// Resolves the script-bearing `Language` record for `language`: uses the
+/// catalogue's own scripts when present, and falls back to the built-in
+/// catalogue's script record for word-only seed catalogues (`record.scripts`
+/// cleared by `language_record`). Constructed/unknown languages absent from
+/// `Catalog::builtin()` keep empty scripts.
+fn language_for_script(language: &Language) -> &Language {
+    if !language.scripts.is_empty() {
+        return language;
+    }
+    Catalog::builtin()
+        .language(&language.code)
+        .unwrap_or(language)
 }
 
 /// The base language subtag of `tag` (e.g. `en` for both `en` and `en-GB`).
@@ -599,5 +618,40 @@ mod tests {
         assert_eq!(terms("KİYAT", "kaa").1, 800_000);
         assert_eq!(terms("dağ", "gag").1, 666_667);
         assert_eq!(terms("dağ", "tr").1, 1_000_000);
+    }
+
+    #[test]
+    fn seed_catalogs_decide_korean_and_german_with_builtin_script_fallback() {
+        let german = grade_with(&Catalog::seed_german(), "Der Hund sieht den Mann.");
+        assert_eq!(german.decided_language(), Some(&tag("de")));
+
+        let korean = grade_with(&Catalog::seed_korean(), "아이가 책을 읽는다.");
+        assert_eq!(korean.decided_language(), Some(&tag("ko")));
+
+        let klingon = Catalog {
+            languages: vec![uast_core::Language {
+                name: "Klingon".to_string(),
+                code: tag("tlh"),
+                family: uast_core::LanguageFamily::Constructed,
+                lineage: Vec::new(),
+                dialects: Vec::new(),
+                scripts: Vec::new(),
+            }],
+            lexicon: vec![uast_core::Lexeme {
+                headword: "nuqneH".to_string(),
+                language: tag("tlh"),
+                ..uast_core::Lexeme::default()
+            }],
+        };
+        let tlh = grade_with(&klingon, "nuqneH");
+        let fit = tlh
+            .fits
+            .iter()
+            .find(|fit| fit.language == tag("tlh"))
+            .expect("tlh fits nuqneH");
+        assert_eq!(fit.terms.script, None);
+        assert_eq!(fit.terms.orthography, None);
+        assert_eq!(fit.fit_ppm, 250_000);
+        assert!(!tlh.is_decided());
     }
 }

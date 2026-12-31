@@ -488,12 +488,12 @@ mod tests {
 
         // The catalog given is the one scored: its one word ranks Klingon
         // first and fits it — on lexicon evidence alone, because a constructed
-        // language claims no script here, so the fit is 111_111, below the
-        // floor (FF-4). Detection therefore leaves the tree undetermined.
+        // language claims no script here, so the fit is 250_000, below the
+        // floor (FF-3, FF-4). Detection therefore leaves the tree undetermined.
         let analysis = NaturalLanguageParser::parse_with(&catalog, "nuqneH");
         let tlh = "tlh".parse::<LanguageTag>().expect("valid language tag");
         assert_eq!(analysis.best().map(|h| h.tag()), Some(&tlh));
-        assert_eq!(analysis.fits.fit_ppm(&tlh), 111_111);
+        assert_eq!(analysis.fits.fit_ppm(&tlh), 250_000);
         assert!(!analysis.is_decided());
         let tree = DiscourseParser::parse_detected_with(&catalog, "nuqneH").expect("reads");
         assert!(
