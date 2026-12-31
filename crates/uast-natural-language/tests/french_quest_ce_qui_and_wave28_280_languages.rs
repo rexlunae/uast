@@ -544,16 +544,45 @@ fn wave28_ten_languages_reach_280_builtins_and_44_world_scripts() {
     }
 
     // Phoenician (Phoenician/Punic/Paleo-Hebrew) and Old Turkic (Orkhon/Old Uyghur/Yenisei)
-    // are shared historical scripts: unmatched text in those scripts must stay undecided.
+    // are shared historical scripts: the graded fit discounts each by its catalogue
+    // claimants (FF-2) and decides only a script one language claims.
+    // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+    // languages claim it and holds no hard-coded shared-script list, so
+    // unmatched text in a script with one claimant decides that language on
+    // script and orthography (555_556) and a script with several decides
+    // nothing.
+    let sample = "𐤀𐤍𐤊 𐤌𐤋𐤊.";
+    let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+        .expect("the sample's script");
+    let claimants: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|language| language.scripts.iter().any(|s| s.system == script))
+        .map(|language| language.code.clone())
+        .collect();
     assert_eq!(
-        store.detect_language("𐤀𐤍𐤊 𐤌𐤋𐤊."),
-        None,
-        "unmatched Phoenician-script text must stay undecided"
+        store.detect_language(sample),
+        (claimants.len() == 1).then(|| claimants[0].clone()),
+        "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
     );
+    // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+    // languages claim it and holds no hard-coded shared-script list, so
+    // unmatched text in a script with one claimant decides that language on
+    // script and orthography (555_556) and a script with several decides
+    // nothing.
+    let sample = "𐱅𐰭𐰼𐰃 𐱅𐰇𐰼𐰚.";
+    let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+        .expect("the sample's script");
+    let claimants: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|language| language.scripts.iter().any(|s| s.system == script))
+        .map(|language| language.code.clone())
+        .collect();
     assert_eq!(
-        store.detect_language("𐱅𐰭𐰼𐰃 𐱅𐰇𐰼𐰚."),
-        None,
-        "unmatched Old Turkic-script text must stay undecided"
+        store.detect_language(sample),
+        (claimants.len() == 1).then(|| claimants[0].clone()),
+        "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
     );
 
     // Old Turkic `𐰼𐰢𐰔` only negates nominal/adjectival predicates, never finite verbs.

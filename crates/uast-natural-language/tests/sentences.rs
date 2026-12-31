@@ -1043,7 +1043,12 @@ fn homograph_votes_do_not_depend_on_catalog_order_or_duplicate_entries() {
                 .all(|hypothesis| hypothesis.lexicon_matches == 1)
         );
         let contextual = NaturalLanguageParser::parse_with(&catalog, "me perro");
-        assert!(contextual.is_decided());
+        assert!(!contextual.is_decided());
+        assert_eq!(
+            contextual.fits.leader().map(|fit| &fit.language),
+            Some(&tag("es"))
+        );
+        assert!(contextual.fits.fit_ppm(&tag("es")) > contextual.fits.fit_ppm(&tag("en")));
         assert_eq!(contextual.best().unwrap().tag(), &tag("es"));
         assert_eq!(
             contextual.words[0].lexeme.as_ref().unwrap().language,

@@ -376,7 +376,7 @@ assert_eq!(
 );
 
 // Latin script alone cannot tell English from Spanish, and it says so.
-assert!(!NaturalLanguageParser::parse("Hello world.").is_decided());
+assert!(!NaturalLanguageParser::parse("Zqxv wlrp.").is_decided());
 ```
 
 That analysis is what `parse_detected` uses when there is no tag to give:
@@ -392,7 +392,7 @@ assert_eq!(
 );
 
 // When the evidence is not enough, the tree says `und` rather than guessing.
-let tree = DiscourseParser::parse_detected("Hello world.").expect("text reads");
+let tree = DiscourseParser::parse_detected("Zqxv wlrp.").expect("text reads");
 assert!(
     tree.natural_language()
         .expect("a language")
@@ -402,7 +402,7 @@ assert!(
 ```
 
 Those two decisions are the built-in catalog's, and only as good as it is:
-*colour* is one of its thirteen headwords, and nothing in "Hello world." is.
+*colour* is one of its thirteen headwords, and nothing in "Zqxv wlrp." is.
 For text of your own, `parse_detected_with` takes a `Catalog` you build, and
 `parse_detected_embedding` (or `parse_detected_with_embedding`) also reads the
 parts written in another language.

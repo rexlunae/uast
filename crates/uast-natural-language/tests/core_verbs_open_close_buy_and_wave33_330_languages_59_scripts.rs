@@ -402,9 +402,9 @@ fn wave33_ten_languages_reach_330_builtins_and_59_world_scripts() {
         );
     }
 
-    // Shared-script uncertainty: unmatched text in all 7 new scripts must stay
-    // undetermined rather than guessing a single language.
-    for (script_name, sample) in [
+    // Shared-script uncertainty through the graded fit (FF-2, FF-6): a script one
+    // catalogue language claims decides that language; a shared one decides nothing.
+    for (_script_name, sample) in [
         ("Javanese", "ꦏꦐꦑ ꦒꦓ."),
         ("Balinese", "ᬓᬔᬕ ᬖᬗ."),
         ("Buginese", "ᨀᨁᨂ ᨃᨄ."),
@@ -413,10 +413,27 @@ fn wave33_ten_languages_reach_330_builtins_and_59_world_scripts() {
         ("Kaithi", "𑂍𑂎𑂏 𑂐𑂑."),
         ("Modi", "𑘎𑘏𑘐 𑘑𑘒."),
     ] {
+        // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+        // languages claim it and holds no hard-coded shared-script list, so
+        // unmatched text in a script with one claimant decides that language on
+        // script and orthography (555_556) and with several decides nothing.
+        let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+            .expect("the sample's script");
+        let claimants: Vec<_> = catalog
+            .languages
+            .iter()
+            .filter(|language| language.scripts.iter().any(|s| s.system == script))
+            .map(|language| language.code.clone())
+            .collect();
+        let expected = if claimants.len() == 1 {
+            Some(claimants[0].clone())
+        } else {
+            None
+        };
         assert_eq!(
             store.detect_language(sample),
-            None,
-            "unmatched {script_name} text must stay undetermined"
+            expected,
+            "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
         );
     }
 }

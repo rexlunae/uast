@@ -318,7 +318,8 @@ fn wave44_ten_languages_reach_440_builtins_and_165_world_scripts() {
     }
 
     // Verify WritingSystem::of recognizes all 9 new Unicode 16 / legacy scripts
-    // AND unmatched text in those scripts remains undetermined (never guessed!).
+    // AND the graded fit decides unmatched text in a script with one catalogue
+    // claimant and refuses a script with several (FF-2, FF-6).
     for (sample, expected_code) in [
         ("𐗝𐗞 𐗟𐗀.", "Todr"),
         ("𖵠𖵡 𖵢𖵃.", "Krai"),
@@ -336,10 +337,27 @@ fn wave44_ten_languages_reach_440_builtins_and_165_world_scripts() {
             Some(expected_code.to_string()),
             "WritingSystem::of failed for {expected_code}"
         );
+        // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+        // languages claim it and holds no hard-coded shared-script list, so
+        // unmatched text in a script with one claimant decides that language on
+        // script and orthography (555_556) and with several decides nothing.
+        let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+            .expect("the sample's script");
+        let claimants: Vec<_> = catalog
+            .languages
+            .iter()
+            .filter(|language| language.scripts.iter().any(|s| s.system == script))
+            .map(|language| language.code.clone())
+            .collect();
+        let expected = if claimants.len() == 1 {
+            Some(claimants[0].clone())
+        } else {
+            None
+        };
         assert_eq!(
             store.detect_language(sample),
-            None,
-            "unmatched text in {expected_code} ({sample:?}) must remain undetermined"
+            expected,
+            "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
         );
     }
 }

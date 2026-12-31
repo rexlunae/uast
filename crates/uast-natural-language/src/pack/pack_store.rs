@@ -463,11 +463,8 @@ impl PackStore {
         }
         let merged = self.cached_detection_catalog();
         let analysis = NaturalLanguageParser::parse_with(&merged, text);
-        analysis
-            .best()
-            .filter(|best| {
-                crate::translation::is_uniquely_decided(&analysis) && best.lexicon_matches > 0
-            })
+        crate::translation::decided_hypothesis(&analysis)
+            .filter(|best| best.lexicon_matches > 0)
             .map(|best| {
                 best.path
                     .dialect

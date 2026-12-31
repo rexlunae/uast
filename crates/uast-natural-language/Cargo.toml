@@ -15,6 +15,7 @@ serde.workspace = true
 # A lexicon built once is a file: the crate writes it and opens it.
 serde_json.workspace = true
 uast-core.workspace = true
+unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
 whatlang = "0.18"
 

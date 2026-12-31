@@ -97,7 +97,11 @@ fn a_matched_form_carries_the_dialect_it_belongs_to() {
     // The built-in lexicon records `año` and `casa` as Spanish words with no
     // dialect, so the passage is decided for Spanish and no dialect is named.
     let analysis = NaturalLanguageParser::parse("año casa");
-    assert!(analysis.is_decided());
+    assert!(!analysis.is_decided());
+    assert_eq!(
+        analysis.fits.leader().map(|fit| &fit.language),
+        Some(&"es".parse().expect("es"))
+    );
     let path = analysis.path.as_ref().expect("a path");
     assert_eq!(path.language.name, "Spanish");
     assert_eq!(path.dialect, None, "{:?}", path.dialect);

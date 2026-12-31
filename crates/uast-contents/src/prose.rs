@@ -7,11 +7,11 @@ use uast_natural_language::{DiscourseParser, Embedder, NaturalLanguageParser};
 /// that is not decided), with the parts `embedder` finds as their own
 /// subtrees.
 pub(crate) fn read(text: &str, embedder: Option<&dyn Embedder>) -> Option<Tree> {
-    let analysis = NaturalLanguageParser::parse(text);
-    let language = match analysis.best() {
-        Some(best) if analysis.is_decided() => best.tag().clone(),
-        _ => LanguageTag::undetermined(),
-    };
+    let language = NaturalLanguageParser::parse(text)
+        .fits
+        .decided_language()
+        .cloned()
+        .unwrap_or_else(LanguageTag::undetermined);
     match embedder {
         Some(embedder) => DiscourseParser::parse_embedding(text, &language, embedder).ok(),
         None => DiscourseParser::parse(text, &language).ok(),

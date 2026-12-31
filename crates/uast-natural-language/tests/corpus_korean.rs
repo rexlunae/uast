@@ -89,30 +89,19 @@ fn hangul_alone_names_korean_and_hangul_with_kana_does_not() {
     // enough to decide; with two against two -- 가방の本 -- the two are within
     // the contest margin and the analysis reports both rather than choosing.
     let analysis = uast_natural_language::NaturalLanguageParser::parse("가방の本");
-    assert!(
-        !analysis.is_decided(),
-        "{:?}",
-        analysis
-            .hypotheses
-            .iter()
-            .map(|hypothesis| (
-                hypothesis.tag().as_str().to_string(),
-                hypothesis.confidence_ppm
-            ))
-            .collect::<Vec<_>>()
-    );
+    assert!(!analysis.is_decided(), "{:?}", analysis.fits);
     let tags: Vec<&str> = analysis
         .hypotheses
         .iter()
         .map(|hypothesis| hypothesis.tag().as_str())
         .collect();
     assert_eq!(tags, ["ko", "ja"], "the two scripts, best first");
-    // With no evidence for either script outweighing the other, the two are
-    // equal and the earlier tag leads without a finding.
+    // With no evidence for either script outweighing the other, the two score
+    // the same graded fit (FF-5, FF-7: the one number reported), and the
+    // earlier tag leads the ranking without a finding.
     let analysis = uast_natural_language::NaturalLanguageParser::parse("가の");
-    assert!(!analysis.is_decided());
-    assert_eq!(
-        analysis.hypotheses[0].confidence_ppm,
-        analysis.hypotheses[1].confidence_ppm
-    );
+    assert!(!analysis.is_decided(), "{:?}", analysis.fits);
+    let fits = &analysis.fits.fits;
+    assert_eq!(fits.len(), 2, "{:?}", analysis.fits);
+    assert_eq!(fits[0].fit_ppm, fits[1].fit_ppm, "{:?}", analysis.fits);
 }

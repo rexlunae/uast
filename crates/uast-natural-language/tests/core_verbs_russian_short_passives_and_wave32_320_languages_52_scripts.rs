@@ -561,21 +561,64 @@ fn wave32_ten_languages_reach_320_builtins_and_52_world_scripts() {
         );
     }
 
-    // Shared-script uncertainty & Cuneiform Akkadian/Sumerian disambiguation:
+    // Shared-script uncertainty through the graded fit (FF-2, FF-6) and Cuneiform
+    // Akkadian/Sumerian disambiguation:
+    // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+    // languages claim it and holds no hard-coded shared-script list, so
+    // unmatched text in a script with one claimant decides that language on
+    // script and orthography (555_556) and a script with several decides
+    // nothing.
+    let sample = "𐭀𐭁𐭂 𐭃𐭄.";
+    let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+        .expect("the sample's script");
+    let claimants: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|language| language.scripts.iter().any(|s| s.system == script))
+        .map(|language| language.code.clone())
+        .collect();
     assert_eq!(
-        store.detect_language("𐭀𐭁𐭂 𐭃𐭄."),
-        None,
-        "unmatched Inscriptional Parthian must not guess Parthian"
+        store.detect_language(sample),
+        (claimants.len() == 1).then(|| claimants[0].clone()),
+        "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
     );
+    // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+    // languages claim it and holds no hard-coded shared-script list, so
+    // unmatched text in a script with one claimant decides that language on
+    // script and orthography (555_556) and a script with several decides
+    // nothing.
+    let sample = "ꡀꡁꡂ ꡃꡄ.";
+    let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+        .expect("the sample's script");
+    let claimants: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|language| language.scripts.iter().any(|s| s.system == script))
+        .map(|language| language.code.clone())
+        .collect();
     assert_eq!(
-        store.detect_language("ꡀꡁꡂ ꡃꡄ."),
-        None,
-        "unmatched Phags-pa must not guess Middle Mongolian"
+        store.detect_language(sample),
+        (claimants.len() == 1).then(|| claimants[0].clone()),
+        "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
     );
+    // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+    // languages claim it and holds no hard-coded shared-script list, so
+    // unmatched text in a script with one claimant decides that language on
+    // script and orthography (555_556) and a script with several decides
+    // nothing.
+    let sample = "𒂍.";
+    let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+        .expect("the sample's script");
+    let claimants: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|language| language.scripts.iter().any(|s| s.system == script))
+        .map(|language| language.code.clone())
+        .collect();
     assert_eq!(
-        store.detect_language("𒂍."),
-        None,
-        "shared Cuneiform logogram 𒂍 alone must stay ambiguous between Akkadian and Sumerian"
+        store.detect_language(sample),
+        (claimants.len() == 1).then(|| claimants[0].clone()),
+        "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
     );
     assert_eq!(
         store.detect_language("𒌨 𒂍 𒄿𒈥."),

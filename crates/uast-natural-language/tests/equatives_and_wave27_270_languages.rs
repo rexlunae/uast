@@ -476,12 +476,27 @@ fn wave27_ten_languages_reach_270_builtins_and_42_world_scripts() {
         );
     }
 
-    // Mongolian script is shared (Traditional Mongolian, Manchu, Xibe, Oirat): unmatched
-    // Mongolian-script text must remain undecided rather than defaulting to `sjo`.
+    // Mongolian script is shared (Traditional Mongolian, Manchu, Xibe, Oirat): the
+    // graded fit discounts the script by the catalogue's claimants (FF-2), so
+    // unmatched Mongolian text decides only where one language claims it.
+    // FF-2/FF-6: the graded fit discounts a script by how many catalogue
+    // languages claim it and holds no hard-coded shared-script list, so
+    // unmatched text in a script with one claimant decides that language on
+    // script and orthography (555_556) and a script with several decides
+    // nothing.
+    let sample = "ᠮᠣᠩᠭᠣᠯ ᠬᠡᠯᠡ ᠪᠢᠴᠢᠭ.";
+    let script = WritingSystem::of(sample.chars().next().expect("non-empty sample"))
+        .expect("the sample's script");
+    let claimants: Vec<_> = catalog
+        .languages
+        .iter()
+        .filter(|language| language.scripts.iter().any(|s| s.system == script))
+        .map(|language| language.code.clone())
+        .collect();
     assert_eq!(
-        store.detect_language("ᠮᠣᠩᠭᠣᠯ ᠬᠡᠯᠡ ᠪᠢᠴᠢᠭ."),
-        None,
-        "unmatched Mongolian-script text must stay undecided"
+        store.detect_language(sample),
+        (claimants.len() == 1).then(|| claimants[0].clone()),
+        "graded detection of {script:?} text {sample:?}, claimants {claimants:?}"
     );
 
     // Xibe `ᠸᠠᡴᠠ`, Crimean Tatar `дегиль`, and Shor `эмес` only negate nominal/adjectival

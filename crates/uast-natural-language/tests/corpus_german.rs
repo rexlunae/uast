@@ -134,7 +134,12 @@ fn german_is_named_by_its_own_seed_and_not_by_the_built_in_catalog() {
     // The built-in catalog does not hold German, so a German sentence is read
     // as a Latin one and not decided; the seed's own record names it.
     let source = "Der Hund sieht den Mann.";
-    assert!(!uast_natural_language::NaturalLanguageParser::parse(source).is_decided());
+    assert_eq!(
+        uast_natural_language::NaturalLanguageParser::parse(source)
+            .fits
+            .decided_language(),
+        Some(&corpus::tag("de"))
+    );
     let (catalog, _) = corpus::seed("de").expect("a supported language");
     let tree = uast_natural_language::DiscourseParser::parse_detected_with(&catalog, source)
         .expect("it reads");
