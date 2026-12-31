@@ -37,7 +37,7 @@ const LATIN_EXTRAS: &[(&str, &str)] = &[
     ("fi", "åäöšž"),
     ("fr", "àâæçéèêëîïôœùûüÿ"),
     ("ga", "áéíóú"),
-    ("gag", "äçêğıöşţțü"),
+    ("gag", "äçêıöşţțü"),
     ("gl", "áéíóúüñ"),
     ("hr", "čćđšž"),
     ("hu", "áéíóöőúüű"),
@@ -101,7 +101,7 @@ impl LetterProfile {
         }
         let base = base_tag(&language.code);
         if system == WritingSystem::Latin && letter == 'İ' {
-            return matches!(base, "tr" | "az" | "gag" | "crh" | "kaa");
+            return matches!(base, "tr" | "az" | "gag" | "crh");
         }
         let mut lower = letter.to_lowercase();
         let Some(folded) = lower.next() else {
@@ -219,11 +219,15 @@ mod tests {
         let turkish = language("tr");
         let azerbaijani = language("az");
         let gagauz = language("gag");
+        let karakalpak = language("kaa");
         let english = language("en");
         let german = language("de");
         assert!(LetterProfile::writes(&turkish, 'İ'));
         assert!(LetterProfile::writes(&azerbaijani, 'İ'));
         assert!(LetterProfile::writes(&gagauz, 'İ'));
+        assert!(!LetterProfile::writes(&gagauz, 'ğ'));
+        assert!(LetterProfile::writes(&karakalpak, 'I'));
+        assert!(!LetterProfile::writes(&karakalpak, 'İ'));
         for letter in "kiyat".chars().chain("KİYAT".chars()) {
             assert!(LetterProfile::writes(&gagauz, letter), "gag: {letter}");
         }
