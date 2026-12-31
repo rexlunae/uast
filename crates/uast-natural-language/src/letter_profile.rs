@@ -37,6 +37,7 @@ const LATIN_EXTRAS: &[(&str, &str)] = &[
     ("fi", "åäöšž"),
     ("fr", "àâæçéèêëîïôœùûüÿ"),
     ("ga", "áéíóú"),
+    ("gag", "äçêğıöşţțü"),
     ("gl", "áéíóúüñ"),
     ("hr", "čćđšž"),
     ("hu", "áéíóöőúüű"),
@@ -100,7 +101,7 @@ impl LetterProfile {
         }
         let base = base_tag(&language.code);
         if system == WritingSystem::Latin && letter == 'İ' {
-            return matches!(base, "tr" | "az");
+            return matches!(base, "tr" | "az" | "gag" | "crh" | "kaa");
         }
         let mut lower = letter.to_lowercase();
         let Some(folded) = lower.next() else {
@@ -217,10 +218,15 @@ mod tests {
     fn dotted_capital_i_belongs_to_turkish_and_azerbaijani_not_english() {
         let turkish = language("tr");
         let azerbaijani = language("az");
+        let gagauz = language("gag");
         let english = language("en");
         let german = language("de");
         assert!(LetterProfile::writes(&turkish, 'İ'));
         assert!(LetterProfile::writes(&azerbaijani, 'İ'));
+        assert!(LetterProfile::writes(&gagauz, 'İ'));
+        for letter in "kiyat".chars().chain("KİYAT".chars()) {
+            assert!(LetterProfile::writes(&gagauz, letter), "gag: {letter}");
+        }
         assert!(!LetterProfile::writes(&english, 'İ'));
         assert!(!LetterProfile::writes(&german, 'İ'));
     }

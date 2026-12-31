@@ -171,7 +171,7 @@ fn base_tag(tag: &LanguageTag) -> &str {
 
 /// Whether `language` uses Turkic `İ`/`I` case folding.
 fn is_turkic(language: &LanguageTag) -> bool {
-    matches!(base_tag(language), "tr" | "az")
+    matches!(base_tag(language), "tr" | "az" | "gag" | "crh" | "kaa")
 }
 
 /// Folds `token` using Turkic `İ -> i` and `I -> ı` rules, normalized to NFC.
@@ -593,5 +593,8 @@ mod tests {
         assert_eq!(terms("İstanbul", "tr").1, 1_000_000);
         assert_eq!(terms("İstanbul", "az").1, 1_000_000);
         assert_eq!(terms("İstanbul", "en").1, 875_000);
+        assert_eq!(terms("kiyat", "gag").1, 1_000_000);
+        assert_eq!(terms("KİYAT", "gag").1, 1_000_000);
+        assert_eq!(terms("KİYAT", "en").1, 800_000);
     }
 }
