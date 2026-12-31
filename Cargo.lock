@@ -2044,6 +2044,7 @@ dependencies = [
 name = "uast-build"
 version = "0.1.5"
 dependencies = [
+ "serde_json",
  "uast-core",
 ]
 
@@ -2072,6 +2073,15 @@ dependencies = [
  "serde_json",
  "uast-core",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "uast-cmake"
+version = "0.1.5"
+dependencies = [
+ "serde_json",
+ "uast-build",
+ "uast-core",
 ]
 
 [[package]]
@@ -2280,6 +2290,14 @@ dependencies = [
  "yaxpeax-pic18",
  "yaxpeax-rx",
  "yaxpeax-sm83",
+]
+
+[[package]]
+name = "uast-make"
+version = "0.1.5"
+dependencies = [
+ "uast-build",
+ "uast-core",
 ]
 
 [[package]]
@@ -2508,8 +2526,10 @@ dependencies = [
  "tree-sitter-c",
  "uast-asm",
  "uast-build",
+ "uast-cmake",
  "uast-core",
  "uast-cxx",
+ "uast-make",
  "uast-mozilla",
  "uast-preprocessor",
  "uast-rustgen",
