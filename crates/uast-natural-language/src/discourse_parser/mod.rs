@@ -198,12 +198,15 @@ impl DiscourseParser {
 /// The language `catalog`'s analysis decides `source` is written in, and `und`
 /// when it decides nothing: the tree says what the evidence says, and does not
 /// guess between rivals (spec 0001 §4.3).
+///
+/// The decision is the graded fits' (FF-6, FF-7), so the tag is the decided
+/// language and never a ranked leader that cleared no floor.
 fn detected_language(catalog: &Catalog, source: &str) -> LanguageTag {
-    let analysis = NaturalLanguageParser::parse_with(catalog, source);
-    match analysis.best() {
-        Some(best) if analysis.is_decided() => best.tag().clone(),
-        _ => LanguageTag::undetermined(),
-    }
+    NaturalLanguageParser::parse_with(catalog, source)
+        .fits
+        .decided_language()
+        .cloned()
+        .unwrap_or_else(LanguageTag::undetermined)
 }
 
 /// How many line breaks `character` adds after `previous`.
@@ -483,10 +486,21 @@ mod tests {
             }],
         };
 
+        // The catalog given is the one scored: its one word ranks Klingon
+        // first and fits it — on lexicon evidence alone, because a constructed
+        // language claims no script here, so the fit is 111_111, below the
+        // floor (FF-4). Detection therefore leaves the tree undetermined.
+        let analysis = NaturalLanguageParser::parse_with(&catalog, "nuqneH");
+        let tlh = "tlh".parse::<LanguageTag>().expect("valid language tag");
+        assert_eq!(analysis.best().map(|h| h.tag()), Some(&tlh));
+        assert_eq!(analysis.fits.fit_ppm(&tlh), 111_111);
+        assert!(!analysis.is_decided());
         let tree = DiscourseParser::parse_detected_with(&catalog, "nuqneH").expect("reads");
-        assert_eq!(
-            tree.natural_language().expect("a language"),
-            Some("tlh".parse::<LanguageTag>().expect("valid language tag"))
+        assert!(
+            tree.natural_language()
+                .expect("a language")
+                .expect("a tag")
+                .is_undetermined()
         );
 
         // The built-in catalog has never seen the word, so the same text is
@@ -498,10 +512,28 @@ mod tests {
                 .expect("a tag")
                 .is_undetermined()
         );
+
+        // A catalog that makes one language the only claimant of the script
+        // the text is written in decides that language: the graded fit is
+        // taken against the catalog it is given (FF-2).
+        let mut spanish_only = Catalog::builtin().clone();
+        spanish_only
+            .languages
+            .retain(|language| language.code.as_str() == "es");
+        let tree = DiscourseParser::parse_detected_with(&spanish_only, "Der Hund sieht den Mann.")
+            .expect("reads");
+        assert_eq!(
+            tree.natural_language().expect("a language"),
+            Some("es".parse::<LanguageTag>().expect("valid language tag"))
+        );
     }
 
     #[test]
-    fn a_shared_script_without_distinguishing_evidence_stays_undetermined() {
+    fn a_one_language_catalog_decides_its_script_by_fit_not_by_rationale() {
+        // The legacy ranking still calls the script shared — Greek and Georgian
+        // have rivals elsewhere — but the graded fit is taken against the
+        // catalog it is given (FF-2), so with one claimant of the script the
+        // passage clears the floor on script and orthography (FF-6).
         for (source, code) in [("ἄνδρα μοι ἔννεπε", "el"), ("მარგალური ნინა", "ka")]
         {
             let mut catalog = Catalog::builtin().clone();
@@ -509,35 +541,47 @@ mod tests {
                 .languages
                 .retain(|language| language.code.as_str() == code);
             catalog.lexicon.clear();
-            let tree = DiscourseParser::parse_detected_with(&catalog, source).expect("it parses");
+            let analysis = NaturalLanguageParser::parse_with(&catalog, source);
+            assert!(analysis.is_decided(), "{source:?}: {:?}", analysis.fits);
+            assert_eq!(
+                analysis.fits.decided_language().map(|tag| tag.as_str()),
+                Some(code),
+                "{source:?}"
+            );
             assert!(
+                analysis
+                    .hypotheses
+                    .iter()
+                    .all(|hypothesis| !hypothesis.is_finding()),
+                "{source:?}: {:?}",
+                analysis.hypotheses
+            );
+            let tree = DiscourseParser::parse_detected_with(&catalog, source).expect("it parses");
+            assert_eq!(
                 tree.natural_language()
                     .expect("a language")
-                    .expect("a tag")
-                    .is_undetermined(),
+                    .map(|tag| tag.as_str().to_string()),
+                Some(code.to_string()),
                 "{source:?}"
             );
         }
     }
 
     #[test]
-    fn confidence_allocation_preserves_the_decision_margin() {
-        let source = "안녕하세요 안녕하세요 안녕하세요 안녕하세요 բարեւ ձեզ բարեւ აქ";
+    fn the_graded_decision_names_the_language_and_the_tree_records_it() {
+        // FF-7: the decision is the graded fits', and the tree records the
+        // decided language — never a ranked leader that cleared no floor.
+        let source = "안녕하세요 안녕하세요 안녕하세요 안녕하세요.";
         let analysis = NaturalLanguageParser::parse(source);
-        assert_eq!(
-            analysis
-                .hypotheses
-                .iter()
-                .map(|h| h.confidence_ppm)
-                .sum::<u32>(),
-            1_000_000
-        );
         assert!(
             analysis.is_decided(),
-            "confidence allocation must not erase the raw 200,000 ppm lead: {:?}",
-            analysis.hypotheses
+            "Hangul is Korean's alone: {:?}",
+            analysis.fits
         );
-        assert_eq!(analysis.best().unwrap().tag().as_str(), "ko");
+        assert_eq!(
+            analysis.fits.decided_language().map(|tag| tag.as_str()),
+            Some("ko")
+        );
         let tree = DiscourseParser::parse_detected(source).expect("it parses");
         assert_eq!(
             tree.natural_language()
@@ -545,6 +589,20 @@ mod tests {
                 .expect("a tag")
                 .as_str(),
             "ko"
+        );
+        // A passage of three scripts has no script that holds the majority,
+        // so the graded score refuses it even though the ranking names Korean:
+        // 317_461 is below the floor (FF-6).
+        let mixed = "안녕하세요 안녕하세요 안녕하세요 안녕하세요 բարեւ ձեզ բարեւ აქ";
+        let analysis = NaturalLanguageParser::parse(mixed);
+        assert_eq!(analysis.best().map(|h| h.tag().as_str()), Some("ko"));
+        assert!(!analysis.is_decided(), "{:?}", analysis.fits);
+        let tree = DiscourseParser::parse_detected(mixed).expect("it parses");
+        assert!(
+            tree.natural_language()
+                .expect("a language")
+                .expect("a tag")
+                .is_undetermined()
         );
     }
 

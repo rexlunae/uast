@@ -4,8 +4,13 @@
 //! written by English, Spanish, Indonesian and many others, and a single word
 //! may be a headword in more than one of them. Rather than pick a winner and
 //! present it as a fact, the parser reports every viable candidate with the
-//! evidence behind it and a normalized confidence, so a caller can choose
-//! under its own encoding assumptions or decline to decide.
+//! evidence behind it, in rank order, so a caller can choose under its own
+//! encoding assumptions or decline to decide.
+//!
+//! A hypothesis carries no score of its own (FF-7): the one number the analysis
+//! reports is the graded fit vector, `NaturalLanguageAnalysis::fits`, and a
+//! second, differently normalized share beside it is the defect the graded
+//! score replaces. The order of the list is the ranking.
 
 use crate::language::{HypothesisRationale, LanguagePath, LanguageTag};
 use serde::{Deserialize, Serialize};
@@ -15,11 +20,6 @@ use serde::{Deserialize, Serialize};
 pub struct LanguageHypothesis {
     /// The resolved family-to-language-to-dialect path.
     pub path: LanguagePath,
-    /// Normalized weight in `0.0..=1.0`; the hypotheses sum to 1.0.
-    ///
-    /// This is a relative score, not a calibrated probability. It is stored
-    /// as parts per million so the enclosing `Uast` retains `Eq`.
-    pub confidence_ppm: u32,
     /// Lexicon matches that voted for this language.
     pub lexicon_matches: usize,
     /// Characters in this language's scripts.
@@ -29,18 +29,6 @@ pub struct LanguageHypothesis {
 }
 
 impl LanguageHypothesis {
-    /// Normalized confidence in `0.0..=1.0`.
-    pub fn confidence(&self) -> f64 {
-        f64::from(self.confidence_ppm) / 1_000_000.0
-    }
-
-    /// Records a normalized confidence.
-    pub fn with_confidence(mut self, confidence: f64) -> Self {
-        let clamped = confidence.clamp(0.0, 1.0);
-        self.confidence_ppm = (clamped * 1_000_000.0).round() as u32;
-        self
-    }
-
     /// Whether evidence selected this hypothesis without a known conflict.
     /// Defaults and conflicting hypotheses are still reported as candidates,
     /// but are not findings.
@@ -76,7 +64,6 @@ mod tests {
                 },
                 dialect: None,
             },
-            confidence_ppm: 500_000,
             lexicon_matches: 0,
             script_characters: 0,
             rationale,
@@ -92,12 +79,15 @@ mod tests {
     }
 
     #[test]
-    fn confidence_round_trips_through_ppm() {
-        let h = hypothesis(HypothesisRationale::Lexicon).with_confidence(0.75);
-        assert!((h.confidence() - 0.75).abs() < 1e-6);
+    fn a_hypothesis_names_its_language_and_carries_no_score() {
         assert_eq!(
             hypothesis(HypothesisRationale::Lexicon).tag().as_str(),
             "en"
         );
+        // FF-7: the one number an analysis reports is its graded fit vector,
+        // so a hypothesis serializes with no confidence field at all.
+        let json = serde_json::to_string(&hypothesis(HypothesisRationale::Lexicon))
+            .expect("expected serialization");
+        assert!(!json.contains("confidence"), "{json}");
     }
 }

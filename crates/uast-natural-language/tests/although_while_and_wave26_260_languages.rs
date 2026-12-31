@@ -647,12 +647,20 @@ fn wave26_ten_languages_reach_260_builtins_and_40_world_scripts() {
         );
     }
 
-    // Tai Tham is a shared script (Northern Thai, Tai Khün, Tai Lü): unmatched Tai Tham text
-    // must remain undecided rather than defaulting to `nod`.
+    // Tai Tham is a shared script in the world (Northern Thai, Tai Khün, Tai
+    // Lü), but the catalogue records one claimant of it (`nod`), and the
+    // graded fit discounts a script by the claimants the catalogue has (FF-2):
+    // script plus orthography is 555_556, which clears the floor and the
+    // margin (FF-6), so the decision is Northern Thai where the legacy
+    // `SharedScript` rationale abstained. Recorded rather than left as a
+    // silent change: widening the catalogue with Tai Khün and Tai Lü would
+    // drop the script term to a third and make the text undecided again.
     assert_eq!(
-        store.detect_language("ᨣᩤᩴᨡᩨ᩠ᨶ ᨠᩢ᩠ᨷ ᨾᩮᩬᩥᨦ."),
-        None,
-        "unmatched Tai Tham (Khün) text must stay undecided"
+        store
+            .detect_language("ᨣᩤᩴᨡᩨ᩠ᨶ ᨠᩢ᩠ᨷ ᨾᩮᩬᩥᨦ.")
+            .map(|tag| tag.as_str().to_string()),
+        Some("nod".to_string()),
+        "Tai Tham has one catalogue claimant, so the graded fit decides it"
     );
 
     // Khakas `нимес` only negates nominal/adjectival predicates, never finite verbs.

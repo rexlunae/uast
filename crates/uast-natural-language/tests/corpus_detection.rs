@@ -31,18 +31,26 @@ fn detected(source: &str) -> (Option<String>, bool) {
     )
 }
 
-/// The hypotheses, as a tag and its confidence in parts per million.
-fn ranking(source: &str) -> Vec<(String, u32)> {
-    NaturalLanguageParser::parse(source)
+/// What the analysis says about a text, for a message: the ranked tags and,
+/// beside them, the graded fits (FF-7 — the one number it reports).
+fn ranking(source: &str) -> String {
+    let analysis = NaturalLanguageParser::parse(source);
+    let tags: Vec<&str> = analysis
         .hypotheses
         .iter()
-        .map(|hypothesis| {
-            (
-                hypothesis.tag().as_str().to_string(),
-                hypothesis.confidence_ppm,
-            )
-        })
-        .collect()
+        .map(|hypothesis| hypothesis.tag().as_str())
+        .collect();
+    let fits: Vec<String> = analysis
+        .fits
+        .fits
+        .iter()
+        .take(3)
+        .map(|fit| format!("{}={}", fit.language, fit.fit_ppm))
+        .collect();
+    format!(
+        "ranked {tags:?}, fits {fits:?}, decided {}",
+        analysis.is_decided()
+    )
 }
 
 #[test]
@@ -231,15 +239,8 @@ fn german_is_named_when_the_evidence_is_strong_and_the_catalog_holds_it() {
     let analysis = NaturalLanguageParser::parse_with(&catalog, "Der Hund sieht den Mann.");
     assert!(
         analysis.is_decided(),
-        "{:?}",
-        analysis
-            .hypotheses
-            .iter()
-            .map(|hypothesis| (
-                hypothesis.tag().as_str().to_string(),
-                hypothesis.confidence_ppm
-            ))
-            .collect::<Vec<_>>()
+        "{}",
+        ranking("Der Hund sieht den Mann.")
     );
     assert_eq!(
         analysis

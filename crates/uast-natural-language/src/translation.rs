@@ -171,18 +171,16 @@ pub(crate) fn is_uniquely_decided(analysis: &uast_core::NaturalLanguageAnalysis)
 pub fn detected_language(text: &str) -> Option<LanguageTag> {
     let builtin = NaturalLanguageParser::parse(text);
     let seeded = NaturalLanguageParser::parse_with(detection_catalog(), text);
-    if builtin.is_decided()
-        && let Some(best) = builtin.best()
-    {
+    if let (Some(decided), Some(best)) = (builtin.fits.decided_language(), builtin.best()) {
         if is_uniquely_decided(&seeded)
             && let Some(sbest) = seeded.best()
-            && sbest.tag().as_str().split('-').next() != best.tag().as_str().split('-').next()
+            && sbest.tag().as_str().split('-').next() != decided.as_str().split('-').next()
             && sbest.lexicon_matches > best.lexicon_matches
             && sbest.lexicon_matches >= 2
         {
             return Some(sbest.tag().clone());
         }
-        return Some(best.tag().clone());
+        return Some(decided.clone());
     }
     seeded
         .best()

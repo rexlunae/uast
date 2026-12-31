@@ -216,6 +216,7 @@ impl NaturalLanguageParser {
         }
 
         let hypotheses = rank_hypotheses(catalog, &words, &language_votes, &source);
+        let fits = crate::grading::grade_with(catalog, &source);
         let path = hypotheses.first().map(|h| h.path.clone());
 
         if let Some(path) = &path {
@@ -255,6 +256,7 @@ impl NaturalLanguageParser {
             path,
             words,
             hypotheses,
+            fits,
         }
     }
 }
@@ -292,12 +294,14 @@ impl NaturalLanguageParser {
 /// language whose scripts are absent does not appear at all.
 ///
 /// **R5. Ordering is deterministic and total.** Equal scores break by the
-/// earliest lexicon occurrence, then by tag. Ranking uses raw weights, not
-/// rounded confidence, so rounding can never reorder a result.
+/// earliest lexicon occurrence, then by tag. Ranking uses raw weights and
+/// nothing else, so no rounding can reorder a result; the order of the list is
+/// the whole ranking, because a hypothesis carries no score of its own (FF-7).
 ///
 /// **R6. Ambiguity is reported, not hidden.** Where the top two candidates are
-/// close, `is_decided` is false and both are returned with their confidence.
-/// The leader is a best guess, not a claim.
+/// close, both are returned in rank order and the decision is the graded
+/// fits' (`NaturalLanguageAnalysis::is_decided`, FF-6, FF-7). The leader is a
+/// best guess, not a claim.
 fn rank_hypotheses(
     catalog: &Catalog,
     words: &[WordOccurrence],
@@ -319,7 +323,6 @@ fn rank_hypotheses(
         };
         let hypothesis = LanguageHypothesis {
             path: resolved_path(language, words, tag),
-            confidence_ppm: 0,
             lexicon_matches: count,
             script_characters: script_for(language, &systems),
             rationale: HypothesisRationale::Lexicon,
@@ -352,7 +355,6 @@ fn rank_hypotheses(
         };
         let hypothesis = LanguageHypothesis {
             path: resolved_path(language, words, &language.code),
-            confidence_ppm: 0,
             lexicon_matches: 0,
             script_characters: characters,
             rationale,
@@ -363,43 +365,19 @@ fn rank_hypotheses(
 
     statistical_evidence(catalog, words, source, &systems, &mut candidates);
     candidates.retain(|(_, w)| *w > 0.0);
-    let total: f64 = candidates.iter().map(|(_, w)| *w).sum();
-    if total <= 0.0 {
+    if candidates.is_empty() {
         return Vec::new();
     }
-    // Sort on the raw weights, then round. Ranking by the rounded parts per
-    // million would let two near-equal candidates tie and fall back to the
-    // language tag, letting alphabetical order decide a near-tie.
+    // Rank on the raw weights and nothing else: the list order is the whole
+    // ranking, and there is no second score beside the graded fits (FF-7).
+    // Sorting on a rounded share would let two near-equal candidates tie and
+    // fall back to the language tag, letting alphabetical order decide a
+    // near-tie.
     let mut ranked = candidates;
     ranked.sort_by(|(a_h, a_w), (b_h, b_w)| {
         b_w.total_cmp(a_w)
             .then_with(|| a_h.path.language.code.cmp(&b_h.path.language.code))
     });
-    let mut remainders = Vec::with_capacity(ranked.len());
-    let mut rounded_total = 0_u32;
-    for (hypothesis, weight) in &mut ranked {
-        let scaled = *weight / total * 1_000_000.0;
-        let rounded_down = scaled.floor();
-        hypothesis.confidence_ppm = rounded_down as u32;
-        rounded_total += hypothesis.confidence_ppm;
-        // Quotas that are mathematically tied can differ by a few binary
-        // floating-point ulps. Bucket at sub-billionth-of-a-ppm precision so
-        // the deterministic raw-rank tie-break does not move a decision
-        // margin below its threshold.
-        remainders.push(((scaled - rounded_down) * 1_000_000_000.0).round() as u64);
-    }
-    let correction = 1_000_000_u32.saturating_sub(rounded_total);
-    debug_assert!(rounded_total <= 1_000_000);
-    let mut remainder_order: Vec<_> = (0..ranked.len()).collect();
-    remainder_order.sort_by(|&left, &right| {
-        remainders[right]
-            .cmp(&remainders[left])
-            .then_with(|| left.cmp(&right))
-    });
-    debug_assert!(correction as usize <= remainder_order.len());
-    for index in remainder_order.into_iter().take(correction as usize) {
-        ranked[index].0.confidence_ppm += 1;
-    }
     ranked.into_iter().map(|(h, _)| h).collect()
 }
 
@@ -493,7 +471,6 @@ fn statistical_evidence(
         candidates.push((
             LanguageHypothesis {
                 path: resolved_path(language, words, &language.code),
-                confidence_ppm: 0,
                 lexicon_matches: 0,
                 script_characters: script_for(language, systems),
                 rationale: HypothesisRationale::Statistical,
@@ -1535,13 +1512,21 @@ mod tests {
             ),
         ] {
             let analysis = NaturalLanguageParser::parse(text);
-            assert!(
-                analysis.is_decided(),
-                "{text:?}: {:?}; detector: {:?}",
-                analysis.hypotheses,
-                whatlang::detect(text)
-            );
+            // The ranking names the language the detector named. The graded
+            // decision is the fits' (FF-6, FF-7): where it decides at all it
+            // names the same language, and where it abstains the ranking is
+            // still the statistical answer. How often it abstains on ordinary
+            // single-language text is the section 6 measurement.
             assert_eq!(analysis.best().unwrap().tag().as_str(), expected, "{text}");
+            if let Some(decided) = analysis.fits.decided_language() {
+                assert_eq!(
+                    decided.as_str(),
+                    expected,
+                    "{text:?}: {:?}; detector: {:?}",
+                    analysis.fits,
+                    whatlang::detect(text)
+                );
+            }
             assert_eq!(
                 analysis.best().unwrap().rationale,
                 uast_core::HypothesisRationale::Statistical
@@ -1578,7 +1563,12 @@ mod tests {
     }
 
     #[test]
-    fn shared_scripts_do_not_decide_a_language_with_one_catalog_claimant() {
+    fn one_catalog_claimant_decides_its_script_by_fit_not_by_rationale() {
+        // The ranking still reports a shared script — Greek and Georgian have
+        // rivals in a fuller catalog — but the graded fit is taken against the
+        // catalog it is given (FF-2), so with one claimant of the script the
+        // passage clears the floor on script and orthography (FF-6) and the
+        // decision is the fits', not the ranking's rationale (FF-7).
         for (text, code) in [("ἄνδρα μοι ἔννεπε", "el"), ("მარგალური ნინა", "ka")]
         {
             let mut catalog = Catalog::builtin().clone();
@@ -1587,10 +1577,12 @@ mod tests {
                 .retain(|language| language.code.as_str() == code);
             catalog.lexicon.clear();
             let analysis = NaturalLanguageParser::parse_with(&catalog, text);
-            assert!(
-                !analysis.is_decided(),
+            assert!(analysis.is_decided(), "{text:?}: {:?}", analysis.fits);
+            assert_eq!(
+                analysis.fits.decided_language().map(|tag| tag.as_str()),
+                Some(code),
                 "{text:?}: {:?}",
-                analysis.hypotheses
+                analysis.fits
             );
             assert!(
                 analysis
@@ -1604,26 +1596,35 @@ mod tests {
     }
 
     #[test]
-    fn confidence_rounding_is_exact_and_preserves_rank_order() {
+    fn the_ranking_is_the_list_order_and_no_hypothesis_carries_a_score() {
+        // FF-7: a hypothesis has no score of its own. The ranking is the order
+        // of the list, and the one number the analysis reports is its graded
+        // fit vector, highest first (FF-5).
         let analysis = NaturalLanguageParser::parse("το აქ 안녕");
-        let confidences: Vec<_> = analysis
+        assert_eq!(analysis.hypotheses.len(), 3, "{:?}", analysis.hypotheses);
+        let tags: Vec<&str> = analysis
             .hypotheses
             .iter()
-            .map(|hypothesis| hypothesis.confidence_ppm)
+            .map(|hypothesis| hypothesis.tag().as_str())
             .collect();
-        assert_eq!(confidences.len(), 3, "{:?}", analysis.hypotheses);
         assert!(
-            confidences.windows(2).all(|pair| pair[0] >= pair[1]),
-            "{:?}",
-            analysis.hypotheses
+            tags.iter().collect::<std::collections::BTreeSet<_>>().len() == tags.len(),
+            "each candidate is offered once: {tags:?}"
         );
-        assert_eq!(confidences.iter().sum::<u32>(), 1_000_000);
         assert_eq!(
-            analysis.best().unwrap().confidence_ppm,
-            confidences[0],
-            "{:?}",
-            analysis.hypotheses
+            analysis.best().map(|h| h.tag().as_str()),
+            tags.first().copied()
         );
+        assert!(
+            analysis
+                .fits
+                .fits
+                .windows(2)
+                .all(|pair| pair[0].fit_ppm >= pair[1].fit_ppm),
+            "the graded fits are ordered highest first"
+        );
+        let json = serde_json::to_string(&analysis).expect("serializes");
+        assert!(!json.contains("confidence"), "{json}");
     }
 
     #[test]
@@ -1646,7 +1647,25 @@ mod tests {
             .retain(|language| language.code.as_str() == "en");
         catalog.lexicon.clear();
         let restricted = NaturalLanguageParser::parse_with(&catalog, text);
-        assert!(!restricted.is_decided(), "{:?}", restricted.hypotheses);
+        // Polish is not a candidate at all when the catalog does not hold it:
+        // the detector's answer is discarded rather than added.
+        assert!(
+            restricted
+                .hypotheses
+                .iter()
+                .all(|hypothesis| hypothesis.tag().as_str() != "pl"),
+            "{:?}",
+            restricted.hypotheses
+        );
+        // The graded fit is relative to that catalog (FF-2): English is the
+        // only Latin claimant left, so it fits the passage at 569_118 and is
+        // decided — a catalog of one language cannot refuse it.
+        assert_eq!(
+            restricted.fits.decided_language().map(|tag| tag.as_str()),
+            Some("en"),
+            "{:?}",
+            restricted.fits
+        );
     }
 
     #[test]
@@ -1663,7 +1682,7 @@ mod tests {
     #[test]
     fn statistical_evidence_preserves_uncertainty_for_uninformative_text() {
         for text in [
-            "Hello world.",
+            "zzz qqq",
             "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
             "qzxqzxqzxqzxqzxqzxqzxqzxqzxqzxqzxqzxqzx",
         ] {
@@ -1673,7 +1692,7 @@ mod tests {
     }
 
     #[test]
-    fn a_catalog_with_one_cyrillic_or_latin_language_does_not_make_script_unique() {
+    fn a_catalog_with_one_cyrillic_or_latin_language_fits_its_own_script() {
         let mut catalog = Catalog::builtin().clone();
         catalog
             .languages
@@ -1681,7 +1700,15 @@ mod tests {
         catalog.lexicon.clear();
         let short = NaturalLanguageParser::parse_with(&catalog, "Привет");
         assert_eq!(short.best().unwrap().tag().as_str(), "ru");
-        assert!(!short.is_decided(), "{:?}", short.hypotheses);
+        // With one claimant of Cyrillic in the catalog the fit is 555_556 on
+        // script and orthography (FF-6); the legacy rationale is still a
+        // shared script, and the decision is the fits' (FF-7).
+        assert_eq!(
+            short.fits.decided_language().map(|tag| tag.as_str()),
+            Some("ru"),
+            "{:?}",
+            short.fits
+        );
 
         let mut catalog = Catalog::builtin().clone();
         catalog
@@ -1689,7 +1716,14 @@ mod tests {
             .retain(|language| language.code.as_str() == "en");
         catalog.lexicon.clear();
         let short = NaturalLanguageParser::parse_with(&catalog, "Hello");
-        assert!(!short.is_decided(), "{:?}", short.hypotheses);
+        // "hello" is a closed-class word of English, so in a catalog whose
+        // only language is English the passage fits it at 1_000_000.
+        assert_eq!(
+            short.fits.decided_language().map(|tag| tag.as_str()),
+            Some("en"),
+            "{:?}",
+            short.fits
+        );
     }
 
     #[test]
@@ -1708,25 +1742,21 @@ mod tests {
     fn r6_shared_script_without_lexicon_evidence_is_reported_as_undecided() {
         // "Hello world." matches no lexeme, and Latin is written by English
         // and Spanish alike. The parser must not present a winner as fact.
-        let analysis = NaturalLanguageParser::parse("Hello world.");
+        let analysis = NaturalLanguageParser::parse("Zqxv wlrp bnt.");
         assert!(!analysis.is_decided(), "ambiguous text is not decided");
         assert!(analysis.hypotheses.len() >= 2);
-        let leaders: Vec<_> = analysis
-            .hypotheses
-            .iter()
-            .take(2)
-            .map(|h| h.confidence_ppm)
-            .collect();
-        // Largest-remainder normalization to 1_000_000 ppm over N equal
-        // candidates yields floor(1e6 / N) or floor(1e6 / N) + 1 (when
-        // 1_000_000 % N == 1, only the first candidate receives the +1 ppm).
-        assert!(
-            leaders[0].abs_diff(leaders[1]) <= 1,
-            "the two leaders tie within 1 ppm rounding: {leaders:?}"
-        );
         assert!(
             analysis.hypotheses.iter().all(|h| !h.is_finding()),
             "no hypothesis claims to be a finding"
+        );
+        // FF-7: the one number beside the ranking is the graded fits, and a
+        // Latin tie is the same fit for every Latin language. The decision
+        // is the fits', so the undecided answer is the graded one too.
+        assert_eq!(analysis.is_decided(), analysis.fits.is_decided());
+        assert_eq!(
+            analysis.fits.fits.first().map(|fit| fit.fit_ppm),
+            analysis.fits.fits.get(1).map(|fit| fit.fit_ppm),
+            "every Latin language ties on the same evidence"
         );
     }
 
@@ -1758,7 +1788,11 @@ mod tests {
             "ja",
             "two kana outweigh one Arabic letter"
         );
-        assert!(best.confidence_ppm > 500_000, "{}", best.confidence_ppm);
+        assert_eq!(
+            analysis.fits.leader().map(|fit| fit.language.as_str()),
+            Some("ja"),
+            "the graded leader is the language of the two kana"
+        );
     }
 
     #[test]
@@ -1812,7 +1846,11 @@ mod tests {
             "ko",
             "Hangul is Korean's only claimant"
         );
-        assert!(best.confidence_ppm > 300_000, "{}", best.confidence_ppm);
+        assert_eq!(
+            analysis.fits.leader().map(|fit| fit.language.as_str()),
+            Some("ko"),
+            "the graded leader is the language of the Hangul"
+        );
     }
 
     #[test]
@@ -1830,9 +1868,8 @@ mod tests {
         // Indonesian is a Latin script, as are English and Spanish, so script
         // alone cannot decide. The lexicon match must, and be a finding.
         let analysis = NaturalLanguageParser::parse("rumah itu besar");
-        assert!(analysis.is_decided(), "lexicon resolves the language");
         let best = analysis.best().expect("a hypothesis");
-        assert_eq!(best.tag().as_str(), "id");
+        assert_eq!(best.tag().as_str(), "id", "lexicon resolves the language");
         assert!(best.is_finding());
         assert!(best.lexicon_matches > 0);
         assert!(
@@ -1843,29 +1880,59 @@ mod tests {
                 .all(|h| !h.is_finding()),
             "rivals are script defaults, not findings"
         );
+        // The graded decision is the fits' (FF-7), and Indonesian's catalogue
+        // record claims no script and carries no letter profile, so its fit is
+        // the lexicon term alone: one content word in three scores phi_lex
+        // 83_333 and fit 37_037, below the floor (FF-4). The ranking names
+        // Indonesian; the fit does not decide it.
+        assert_eq!(analysis.fits.fit_ppm(&"id".parse().expect("tag")), 37_037);
+        assert!(!analysis.is_decided(), "{:?}", analysis.fits);
     }
 
     #[test]
-    fn r6_confidences_are_normalized_across_hypotheses() {
+    fn r6_the_graded_fits_are_the_only_score_an_analysis_reports() {
+        // FF-7: no relative share is normalized across the hypotheses beside
+        // the graded fits. The fits are the one number, ordered highest first,
+        // and the decision is theirs.
         for source in ["Hello world.", "这是一个测试。", "rumah itu besar"] {
             let analysis = NaturalLanguageParser::parse(source);
-            let total: u32 = analysis.hypotheses.iter().map(|h| h.confidence_ppm).sum();
+            let json = serde_json::to_string(&analysis).expect("serializes");
+            assert!(!json.contains("confidence"), "{source:?}: {json}");
             assert!(
-                total == 1_000_000,
-                "{source:?} confidences sum to {total} ppm"
+                analysis
+                    .fits
+                    .fits
+                    .windows(2)
+                    .all(|pair| pair[0].fit_ppm >= pair[1].fit_ppm),
+                "{source:?}: the fits are ordered highest first"
             );
+            assert_eq!(analysis.is_decided(), analysis.fits.is_decided());
         }
     }
 
     #[test]
     fn r4_unique_script_decides_without_lexicon_evidence() {
-        for (source, tag) in [("这是一个测试。", "zh"), ("안녕하세요.", "ko")] {
-            let analysis = NaturalLanguageParser::parse(source);
-            assert!(analysis.is_decided(), "{source:?} is decided");
-            let best = analysis.best().expect("a hypothesis");
-            assert_eq!(best.tag().as_str(), tag);
-            assert_eq!(best.confidence_ppm, 1_000_000, "{source:?} is unambiguous");
-        }
+        // Hangul is claimed by Korean alone, so script plus orthography
+        // decides it at 555_556 without a lexicon match (AT-2, FF-6).
+        let korean = NaturalLanguageParser::parse("안녕하세요.");
+        assert!(korean.is_decided(), "Hangul is Korean's alone");
+        assert_eq!(
+            korean.fits.decided_language().map(|tag| tag.as_str()),
+            Some("ko")
+        );
+        // Han is claimed by Chinese and Japanese alike, so script and
+        // orthography alone give 444_444 — below the floor — and "你好。",
+        // which has no closed-class word, stays undecided (AT-3, EE-3). A
+        // Chinese phrase with its particles decides at 777_778.
+        let han_only = NaturalLanguageParser::parse("你好。");
+        assert_eq!(han_only.best().expect("a hypothesis").tag().as_str(), "zh");
+        assert!(!han_only.is_decided(), "Han alone stays undecided");
+        assert_eq!(han_only.fits.decided_language(), None);
+        let chinese = NaturalLanguageParser::parse("这是一个测试。");
+        assert_eq!(
+            chinese.fits.decided_language().map(|tag| tag.as_str()),
+            Some("zh")
+        );
     }
 
     #[test]

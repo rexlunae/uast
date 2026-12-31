@@ -79,7 +79,8 @@ mod tests {
     use crate::Fragment;
     use crate::archive::{Archive, ArchiveEntry, Directory, FileEntry};
     use crate::language::{
-        CharacterOccurrence, NaturalLanguageAnalysis, WordOccurrence, WritingSystem,
+        CharacterOccurrence, GradedLanguageId, NaturalLanguageAnalysis, WordOccurrence,
+        WritingSystem,
     };
     use crate::speaker::Speaker;
     use crate::stream::Stream;
@@ -127,6 +128,7 @@ mod tests {
                 }],
             }],
             hypotheses: Vec::new(),
+            fits: GradedLanguageId::from_terms(&[]),
         };
 
         let Uast::NaturalLanguage(analysis) = Uast::NaturalLanguage(analysis) else {
