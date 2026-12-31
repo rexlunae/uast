@@ -168,7 +168,8 @@ pub(crate) fn decided_hypothesis(
     let best = analysis.best()?;
     let strictly_leads_lexically = best.lexicon_matches >= 1
         && (best.is_finding()
-            || best.rationale == uast_core::HypothesisRationale::ConflictingEvidence)
+            || (best.lexicon_matches >= 2
+                && best.rationale == uast_core::HypothesisRationale::ConflictingEvidence))
         && analysis
             .hypotheses
             .iter()

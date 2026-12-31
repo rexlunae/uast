@@ -1439,3 +1439,38 @@ fn bare_unlinked_form_before_imperative_and_untyped_row_before_noun_preserve_rea
         "Dwarfs."
     );
 }
+
+#[test]
+fn single_conflicting_pack_word_does_not_override_statistical_evidence() {
+    let mut en_pack = LanguagePack::new(PackMetadata {
+        name: "English Color".to_string(),
+        language: tag("en"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    en_pack
+        .import_unimorph("color\tcolor\tN;SG\n")
+        .expect("english noun");
+
+    let mut fr_pack = LanguagePack::new(PackMetadata {
+        name: "French Maison".to_string(),
+        language: tag("fr"),
+        version: "0.1.0".to_string(),
+        license: "MIT".to_string(),
+        source: None,
+    });
+    fr_pack
+        .import_unimorph("maison\tmaison\tN;FEM;SG\n")
+        .expect("french noun");
+
+    let mut store = PackStore::new();
+    store.add(en_pack);
+    store.add(fr_pack);
+    assert_eq!(
+        store.detect_language(
+            "color Los viajeros recorrieron las montañas durante varios días y descansaron junto al río."
+        ),
+        None
+    );
+}
