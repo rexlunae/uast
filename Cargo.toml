@@ -167,7 +167,7 @@ uast-mesh = { path = "crates/uast-mesh", version = "0.1.5" }
 uast-model = { path = "crates/uast-model", version = "0.1.5" }
 uast-cad = { path = "crates/uast-cad", version = "0.1.5" }
 proptest = "1.11.0"
-veritest = { git = "https://github.com/rexlunae/veritest.git", rev = "c8fb1233e1567b0e4f6ecfd31279ba0a9a9ac432" }
+veritest = "0.1"
 tree-sitter = "0.27.0"
 tree-sitter-python = "0.25.0"
 tree-sitter-c = "0.24"
