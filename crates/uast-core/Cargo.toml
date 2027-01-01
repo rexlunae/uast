@@ -24,4 +24,4 @@ unicode-normalization.workspace = true
 proptest.workspace = true
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustc_lab_caps)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(check_capabilities)'] }
