@@ -2251,6 +2251,7 @@ version = "0.1.5"
 dependencies = [
  "serde",
  "uast-core",
+ "veritest",
 ]
 
 [[package]]
@@ -2652,6 +2653,19 @@ checksum = "8d22d627a122e85d0840ab55111faa797d3409320cdd63c37699d7a840714579"
 dependencies = [
  "forward_ref",
 ]
+
+[[package]]
+name = "veritest"
+version = "0.1.0"
+source = "git+https://github.com/rexlunae/veritest.git?rev=c8fb1233e1567b0e4f6ecfd31279ba0a9a9ac432#c8fb1233e1567b0e4f6ecfd31279ba0a9a9ac432"
+dependencies = [
+ "veritest-macros",
+]
+
+[[package]]
+name = "veritest-macros"
+version = "0.1.0"
+source = "git+https://github.com/rexlunae/veritest.git?rev=c8fb1233e1567b0e4f6ecfd31279ba0a9a9ac432#c8fb1233e1567b0e4f6ecfd31279ba0a9a9ac432"
 
 [[package]]
 name = "version_check"

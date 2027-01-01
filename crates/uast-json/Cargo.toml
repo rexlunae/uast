@@ -12,3 +12,6 @@ categories = ["parser-implementations", "encoding"]
 [dependencies]
 serde.workspace = true
 uast-core.workspace = true
+
+[dev-dependencies]
+veritest.workspace = true
