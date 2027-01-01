@@ -16,6 +16,7 @@ impl Span {
     pub const EMPTY: Span = Span { start: 0, end: 0 };
 
     /// Builds a span, requiring `start <= end`.
+    #[cfg_attr(check_capabilities, cap::forbid_ambient_effects)]
     pub fn new(start: u64, end: u64) -> Option<Self> {
         if start <= end {
             Some(Self { start, end })
@@ -25,6 +26,7 @@ impl Span {
     }
 
     /// Whether the span covers no bytes.
+    #[cfg_attr(check_capabilities, cap::forbid_ambient_effects)]
     pub const fn is_empty(self) -> bool {
         self.start == self.end
     }
@@ -44,6 +46,7 @@ impl Span {
     }
 
     /// The number of bytes covered.
+    #[cfg_attr(check_capabilities, cap::forbid_ambient_effects)]
     pub const fn len(self) -> u64 {
         self.end - self.start
     }
