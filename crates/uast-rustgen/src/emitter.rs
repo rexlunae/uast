@@ -87,6 +87,7 @@ impl Emitter {
         emitter.line("}");
         emitter.out.push_str("\nmod uast_runtime {");
         emitter.out.push_str(runtime::CORE);
+        emitter.out.push_str(runtime::SHOW_FLOAT);
         if emitter.needs_bigint {
             emitter.out.push_str(runtime::BIGINT);
         }

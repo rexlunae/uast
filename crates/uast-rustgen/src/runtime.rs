@@ -18,9 +18,11 @@ pub(crate) const CORE: &str = r#"
         left.push_str(&right);
         left
     }
+"#;
 
-    /// Python's `repr` of a binary64: shortest round-trip digits, fixed
-    /// notation for decimal exponents in -4..16, otherwise `d.ddde+XX`.
+/// Python's `repr` of a binary64: shortest round-trip digits, fixed notation
+/// for decimal exponents in -4..16, otherwise `d.ddde+XX`.
+pub(crate) const SHOW_FLOAT: &str = r#"
     pub fn show_float(value: f64) -> ::std::string::String {
         if value.is_nan() {
             return "nan".into();

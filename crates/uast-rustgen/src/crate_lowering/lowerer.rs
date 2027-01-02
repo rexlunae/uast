@@ -2,6 +2,12 @@
 use super::*;
 use uast_semantic::{TypeDefinition, TypeId};
 
+/// Runs `f`, which descends into what a program nests, on more stack when
+/// little is left: a program nests as deeply as it likes.
+fn deeper<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
+}
+
 pub(crate) struct Lowerer<'a> {
     pub(crate) program: &'a Program,
     pub(crate) names: super::aggregates::Names,
@@ -56,6 +62,20 @@ pub(crate) struct Lowerer<'a> {
     /// Whether the program performs runtime type checks, so interfaces expose
     /// `__uast_any`.
     pub(crate) uses_runtime_type: bool,
+    /// Whether any value of the IR's unbounded `Integer` type is lowered, so
+    /// the crate depends on `num-bigint`.
+    pub(crate) uses_integer: std::cell::Cell<bool>,
+    /// Whether floor division of unbounded integers was lowered.
+    pub(crate) uses_floor_div: std::cell::Cell<bool>,
+    /// Whether floor modulo of unbounded integers was lowered.
+    pub(crate) uses_floor_mod: std::cell::Cell<bool>,
+    /// The crate-internal helper names for floor division and modulo.
+    pub(crate) floor_div_helper: String,
+    pub(crate) floor_mod_helper: String,
+    /// Whether a float was printed with Python's formatting.
+    pub(crate) uses_python_float: std::cell::Cell<bool>,
+    /// The crate-root module holding `show_float`.
+    pub(crate) python_float_module: String,
     /// Globals stored with `thread_local!`.
     pub(crate) tls_globals: HashSet<String>,
     /// Globals with runtime (lazy) initialization.
@@ -454,6 +474,11 @@ impl<'a> Lowerer<'a> {
     }
 
     pub(crate) fn type_of(&self, e: &Expression) -> Result<ValueType> {
+        deeper(|| self.type_of_inner(e))
+    }
+
+    #[inline(never)]
+    fn type_of_inner(&self, e: &Expression) -> Result<ValueType> {
         Ok(match &e.kind {
             K::Literal(l) => match l {
                 Literal::Fixed {
@@ -490,11 +515,27 @@ impl<'a> Lowerer<'a> {
                 },
             },
             K::Field { value, field } => self.field_type(self.type_of(value)?, field)?.0,
-            K::Index { value, .. } => {
+            K::Index { value, index } => {
                 let ty = self.type_of(value)?;
                 match self.list_element(ty)? {
                     Some(element) => element,
-                    None => self.element_type(ty)?.0,
+                    None => match ty {
+                        ValueType::Aggregate(id) => match self.definition(id)? {
+                            TypeDefinition::Tuple { elements } => {
+                                let at = match &index.kind {
+                                    K::Literal(Literal::Integer(text))
+                                    | K::Literal(Literal::Fixed { value: text, .. }) => {
+                                        text.parse::<usize>().ok()
+                                    }
+                                    _ => None,
+                                }
+                                .context("a tuple index must be a non-negative integer literal")?;
+                                *elements.get(at).context("tuple index out of range")?
+                            }
+                            _ => self.element_type(ty)?.0,
+                        },
+                        _ => self.element_type(ty)?.0,
+                    },
                 }
             }
             K::Record { value_type, .. }
@@ -872,6 +913,11 @@ impl<'a> Lowerer<'a> {
     }
 
     pub(crate) fn statement(&mut self, s: &Statement) -> Result<S> {
+        deeper(|| self.statement_inner(s))
+    }
+
+    #[inline(never)]
+    fn statement_inner(&mut self, s: &Statement) -> Result<S> {
         Ok(match s {
             Statement::Let {
                 name,
@@ -1098,8 +1144,18 @@ impl<'a> Lowerer<'a> {
                     vec![encoded],
                 )))
             }
-            Statement::Print { .. } | Statement::Assert { .. } => {
-                bail!("print and assert statements are not part of this lowering")
+            Statement::Print { values } => self.print_statement(values)?,
+            Statement::Assert { condition } => {
+                let condition = self.expression(condition)?;
+                let fail = block(vec![statement(call(
+                    scoped(&["std", "process", "exit"]),
+                    vec![S::leaf("integer_literal", "1i32")],
+                ))]);
+                statement(if_expr(
+                    S::node("unary_expression", vec![tok("!"), operand(condition)]),
+                    fail,
+                    None,
+                ))
             }
             Statement::Goto { .. } | Statement::Label { .. } => {
                 bail!("goto has no Rust form in this lowering")
@@ -1250,17 +1306,17 @@ impl<'a> Lowerer<'a> {
                 statement(call(scoped(&["std", "sync", "atomic", "fence"]), vec![ord]))
             }
             Statement::MapInsert { map, key, value } => statement(method(
-                self.expression(map)?,
+                self.container_receiver(map)?,
                 "insert",
                 vec![self.expression(key)?, self.expression(value)?],
             )),
             Statement::SetInsert { set, value } => statement(method(
-                self.expression(set)?,
+                self.container_receiver(set)?,
                 "insert",
                 vec![self.expression(value)?],
             )),
             Statement::ContainerRemove { container, key } => statement(method(
-                self.expression(container)?,
+                self.container_receiver(container)?,
                 "remove",
                 vec![S::node(
                     "reference_expression",
@@ -1272,6 +1328,16 @@ impl<'a> Lowerer<'a> {
             }
             _ => unreachable!("dispatched from statement"),
         })
+    }
+
+    /// The place a mutating container statement operates on. A local `Name`
+    /// is the variable itself, not the cloned read a value expression
+    /// produces, so the mutation persists.
+    fn container_receiver(&self, container: &Expression) -> Result<S> {
+        match &container.kind {
+            K::Name(name) if self.global(name).is_none() => self.local(name),
+            _ => self.expression(container),
+        }
     }
 
     /// The bytes of `value` in `order`, as `[u8; N]`.
@@ -1373,56 +1439,13 @@ impl<'a> Lowerer<'a> {
     }
 
     pub(crate) fn expression(&self, e: &Expression) -> Result<S> {
+        deeper(|| self.expression_inner(e))
+    }
+
+    #[inline(never)]
+    fn expression_inner(&self, e: &Expression) -> Result<S> {
         Ok(match &e.kind {
-            K::Literal(l) => match l {
-                Literal::Fixed {
-                    value,
-                    bits,
-                    signedness,
-                } => {
-                    let suffix = primitive(*bits, *signedness)?;
-                    match value.strip_prefix('-') {
-                        Some(magnitude) => S::node(
-                            "unary_expression",
-                            vec![tok("-"), integer(magnitude, &suffix)],
-                        ),
-                        None => integer(value, &suffix),
-                    }
-                }
-                Literal::Boolean(b) => {
-                    let word = if *b { "true" } else { "false" };
-                    S::node("boolean_literal", vec![tok(word)])
-                }
-                Literal::Unit => S::node("unit_expression", vec![tok("("), tok(")")]),
-                // A binary64 constant: the checker holds it finite, and
-                // Rust reads the shortest spelling that round-trips as the
-                // same binary64, so the value is the source's exactly.
-                Literal::Float(spelling) => {
-                    let value: f64 = spelling.parse().unwrap_or(f64::NAN);
-                    if !value.is_finite() {
-                        bail!("the float literal `{spelling}` is not finite");
-                    }
-                    let magnitude = S::leaf("float_literal", format!("{:?}f64", value.abs()));
-                    if value.is_sign_negative() {
-                        S::node("unary_expression", vec![tok("-"), magnitude])
-                    } else {
-                        magnitude
-                    }
-                }
-                Literal::Char(c) => S::leaf("char_literal", format!("{c:?}")),
-                Literal::String(s) => call(
-                    scoped(&["String", "from"]),
-                    vec![S::node(
-                        "string_literal",
-                        vec![
-                            tok("\""),
-                            S::leaf("string_content", s.escape_default().to_string()),
-                            tok("\""),
-                        ],
-                    )],
-                ),
-                other => bail!("literal {other:?} has no Rust form in this lowering"),
-            },
+            K::Literal(l) => self.literal(l)?,
             // The system's constant, as the type the program reads it as.
             K::Name(n) if self.declared_constant(n).is_some() => {
                 let ty = self.type_of(e)?;
@@ -1462,6 +1485,7 @@ impl<'a> Lowerer<'a> {
                 {
                     method(self.local(n)?, "clone", vec![])
                 }
+                None if self.clones_on_read(e)? => method(self.local(n)?, "clone", vec![]),
                 None if self.generator_field(n) && !is_copy_type(self.type_of(e)?) => {
                     method(self.local(n)?, "clone", vec![])
                 }
@@ -1607,6 +1631,14 @@ impl<'a> Lowerer<'a> {
                 let rt = self.type_of(right)?;
                 let l = self.expression(left)?;
                 let r = self.expression(right)?;
+                if *op == BinaryOp::Add && lt == ValueType::String && rt == ValueType::String {
+                    return Ok(binary_node(l, "+", method(r, "as_str", vec![])));
+                }
+                if lt == ValueType::Integer
+                    && matches!(*op, BinaryOp::FloorDivide | BinaryOp::Modulo)
+                {
+                    return Ok(self.integer_floor(*op, l, r));
+                }
                 let fixed = matches!(lt, ValueType::Fixed { .. });
                 let result = match op {
                     BinaryOp::Add | BinaryOp::Subtract
@@ -1686,6 +1718,12 @@ impl<'a> Lowerer<'a> {
             K::Convert { to, value } => {
                 let from = self.type_of(value)?;
                 let x = self.expression(value)?;
+                if (from == ValueType::Integer || *to == ValueType::Integer)
+                    && !matches!(from, ValueType::Vector { .. })
+                    && !matches!(*to, ValueType::Vector { .. })
+                {
+                    return self.integer_convert(x, from, *to);
+                }
                 match (from, *to) {
                     (a, b) if a == b => x,
                     // A reference that is never null, as one that may be.
@@ -1840,6 +1878,174 @@ impl<'a> Lowerer<'a> {
             | K::ChannelNew { .. }
             | K::Send { .. }
             | K::Receive { .. } => self.extended_expression(e)?,
+        })
+    }
+
+    #[inline(never)]
+    fn literal(&self, l: &Literal) -> Result<S> {
+        Ok(match l {
+            Literal::Integer(value) => self.integer_literal(value),
+            Literal::Fixed {
+                value,
+                bits,
+                signedness,
+            } => {
+                let suffix = primitive(*bits, *signedness)?;
+                match value.strip_prefix('-') {
+                    Some(magnitude) => S::node(
+                        "unary_expression",
+                        vec![tok("-"), integer(magnitude, &suffix)],
+                    ),
+                    None => integer(value, &suffix),
+                }
+            }
+            Literal::Boolean(b) => {
+                let word = if *b { "true" } else { "false" };
+                S::node("boolean_literal", vec![tok(word)])
+            }
+            Literal::Unit => S::node("unit_expression", vec![tok("("), tok(")")]),
+            // A binary64 constant: the checker holds it finite, and
+            // Rust reads the shortest spelling that round-trips as the
+            // same binary64, so the value is the source's exactly.
+            Literal::Float(spelling) => {
+                let value: f64 = spelling.parse().unwrap_or(f64::NAN);
+                if !value.is_finite() {
+                    bail!("the float literal `{spelling}` is not finite");
+                }
+                let magnitude = S::leaf("float_literal", format!("{:?}f64", value.abs()));
+                if value.is_sign_negative() {
+                    S::node("unary_expression", vec![tok("-"), magnitude])
+                } else {
+                    magnitude
+                }
+            }
+            Literal::Char(c) => S::leaf("char_literal", format!("{c:?}")),
+            Literal::String(s) => call(
+                scoped(&["String", "from"]),
+                vec![S::node(
+                    "string_literal",
+                    vec![
+                        tok("\""),
+                        S::leaf("string_content", s.escape_default().to_string()),
+                        tok("\""),
+                    ],
+                )],
+            ),
+            other => bail!("literal {other:?} has no Rust form in this lowering"),
+        })
+    }
+
+    #[inline(never)]
+    fn clones_on_read(&self, e: &Expression) -> Result<bool> {
+        Ok(match self.type_of(e)? {
+            ValueType::Integer | ValueType::String | ValueType::Bytes => true,
+            ValueType::Aggregate(id) => matches!(
+                self.definition(id)?,
+                TypeDefinition::Mapping { .. }
+                    | TypeDefinition::Set { .. }
+                    | TypeDefinition::Tuple { .. }
+            ),
+            _ => false,
+        })
+    }
+
+    #[inline(never)]
+    fn integer_floor(&self, op: BinaryOp, l: S, r: S) -> S {
+        let (flag, helper) = if op == BinaryOp::FloorDivide {
+            (&self.uses_floor_div, self.floor_div_helper.clone())
+        } else {
+            (&self.uses_floor_mod, self.floor_mod_helper.clone())
+        };
+        flag.set(true);
+        call(S::leaf("identifier", helper), vec![l, r])
+    }
+
+    #[inline(never)]
+    fn integer_literal(&self, value: &str) -> S {
+        self.uses_integer.set(true);
+        let (negative, digits) = match value.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, value),
+        };
+        let magnitude = if let Ok(small) = digits.parse::<i64>() {
+            call(
+                scoped(&["num_bigint", "BigInt", "from"]),
+                vec![integer(&small.to_string(), "i64")],
+            )
+        } else if let Ok(small) = digits.parse::<u64>() {
+            call(
+                scoped(&["num_bigint", "BigInt", "from"]),
+                vec![integer(&small.to_string(), "u64")],
+            )
+        } else {
+            let open = S {
+                text: Some("b\"".into()),
+                ..tok("\"")
+            };
+            let bytes = S::node(
+                "string_literal",
+                vec![open, S::leaf("string_content", digits), tok("\"")],
+            );
+            let parsed = call(
+                scoped(&["num_bigint", "BigInt", "parse_bytes"]),
+                vec![bytes, S::leaf("integer_literal", "10u32")],
+            );
+            method(
+                parsed,
+                "expect",
+                vec![super::string_literal("valid integer literal")],
+            )
+        };
+        if negative {
+            S::node("unary_expression", vec![tok("-"), magnitude])
+        } else {
+            magnitude
+        }
+    }
+
+    #[inline(never)]
+    fn integer_convert(&self, x: S, from: ValueType, to: ValueType) -> Result<S> {
+        Ok(match (from, to) {
+            (a, b) if a == b => x,
+            (ValueType::Integer, ValueType::Boolean) => {
+                self.uses_integer.set(true);
+                let zero = call(
+                    scoped(&["num_bigint", "BigInt", "from"]),
+                    vec![S::leaf("integer_literal", "0i32")],
+                );
+                binary_node(x, "!=", zero)
+            }
+            (ValueType::Boolean, ValueType::Integer) => {
+                self.uses_integer.set(true);
+                let value = if_expr(
+                    x,
+                    block(vec![S::leaf("integer_literal", "1i64")]),
+                    Some(block(vec![S::leaf("integer_literal", "0i64")])),
+                );
+                call(scoped(&["num_bigint", "BigInt", "from"]), vec![value])
+            }
+            (ValueType::Fixed { .. }, ValueType::Integer) => {
+                self.uses_integer.set(true);
+                call(scoped(&["num_bigint", "BigInt", "from"]), vec![x])
+            }
+            (ValueType::Integer, ValueType::Fixed { bits, signedness }) => {
+                let primitive = primitive(bits, signedness)?;
+                let converted = call(scoped(&[primitive.as_str(), "try_from"]), vec![x]);
+                method(
+                    converted,
+                    "expect",
+                    vec![super::string_literal("integer does not fit")],
+                )
+            }
+            (ValueType::Integer, ValueType::Float | ValueType::Float32) => {
+                bail!("converting an unbounded integer to {to:?} has no Rust form in this lowering")
+            }
+            (ValueType::Float | ValueType::Float32, ValueType::Integer) => {
+                self.uses_integer.set(true);
+                let truncated = cast(x, S::leaf("primitive_type", "i128"));
+                call(scoped(&["num_bigint", "BigInt", "from"]), vec![truncated])
+            }
+            (a, b) => bail!("no Rust conversion from {a:?} to {b:?} in this lowering"),
         })
     }
 
@@ -2158,6 +2364,13 @@ impl<'a> Lowerer<'a> {
                         promoted: self.promoted.clone(),
                         generator_mode: false,
                         uses_runtime_type: self.uses_runtime_type,
+                        uses_integer: std::cell::Cell::new(self.uses_integer.get()),
+                        uses_floor_div: std::cell::Cell::new(self.uses_floor_div.get()),
+                        uses_floor_mod: std::cell::Cell::new(self.uses_floor_mod.get()),
+                        floor_div_helper: self.floor_div_helper.clone(),
+                        floor_mod_helper: self.floor_mod_helper.clone(),
+                        uses_python_float: std::cell::Cell::new(self.uses_python_float.get()),
+                        python_float_module: self.python_float_module.clone(),
                         tls_globals: self.tls_globals.clone(),
                         runtime_globals: self.runtime_globals.clone(),
                         mutable_runtime_globals: self.mutable_runtime_globals.clone(),
@@ -2187,6 +2400,10 @@ impl<'a> Lowerer<'a> {
                     self.uses_defer.set(child.uses_defer.get());
                     self.defer_counter.set(child.defer_counter.get());
                     self.try_counter.set(child.try_counter.get());
+                    self.uses_integer.set(child.uses_integer.get());
+                    self.uses_floor_div.set(child.uses_floor_div.get());
+                    self.uses_floor_mod.set(child.uses_floor_mod.get());
+                    self.uses_python_float.set(child.uses_python_float.get());
                     self.exception_types
                         .borrow_mut()
                         .clone_from(&child.exception_types.borrow());
@@ -2561,10 +2778,34 @@ impl<'a> Lowerer<'a> {
             K::ContainerLen {
                 container,
                 value_type,
-            } => cast(
-                method(self.expression(container)?, "len", vec![]),
-                self.ty(*value_type)?,
-            ),
+            } => {
+                let cty = self.type_of(container)?;
+                if let ValueType::Aggregate(id) = cty
+                    && let TypeDefinition::Tuple { elements } = self.definition(id)?
+                {
+                    let count = elements.len().to_string();
+                    return Ok(match value_type {
+                        ValueType::Integer => {
+                            self.uses_integer.set(true);
+                            call(
+                                scoped(&["num_bigint", "BigInt", "from"]),
+                                vec![integer(&count, "i64")],
+                            )
+                        }
+                        ValueType::Fixed { bits, signedness } => {
+                            integer(&count, &primitive(*bits, *signedness)?)
+                        }
+                        other => bail!("a tuple length as {other:?} has no Rust form"),
+                    });
+                }
+                let length = method(self.expression(container)?, "len", vec![]);
+                if *value_type == ValueType::Integer {
+                    self.uses_integer.set(true);
+                    call(scoped(&["num_bigint", "BigInt", "from"]), vec![length])
+                } else {
+                    cast(length, self.ty(*value_type)?)
+                }
+            }
             K::IsInstance { value, target } => self.lower_is_instance(value, *target)?,
             K::Downcast {
                 value,
@@ -5847,6 +6088,200 @@ pub(crate) fn calls_any(body: &[Statement], names: &HashSet<String>) -> bool {
     found
 }
 
+impl Lowerer<'_> {
+    /// An index as a `usize`, converting the IR's unbounded integer with a
+    /// checked conversion when it is not already a fixed integer.
+    pub(crate) fn usize_index(&self, index: &Expression) -> Result<S> {
+        let value = self.expression(index)?;
+        if self.type_of(index)? == ValueType::Integer {
+            self.uses_integer.set(true);
+            let converted = call(scoped(&["usize", "try_from"]), vec![value]);
+            return Ok(method(
+                converted,
+                "expect",
+                vec![super::string_literal("integer index does not fit usize")],
+            ));
+        }
+        Ok(cast(value, S::leaf("primitive_type", "usize")))
+    }
+
+    /// A standalone Rust `println!` statement holding the Python `print`
+    /// values, each as Python spells it.
+    fn print_statement(&self, values: &[Expression]) -> Result<S> {
+        let mut printed = Vec::with_capacity(values.len());
+        for value in values {
+            printed.push(self.printed_string(value)?);
+        }
+        let mut flat = vec![tok("(")];
+        if !printed.is_empty() {
+            let format = match printed.len() {
+                1 => "{}".to_string(),
+                count => vec!["{}"; count].join(" "),
+            };
+            flat.push(super::string_literal(&format));
+            for value in &printed {
+                flat.push(tok(","));
+                super::aggregates::flatten_token_tree(value, &mut flat);
+            }
+        }
+        flat.push(tok(")"));
+        let mut at = 0;
+        let inner = super::aggregates::group_token_trees(&flat, &mut at, None);
+        let tree = inner
+            .into_iter()
+            .next()
+            .context("a print macro needs a token tree")?;
+        Ok(statement(S::node(
+            "macro_invocation",
+            vec![S::leaf("identifier", "println").at("macro"), tok("!"), tree],
+        )))
+    }
+
+    /// The `String` Python prints for `value`.
+    fn printed_string(&self, value: &Expression) -> Result<S> {
+        let ty = self.type_of(value)?;
+        let value = self.expression(value)?;
+        Ok(match ty {
+            ValueType::Integer | ValueType::Char => method(value, "to_string", vec![]),
+            ValueType::Float => {
+                self.uses_python_float.set(true);
+                call(
+                    scoped(&["crate", self.python_float_module.as_str(), "show_float"]),
+                    vec![value],
+                )
+            }
+            ValueType::Float32 => {
+                self.uses_python_float.set(true);
+                call(
+                    scoped(&["crate", self.python_float_module.as_str(), "show_float"]),
+                    vec![call(scoped(&["f64", "from"]), vec![value])],
+                )
+            }
+            ValueType::String => method(value, "clone", vec![]),
+            ValueType::Boolean => if_expr(
+                value,
+                block(vec![method(
+                    super::string_literal("True"),
+                    "to_string",
+                    vec![],
+                )]),
+                Some(block(vec![method(
+                    super::string_literal("False"),
+                    "to_string",
+                    vec![],
+                )])),
+            ),
+            ValueType::Unit => method(super::string_literal("None"), "to_string", vec![]),
+            other => bail!("printing a {other:?} value has no Rust form in this lowering"),
+        })
+    }
+
+    fn integer_floor_helper_item(&self, name: &str, modulo: bool) -> Result<S> {
+        let bigint = rust_type(ValueType::Integer)?;
+        let parameter = |parameter: &str| {
+            S::node(
+                "parameter",
+                vec![
+                    ident(parameter).at("pattern"),
+                    tok(":"),
+                    bigint.clone().at("type"),
+                ],
+            )
+        };
+        let parameters = S::node(
+            "parameters",
+            vec![
+                tok("("),
+                parameter("left"),
+                tok(","),
+                parameter("right"),
+                tok(")"),
+            ],
+        )
+        .at("parameters");
+        let from_zero = call(
+            scoped(&["num_bigint", "BigInt", "from"]),
+            vec![S::leaf("integer_literal", "0i32")],
+        );
+        let zero = let_decl_typed("zero", Some(bigint.clone()), from_zero);
+        let quotient = let_decl_typed(
+            "quotient",
+            Some(bigint.clone()),
+            binary_node(shared_ref(ident("left")), "/", shared_ref(ident("right"))),
+        );
+        let remainder = let_decl_typed(
+            "remainder",
+            Some(bigint.clone()),
+            binary_node(shared_ref(ident("left")), "%", shared_ref(ident("right"))),
+        );
+        let differs = binary_node(ident("remainder"), "!=", ident("zero"));
+        let sign_differs = binary_node(
+            paren(binary_node(ident("remainder"), "<", ident("zero"))),
+            "!=",
+            paren(binary_node(ident("right"), "<", ident("zero"))),
+        );
+        let condition = binary_node(differs, "&&", paren(sign_differs));
+        let (then_value, else_value) = if modulo {
+            (
+                binary_node(ident("remainder"), "+", shared_ref(ident("right"))),
+                ident("remainder"),
+            )
+        } else {
+            let one = call(
+                scoped(&["num_bigint", "BigInt", "from"]),
+                vec![S::leaf("integer_literal", "1i64")],
+            );
+            (binary_node(ident("quotient"), "-", one), ident("quotient"))
+        };
+        let result = if_expr(
+            condition,
+            block(vec![then_value]),
+            Some(block(vec![else_value])),
+        );
+        let returned = statement(S::node("return_expression", vec![tok("return"), result]));
+        let body = block(vec![zero, quotient, remainder, returned]);
+        Ok(S::node(
+            "function_item",
+            vec![
+                tok("fn"),
+                ident(name).at("name"),
+                parameters,
+                tok("->"),
+                bigint.at("return_type"),
+                body.at("body"),
+            ],
+        ))
+    }
+
+    /// `fn __uast_floor_div(left: BigInt, right: BigInt) -> BigInt`.
+    pub(crate) fn integer_floor_div_item(&self, name: &str) -> Result<S> {
+        self.integer_floor_helper_item(name, false)
+    }
+
+    /// `fn __uast_floor_mod(left: BigInt, right: BigInt) -> BigInt`.
+    pub(crate) fn integer_floor_mod_item(&self, name: &str) -> Result<S> {
+        self.integer_floor_helper_item(name, true)
+    }
+
+    /// The module holding `show_float`, Python's float spelling.
+    pub(crate) fn python_float_item(&self, name: &str) -> Result<S> {
+        let source = crate::rust_crate::rust_syntax(crate::runtime::SHOW_FLOAT)?;
+        let function = source
+            .children
+            .into_iter()
+            .next()
+            .context("show_float source has a function")?;
+        Ok(S::node(
+            "mod_item",
+            vec![
+                tok("mod"),
+                S::leaf("identifier", name).at("name"),
+                S::node("declaration_list", vec![tok("{"), function, tok("}")]).at("body"),
+            ],
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::exception_variant_name;
@@ -6021,5 +6456,104 @@ mod tests {
             "generated crate failed to compile:\n{}\n--- src/lib.rs ---\n{lib}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn container_mutations_use_the_mutable_receiver() {
+        use uast_semantic::{BinaryOp, ExpressionKind, TypeDefinition, TypeId};
+        let map_ty = ValueType::Aggregate(TypeId(0));
+        let set_ty = ValueType::Aggregate(TypeId(1));
+        let e = |kind| Expression::new(kind, Span::EMPTY);
+        let program = uast_semantic::Program {
+            types: vec![
+                TypeDefinition::Mapping {
+                    key: I32,
+                    value: I32,
+                    ordered: false,
+                },
+                TypeDefinition::Set {
+                    element: I32,
+                    ordered: false,
+                },
+            ],
+            functions: vec![Function {
+                name: "run".into(),
+                parameters: vec![],
+                return_type: I32,
+                body: vec![
+                    Statement::Let {
+                        name: "m".into(),
+                        value_type: Some(map_ty),
+                        value: e(ExpressionKind::TypedMap {
+                            value_type: map_ty,
+                            entries: vec![(literal(1), literal(10))],
+                        }),
+                        span: Span::EMPTY,
+                    },
+                    Statement::MapInsert {
+                        map: name("m"),
+                        key: literal(2),
+                        value: literal(20),
+                    },
+                    Statement::Let {
+                        name: "s".into(),
+                        value_type: Some(set_ty),
+                        value: e(ExpressionKind::SetLiteral {
+                            value_type: set_ty,
+                            elements: vec![literal(1)],
+                        }),
+                        span: Span::EMPTY,
+                    },
+                    Statement::SetInsert {
+                        set: name("s"),
+                        value: literal(2),
+                    },
+                    Statement::ContainerRemove {
+                        container: name("s"),
+                        key: literal(1),
+                    },
+                    Statement::Return {
+                        value: e(ExpressionKind::Binary {
+                            op: BinaryOp::Add,
+                            left: Box::new(e(ExpressionKind::ContainerLen {
+                                container: Box::new(name("m")),
+                                value_type: I32,
+                            })),
+                            right: Box::new(e(ExpressionKind::ContainerLen {
+                                container: Box::new(name("s")),
+                                value_type: I32,
+                            })),
+                        }),
+                    },
+                ],
+                span: Span::EMPTY,
+            }],
+            ..uast_semantic::Program::default()
+        };
+        let exported = HashSet::new();
+        let (krate, _) = lower_report(
+            &program,
+            &Shape {
+                exported: &exported,
+                entry: Some("run"),
+                simd: SimdBackend::default(),
+                positions: None,
+                externals: None,
+            },
+            "container_mutation",
+        )
+        .expect("lowering succeeds");
+        let tree = krate.tree().expect("crate tree");
+        let files = crate::render_crate(&tree).expect("render_crate round-trips");
+        let main = files
+            .iter()
+            .find(|(path, _)| path == "src/main.rs")
+            .map(|(_, contents)| contents.clone())
+            .expect("src/main.rs emitted");
+        assert!(main.contains("m . insert"), "{main}");
+        assert!(main.contains("s . insert"), "{main}");
+        assert!(main.contains("s . remove"), "{main}");
+        assert!(!main.contains("clone ( ) . insert"), "{main}");
+        assert!(!main.contains("clone ( ) . remove"), "{main}");
     }
 }

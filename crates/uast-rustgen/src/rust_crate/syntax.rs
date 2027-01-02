@@ -2,7 +2,7 @@
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Syntax {
     pub kind: String,
-    pub field: Option<&'static str>,
+    pub field: Option<String>,
     pub named: bool,
     /// Token text, for a leaf.
     pub text: Option<String>,
@@ -41,8 +41,8 @@ impl Syntax {
         }
     }
     /// The same node as the parent's `field` child.
-    pub fn at(mut self, field: &'static str) -> Self {
-        self.field = Some(field);
+    pub fn at(mut self, field: impl Into<String>) -> Self {
+        self.field = Some(field.into());
         self
     }
 }

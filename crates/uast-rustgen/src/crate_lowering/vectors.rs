@@ -162,7 +162,7 @@ pub(crate) fn dispatched(
     let at_name = item
         .children
         .iter()
-        .position(|c| c.field == Some("name"))
+        .position(|c| c.field.as_deref() == Some("name"))
         .context("a function item has a name")?;
     item.children[at_name] = S::leaf("identifier", inner).at("name");
     let bound = S::node(
@@ -192,7 +192,7 @@ pub(crate) fn dispatched(
     let parameters = item
         .children
         .iter_mut()
-        .find(|c| c.field == Some("parameters"))
+        .find(|c| c.field.as_deref() == Some("parameters"))
         .context("a function item has parameters")?;
     let level = S::node(
         "parameter",
@@ -248,7 +248,7 @@ pub(crate) fn dispatched(
     let body = wrapper
         .children
         .iter_mut()
-        .find(|c| c.field == Some("body"))
+        .find(|c| c.field.as_deref() == Some("body"))
         .context("a function item has a body")?;
     *body = block(vec![statement(S::node(
         "return_expression",

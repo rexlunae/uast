@@ -51,7 +51,7 @@ pub use frontend::Frontend;
 pub use frontend_error::FrontendError;
 pub use frontend_input::FrontendInput;
 pub use frontend_registry::FrontendRegistry;
-pub use frontends::{AssemblyFrontend, CFrontend, CxxFrontend};
+pub use frontends::{AssemblyFrontend, CFrontend, CxxFrontend, PythonFrontend};
 pub use language_id::LanguageId;
 pub use linked_workspace::LinkedWorkspace;
 pub use lowered_unit::LoweredUnit;

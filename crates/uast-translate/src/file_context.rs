@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use uast_build::{BuildGraph, Target};
 
 /// What a frontend may consult about a file before deciding its role.
@@ -10,6 +10,8 @@ pub struct FileContext<'a> {
     pub graph: Option<&'a BuildGraph>,
     /// The target that names the file, when a target does.
     pub target: Option<&'a Target>,
+    /// Every selected source file, relative to `root`.
+    pub sources: &'a [PathBuf],
 }
 
 impl<'a> FileContext<'a> {
@@ -19,6 +21,7 @@ impl<'a> FileContext<'a> {
             root,
             graph,
             target,
+            sources: &[],
         }
     }
 
@@ -28,7 +31,14 @@ impl<'a> FileContext<'a> {
             root,
             graph: None,
             target: None,
+            sources: &[],
         }
+    }
+
+    /// This context with the selected source paths recorded.
+    pub fn with_sources(mut self, sources: &'a [PathBuf]) -> Self {
+        self.sources = sources;
+        self
     }
 }
 

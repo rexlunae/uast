@@ -152,8 +152,8 @@ fn rust_type(t: ValueType) -> Result<S> {
             )
         }
         ValueType::TypeParam(idx) => S::leaf("type_identifier", format!("T{idx}")),
-        ValueType::Integer
-        | ValueType::Float16
+        ValueType::Integer => scoped_type(&["num_bigint", "BigInt"]),
+        ValueType::Float16
         | ValueType::Float128
         | ValueType::Decimal { .. }
         | ValueType::FloatVector { .. }
@@ -250,7 +250,11 @@ pub(crate) fn method(receiver: S, name: &str, args: Vec<S>) -> S {
 
 /// `path::name` for a path of identifiers.
 pub(crate) fn scoped(path: &[&str]) -> S {
-    let mut node = S::leaf("identifier", path[0]);
+    let mut node = if path[0] == "crate" {
+        S::leaf("crate", "crate")
+    } else {
+        S::leaf("identifier", path[0])
+    };
     for part in &path[1..] {
         node = S::node(
             "scoped_identifier",
@@ -306,9 +310,25 @@ pub(crate) fn crate_visibility() -> S {
 }
 
 /// A name no function, global or declaration of the program takes.
-fn unique_internal_name(program: &Program, base: &str) -> String {
+pub(crate) fn unique_internal_name(program: &Program, base: &str) -> String {
     let taken = |name: &str| {
         program.functions.iter().any(|f| f.name == name)
+            || program.globals.iter().any(|g| g.name == name)
+            || program.declarations.iter().any(|d| d.name == name)
+    };
+    let mut name = base.to_string();
+    while taken(&name) {
+        name.push('_');
+    }
+    name
+}
+
+/// A crate-root module name no function, global, declaration or module of the
+/// program takes.
+fn unique_module_name(program: &Program, base: &str) -> String {
+    let taken = |name: &str| {
+        program.modules.iter().any(|m| m.name == name)
+            || program.functions.iter().any(|f| f.name == name)
             || program.globals.iter().any(|g| g.name == name)
             || program.declarations.iter().any(|d| d.name == name)
     };
@@ -806,6 +826,13 @@ pub fn lower_report(
         promoted: HashSet::new(),
         generator_mode: false,
         uses_runtime_type,
+        uses_integer: std::cell::Cell::new(false),
+        uses_floor_div: std::cell::Cell::new(false),
+        uses_floor_mod: std::cell::Cell::new(false),
+        floor_div_helper: unique_internal_name(program, "__uast_floor_div"),
+        floor_mod_helper: unique_internal_name(program, "__uast_floor_mod"),
+        uses_python_float: std::cell::Cell::new(false),
+        python_float_module: unique_module_name(program, "__uast_float_runtime"),
         tls_globals,
         runtime_globals,
         mutable_runtime_globals,
@@ -1006,11 +1033,28 @@ pub fn lower_report(
             ],
         ));
     }
+    if lowerer.uses_integer.get() {
+        if lowerer.uses_floor_div.get() {
+            let helper = lowerer.floor_div_helper.clone();
+            items.push(lowerer.integer_floor_div_item(&helper)?);
+        }
+        if lowerer.uses_floor_mod.get() {
+            let helper = lowerer.floor_mod_helper.clone();
+            items.push(lowerer.integer_floor_mod_item(&helper)?);
+        }
+    }
+    if lowerer.uses_python_float.get() {
+        let module = lowerer.python_float_module.clone();
+        items.push(lowerer.python_float_item(&module)?);
+    }
     let mut items = lowerer.module_tree_items(items, by_module)?;
     let root = if binary { "src/main.rs" } else { "src/lib.rs" };
     let mut manifest = format!(
         "[package]\nname = {package:?}\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n"
     );
+    if lowerer.uses_integer.get() {
+        manifest.push_str("num-bigint = \"0.4\"\n");
+    }
     if lowerer.uses_system_constants() {
         // The system's constants, by the names its C headers give them.
         manifest.push_str("libc = \"0.2\"\n");
